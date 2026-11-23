@@ -98,7 +98,7 @@ for (const r of results) {
 
 if (failed === 0 && args.has("--full")) {
   console.log("\nRunning npm run check (typecheck, vitest, build)...");
-  const run = spawnSync("npm", ["run", "check"], { cwd: ROOT, stdio: "inherit", shell: true });
+  const run = spawnSync("npm run check", { cwd: ROOT, stdio: "inherit", shell: true });
   if (run.status !== 0) {
     console.log("FAIL  npm run check");
     failed += 1;

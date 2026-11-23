@@ -2,6 +2,17 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp2 (2026-11-23)
+
+Fixed:
+- Energy & Level-Up Boost Advisor (`energyBoostMath.ts`, `EnergyBoostAdvisorCard.tsx`): fixed `inferEntryFormatAndScope` so synced Pro In-Season / Classic lineups whose name includes `"Arena"` keep their Pro `seasonScope` and Cash EV instead of being misclassified as `"arena"`; added explicit `est.` cost curve labeling, debounced Energy budget storage writes, and defaulted `<details id="sec-energy">` collapsed.
+- Error Boundary (`ChunkErrorBoundary.tsx`): distinguishes real runtime UI crashes (showing error details + `Try Again` reset) from stale lazy-chunk rebuild errors (`Extension build updated`).
+- Cloud Tag Sync security (`background/index.ts`): automatically clears the encrypted Cloud JWT session and linked username whenever `cloudSyncWorkerUrl` changes.
+- Privacy disclosure (`PRIVACY.md`): updated for V3 to document the read-only daily GitHub Releases update check and optional opt-in Cloudflare Worker tag sync.
+
+Changed:
+- Workflow automation (`package.json`, `vite.config.ts`, `scripts/verify.mjs`, `scripts/bump-version.mjs`, `.githooks/`, `.github/workflows/ci.yml`): added `npm run verify`, `npm run verify:all`, `npm run bump`, Vitest `isolate: false` speedup, fixed Node `DEP0190` in `verify.mjs`, and added Git hooks + GitHub Actions CI & tag-triggered ZIP release workflow.
+
 ## 3.0.1-exp1 (2026-11-23)
 
 Added:

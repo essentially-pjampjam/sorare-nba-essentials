@@ -1,6 +1,6 @@
 {
   "name": "pjampjams-sorare-nba-essentials",
-  "version": "3.0.1-exp1",
+  "version": "3.0.1-exp2",
   "license": "MIT",
   "description": "pjampjam's Sorare NBA Essentials - Collect Helper, Craft EV Advisor, and Lineup Optimizer.",
   "type": "module",
@@ -13,6 +13,9 @@
     "typecheck:e2e": "tsc -p tests/e2e/tsconfig.e2e.json --noEmit",
     "build": "vite build",
     "check": "npm run typecheck && npm test && npm run build",
+    "verify": "node scripts/verify.mjs --full",
+    "verify:all": "node scripts/verify.mjs --full && npm run typecheck:e2e && npm run test:e2e",
+    "bump": "node scripts/bump-version.mjs",
     "zip": "npm run build && node scripts/pack-webstore.mjs"
   },
   "dependencies": {

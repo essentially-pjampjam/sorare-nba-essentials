@@ -1,12 +1,14 @@
 # Privacy Policy - pjampjam's Sorare NBA Essentials
 
-Last updated: 2026-11-18
+Last updated: 2026-11-23
 
 **pjampjam's Sorare NBA Essentials** is an independent, client-side Chrome extension.
 
 ## Data Storage & Usage
 - **Local-only storage (`chrome.storage.local`):** Your entered Sorare username/slug, per-rarity Essence balances, UI preferences, watchlist rules, optional Sorare API Key (encrypted on your device with a key that web pages cannot reach), and a temporary 10-minute market/collection cache are stored **exclusively on your local device** in Chrome storage.
-- **No external servers or analytics:** This extension does not operate a backend server, collect telemetry, track browsing history, or transmit your API key or personal data to any third party.
+- **No analytics or developer tracking:** This extension does not collect telemetry, track browsing history, or transmit your API key or personal data to any third-party analytics service.
+- **Read-only GitHub update check:** Once every 24 hours, the background worker sends an unauthenticated GET request to `https://api.github.com/repos/essentially-pjampjam/sorare-nba-essentials/releases/latest` solely to check if a newer release is available. No user data or identifiers are sent.
+- **Optional opt-in Cloud Tag Sync:** Card tags (`Keep` / `Sell` / `Core` / `Trade`) work 100% locally by default. Only if you explicitly enter your own Cloudflare Worker URL in Settings and verify your Sorare profile will card tag lists be synced with your chosen Worker endpoint (JWT encrypted at rest locally and cleared automatically if the Worker URL changes).
 - **Reading your open Sorare tabs (on your device only):** Some of your Sorare data is private and not in the public API (your lineups and their live rank, Squad, daily pickers, shop packs, sealed states, Essence). The extension reads it from the data your logged-in `sorare.com` tab has already loaded, inside your browser. It sends no requests with your session and nothing leaves your computer.
 - **Direct Sorare API requests:** Queries are sent directly from Chrome's background service worker to `https://api.sorare.com/graphql` (and never include your `sorare.com` browser session cookies). If you provide a personal Sorare API key, it is sent solely in the `APIKEY` request header to `https://api.sorare.com/graphql`.
 

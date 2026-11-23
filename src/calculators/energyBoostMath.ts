@@ -1300,7 +1300,21 @@ function inferEntryFormatAndScope(entry: CurrentLineupEntry): {
   seasonScope: "in_season" | "classic" | "arena";
 } {
   const raw = `${entry.leaderboardSlug} ${entry.leaderboardName} ${entry.name}`.toLowerCase();
-  const isArena = entry.contestKind === "arena" || raw.includes("arena");
+  const hasExplicitProScope =
+    entry.seasonScope === "in_season" ||
+    entry.seasonScope === "classic" ||
+    raw.includes("in_season") ||
+    raw.includes("in-season") ||
+    raw.includes("in season") ||
+    raw.includes("classic");
+  const looksLikeArenaRoom =
+    /\barena_(?:75|150|200|contender|champion|room)\b|arena\s+room/.test(raw);
+  const isArena =
+    entry.contestKind === "arena" ||
+    (entry.contestKind !== "pro" &&
+      !hasExplicitProScope &&
+      (looksLikeArenaRoom || raw.includes("arena")));
+
   const seasonScope: "in_season" | "classic" | "arena" = isArena
     ? "arena"
     : entry.seasonScope ??

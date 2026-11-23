@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "[pre-push] Running full verification + E2E suite..."
+npm run verify:all

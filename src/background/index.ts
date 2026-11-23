@@ -590,6 +590,13 @@ async function saveSettings(
       : current.alertPreferences,
   };
 
+  const workerUrlChanged =
+    typeof patch.cloudSyncWorkerUrl === "string" &&
+    patch.cloudSyncWorkerUrl.trim() !== (current.cloudSyncWorkerUrl ?? "").trim();
+  if (workerUrlChanged) {
+    next.cloudSyncUsername = "";
+  }
+
   const { sorareApiKey: _omitSecret, ...publicSettings } = next;
   await chrome.storage.local.set({
     [SETTINGS_KEY]: publicSettings,
@@ -601,6 +608,9 @@ async function saveSettings(
       trackDailyTasks: next.trackDailyTasks ?? true,
     },
   });
+  if (workerUrlChanged) {
+    await clearCloudSession();
+  }
   applyNetworkMode(next);
   syncAlertTrackerAlarm(next);
   return next;

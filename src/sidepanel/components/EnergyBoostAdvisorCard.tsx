@@ -5,7 +5,7 @@ import {
   TrendingUp,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   evaluateLineupEnergyBoosts,
   type EnergyBoostLineupContext,
@@ -105,17 +105,33 @@ export function EnergyBoostAdvisorCard({
     return Math.min(250000, Math.floor(num));
   }, [energyInput]);
 
+  const commitTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+      }
+    },
+    [],
+  );
+
   const commitEnergyBudget = (raw: string) => {
     setEnergyInput(raw);
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+    }
     const trimmed = raw.trim();
-    if (!trimmed) {
-      onUpdateEnergyBalance?.(null);
-      return;
-    }
-    const num = Number(trimmed);
-    if (Number.isFinite(num) && num >= 0) {
-      onUpdateEnergyBalance?.(Math.min(250000, Math.floor(num)));
-    }
+    commitTimerRef.current = window.setTimeout(() => {
+      commitTimerRef.current = null;
+      if (!trimmed) {
+        onUpdateEnergyBalance?.(null);
+        return;
+      }
+      const num = Number(trimmed);
+      if (Number.isFinite(num) && num >= 0) {
+        onUpdateEnergyBalance?.(Math.min(250000, Math.floor(num)));
+      }
+    }, 250);
   };
 
   const activeContexts = useMemo(() => {
@@ -183,8 +199,9 @@ export function EnergyBoostAdvisorCard({
                   className={
                     rec.affordable ? "text-amber-300" : "text-rose-300"
                   }
+                  title="Estimated level-up cost curve; verify exact cost in Sorare before spending"
                 >
-                  {rec.energyCost} E
+                  ~{rec.energyCost} E est.
                 </strong>
                 {!rec.affordable && parsedEnergyBudget !== null && (
                   <span className="ml-1 text-[9px] text-rose-300">
@@ -270,7 +287,6 @@ export function EnergyBoostAdvisorCard({
   return (
     <details
       id="sec-energy"
-      open
       className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
     >
       <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-left text-xs hover:bg-white/[0.03]">
@@ -278,6 +294,12 @@ export function EnergyBoostAdvisorCard({
           <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-400" />
           <Zap className="h-3.5 w-3.5 text-amber-400" />
           Energy &amp; Level-Up Boost Advisor (ROI &amp; Cutoff Impact)
+          <span
+            className="rounded border border-amber-400/30 bg-amber-500/10 px-1 py-px text-[8.5px] font-medium text-amber-300"
+            title="Level-up Energy cost curve is an estimate; verify exact cost on Sorare"
+          >
+            est. curve
+          </span>
         </span>
         <span className="text-[10px] font-semibold text-emerald-300">
           {analysis.highImpactCount > 0

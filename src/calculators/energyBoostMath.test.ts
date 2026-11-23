@@ -337,5 +337,45 @@ describe("energyBoostMath", () => {
     expect(currentCtxs).toHaveLength(1);
     expect(currentCtxs[0].sourceKind).toBe("open");
     expect(currentCtxs[0].slots).toHaveLength(5);
+
+    // Regression: synced Pro In-Season / Classic lineups whose name includes "Arena"
+    // (from /nba/lineups/arena/<gw>) must keep their Pro seasonScope and format, not "arena".
+    const proWithArenaName: CurrentLineupEntry[] = [
+      {
+        id: "open-pro-in-season",
+        name: "Arena In-Season Champion",
+        leaderboardSlug: "nba_limited_in_season_champion",
+        leaderboardName: "Limited In-Season Champion",
+        contestKind: "pro",
+        seasonScope: "in_season",
+        draft: false,
+        cardSlugs: [],
+        playerNames: ["Player One", "Player Two", "Player Three", "Player Four", "Player Five"],
+        captainCardSlug: null,
+      },
+      {
+        id: "open-pro-classic",
+        name: "Arena Classic Contender",
+        leaderboardSlug: "nba_limited_classic_contender",
+        leaderboardName: "Limited Classic Contender",
+        contestKind: "pro",
+        seasonScope: "classic",
+        starCap: 11,
+        draft: false,
+        cardSlugs: [],
+        playerNames: ["Player One", "Player Two", "Player Three", "Player Four", "Player Five"],
+        captainCardSlug: null,
+      },
+    ];
+    const proCtxs = lineupContextsFromCurrentLineups(proWithArenaName, cards, {
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: { "oklahoma-city-thunder": 2 },
+    });
+    expect(proCtxs[0].seasonScope).toBe("in_season");
+    expect(proCtxs[0].format).toBe("champion_16");
+    expect(proCtxs[1].seasonScope).toBe("classic");
+    expect(proCtxs[1].format).toBe("contender_11");
   });
 });

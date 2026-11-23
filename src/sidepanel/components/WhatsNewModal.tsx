@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp2",
+    title: "v3.0.1-exp2: Energy Advisor Accuracy, Error Boundary & Workflow Automation",
+    items: [
+      "Fixed synced Pro In-Season / Classic lineups being misclassified as Arena in the Energy Boost Advisor (preserving In-Season Cash EV), added est. labeling on the Energy cost curve, debounced Energy budget saves, and collapsed the section by default.",
+      "Updated ChunkErrorBoundary to show real error details + Try Again for ordinary UI errors instead of masking them as build updates.",
+      "Hardened optional Cloud Tag Sync to clear the stored JWT session whenever the Worker URL changes, and updated PRIVACY.md for V3.",
+    ],
+  },
+  {
     version: "3.0.1-exp1",
     title: "v3.0.1-exp1: Energy & Level-Up Boost ROI Advisor",
     items: [
