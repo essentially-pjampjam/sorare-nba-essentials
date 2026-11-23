@@ -1449,7 +1449,7 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
       permissions?: string[];
     };
 
-    expect(pkg.version).toMatch(/^2\.7\.\d+(-exp\d+)?$/);
+    expect(pkg.version).toMatch(/^(?:2\.7|3\.\d+)\.\d+(-exp\d+)?$/);
     expect(manifest.version).toBe(String(pkg.version).split("-")[0]);
     if (repoFileExists("PROJECT_STATE.md")) {
       const projectState = readRepoText("PROJECT_STATE.md");

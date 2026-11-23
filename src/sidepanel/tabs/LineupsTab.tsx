@@ -36,8 +36,13 @@ import { LineupCardStrip } from "../components/LineupCardStrip";
 import { LineupRangeBar } from "../components/LineupRangeBar";
 import { RewardPreviewStrip } from "../components/RewardPreviewStrip";
 import { InjuryImpactPanel } from "../components/InjuryImpactPanel";
+import { EnergyBoostAdvisorCard } from "../components/EnergyBoostAdvisorCard";
 import { exportLineupSharePng } from "../utils/lineupShareCard";
 import { evaluateInjuryBeneficiaries } from "../../calculators/injuryImpactMath";
+import {
+  lineupContextFromSuggestedLineup,
+  lineupContextsFromCurrentLineups,
+} from "../../calculators/energyBoostMath";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildSetTeams,
@@ -121,6 +126,8 @@ interface LineupsTabProps {
   onSaveRoster?: (preset: SavedRosterPreset) => void;
   onDeleteRoster?: (id: string) => void;
   onOpenWrapped?: () => void;
+  energyBalance?: number | null;
+  onUpdateEnergyBalance?: (next: number | null) => void;
 }
 
 const FORMAT_OPTIONS: Array<{ id: LineupFormat; label: string; sub: string }> = [
@@ -229,6 +236,8 @@ export function LineupsTab({
   onSaveRoster,
   onDeleteRoster,
   onOpenWrapped,
+  energyBalance,
+  onUpdateEnergyBalance,
 }: LineupsTabProps) {
   const [localArenaMode, setLocalArenaMode] = useState<"pro" | "set_common">(initialArenaMode);
   const arenaMode = mode ?? localArenaMode;
@@ -604,6 +613,32 @@ export function LineupsTab({
     () => (built?.lineups ?? []).slice(0, entryLimit),
     [built, entryLimit],
   );
+
+  const openLineupBoostContexts = useMemo(() => {
+    if (!gallery || !gallery.currentLineups?.length) return [];
+    return lineupContextsFromCurrentLineups(gallery.currentLineups, gallery.cards, {
+      projectionSource,
+      customProjectionsRaw,
+      injuriesByName: gallery.injuriesByName,
+      gamesPerTeam: gallery.gamesPerTeam,
+      scheduleByTeam: gallery.scheduleByTeam,
+      benchmarks: gallery.leaderboardBenchmarks,
+    });
+  }, [customProjectionsRaw, gallery, projectionSource]);
+
+  const generatedLineupBoostContexts = useMemo(() => {
+    if (!gallery || shownLineups.length === 0) return [];
+    const fmtLabel = FORMAT_OPTIONS.find((f) => f.id === format)?.label ?? format;
+    return shownLineups.map((lu) =>
+      lineupContextFromSuggestedLineup(lu, {
+        lineupId: `gen-${lu.format}-${lu.rank}`,
+        lineupName: `${fmtLabel} #${lu.rank}`,
+        seasonScope: format.startsWith("arena") ? "arena" : benchmarkSeasonScope,
+        benchmarks: gallery.leaderboardBenchmarks,
+        ageFilter,
+      }),
+    );
+  }, [ageFilter, benchmarkSeasonScope, format, gallery, shownLineups]);
 
   const effectiveMarketListings = useMemo(
     () =>
@@ -2859,6 +2894,13 @@ export function LineupsTab({
         hidden={proSubTab !== "upgrades"}
         className={proSubTab === "upgrades" ? "jam-panel-enter space-y-3" : "hidden"}
       >
+          <EnergyBoostAdvisorCard
+            openLineupContexts={openLineupBoostContexts}
+            generatedLineupContexts={generatedLineupBoostContexts}
+            savedEnergyBalance={energyBalance}
+            detectedEnergyAmount={walletBalance?.energyAmount ?? null}
+            onUpdateEnergyBalance={onUpdateEnergyBalance}
+          />
           <InjuryImpactPanel impacts={injuryImpacts} />
 
       {/* Dual Lineup Market Buy Advisor (Out-of-Season 1-Slot Classic vs. In-Season) */}

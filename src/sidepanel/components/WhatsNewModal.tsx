@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp1",
+    title: "v3.0.1-exp1: Energy & Level-Up Boost ROI Advisor",
+    items: [
+      "Added the Energy & Level-Up Boost Advisor in Pro Lineups -> Upgrades & Schedule: ranks every rostered starter across your Open Lineups and Auto-Built Lineups by cutoff impact (+Reward %, +Cash %, +Podium %) and value (+$ EV and +Essence EV per 100 Energy).",
+      "Switch between +1 Lvl, +3 Lvls, +5 Lvls, Milestone (Lv 5/10/15/20), and Max in Budget, or enter your Available Energy pool to get a step-by-step Optimal Energy Allocation Plan and clear High Impact vs. Save Energy badges.",
+      "Added automatic recovery when an open Side Panel encounters a stale lazy chunk after an unpacked build update.",
+    ],
+  },
+  {
     version: "3.0.0",
     title: "v3.0.0: Portfolio & P&L Charts, Wrapped, Shareable Cards, On-Page Dailies & Liquid Glass UI",
     items: [

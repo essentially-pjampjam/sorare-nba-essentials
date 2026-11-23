@@ -720,6 +720,7 @@ export interface WalletBalanceInfo {
   cashSymbol: string | null;
   ethAmount: number | null;
   cluesCount: number | null;
+  energyAmount?: number | null;
   updatedAt: number | null;
 }
 
@@ -802,6 +803,8 @@ export interface UserSettings {
   showEssenceMilestones?: boolean;
   /** Track daily tasks (Free Daily Pack, Daily Pickers, Set Solo & Daily Missions) in the on-page Dailies bar (default true). */
   trackDailyTasks?: boolean;
+  /** Available Energy / XP balance for the Pro Lineups Energy & Level-Up Boost Advisor. */
+  energyBalance?: number | null;
 }
 
 export type BackgroundRequest =

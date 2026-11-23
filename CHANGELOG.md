@@ -2,6 +2,15 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp1 (2026-11-23)
+
+Added:
+- Energy & Level-Up Boost Advisor (`src/calculators/energyBoostMath.ts`, `src/sidepanel/components/EnergyBoostAdvisorCard.tsx`, `LineupsTab.tsx`): models Sorare NBA card level progression (`grade` 0..20, `+0.5%` scoring power per level) and the convex Energy cost curve across levels 0->20 (`+1 Lvl`, `+3 Lvls`, `+5 Lvls`, `Milestone`, `Max in Budget`), calculating each rostered starter's Energy cost, projected points added (`+Delta pts`), cutoff impact (`+Delta Reward %`, `+Delta Cash %`, `+Delta Podium %`), expected payout gain (`+$ EV`, `+Essence EV`, efficiency per 100 Energy), recommendation verdict (`High Impact`, `Solid Boost`, `Low ROI`, `Save Energy`, `Max Lv 20`), and a greedy optimal Energy budget allocation plan across your Open and Auto-Built lineups.
+- Persistent Available Energy budget input in `Lineups -> Upgrades & Schedule` (`UserSettings.energyBalance`) with quick presets (`150 E`, `300 E`, `500 E`, `1000 E`) and optional `sorare.com` DOM Energy balance sync.
+
+Fixed:
+- Resilient dynamic-import chunk reload recovery (`src/sidepanel/main.tsx`, `src/sidepanel/components/ChunkErrorBoundary.tsx`, `App.tsx`): catches `vite:preloadError` and lazy-loaded tab/modal chunk mismatches after an unpacked rebuild and reloads cleanly.
+
 ## 3.0.0 (2026-11-23)
 
 Major public release consolidating the entire v3 redesign, portfolio & wrapped suite, on-page Dailies & Lineup Helper overhaul, and optional cloud card tagging.

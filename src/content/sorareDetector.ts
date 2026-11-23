@@ -262,11 +262,13 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     cashSymbol: string | null;
     ethAmount: number | null;
     cluesCount: number | null;
+    energyAmount: number | null;
   } | null {
     let cashAmount: number | null = null;
     let cashSymbol: string | null = null;
     let ethAmount: number | null = null;
     let cluesCount: number | null = null;
+    let energyAmount: number | null = null;
 
     const buttons = document.querySelectorAll<HTMLElement>(
       "nav button, aside button",
@@ -282,6 +284,19 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         }
       }
 
+      if (
+        btn.querySelector('linearGradient[id*="energy" i], linearGradient[id*="lightning" i]') ||
+        /energy/i.test(btn.getAttribute("aria-label") || btn.getAttribute("title") || "")
+      ) {
+        const energyMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})$/);
+        if (energyMatch) {
+          const val = Number(energyMatch[1]);
+          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
+            energyAmount = val;
+          }
+        }
+      }
+
       const parsed = parseWalletButtonText(text);
       if (parsed?.cashAmount !== undefined && parsed.cashSymbol) {
         cashSymbol = parsed.cashSymbol;
@@ -293,14 +308,32 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
     }
 
+    if (energyAmount === null) {
+      const energyNodes = document.querySelectorAll<HTMLElement>(
+        '[aria-label*="energy" i], [data-testid*="energy" i], [title*="energy" i]',
+      );
+      for (const el of energyNodes) {
+        const raw = (el.textContent || "").replace(/[\s,\u00a0]+/g, "");
+        const m = raw.match(/^(\d{1,6})(?:energy)?$/i);
+        if (m) {
+          const val = Number(m[1]);
+          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
+            energyAmount = val;
+            break;
+          }
+        }
+      }
+    }
+
     if (
       cashAmount === null &&
       ethAmount === null &&
-      cluesCount === null
+      cluesCount === null &&
+      energyAmount === null
     ) {
       return null;
     }
-    return { cashAmount, cashSymbol, ethAmount, cluesCount };
+    return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount };
   }
 
   function detectOpenLineupsFromDom(): DomDetectedLineup[] {

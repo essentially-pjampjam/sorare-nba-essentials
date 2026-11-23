@@ -76,6 +76,7 @@ import {
   scanCollections,
 } from "./api";
 import { LoadingStage } from "./components/LoadingStage";
+import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { SupportModal } from "./components/SupportModal";
 import { EssenceTubeBar } from "./components/EssenceTubeBar";
 import { TierEditorModal } from "./components/TierEditorModal";
@@ -1808,6 +1809,7 @@ export function App() {
           </div>
         )}
 
+        <ChunkErrorBoundary>
         <Suspense
           fallback={
             <LoadingStage
@@ -1927,6 +1929,10 @@ export function App() {
                   .catch(() => {});
                 setShowWrapped(true);
               }}
+              energyBalance={settings.energyBalance ?? null}
+              onUpdateEnergyBalance={(next) =>
+                void updateSettings({ energyBalance: next })
+              }
             />
           </div>
         )}
@@ -2023,10 +2029,12 @@ export function App() {
           </div>
         )}
         </Suspense>
+        </ChunkErrorBoundary>
       </main>
 
       {showSupport && <SupportModal onClose={() => setShowSupport(false)} />}
 
+      <ChunkErrorBoundary>
       <Suspense fallback={null}>
         {showWhatsNew && (
           <WhatsNewModal
@@ -2097,6 +2105,7 @@ export function App() {
           />
         )}
       </Suspense>
+      </ChunkErrorBoundary>
 
       {showTierEditor && (
         <TierEditorModal

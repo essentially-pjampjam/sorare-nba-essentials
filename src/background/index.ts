@@ -1584,13 +1584,18 @@ async function handleMessage(
             typeof incoming.cluesCount === "number" && Number.isFinite(incoming.cluesCount)
               ? incoming.cluesCount
               : prev.cluesCount,
+          energyAmount:
+            typeof incoming.energyAmount === "number" && Number.isFinite(incoming.energyAmount)
+              ? incoming.energyAmount
+              : prev.energyAmount ?? null,
           updatedAt: Date.now(),
         };
         const changed =
           nextWallet.cashAmount !== prev.cashAmount ||
           nextWallet.cashSymbol !== prev.cashSymbol ||
           nextWallet.ethAmount !== prev.ethAmount ||
-          nextWallet.cluesCount !== prev.cluesCount;
+          nextWallet.cluesCount !== prev.cluesCount ||
+          nextWallet.energyAmount !== (prev.energyAmount ?? null);
         if (changed) {
           await saveSettings({ walletBalance: nextWallet });
           broadcastMessage({
