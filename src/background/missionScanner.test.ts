@@ -272,4 +272,64 @@ describe("missionScanner readPickerTasksFromPage", () => {
     expect(resetMerged.tasks.map((t) => t.slug)).toEqual(["fresh-picker"]);
     expect(resetMerged.dailyMissions).toBeUndefined();
   });
+
+  it("filters expired pickers, deduplicates same-title pickers, and detects Set Hot Streak lineups", () => {
+    const yesterdayIso = new Date(Date.now() - 4 * 3600_000).toISOString();
+    const tomorrowIso = new Date(Date.now() + 8 * 3600_000).toISOString();
+
+    mockSorarePage("/nba/series/play", {
+      "CurrentUser:me": { slug: "pjampjam" },
+      "User:me": { slug: "pjampjam" },
+      "Leaderboard:hs": { slug: "hot-streak-210", displayName: "Hot Streak 210" },
+      "HotStreakLineup:hs-1": {
+        __typename: "HotStreakLineup",
+        user: { __ref: "User:me" },
+        leaderboard: { __ref: "Leaderboard:hs" },
+        submittedAt: "2026-11-24T00:00:00Z",
+        slots: [1, 2, 3, 4, 5],
+      },
+      "DecisivePlayerPickerTask:set-yesterday": {
+        __typename: "DecisivePlayerPickerTask",
+        title: "Daily Picker",
+        description: "Pick 1 Common player",
+        mode: "common",
+        taskConfigSlug: "set-picker-old",
+        maxAppearancesCount: 1,
+        aasmState: "SETTLED",
+        expired: false,
+        endDate: yesterdayIso,
+      },
+      "DecisivePlayerPickerTask:set-today-1": {
+        __typename: "DecisivePlayerPickerTask",
+        title: "Daily Picker",
+        description: "Pick 1 Common player",
+        mode: "common",
+        taskConfigSlug: "set-picker-a",
+        maxAppearancesCount: 1,
+        aasmState: "OPEN",
+        expired: false,
+        endDate: tomorrowIso,
+      },
+      "DecisivePlayerPickerTask:set-today-2": {
+        __typename: "DecisivePlayerPickerTask",
+        title: "Daily Picker",
+        description: "Pick 1 Common player",
+        mode: "common",
+        taskConfigSlug: "set-picker-b",
+        maxAppearancesCount: 1,
+        aasmState: "CLAIMED",
+        expired: false,
+        pickedCount: 1,
+        endDate: tomorrowIso,
+      },
+    });
+
+    const res = readPickerTasksFromPage();
+    expect("error" in res).toBe(false);
+    if ("error" in res) return;
+    expect(res.setSoloSubmitted).toBe(true);
+    expect(res.tasks).toHaveLength(1);
+    expect(res.tasks[0]?.submitted).toBe(true);
+    expect(res.tasks[0]?.pickedCount).toBe(1);
+  });
 });

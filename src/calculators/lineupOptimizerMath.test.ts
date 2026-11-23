@@ -3,6 +3,7 @@ import {
   buildBudgetLineups,
   compareCurrentVsOptimalLineups,
   computeStarCost,
+  evaluateCardForLineup,
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
   generateTopLineups,
@@ -965,5 +966,78 @@ describe("resolveSyncedLineupCardSlugs", () => {
       cards,
     );
     expect(locked.sort()).toEqual(["monk-2026-limited", "monk-2026-rare"]);
+  });
+});
+
+describe("M1 critical fixes: RotoWire 0.0 DNP & 2-step cap-reallocation swaps", () => {
+  it("treats explicit sorareClassicProjected: 0 as DNP (0.0 pts) in blended_smart and sorare_projected when team plays", () => {
+    const dnpCard = makeCard("sam-merrill", "Sam Merrill", 19.0, 0, {
+      l5: 20.9,
+      starCost: 1.5,
+      teamSlug: "cleveland-cavaliers",
+    });
+    const games = { "cleveland-cavaliers": 2 };
+
+    const smartEv = evaluateCardForLineup(dnpCard, "blended_smart", new Map(), {}, games);
+    expect(smartEv.explicitZeroProjection).toBe(true);
+    expect(smartEv.effectiveScore).toBe(0);
+    expect(smartEv.riskTags).toContain("RW Proj 0 (DNP)");
+
+    const rwEv = evaluateCardForLineup(dnpCard, "sorare_projected", new Map(), {}, games);
+    expect(rwEv.explicitZeroProjection).toBe(true);
+    expect(rwEv.effectiveScore).toBe(0);
+
+    // Explicit L10 / custom fallback still uses user's chosen baseline
+    const l10Ev = evaluateCardForLineup(dnpCard, "sorare_l10", new Map(), {}, games);
+    expect(l10Ev.effectiveScore).toBeGreaterThan(0);
+
+    // Null projection (no RotoWire entry) still blends L5/L10 as before
+    const nullCard = makeCard("unknown-proj", "Unknown Proj", 19.0, 0, {
+      sorareClassicProjected: null,
+      l5: 20.9,
+      teamSlug: "cleveland-cavaliers",
+    });
+    const nullSmart = evaluateCardForLineup(nullCard, "blended_smart", new Map(), {}, games);
+    expect(nullSmart.explicitZeroProjection).toBeUndefined();
+    expect(nullSmart.effectiveScore).toBeGreaterThan(15);
+  });
+
+  it("never suggests a standalone over-cap +0.5★ swap; pairs cap-freeing downgrade + upgrade into combo_swap", () => {
+    const ev = (name: string, score: number, stars: number) =>
+      evaluateCardForLineup(
+        makeCard(name.toLowerCase().replace(/\s+/g, "-"), name, score, score, {
+          starCost: stars,
+          powerMultiplier: 1,
+        }),
+        "sorare_projected",
+        new Map(),
+        {},
+        {},
+      );
+
+    // Case 1: Only an over-cap swap exists (11.0 + 0.5 = 11.5 > 11★) -> must NOT emit an illegal swap
+    const illegalOnly = explainLineupSwaps(
+      [{ out: ev("Aaron Gordon", 26, 2), in: ev("Mo Bamba", 32.5, 2.5) }],
+      { currentStars: 11, starCap: 11, usedElsewhere: new Set() },
+    );
+    expect(illegalOnly).toHaveLength(0);
+
+    // Case 2: Upgrade (+0.5★, +6.5 pts) paired with downgrade (-0.5★, -2.0 pts) -> legal 2-step combo_swap (+4.5 net, 11.0★)
+    const combo = explainLineupSwaps(
+      [
+        { out: ev("Aaron Gordon", 26, 2), in: ev("Mo Bamba", 32.5, 2.5) },
+        { out: ev("Dillon Brooks", 22, 2), in: ev("DeMar DeRozan", 20, 1.5) },
+      ],
+      { currentStars: 11, starCap: 11, usedElsewhere: new Set(["mo bamba"]) },
+    );
+    expect(combo).toHaveLength(1);
+    expect(combo[0].kind).toBe("combo_swap");
+    expect(combo[0].deltaPts).toBe(4.5);
+    expect(combo[0].finalStars).toBe(11);
+    expect(combo[0].steps).toHaveLength(2);
+    expect(combo[0].steps?.[0].outPlayer).toBe("Dillon Brooks");
+    expect(combo[0].steps?.[0].inPlayer).toBe("DeMar DeRozan");
+    expect(combo[0].steps?.[1].outPlayer).toBe("Aaron Gordon");
+    expect(combo[0].steps?.[1].inPlayer).toBe("Mo Bamba");
   });
 });

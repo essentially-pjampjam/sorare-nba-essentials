@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp3",
+    title: "v3.0.1-exp3: M1 Critical Fixes (Tags, RW 0 DNP, 2-Step Cap Swaps, Dailies)",
+    items: [
+      "Fixed Settings & Gallery Tag persistence: saved cardTags, savedRosters, cloudSyncWorkerUrl, cloudSyncUsername, dismissedUpdateVersion, and energyBalance no longer revert on save (fixes 1-frame Tag flash in Gallery).",
+      "Fixed RotoWire 0.0 (DNP) projections: active-slate players projected at 0 by RotoWire now score 0.0 in Smart Consensus and Sorare Projected with an RW Proj 0 (DNP) warning badge instead of falling back to L5/L10.",
+      "Fixed over-cap swap suggestions: standalone swaps never push you over the star cap; dependent moves pair into a clear 2-Step Cap Swap (Free cap -> Upgrade).",
+      "Fixed duplicate Set Daily Picker rows and stuck Set Daily Solo on Hot Streak boards in the Dailies popover.",
+    ],
+  },
+  {
     version: "3.0.1-exp2",
     title: "v3.0.1-exp2: Energy Advisor Accuracy, Error Boundary & Workflow Automation",
     items: [

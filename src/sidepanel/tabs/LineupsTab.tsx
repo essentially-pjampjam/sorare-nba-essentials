@@ -1375,47 +1375,109 @@ export function LineupsTab({
                   )}
                   {cmp.swaps.length > 0 ? (
                     <div className="mt-1.5 space-y-1">
-                      {cmp.swaps.map((sw, idx) => (
-                        <div
-                          key={idx}
-                          title={sw.reason}
-                          className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[10px] ${
-                            sw.kind === "cap_fix"
-                              ? "border border-amber-400/25 bg-amber-500/5"
-                              : "bg-[#0b101b]"
-                          }`}
-                        >
-                          <span className="flex min-w-0 items-center gap-1 text-slate-300">
-                            {sw.kind === "cap_fix" && (
-                              <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[9px] font-semibold text-amber-300">
-                                Cap fix
+                      {cmp.swaps.map((sw, idx) =>
+                        sw.kind === "combo_swap" && sw.steps && sw.steps.length === 2 ? (
+                          <div
+                            key={idx}
+                            title={sw.reason}
+                            className="space-y-1 rounded-lg border border-emerald-400/25 bg-[#0b101b] px-2 py-1.5 text-[10px]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                                <span className="rounded bg-emerald-500/20 px-1 text-[9px]">
+                                  2-Step Cap Swap
+                                </span>
+                                {typeof sw.finalStars === "number" && cmp.starCap ? (
+                                  <span className="text-[9px] font-normal text-slate-400">
+                                    {sw.finalStars}★ / {cmp.starCap}★
+                                  </span>
+                                ) : null}
                               </span>
-                            )}
-                            <span className="truncate text-rose-300">{sw.outPlayer}</span>
-                            <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-500" />
-                            <span className="truncate text-emerald-300">{sw.inPlayer}</span>
-                            {sw.usedInOtherLineup && (
-                              <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[9px] text-sky-300">
-                                in other lineup
+                              <span className="flex shrink-0 items-center gap-1">
+                                <span className="font-semibold text-emerald-300">
+                                  +{sw.deltaPts.toFixed(1)} pts
+                                </span>
+                                <Info
+                                  className="h-3 w-3 cursor-help text-slate-500 hover:text-slate-300"
+                                  aria-label={sw.reason}
+                                />
                               </span>
-                            )}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1">
-                            <span
-                              className={`font-semibold ${
-                                sw.deltaPts >= 0 ? "text-emerald-300" : "text-amber-300"
-                              }`}
-                            >
-                              {sw.deltaPts >= 0 ? "+" : ""}
-                              {sw.deltaPts.toFixed(1)} pts
+                            </div>
+                            {sw.steps.map((st, sIdx) => (
+                              <div
+                                key={sIdx}
+                                className="flex items-center justify-between gap-2 text-[9.5px]"
+                              >
+                                <span className="flex min-w-0 items-center gap-1 text-slate-300">
+                                  <span className="shrink-0 text-slate-500">
+                                    {sIdx === 0 ? "1. Free cap:" : "2. Upgrade:"}
+                                  </span>
+                                  <span className="truncate text-rose-300">
+                                    {st.outPlayer} ({st.outStars}★)
+                                  </span>
+                                  <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                                  <span className="truncate text-emerald-300">
+                                    {st.inPlayer} ({st.inStars}★)
+                                  </span>
+                                  {st.usedInOtherLineup && (
+                                    <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[8.5px] text-sky-300">
+                                      in other lineup
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={`shrink-0 font-semibold ${
+                                    st.deltaPts >= 0 ? "text-emerald-300" : "text-amber-300"
+                                  }`}
+                                >
+                                  {st.deltaPts >= 0 ? "+" : ""}
+                                  {st.deltaPts.toFixed(1)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div
+                            key={idx}
+                            title={sw.reason}
+                            className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[10px] ${
+                              sw.kind === "cap_fix"
+                                ? "border border-amber-400/25 bg-amber-500/5"
+                                : "bg-[#0b101b]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-1 text-slate-300">
+                              {sw.kind === "cap_fix" && (
+                                <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[9px] font-semibold text-amber-300">
+                                  Cap fix
+                                </span>
+                              )}
+                              <span className="truncate text-rose-300">{sw.outPlayer}</span>
+                              <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                              <span className="truncate text-emerald-300">{sw.inPlayer}</span>
+                              {sw.usedInOtherLineup && (
+                                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[9px] text-sky-300">
+                                  in other lineup
+                                </span>
+                              )}
                             </span>
-                            <Info
-                              className="h-3 w-3 cursor-help text-slate-500 hover:text-slate-300"
-                              aria-label={sw.reason}
-                            />
-                          </span>
-                        </div>
-                      ))}
+                            <span className="flex shrink-0 items-center gap-1">
+                              <span
+                                className={`font-semibold ${
+                                  sw.deltaPts >= 0 ? "text-emerald-300" : "text-amber-300"
+                                }`}
+                              >
+                                {sw.deltaPts >= 0 ? "+" : ""}
+                                {sw.deltaPts.toFixed(1)} pts
+                              </span>
+                              <Info
+                                className="h-3 w-3 cursor-help text-slate-500 hover:text-slate-300"
+                                aria-label={sw.reason}
+                              />
+                            </span>
+                          </div>
+                        ),
+                      )}
                     </div>
                   ) : (
                     <div className="mt-1 text-[10px] text-emerald-300">
@@ -2729,6 +2791,14 @@ export function LineupsTab({
                               className={`shrink-0 rounded border px-1 text-[9px] font-semibold ${inj.cls}`}
                             >
                               {inj.label}
+                            </span>
+                          )}
+                          {ev.explicitZeroProjection && !inj && (
+                            <span
+                              className="shrink-0 rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[9px] font-semibold text-rose-200"
+                              title="Sorare / RotoWire projects 0 pts in the upcoming slate (likely DNP / out of rotation)"
+                            >
+                              RW Proj 0 (DNP)
                             </span>
                           )}
                           {isOnFire && (

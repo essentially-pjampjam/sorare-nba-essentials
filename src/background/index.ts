@@ -27,6 +27,7 @@ import {
   SORARE_NBA_CARD_URL,
 } from "../shared/constants";
 import { mergeApiAndDomLineups, upsertDomLineups } from "../shared/domLineupMerge";
+import { mergeUserSettingsPatch } from "../shared/settingsMerge";
 import {
   buildProPlayUrl,
   isAllowedSorareUrl as isVerifiedSorareNavUrl,
@@ -468,134 +469,7 @@ async function saveSettings(
     typeof patch.sorareApiKey === "string" && !patch.sorareApiKey.startsWith(MASK_PREFIX)
       ? patch.sorareApiKey.trim()
       : current.sorareApiKey;
-  const next: UserSettings = {
-    ...current,
-    username:
-      typeof patch.username === "string"
-        ? patch.username.trim().toLowerCase()
-        : current.username,
-    usernameLockedByUser:
-      typeof patch.usernameLockedByUser === "boolean"
-        ? patch.usernameLockedByUser
-        : current.usernameLockedByUser,
-    apiKeyPromptDismissed:
-      typeof patch.apiKeyPromptDismissed === "boolean"
-        ? patch.apiKeyPromptDismissed
-        : current.apiKeyPromptDismissed,
-    theme: patch.theme ?? current.theme,
-    currency:
-      patch.currency === "USD" || patch.currency === "EUR"
-        ? patch.currency
-        : current.currency,
-    selectedRarity:
-      patch.selectedRarity ?? current.selectedRarity,
-    craftThreshold:
-      typeof patch.craftThreshold === "number" && Number.isFinite(patch.craftThreshold)
-        ? Math.max(100, patch.craftThreshold)
-        : current.craftThreshold,
-    inSeasonOnly:
-      typeof patch.inSeasonOnly === "boolean"
-        ? patch.inSeasonOnly
-        : current.inSeasonOnly,
-    craftReadyOnly:
-      typeof patch.craftReadyOnly === "boolean"
-        ? patch.craftReadyOnly
-        : current.craftReadyOnly,
-    autoOpenOnCraft:
-      typeof patch.autoOpenOnCraft === "boolean"
-        ? patch.autoOpenOnCraft
-        : current.autoOpenOnCraft,
-    autoOpenOnSorare:
-      typeof patch.autoOpenOnSorare === "boolean"
-        ? patch.autoOpenOnSorare
-        : current.autoOpenOnSorare,
-    autoPriceTopN:
-      typeof patch.autoPriceTopN === "number" && Number.isFinite(patch.autoPriceTopN)
-        ? Math.max(0, Math.min(10, patch.autoPriceTopN))
-        : current.autoPriceTopN,
-    projectionSource: patch.projectionSource ?? current.projectionSource,
-    customProjectionsRaw:
-      typeof patch.customProjectionsRaw === "string"
-        ? patch.customProjectionsRaw
-        : current.customProjectionsRaw,
-    autoShowInPageWizards:
-      typeof patch.autoShowInPageWizards === "boolean"
-        ? patch.autoShowInPageWizards
-        : current.autoShowInPageWizards ?? true,
-    showEssenceMilestones:
-      typeof patch.showEssenceMilestones === "boolean"
-        ? patch.showEssenceMilestones
-        : current.showEssenceMilestones ?? false,
-    trackDailyTasks:
-      typeof patch.trackDailyTasks === "boolean"
-        ? patch.trackDailyTasks
-        : current.trackDailyTasks ?? true,
-    density: patch.density ?? current.density ?? "cozy",
-    watchlist: Array.isArray(patch.watchlist)
-      ? patch.watchlist
-      : (current.watchlist ?? []),
-    watchlistAlerts: Array.isArray(patch.watchlistAlerts)
-      ? patch.watchlistAlerts
-      : (current.watchlistAlerts ?? []),
-    walletBalance: patch.walletBalance
-      ? {
-          cashAmount:
-            patch.walletBalance.cashAmount ??
-            current.walletBalance?.cashAmount ??
-            null,
-          cashSymbol:
-            patch.walletBalance.cashSymbol ??
-            current.walletBalance?.cashSymbol ??
-            "€",
-          ethAmount:
-            patch.walletBalance.ethAmount ??
-            current.walletBalance?.ethAmount ??
-            null,
-          cluesCount:
-            patch.walletBalance.cluesCount ??
-            current.walletBalance?.cluesCount ??
-            null,
-          updatedAt:
-            patch.walletBalance.updatedAt ??
-            current.walletBalance?.updatedAt ??
-            Date.now(),
-        }
-      : current.walletBalance,
-    sorareApiKey: nextApiKey,
-    essenceByRarity: {
-      ...current.essenceByRarity,
-      ...(patch.essenceByRarity ?? {}),
-    },
-    commonEssence:
-      typeof patch.commonEssence === "number" && Number.isFinite(patch.commonEssence)
-        ? Math.max(0, Math.min(50000, Math.floor(patch.commonEssence)))
-        : current.commonEssence,
-    milestoneRulesByRarity: {
-      ...current.milestoneRulesByRarity,
-      ...(patch.milestoneRulesByRarity ?? {}),
-    },
-    alertsEnabled:
-      typeof patch.alertsEnabled === "boolean" ? patch.alertsEnabled : current.alertsEnabled,
-    cutoffReminderEnabled:
-      typeof patch.cutoffReminderEnabled === "boolean"
-        ? patch.cutoffReminderEnabled
-        : current.cutoffReminderEnabled,
-    cutoffReminderMinutesBefore:
-      typeof patch.cutoffReminderMinutesBefore === "number" &&
-      Number.isFinite(patch.cutoffReminderMinutesBefore)
-        ? Math.max(5, Math.min(240, patch.cutoffReminderMinutesBefore))
-        : current.cutoffReminderMinutesBefore,
-    alertPreferences: patch.alertPreferences
-      ? { ...(current.alertPreferences ?? {}), ...patch.alertPreferences }
-      : current.alertPreferences,
-  };
-
-  const workerUrlChanged =
-    typeof patch.cloudSyncWorkerUrl === "string" &&
-    patch.cloudSyncWorkerUrl.trim() !== (current.cloudSyncWorkerUrl ?? "").trim();
-  if (workerUrlChanged) {
-    next.cloudSyncUsername = "";
-  }
+  const { next, workerUrlChanged } = mergeUserSettingsPatch(current, patch, nextApiKey);
 
   const { sorareApiKey: _omitSecret, ...publicSettings } = next;
   await chrome.storage.local.set({

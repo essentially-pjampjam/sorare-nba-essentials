@@ -149,12 +149,25 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     );
   };
 
-  const seenPickers = new Set<string>();
+  const normPickerTitle = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const seenPickersByTitle = new Map<string, { idx: number; endMs: number }>();
   const tasks: RawPickerTaskSnapshot[] = [];
+  const taskNowMs = Date.now();
 
   for (const [key, t] of Object.entries(ex)) {
     if (!t || typeof t !== "object") continue;
     if (t.__typename !== "DecisivePlayerPickerTask" || t.expired === true) continue;
+    const endRaw =
+      typeof t.endDate === "string"
+        ? t.endDate
+        : typeof t.expiresAt === "string"
+          ? t.expiresAt
+          : typeof t.endsAt === "string"
+            ? t.endsAt
+            : null;
+    const taskEndMs = endRaw ? Date.parse(endRaw) : NaN;
+    if (Number.isFinite(taskEndMs) && taskEndMs < taskNowMs - 60_000) continue;
+
     const title = String(t.title ?? "");
     if (!title) continue;
     const description = String(t.description ?? "");
@@ -165,10 +178,6 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
 
     const proTask = isProTask({ title, description, slug, mode, picks });
     if (pageMode === "pro" ? !proTask : proTask) continue;
-
-    const dedupeKey = (slug || `${title}::${description}`).toLowerCase();
-    if (seenPickers.has(dedupeKey)) continue;
-    seenPickers.add(dedupeKey);
 
     let pickedCount = 0;
     for (const numKey of ["appearancesCount", "pickedCount", "picksCount", "selectedCardsCount", "entriesCount", "progress"]) {
@@ -244,7 +253,7 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
       (lineupSubmitted && picks <= 1) ||
       (target !== null && target > 0 && progress !== null && progress >= target);
 
-    tasks.push({
+    const nextTask: RawPickerTaskSnapshot = {
       title,
       description,
       mode,
@@ -253,7 +262,33 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
       state,
       ...(pickedCount > 0 ? { pickedCount } : {}),
       ...(submitted ? { submitted: true } : {}),
-    });
+    };
+    const titleKey = normPickerTitle(title);
+    const existingMeta = seenPickersByTitle.get(titleKey);
+    if (!existingMeta) {
+      seenPickersByTitle.set(titleKey, {
+        idx: tasks.length,
+        endMs: Number.isFinite(taskEndMs) ? taskEndMs : 0,
+      });
+      tasks.push(nextTask);
+    } else {
+      const prevTask = tasks[existingMeta.idx];
+      const mergedPicked = Math.max(prevTask.pickedCount ?? 0, pickedCount);
+      const mergedSubmitted = Boolean(prevTask.submitted || submitted);
+      const preferNew =
+        (Number.isFinite(taskEndMs) && taskEndMs > existingMeta.endMs) ||
+        (!prevTask.submitted && submitted) ||
+        pickedCount > (prevTask.pickedCount ?? 0);
+      const base = preferNew ? nextTask : prevTask;
+      tasks[existingMeta.idx] = {
+        ...base,
+        ...(mergedPicked > 0 ? { pickedCount: mergedPicked } : {}),
+        ...(mergedSubmitted ? { submitted: true } : {}),
+      };
+      if (preferNew && Number.isFinite(taskEndMs)) {
+        existingMeta.endMs = taskEndMs;
+      }
+    }
   }
 
   // Extract non-picker daily missions (e.g. Set/Pro daily quests)
@@ -319,26 +354,50 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     });
   }
 
-  // Detect active Set Daily Solo lineup when on Set Play pages
+  // Detect active Set Daily Solo / Hot Streak lineup when on Set Play or Series Lineup pages
   let setSoloSubmitted: boolean | null = null;
-  if (pageMode === "set" && /\/series\/play/i.test(location.pathname)) {
+  if (pageMode === "set" && /\/series(\/|$)/i.test(location.pathname)) {
     const me = Object.entries(ex).find(([k]) => k.startsWith("CurrentUser"))?.[1];
     const mySlug = typeof me?.slug === "string" ? me.slug : "";
     for (const [key, entity] of Object.entries(ex)) {
       if (!entity || typeof entity !== "object") continue;
       const tn = String(entity.__typename ?? "");
-      if (!/^(?:Task|Common|Solo|Arcade)Lineup$/.test(tn) && !key.startsWith("TaskLineup:")) continue;
+      if (!/lineup/i.test(tn) && !key.startsWith("TaskLineup:")) continue;
+      if (/so5/i.test(tn)) continue;
       if (entity.cancelledAt || entity.draft === true || entity.hidden === true) continue;
       const owner = deref(entity.user);
       if (mySlug && owner && typeof owner.slug === "string" && owner.slug !== mySlug) continue;
       // Exclude Squad lineups (those belong to SquadStep)
-      const lb = deref(entity.leaderboard) ?? deref(entity.so5Leaderboard) ?? deref(entity.task);
-      const lbText = `${String(lb?.slug ?? "")} ${String(lb?.displayName ?? "")} ${String(lb?.title ?? "")} ${String(entity.name ?? "")}`.toLowerCase();
+      const lb =
+        deref(entity.leaderboard) ??
+        deref(entity.so5Leaderboard) ??
+        deref(entity.task) ??
+        deref(entity.step) ??
+        deref(entity.careerStep);
+      const lbText = `${String(lb?.slug ?? "")} ${String(lb?.displayName ?? "")} ${String(lb?.title ?? "")} ${String(entity.name ?? "")} ${tn}`.toLowerCase();
       if (/squad/.test(lbText)) continue;
+      const slotsCount = Array.isArray(entity.slots) ? entity.slots.length : 0;
       const res = inspectLineupPicks(entity);
-      if (res.count >= 5 || (res.submitted && /solo|arcade|daily/.test(lbText))) {
+      const effectiveCount = Math.max(res.count, slotsCount);
+      if (effectiveCount >= 5 || (res.submitted && /solo|arcade|daily|hot[\s_-]*streak/.test(lbText))) {
         setSoloSubmitted = true;
         break;
+      }
+    }
+    // Lightweight DOM fallback for Set Hot Streak / Daily Solo cards rendered on screen
+    if (
+      setSoloSubmitted !== true &&
+      typeof document !== "undefined" &&
+      document.body &&
+      /\/series\/(play|[0-9a-f-]{8,}\/lineups)/i.test(location.pathname)
+    ) {
+      const bodyText = document.body.innerText || "";
+      if (
+        (/\bHOT\s+STREAK\b/i.test(bodyText) || /\bSOLO\b/i.test(bodyText)) &&
+        /\b(IN\s+PROGRESS|WAITING)\b/.test(bodyText) &&
+        (/\bEdit\s+Lineup\b/i.test(bodyText) || /\bClear\s+Team\b/i.test(bodyText))
+      ) {
+        setSoloSubmitted = true;
       }
     }
   }
@@ -372,15 +431,18 @@ export function mergeMissionSnapshots(
   const resetMs = lastDailyResetMs(nowMs);
   const prevFresh = Boolean(prev && prev.scannedAt >= resetMs);
 
+  const pickerKey = (t: RawPickerTaskSnapshot): string => {
+    const normTitle = t.title.trim().toLowerCase().replace(/\s+/g, " ");
+    return `${t.mode.trim().toLowerCase()}::${normTitle || t.slug.toLowerCase()}`;
+  };
   const taskByKey = new Map<string, RawPickerTaskSnapshot>();
   if (prevFresh && prev) {
     for (const t of prev.tasks) {
-      const k = (t.slug || `${t.title}::${t.description}`).toLowerCase();
-      taskByKey.set(k, t);
+      taskByKey.set(pickerKey(t), t);
     }
   }
   for (const t of data.tasks) {
-    const k = (t.slug || `${t.title}::${t.description}`).toLowerCase();
+    const k = pickerKey(t);
     const existing = taskByKey.get(k);
     if (!existing) {
       taskByKey.set(k, t);

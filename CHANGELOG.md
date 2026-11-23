@@ -2,6 +2,14 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp3 (2026-11-24)
+
+Fixed:
+- Gallery Tag & Settings persistence (`settingsMerge.ts`, `background/index.ts`): fixed `saveSettings()` omitting `cardTags`, `savedRosters`, `cloudSyncWorkerUrl`, `cloudSyncUsername`, `dismissedUpdateVersion`, and `energyBalance` (fixing the 1-frame Gallery `Tag` open/close bug), backed by a full round-trip unit test.
+- RotoWire `0.0` DNP protection (`lineupOptimizerMath.ts`, `LineupsTab.tsx`): respects explicit `0` Sorare / RotoWire projections in `blended_smart` and `sorare_projected` when a player's team has games in the slate instead of falling back to L5/L10, and labels them `RW Proj 0 (DNP)`.
+- Over-cap & 2-Step Cap-Reallocation Swaps (`lineupOptimizerMath.ts`, `LineupsTab.tsx`): stops emitting illegal standalone `+0.5★` over-cap upgrades and instead groups dependent cap-freeing downgrades + upgrades into explicit `2-Step Cap Swap` cards (`1. Free cap -> 2. Upgrade`).
+- Dailies popover dedupe & Set Hot Streak detection (`missionScanner.ts`, `dailyChecklistMath.ts`): filters settled/expired pickers by `endDate`, deduplicates same-title pickers, suppresses redundant `"Play the Daily Picker"` mission rows (using completion as backup `autoDone`), and detects Set Hot Streak lineups across Apollo cache & `/series/<id>/lineups` DOM.
+
 ## 3.0.1-exp2 (2026-11-23)
 
 Fixed:

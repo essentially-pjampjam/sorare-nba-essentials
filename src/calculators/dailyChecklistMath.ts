@@ -144,6 +144,33 @@ function isSetSoloMission(m: RawDailyMissionSnapshot): boolean {
   return /daily\s*solo|solo\s*(lineup|team|entry|mode)|play\s*solo/.test(text);
 }
 
+function isDailyPickerMission(m: RawDailyMissionSnapshot): boolean {
+  const text = `${m.slug} ${m.title} ${m.description}`.toLowerCase();
+  return /daily\s*picker|play\s+the\s+daily\s+picker/.test(text);
+}
+
+function dedupePickerTasks(tasks: RawPickerTaskSnapshot[]): RawPickerTaskSnapshot[] {
+  const byKey = new Map<string, RawPickerTaskSnapshot>();
+  for (const t of tasks) {
+    const normTitle = t.title.trim().toLowerCase().replace(/\s+/g, " ");
+    const k = `${t.mode.trim().toLowerCase()}::${normTitle || t.slug.toLowerCase()}`;
+    const existing = byKey.get(k);
+    if (!existing) {
+      byKey.set(k, t);
+    } else {
+      const pickedCount = Math.max(existing.pickedCount ?? 0, t.pickedCount ?? 0);
+      const submitted = Boolean(existing.submitted || t.submitted);
+      const base = (!existing.submitted && t.submitted) || (t.pickedCount ?? 0) > (existing.pickedCount ?? 0) ? t : existing;
+      byKey.set(k, {
+        ...base,
+        ...(pickedCount > 0 ? { pickedCount } : {}),
+        ...(submitted ? { submitted: true } : {}),
+      });
+    }
+  }
+  return Array.from(byKey.values());
+}
+
 function formatPickerSubtitle(task: RawPickerTaskSnapshot, done: boolean, defaultSub: string): string {
   const required = Math.max(1, Number(task.picks) || 1);
   if (done) {
@@ -273,11 +300,13 @@ export function buildDailyChecklistItems(args: {
     ),
   );
 
-  // 3. Set Daily Pickers
-  const setPickers = setFresh && Array.isArray(setSnap?.tasks) ? setSnap.tasks : [];
+  // 3. Set Daily Pickers (deduplicated + backed up by non-picker Daily Picker mission if present)
+  const setPickers = dedupePickerTasks(setFresh && Array.isArray(setSnap?.tasks) ? setSnap.tasks : []);
+  const setPickerBackupMission = setDailyMissions.find(isDailyPickerMission);
+  const setPickerBackupDone = Boolean(setPickerBackupMission && isDailyMissionDone(setPickerBackupMission));
   if (setPickers.length > 0) {
     for (const t of setPickers) {
-      const done = isPickerTaskDone(t);
+      const done = isPickerTaskDone(t) || setPickerBackupDone;
       const id = `set_task_${t.slug || t.title}`;
       items.push(
         applyManualOverride(
@@ -292,7 +321,7 @@ export function buildDailyChecklistItems(args: {
               `${t.picks || 1} pick • Beat L10 + 7 & 20+ pts`,
             ),
             autoDone: done,
-            known: Boolean(t.state || typeof t.pickedCount === "number" || typeof t.submitted === "boolean"),
+            known: Boolean(t.state || typeof t.pickedCount === "number" || typeof t.submitted === "boolean" || setPickerBackupMission),
             url: "https://sorare.com/nba/series/play?missions=play",
             tab: "lineups",
             subTab: "daily",
@@ -312,9 +341,9 @@ export function buildDailyChecklistItems(args: {
           mode: "set",
           modeBadge: "SET",
           title: "Set Daily Picker",
-          sub: "1 Common pick • Beat L10 + 7 & 20+ pts",
-          autoDone: false,
-          known: false,
+          sub: setPickerBackupDone ? "Picked today (1/1)" : "1 Common pick • Beat L10 + 7 & 20+ pts",
+          autoDone: setPickerBackupDone,
+          known: Boolean(setPickerBackupMission),
           url: "https://sorare.com/nba/series/play?missions=play",
           tab: "lineups",
           subTab: "daily",
@@ -326,9 +355,9 @@ export function buildDailyChecklistItems(args: {
     );
   }
 
-  // 4. Other Set Daily Missions (non-picker, deduplicated against Daily Pack & Daily Solo)
+  // 4. Other Set Daily Missions (non-picker, deduplicated against Daily Pack, Daily Solo & Daily Picker)
   for (const m of setDailyMissions) {
-    if (isDailyPackMission(m) || isSetSoloMission(m)) continue;
+    if (isDailyPackMission(m) || isSetSoloMission(m) || isDailyPickerMission(m)) continue;
     const done = isDailyMissionDone(m);
     items.push(
       applyManualOverride(
@@ -354,7 +383,7 @@ export function buildDailyChecklistItems(args: {
   // 5. Pro Daily Pickers (Limited+)
   const proSnap = args.pickerMissions.pro;
   const proFresh = Boolean(proSnap && proSnap.scannedAt >= resetMs);
-  const proPickers = proFresh && Array.isArray(proSnap?.tasks) ? proSnap.tasks : [];
+  const proPickers = dedupePickerTasks(proFresh && Array.isArray(proSnap?.tasks) ? proSnap.tasks : []);
   if (proPickers.length > 0) {
     for (const t of proPickers) {
       const done = isPickerTaskDone(t);

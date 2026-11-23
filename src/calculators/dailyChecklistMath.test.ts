@@ -292,4 +292,53 @@ describe("dailyChecklistMath", () => {
     expect(afterUncheck.find((i) => i.id === "pro_task_pro-picker-a")?.done).toBe(false);
     expect(afterUncheck.find((i) => i.id === "pro_task_pro-picker-b")?.done).toBe(true);
   });
+
+  it("deduplicates repeated same-title Set Daily Pickers and suppresses Play the Daily Picker while using it as autoDone backup", () => {
+    const items = buildDailyChecklistItems({
+      shopStatus: null,
+      pickerMissions: {
+        set: {
+          mode: "set",
+          scannedAt: NOW,
+          tasks: [
+            {
+              title: "Daily Picker",
+              description: "1 pick",
+              mode: "common",
+              slug: "set-picker-a",
+              picks: 1,
+              state: "OPEN",
+            },
+            {
+              title: "Daily Picker",
+              description: "1 pick",
+              mode: "common",
+              slug: "set-picker-b",
+              picks: 1,
+              state: "CLAIMED",
+              pickedCount: 1,
+              submitted: true,
+            },
+          ],
+          dailyMissions: [
+            {
+              title: "Play the Daily Picker",
+              description: "Complete Daily Picker",
+              slug: "play-the-daily-picker",
+              state: "COMPLETED",
+              progress: 1,
+              target: 1,
+              completed: true,
+            },
+          ],
+        },
+      },
+      nowMs: NOW,
+    });
+
+    const setPickers = items.filter((i) => i.mode === "set" && /daily picker/i.test(i.title));
+    expect(setPickers).toHaveLength(1);
+    expect(setPickers[0]?.done).toBe(true);
+    expect(items.find((i) => i.id === "set_mission_play-the-daily-picker")).toBeUndefined();
+  });
 });

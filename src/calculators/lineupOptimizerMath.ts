@@ -63,6 +63,8 @@ export interface EvaluatedLineupCard {
   injury: InjuryReportEntry | null;
   injuryStatus: InjuryStatus;
   gamesInSlate: number;
+  /** True when RotoWire / Sorare explicitly projects 0 pts despite scheduled games (DNP / out of rotation). */
+  explicitZeroProjection?: boolean;
   /** Skewed (log-normal) score distribution for this slate; all 0 when the player can't score. */
   p10Floor: number;
   p50Median: number;
@@ -410,6 +412,9 @@ function buildCardAnalytics(args: {
   const riskTags: string[] = [];
   const upsideTags: string[] = [];
   if (noGame) riskTags.push("0G: no game this slate");
+  if (card.sorareClassicProjected === 0 && !noGame) {
+    riskTags.push("RW Proj 0 (DNP)");
+  }
   if (injuryStatus === "OUT") riskTags.push("OUT (injury)");
   else if (injuryStatus !== "ACTIVE") {
     riskTags.push(`${injuryStatus.replace(/_/g, "-").toLowerCase()} (injury)`);
@@ -513,12 +518,16 @@ export function evaluateCardForLineup(
   // With a known schedule, a player without a team (free agent) has no game.
   const gamesInSlate = hasSchedule ? (card.teamSlug ? (gamesPerTeam[card.teamSlug] ?? 0) : 0) : 1;
 
-  const sorareProj =
-    card.sorareClassicProjected && card.sorareClassicProjected > 0
+  const rawClassic =
+    typeof card.sorareClassicProjected === "number" && Number.isFinite(card.sorareClassicProjected)
       ? card.sorareClassicProjected
-      : card.sorareDailyProjected && card.sorareDailyProjected > 0
-        ? card.sorareDailyProjected
-        : null;
+      : null;
+  const rawDaily =
+    typeof card.sorareDailyProjected === "number" && Number.isFinite(card.sorareDailyProjected)
+      ? card.sorareDailyProjected
+      : null;
+  const sorareProj = rawClassic !== null ? rawClassic : rawDaily;
+  const isExplicitZeroProj = sorareProj === 0 && (!hasSchedule || gamesInSlate > 0);
   const l10 = card.l10 ?? null;
   const l5 = card.l5 ?? null;
   const custom = customMap.get(normName) ?? null;
@@ -542,13 +551,15 @@ export function evaluateCardForLineup(
   const avgAdjL10 = l10 !== null ? l10 * peakMult : null;
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
 
-  // Smart consensus blends Sorare projected + schedule-adjusted L5 + baseline L10
+  // Smart consensus blends Sorare projected + schedule-adjusted L5 + baseline L10.
+  // When Sorare / RotoWire explicitly projects 0 (DNP / out of rotation), respect 0.0 instead of inflating with L5/L10.
   const projWeight = sorareProj !== null ? 0.45 : 0;
   const l5Weight = avgAdjL5 !== null ? 0.30 : 0;
   const l10Weight = avgAdjL10 !== null ? 0.25 : 0;
   const totalW = projWeight + l5Weight + l10Weight;
-  const blended =
-    totalW > 0
+  const blended = isExplicitZeroProj
+    ? 0
+    : totalW > 0
       ? ((sorareProj ?? 0) * projWeight +
           (avgAdjL5 ?? 0) * l5Weight +
           (avgAdjL10 ?? 0) * l10Weight) /
@@ -558,7 +569,7 @@ export function evaluateCardForLineup(
   let baseProjection = blended;
   switch (projectionSource) {
     case "sorare_projected":
-      baseProjection = sorareProj ?? avgAdjL10 ?? avgAdjL5 ?? 0;
+      baseProjection = isExplicitZeroProj ? 0 : (sorareProj ?? avgAdjL10 ?? avgAdjL5 ?? 0);
       break;
     case "sorare_l10":
       baseProjection = avgAdjL10 ?? sorareProj ?? avgAdjL5 ?? 0;
@@ -611,6 +622,7 @@ export function evaluateCardForLineup(
     injury,
     injuryStatus,
     gamesInSlate,
+    ...(isExplicitZeroProj ? { explicitZeroProjection: true } : {}),
     ...analytics,
     boostSummary: {
       powerMultiplier: card.powerMultiplier,
@@ -1547,16 +1559,29 @@ export function recommendBestFormat(
   };
 }
 
+export interface LineupSwapStep {
+  outPlayer: string;
+  inPlayer: string;
+  outStars: number;
+  inStars: number;
+  deltaPts: number;
+  usedInOtherLineup: boolean;
+}
+
 export interface LineupSwapSuggestion {
   outPlayer: string;
   inPlayer: string;
   deltaPts: number;
-  /** "upgrade" gains points within the cap; "cap_fix" gives up points to get under the star cap. */
-  kind: "upgrade" | "cap_fix";
+  /** "upgrade" gains points within the cap; "cap_fix" gives up points to get under the star cap; "combo_swap" pairs a cap-freeing move + upgrade cleanly under the cap. */
+  kind: "upgrade" | "cap_fix" | "combo_swap";
   /** Plain-language explanation shown in the swap's info tooltip. */
   reason: string;
   /** The incoming player already sits in another synced lineup this Game Week. */
   usedInOtherLineup: boolean;
+  /** Ordered sub-steps when a swap requires freeing star cap before upgrading. */
+  steps?: LineupSwapStep[];
+  /** Resulting total stars after applying the swap (when starCap is known). */
+  finalStars?: number;
 }
 
 function formatPts(n: number): string {
@@ -1569,8 +1594,9 @@ function formatStars(n: number): string {
 
 /**
  * Turns raw "current vs optimal" card differences into explained suggestions.
- * Downgrades are only kept when the lineup is over the star cap (by this extension's
- * star ratings), and are labelled as cap fixes; otherwise only real upgrades remain.
+ * Standalone swaps that would exceed `starCap` are never emitted; instead they are
+ * paired with a cap-freeing swap into an explicit 2-step `combo_swap` so the lineup
+ * stays legal (`<= starCap`), or omitted if no legal pairing exists.
  */
 export function explainLineupSwaps(
   pairs: Array<{ out: EvaluatedLineupCard; in: EvaluatedLineupCard }>,
@@ -1580,43 +1606,105 @@ export function explainLineupSwaps(
     usedElsewhere: Set<string>;
   },
 ): LineupSwapSuggestion[] {
-  const overCap =
-    context.starCap !== null && context.currentStars > context.starCap + 1e-9;
+  const cap = context.starCap;
+  const overCap = cap !== null && context.currentStars > cap + 1e-9;
   const result: LineupSwapSuggestion[] = [];
+  const consumed = new Set<number>();
   let runningStars = context.currentStars;
-  for (const pair of pairs) {
-    const delta = Math.round((pair.in.effectiveScore - pair.out.effectiveScore) * 10) / 10;
-    const starChange = pair.in.card.starCost - pair.out.card.starCost;
-    const usedInOtherLineup = context.usedElsewhere.has(
-      normalizePlayerNameKey(pair.in.card.playerName),
-    );
-    const usedNote = usedInOtherLineup
+
+  const meta = pairs.map((pair, idx) => ({
+    idx,
+    pair,
+    delta: Math.round((pair.in.effectiveScore - pair.out.effectiveScore) * 10) / 10,
+    starChange: Math.round((pair.in.card.starCost - pair.out.card.starCost) * 10) / 10,
+    usedElsewhere: context.usedElsewhere.has(normalizePlayerNameKey(pair.in.card.playerName)),
+  }));
+
+  for (const item of meta) {
+    if (consumed.has(item.idx)) continue;
+    const { pair, delta, starChange, usedElsewhere } = item;
+    const usedNote = usedElsewhere
       ? ` Note: ${pair.in.card.playerName} is already in another of your lineups this Game Week.`
       : "";
     const projection = `${pair.in.card.playerName} projects ${formatPts(pair.in.effectiveScore)} pts (${formatStars(pair.in.card.starCost)}) vs ${pair.out.card.playerName} ${formatPts(pair.out.effectiveScore)} pts (${formatStars(pair.out.card.starCost)}).`;
+
     if (delta > 0) {
-      runningStars += starChange;
-      const capNote =
-        context.starCap !== null
-          ? ` Lineup stays at ${formatStars(runningStars)} of the ${context.starCap}★ cap.`
-          : "";
-      result.push({
-        outPlayer: pair.out.card.playerName,
-        inPlayer: pair.in.card.playerName,
-        deltaPts: delta,
-        kind: "upgrade",
-        reason: `Upgrade: ${projection}${capNote}${usedNote}`,
-        usedInOtherLineup,
-      });
+      const wouldExceedCap = cap !== null && runningStars + starChange > cap + 1e-9;
+      if (!wouldExceedCap) {
+        consumed.add(item.idx);
+        runningStars = Math.round((runningStars + starChange) * 10) / 10;
+        const capNote =
+          cap !== null
+            ? ` Lineup stays at ${formatStars(runningStars)} of the ${cap}★ cap.`
+            : "";
+        result.push({
+          outPlayer: pair.out.card.playerName,
+          inPlayer: pair.in.card.playerName,
+          deltaPts: delta,
+          kind: "upgrade",
+          reason: `Upgrade: ${projection}${capNote}${usedNote}`,
+          usedInOtherLineup: usedElsewhere,
+          ...(cap !== null ? { finalStars: runningStars } : {}),
+        });
+      } else if (cap !== null) {
+        // Pair this over-cap upgrade with the best cap-freeing partner so combined stars stay <= cap.
+        const partner = meta
+          .filter(
+            (cand) =>
+              cand.idx !== item.idx &&
+              !consumed.has(cand.idx) &&
+              cand.starChange < 0 &&
+              runningStars + cand.starChange + starChange <= cap + 1e-9 &&
+              delta + cand.delta > 0,
+          )
+          .sort((a, b) => b.delta - a.delta)[0];
+
+        if (partner) {
+          consumed.add(item.idx);
+          consumed.add(partner.idx);
+          const finalStars =
+            Math.round((runningStars + partner.starChange + starChange) * 10) / 10;
+          runningStars = finalStars;
+          const netDelta = Math.round((delta + partner.delta) * 10) / 10;
+          const step1: LineupSwapStep = {
+            outPlayer: partner.pair.out.card.playerName,
+            inPlayer: partner.pair.in.card.playerName,
+            outStars: partner.pair.out.card.starCost,
+            inStars: partner.pair.in.card.starCost,
+            deltaPts: partner.delta,
+            usedInOtherLineup: partner.usedElsewhere,
+          };
+          const step2: LineupSwapStep = {
+            outPlayer: pair.out.card.playerName,
+            inPlayer: pair.in.card.playerName,
+            outStars: pair.out.card.starCost,
+            inStars: pair.in.card.starCost,
+            deltaPts: delta,
+            usedInOtherLineup: usedElsewhere,
+          };
+          result.push({
+            outPlayer: `${step1.outPlayer} + ${step2.outPlayer}`,
+            inPlayer: `${step1.inPlayer} + ${step2.inPlayer}`,
+            deltaPts: netDelta,
+            kind: "combo_swap",
+            steps: [step1, step2],
+            finalStars,
+            usedInOtherLineup: step1.usedInOtherLineup || step2.usedInOtherLineup,
+            reason: `2-step cap swap (keeps ${formatStars(finalStars)} / ${cap}★ cap, net +${formatPts(netDelta)} pts): Step 1 frees ${formatStars(-partner.starChange)} (${step1.outPlayer} -> ${step1.inPlayer}, ${partner.delta >= 0 ? "+" : ""}${formatPts(partner.delta)} pts); Step 2 upgrades (${step2.outPlayer} -> ${step2.inPlayer}, +${formatPts(delta)} pts).`,
+          });
+        }
+      }
     } else if (overCap && starChange < 0) {
-      runningStars += starChange;
+      consumed.add(item.idx);
+      runningStars = Math.round((runningStars + starChange) * 10) / 10;
       result.push({
         outPlayer: pair.out.card.playerName,
         inPlayer: pair.in.card.playerName,
         deltaPts: delta,
         kind: "cap_fix",
-        reason: `Cap fix: by this extension's star ratings your lineup is ${formatStars(context.currentStars)}, over the ${context.starCap}★ cap. This swap frees ${formatStars(-starChange)} for ${formatPts(-delta)} fewer projected pts. ${projection} If Sorare accepted your lineup, its live star ratings differ from ours and you can ignore this.${usedNote}`,
-        usedInOtherLineup,
+        finalStars: runningStars,
+        reason: `Cap fix: by this extension's star ratings your lineup is ${formatStars(context.currentStars)}, over the ${cap}★ cap. This swap frees ${formatStars(-starChange)} for ${formatPts(-delta)} fewer projected pts. ${projection} If Sorare accepted your lineup, its live star ratings differ from ours and you can ignore this.${usedNote}`,
+        usedInOtherLineup: usedElsewhere,
       });
     }
   }
