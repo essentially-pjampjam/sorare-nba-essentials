@@ -53,6 +53,7 @@ import {
 import {
   buildBudgetLineups,
   compareCurrentVsOptimalLineups,
+  findMutualCrossLineupSwaps,
   generateTopLineups,
   analyzeFocusStrength,
   getCompetitionEntryLimit,
@@ -430,6 +431,8 @@ export function LineupsTab({
     strictInSeasonOnly,
   ]);
 
+  const [swapPoolMode, setSwapPoolMode] = useState<"bench_only" | "all">("bench_only");
+
   const currentLineupComparisons = useMemo(() => {
     if (!gallery || !gallery.currentLineups?.length) return [];
     const nonEmpty = gallery.currentLineups.filter(
@@ -452,6 +455,7 @@ export function LineupsTab({
       captainBonusPct: 0,
       benchmarks: gallery.leaderboardBenchmarks,
       benchmarkSeasonScope,
+      swapPoolMode,
     }).sort(
       (a, b) =>
         Math.max(b.currentProjected, b.optimalProjected ?? 0) - Math.max(a.currentProjected, a.optimalProjected ?? 0) ||
@@ -467,6 +471,42 @@ export function LineupsTab({
     projectionSource,
     rarityScope,
     strictInSeasonOnly,
+    swapPoolMode,
+  ]);
+
+  const mutualCrossLineupSwaps = useMemo(() => {
+    if (!gallery || !gallery.currentLineups?.length || swapPoolMode !== "bench_only") return [];
+    const nonEmpty = gallery.currentLineups.filter(
+      (l) => l.cardSlugs.length > 0 || (l.playerNames?.length ?? 0) > 0,
+    );
+    if (nonEmpty.length < 2) return [];
+    return findMutualCrossLineupSwaps(gallery.cards, nonEmpty, {
+      rarityFilter: rarityScope,
+      projectionSource,
+      customProjectionsRaw,
+      injuriesByName: gallery.injuriesByName,
+      gamesPerTeam: gallery.gamesPerTeam,
+      scheduleByTeam: gallery.scheduleByTeam,
+      excludeOut,
+      excludeQuestionable,
+      inSeasonOnly: strictInSeasonOnly,
+      minInSeasonCards,
+      disjointAcrossLineups: false,
+      captainBonusPct: 0,
+      benchmarks: gallery.leaderboardBenchmarks,
+      benchmarkSeasonScope,
+    });
+  }, [
+    benchmarkSeasonScope,
+    customProjectionsRaw,
+    excludeOut,
+    excludeQuestionable,
+    gallery,
+    minInSeasonCards,
+    projectionSource,
+    rarityScope,
+    strictInSeasonOnly,
+    swapPoolMode,
   ]);
 
   const commonPool = gallery?.commonCards ?? [];
@@ -1164,6 +1204,83 @@ export function LineupsTab({
                   </div>
                 );
               })()}
+              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-[#111726] p-1.5">
+                <select
+                  value={projectionSource}
+                  onChange={(e) => onUpdateProjectionSource(e.target.value as ProjectionSource)}
+                  aria-label="Overview projection source"
+                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-1 text-[10px] font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+                >
+                  {SOURCE_OPTIONS.map((src) => (
+                    <option key={src.id} value={src.id}>
+                      Ref: {src.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="inline-flex shrink-0 items-center rounded-lg border border-white/10 bg-[#0b101b] p-0.5 text-[9.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setSwapPoolMode("bench_only")}
+                    className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                      swapPoolMode === "bench_only"
+                        ? "bg-sky-500/20 text-sky-100"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                    title="Suggest upgrades only from unused bench cards (plus high-value 2-way mutual swaps)"
+                  >
+                    Bench Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSwapPoolMode("all")}
+                    className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                      swapPoolMode === "all"
+                        ? "bg-amber-400/20 text-amber-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                    title="Allow recommending cards currently in your other submitted lineups"
+                  >
+                    All Cards
+                  </button>
+                </div>
+              </div>
+              {swapPoolMode === "bench_only" && mutualCrossLineupSwaps.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-sky-400/25 bg-[#111726] p-2.5 text-[10px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-semibold text-sky-200">
+                      <ArrowLeftRight className="h-3 w-3 text-sky-400" />
+                      Cross-Lineup Mutual Swaps
+                    </span>
+                    <span className="text-[9.5px] text-slate-400">2-way legal trades</span>
+                  </div>
+                  {mutualCrossLineupSwaps.map((m) => (
+                    <div
+                      key={`${m.cardFromA.card.slug}-${m.cardFromB.card.slug}`}
+                      title={m.reason}
+                      className="rounded-lg border border-white/8 bg-[#0b101b] px-2 py-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate text-slate-200">
+                          <span className="font-semibold text-sky-300">{m.lineupAName}</span>:{" "}
+                          {m.cardFromA.card.playerName} ({m.cardFromA.card.starCost}★)
+                          {" <-> "}
+                          <span className="font-semibold text-sky-300">{m.lineupBName}</span>:{" "}
+                          {m.cardFromB.card.playerName} ({m.cardFromB.card.starCost}★)
+                        </span>
+                        <span className="shrink-0 font-semibold text-emerald-300">
+                          +{m.netGain.toFixed(1)} net pts
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[9px] text-slate-400">
+                        {m.lineupAName}: {m.lineupADelta >= 0 ? "+" : ""}
+                        {m.lineupADelta.toFixed(1)} pts • {m.lineupBName}:{" "}
+                        {m.lineupBDelta >= 0 ? "+" : ""}
+                        {m.lineupBDelta.toFixed(1)} pts
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {currentLineupComparisons.map((cmp) => {
                 const lowerName = cmp.entry.leaderboardName.toLowerCase();
                 const fallbackTarget = lowerName.includes("contender")
@@ -1258,7 +1375,10 @@ export function LineupsTab({
                           rarity: gc.rarity,
                           pictureUrl: gc.pictureUrl,
                           starCost: gc.starCost,
-                          projectedPts: gc.sorareClassicProjected ?? gc.l10,
+                          projectedPts:
+                            cmp.evaluatedEffectiveBySlug?.[gc.slug] ??
+                            gc.sorareClassicProjected ??
+                            gc.l10,
                           l10: gc.l10,
                           l5: gc.l5,
                           gamesInSlate: gc.teamSlug ? (gallery?.gamesPerTeam?.[gc.teamSlug] ?? null) : null,

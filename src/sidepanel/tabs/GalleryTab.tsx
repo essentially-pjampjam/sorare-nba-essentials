@@ -304,7 +304,7 @@ export function GalleryTab({
       if (inSeasonOnly && !c.inSeasonEligible) return false;
       if (firstOwnerOnly && !c.isFirstOwner) return false;
       if (unlockedOnly && (c.openedLineupIds?.length ?? 0) > 0) return false;
-      if (tagFilter !== "all" && cardTags[c.slug] !== tagFilter) return false;
+      if (poolMode === "pro" && tagFilter !== "all" && cardTags[c.slug] !== tagFilter) return false;
       if (formFilter !== "all") {
         const fd = getFormDelta(c);
         const pe = getProjEdge(c);
@@ -809,20 +809,21 @@ export function GalleryTab({
           >
             1ST-Owner Only
           </button>
-          {CARD_TAG_VALUES.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
-              className={`rounded-lg border px-2 py-0.5 font-medium transition ${
-                tagFilter === t
-                  ? CARD_TAG_META[t].activeClass
-                  : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {CARD_TAG_META[t].label} ({tagCounts[t]})
-            </button>
-          ))}
+          {poolMode === "pro" &&
+            CARD_TAG_VALUES.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
+                className={`rounded-lg border px-2 py-0.5 font-medium transition ${
+                  tagFilter === t
+                    ? CARD_TAG_META[t].activeClass
+                    : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {CARD_TAG_META[t].label} ({tagCounts[t]})
+              </button>
+            ))}
           <button
             type="button"
             onClick={() => setUnlockedOnly((v) => !v)}
@@ -978,6 +979,15 @@ export function GalleryTab({
               teamName={c.teamName}
               rarity={c.rarity}
               pictureUrl={c.pictureUrl}
+              portraitBadge={
+                poolMode === "pro" && cardTags[c.slug] ? (
+                  <span
+                    className={`pointer-events-none absolute -bottom-1.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-[1px] text-[7.5px] font-extrabold uppercase leading-none tracking-wider shadow-md ring-2 ring-[#0b101b] ${CARD_TAG_META[cardTags[c.slug]].portraitClass}`}
+                  >
+                    {CARD_TAG_META[cardTags[c.slug]].label}
+                  </span>
+                ) : undefined
+              }
               leftBadge={
                 <span
                   className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200"
@@ -1069,13 +1079,6 @@ export function GalleryTab({
                       Lineup
                     </span>
                   )}
-                  {cardTags[c.slug] && (
-                    <span
-                      className={`rounded border px-1 text-[9px] font-bold ${CARD_TAG_META[cardTags[c.slug]].badgeClass}`}
-                    >
-                      {CARD_TAG_META[cardTags[c.slug]].shortLabel}
-                    </span>
-                  )}
                 </div>
               }
               subline={
@@ -1121,7 +1124,7 @@ export function GalleryTab({
               }
               actionRight={
                 <div className="flex items-center gap-1">
-                  {onSetCardTag && (
+                  {poolMode === "pro" && onSetCardTag && (
                     <button
                       type="button"
                       onClick={() => cycleCardTag(c.slug)}

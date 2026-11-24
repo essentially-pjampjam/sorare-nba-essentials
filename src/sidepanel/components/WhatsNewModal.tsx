@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp4",
+    title: "v3.0.1-exp4: M2 Overview Swap Policy, Portrait Tags & Pinned OAuth ID",
+    items: [
+      "Pinned a permanent extension key in manifest.json so OAuth callback URLs stay fixed across builds.",
+      "Gallery card tags (Keep / Sell / Core / Trade) are now Pro-only and appear as a high-contrast pill straddling the bottom edge of each player portrait.",
+      "Overview & Live now defaults Upgrade Swaps to Bench Only (with a toggle for All Cards), surfaces legal 2-way Cross-Lineup Mutual Swaps, adds a synced Ref: projection model selector, and matches LineupCardStrip scores to the active model.",
+      "Calibrated Smart Consensus (blended_smart) weights to 55% RotoWire projected / 25% L5 / 20% L10.",
+    ],
+  },
+  {
     version: "3.0.1-exp3",
     title: "v3.0.1-exp3: M1 Critical Fixes (Tags, RW 0 DNP, 2-Step Cap Swaps, Dailies)",
     items: [

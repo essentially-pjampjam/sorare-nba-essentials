@@ -7,31 +7,41 @@ export const MAX_SAVED_ROSTERS = 25;
 
 export const CARD_TAG_META: Record<
   CardTag,
-  { label: string; shortLabel: string; badgeClass: string; activeClass: string }
+  {
+    label: string;
+    shortLabel: string;
+    badgeClass: string;
+    activeClass: string;
+    portraitClass: string;
+  }
 > = {
   keep: {
     label: "Keep",
     shortLabel: "KEEP",
     badgeClass: "border-emerald-400/40 bg-emerald-500/15 text-emerald-200",
     activeClass: "border-emerald-300 bg-emerald-500/30 text-emerald-100",
+    portraitClass: "border-emerald-400/80 bg-emerald-950 text-emerald-200",
   },
   sell: {
     label: "Sell",
     shortLabel: "SELL",
     badgeClass: "border-rose-400/40 bg-rose-500/15 text-rose-200",
     activeClass: "border-rose-300 bg-rose-500/30 text-rose-100",
+    portraitClass: "border-rose-400/80 bg-rose-950 text-rose-200",
   },
   core: {
     label: "Core",
     shortLabel: "CORE",
     badgeClass: "border-sky-400/40 bg-sky-500/15 text-sky-200",
     activeClass: "border-sky-300 bg-sky-500/30 text-sky-100",
+    portraitClass: "border-sky-400/80 bg-sky-950 text-sky-200",
   },
   trade: {
     label: "Trade",
     shortLabel: "TRADE",
     badgeClass: "border-amber-400/40 bg-amber-500/15 text-amber-200",
     activeClass: "border-amber-300 bg-amber-500/30 text-amber-100",
+    portraitClass: "border-amber-400/80 bg-amber-950 text-amber-200",
   },
 };
 

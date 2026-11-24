@@ -2,6 +2,17 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp4 (2026-11-24)
+
+Added:
+- Permanent Extension ID (`manifest.json`): pinned a 2048-bit RSA `"key"` so the unpacked extension keeps deterministic ID `kpgngipecnhalbfnjaeikloekcmnnlle` for Sorare OAuth (`https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback`).
+- Overview & Live swap policy & synced model controls (`lineupOptimizerMath.ts`, `LineupsTab.tsx`): added `Bench Only | All Cards` swap pool toggle (defaults to `Bench Only` so cards locked in your other submitted lineups aren't recommended), added `findMutualCrossLineupSwaps` (`>= +2.5 net pts` legal 2-way trades), and added a synced `Ref:` projection selector in `Overview & Live`.
+
+Changed:
+- Gallery card tagging (`GalleryTab.tsx`, `PlayerCardRow.tsx`, `cardTagsMath.ts`): restricted card tagging & filter chips to **Pro** mode (Common Set cards are non-tradable) and displayed the active tag as a high-contrast pill straddling the bottom edge of the player portrait.
+- `Overview & Live` strip score parity (`LineupsTab.tsx`): `LineupCardStrip` now shows each card's evaluated effective score under the active `Ref:` model (`evaluatedEffectiveBySlug`) matching lineup totals and swap deltas.
+- Calibrated `blended_smart` weights (`lineupOptimizerMath.ts`): shifted Smart Consensus weights to `0.55` RotoWire / `0.25` L5 / `0.20` L10.
+
 ## 3.0.1-exp3 (2026-11-24)
 
 Fixed:

@@ -6,6 +6,7 @@ import {
   evaluateCardForLineup,
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
+  findMutualCrossLineupSwaps,
   generateTopLineups,
   getFormatStarCap,
   optimizeMultiCompetitionPortfolio,
@@ -1039,5 +1040,149 @@ describe("M1 critical fixes: RotoWire 0.0 DNP & 2-step cap-reallocation swaps", 
     expect(combo[0].steps?.[0].inPlayer).toBe("DeMar DeRozan");
     expect(combo[0].steps?.[1].outPlayer).toBe("Aaron Gordon");
     expect(combo[0].steps?.[1].inPlayer).toBe("Mo Bamba");
+  });
+});
+
+describe("M2 lineup, swap policy & calibrated weights", () => {
+  it("applies 0.55 RotoWire / 0.25 L5 / 0.20 L10 weights in blended_smart", () => {
+    const c = makeCard("calib", "Calibrated Guy", 20, 40, {
+      l5: 20,
+      powerMultiplier: 1,
+      teamSlug: "boston-celtics",
+    });
+    const ev = evaluateCardForLineup(c, "blended_smart", new Map(), {}, { "boston-celtics": 1 });
+    // 0.55 * 40 + 0.25 * 20 + 0.20 * 20 = 22 + 5 + 4 = 31.0
+    expect(ev.baseProjection).toBeCloseTo(31.0, 2);
+    expect(ev.effectiveScore).toBeCloseTo(31.0, 2);
+  });
+
+  it("isolates cross-lineup upgrades in bench_only mode and populates evaluatedEffectiveBySlug", () => {
+    const a1 = makeCard("a1", "Alpha One", 25, 25, { starCost: 2.5, powerMultiplier: 1 });
+    const a2 = makeCard("a2", "Alpha Two", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const a3 = makeCard("a3", "Alpha Three", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const a4 = makeCard("a4", "Alpha Four", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const a5 = makeCard("a5", "Alpha Five", 18, 16, { starCost: 2.0, powerMultiplier: 1 }); // 10.5★ total
+
+    const b1 = makeCard("b1", "Beta Star", 34, 34, { starCost: 3.5, powerMultiplier: 1 });
+    const b2 = makeCard("b2", "Beta Ace", 26, 26, { starCost: 2.5, powerMultiplier: 1 });
+    const b3 = makeCard("b3", "Beta Wing", 24, 24, { starCost: 2.0, powerMultiplier: 1 });
+    const b4 = makeCard("b4", "Beta Guard", 24, 24, { starCost: 2.0, powerMultiplier: 1 });
+    const b5 = makeCard("b5", "Beta Big", 22, 22, { starCost: 2.0, powerMultiplier: 1 });
+
+    const cards = [a1, a2, a3, a4, a5, b1, b2, b3, b4, b5];
+    const lineups: CurrentLineupEntry[] = [
+      {
+        id: "l1",
+        name: "Contender",
+        leaderboardSlug: "nba_limited_contender",
+        leaderboardName: "Limited Contender",
+        draft: false,
+        cardSlugs: [a1, a2, a3, a4, a5].map((c) => c.slug),
+        captainCardSlug: null,
+        playerNames: [a1, a2, a3, a4, a5].map((c) => c.playerName),
+        source: "dom",
+      },
+      {
+        id: "l2",
+        name: "Champion",
+        leaderboardSlug: "nba_limited_champion",
+        leaderboardName: "Limited Champion",
+        draft: false,
+        cardSlugs: [b1, b2, b3, b4, b5].map((c) => c.slug),
+        captainCardSlug: null,
+        playerNames: [b1, b2, b3, b4, b5].map((c) => c.playerName),
+        source: "dom",
+      },
+    ];
+
+    const baseOpts = {
+      rarityFilter: "limited" as const,
+      projectionSource: "sorare_projected" as const,
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: true,
+      minInSeasonCards: 4,
+      disjointAcrossLineups: false,
+    };
+
+    const benchOnly = compareCurrentVsOptimalLineups(lineups, cards, {
+      ...baseOpts,
+      swapPoolMode: "bench_only",
+    });
+    expect(benchOnly[0].swaps).toHaveLength(0);
+    expect(benchOnly[0].evaluatedEffectiveBySlug?.[a1.slug]).toBe(25);
+
+    const allCards = compareCurrentVsOptimalLineups(lineups, cards, {
+      ...baseOpts,
+      swapPoolMode: "all",
+    });
+    expect(allCards[0].swaps.some((s) => s.inPlayer === "Beta Ace" && s.usedInOtherLineup)).toBe(true);
+  });
+
+  it("detects legal cross-lineup mutual swaps with >= 2.5 net gain and rejects over-cap trades", () => {
+    const capSwapA = makeCard("ca1", "Low Captain", 25, 25, { starCost: 2.0, powerMultiplier: 1 });
+    const a2 = makeCard("ca2", "Role A2", 18, 18, { starCost: 2.0, powerMultiplier: 1 });
+    const a3 = makeCard("ca3", "Role A3", 18, 18, { starCost: 2.0, powerMultiplier: 1 });
+    const a4 = makeCard("ca4", "Role A4", 18, 18, { starCost: 2.0, powerMultiplier: 1 });
+    const a5 = makeCard("ca5", "Role A5", 18, 18, { starCost: 2.0, powerMultiplier: 1 }); // 10.0★ <= 11★
+
+    const b1 = makeCard("cb1", "Big Alpha", 50, 50, { starCost: 5.0, powerMultiplier: 1 });
+    const b2 = makeCard("cb2", "Second Scorer", 40, 40, { starCost: 2.5, powerMultiplier: 1 }); // fits A (10.5★) & nets +3.0 via +20% captain
+    const b3 = makeCard("cb3", "Role B3", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const b4 = makeCard("cb4", "Role B4", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const b5 = makeCard("cb5", "Role B5", 20, 20, { starCost: 2.0, powerMultiplier: 1 }); // 13.5★ <= 16★
+
+    const lineups: CurrentLineupEntry[] = [
+      {
+        id: "cont",
+        name: "Contender",
+        leaderboardSlug: "nba_limited_contender",
+        leaderboardName: "Limited Contender",
+        draft: false,
+        cardSlugs: [capSwapA, a2, a3, a4, a5].map((c) => c.slug),
+        captainCardSlug: capSwapA.slug,
+        playerNames: [capSwapA, a2, a3, a4, a5].map((c) => c.playerName),
+        source: "dom",
+      },
+      {
+        id: "champ",
+        name: "Champion",
+        leaderboardSlug: "nba_limited_champion",
+        leaderboardName: "Limited Champion",
+        draft: false,
+        cardSlugs: [b1, b2, b3, b4, b5].map((c) => c.slug),
+        captainCardSlug: b1.slug,
+        playerNames: [b1, b2, b3, b4, b5].map((c) => c.playerName),
+        source: "dom",
+      },
+    ];
+
+    const opts = {
+      rarityFilter: "limited" as const,
+      projectionSource: "sorare_projected" as const,
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: true,
+      minInSeasonCards: 4,
+      disjointAcrossLineups: false,
+      captainBonusPct: 20,
+    };
+
+    const mutual = findMutualCrossLineupSwaps([capSwapA, a2, a3, a4, a5, b1, b2, b3, b4, b5], lineups, opts);
+    expect(mutual.length).toBeGreaterThanOrEqual(1);
+    expect(mutual[0].cardFromA.card.slug).toBe(capSwapA.slug);
+    expect(mutual[0].cardFromB.card.slug).toBe(b2.slug);
+    expect(mutual[0].netGain).toBe(3);
+
+    // If b2 costs 3.5★ instead of 2.5★, swapping pushes Contender to 11.5★ > 11★ cap -> must be rejected.
+    const heavyB2 = { ...b2, starCost: 3.5 };
+    const blocked = findMutualCrossLineupSwaps([capSwapA, a2, a3, a4, a5, b1, heavyB2, b3, b4, b5], lineups, opts);
+    expect(blocked.some((m) => m.cardFromB.card.slug === heavyB2.slug)).toBe(false);
   });
 });

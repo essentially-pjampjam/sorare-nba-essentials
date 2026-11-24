@@ -9,6 +9,7 @@ interface PlayerCardRowProps {
   rarity: CardRarity;
   pictureUrl?: string | null;
   leftBadge?: ReactNode;
+  portraitBadge?: ReactNode;
   statusBadge?: ReactNode;
   subline: ReactNode;
   heroRight: ReactNode;
@@ -49,6 +50,7 @@ export function PlayerCardRow({
   rarity,
   pictureUrl,
   leftBadge,
+  portraitBadge,
   statusBadge,
   subline,
   heroRight,
@@ -79,23 +81,26 @@ export function PlayerCardRow({
         >
           {leftBadge && <div className="shrink-0">{leftBadge}</div>}
 
-          {/* 36x36 Sorare Portrait Thumbnail + Rarity Pip */}
-          <div className="jam-avatar-box relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-zinc-900">
-            {pictureUrl ? (
-              <img
-                src={pictureUrl}
-                alt={playerName}
-                loading="lazy"
-                className="h-full w-full object-cover object-top"
+          {/* 36x36 Sorare Portrait Thumbnail + Rarity Pip + Optional Overlapping Pill */}
+          <div className={`relative shrink-0 ${portraitBadge ? "mb-1" : ""}`}>
+            <div className="jam-avatar-box relative h-9 w-9 overflow-hidden rounded-lg border border-white/10 bg-zinc-900">
+              {pictureUrl ? (
+                <img
+                  src={pictureUrl}
+                  alt={playerName}
+                  loading="lazy"
+                  className="h-full w-full object-cover object-top"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-300">
+                  {teamMeta?.abbr ?? teamInitials(playerName)}
+                </div>
+              )}
+              <span
+                className={`absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full ring-1 ring-black/80 ${rarityPipColor(rarity)}`}
               />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-300">
-                {teamMeta?.abbr ?? teamInitials(playerName)}
-              </div>
-            )}
-            <span
-              className={`absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full ring-1 ring-black/80 ${rarityPipColor(rarity)}`}
-            />
+            </div>
+            {portraitBadge}
           </div>
 
           {/* 2-Line Typography */}

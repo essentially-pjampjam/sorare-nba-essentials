@@ -552,10 +552,11 @@ export function evaluateCardForLineup(
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
 
   // Smart consensus blends Sorare projected + schedule-adjusted L5 + baseline L10.
+  // Weight RotoWire projected minutes highest (0.55) as the strongest DFS signal.
   // When Sorare / RotoWire explicitly projects 0 (DNP / out of rotation), respect 0.0 instead of inflating with L5/L10.
-  const projWeight = sorareProj !== null ? 0.45 : 0;
-  const l5Weight = avgAdjL5 !== null ? 0.30 : 0;
-  const l10Weight = avgAdjL10 !== null ? 0.25 : 0;
+  const projWeight = sorareProj !== null ? 0.55 : 0;
+  const l5Weight = avgAdjL5 !== null ? 0.25 : 0;
+  const l10Weight = avgAdjL10 !== null ? 0.20 : 0;
   const totalW = projWeight + l5Weight + l10Weight;
   const blended = isExplicitZeroProj
     ? 0
@@ -1734,6 +1735,8 @@ export interface CurrentLineupComparison {
   swaps: LineupSwapSuggestion[];
   betterCaptainName: string | null;
   resolvedCardSlugs?: string[];
+  /** Effective evaluated score per resolved card slug under the active projection source. */
+  evaluatedEffectiveBySlug?: Record<string, number>;
   paidCutoffScore?: number | null;
   estRank?: number;
   estTotalEntries?: number;
@@ -1807,19 +1810,95 @@ export function inferFormatFromLeaderboard(label: string): LineupFormat {
   return "champion_16";
 }
 
-/**
- * Compares the user's open/submitted Sorare NBA lineups against the optimizer's best
- * legal 5-card combination for the same format to surface concrete swap upgrades.
- */
-export function compareCurrentVsOptimalLineups(
-  currentLineups: CurrentLineupEntry[],
-  cards: GalleryCard[],
-  options: Omit<AutoBuildOptions, "format" | "maxLineups">,
-): CurrentLineupComparison[] {
-  if (currentLineups.length === 0 || cards.length === 0) return [];
-  const customMap = parseCustomProjections(options.customProjectionsRaw);
-  const captainBonusPct = options.captainBonusPct ?? 0;
+interface ResolvedSubmittedEntry {
+  entry: CurrentLineupEntry;
+  inferredFormat: LineupFormat;
+  entryScope: "in_season" | "classic" | "arena";
+  ageFilter: LineupAgeFilter;
+  entryRarity: CardRarity | null;
+  starCap: number | null;
+  minInSeasonRequired: number;
+  currentEvaluated: EvaluatedLineupCard[];
+  matchedSlugs: Set<string>;
+}
 
+function inferRarityFromEntry(entry: CurrentLineupEntry): CardRarity | null {
+  const fromSlug = rarityFromLeaderboardSlug(entry.leaderboardSlug);
+  if (fromSlug) return fromSlug;
+  const normalizedName = `_${entry.leaderboardName.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+  return rarityFromLeaderboardSlug(normalizedName);
+}
+
+function resolveSubmittedLineupEntry(
+  entry: CurrentLineupEntry,
+  evalBySlug: Map<string, EvaluatedLineupCard>,
+  evalList: EvaluatedLineupCard[],
+  defaultMinInSeasonCards: number,
+): ResolvedSubmittedEntry {
+  const inferredFormat = inferFormatFromLeaderboard(
+    `${entry.leaderboardName} ${entry.leaderboardSlug} ${entry.name}`,
+  );
+  const currentEvaluated: EvaluatedLineupCard[] = [];
+  const matchedSlugs = new Set<string>();
+  for (const s of entry.cardSlugs) {
+    const hit = evalBySlug.get(s);
+    if (hit && !matchedSlugs.has(hit.card.slug)) {
+      matchedSlugs.add(hit.card.slug);
+      currentEvaluated.push(hit);
+    }
+  }
+  for (const nameHint of entry.playerNames ?? []) {
+    if (currentEvaluated.length >= 5) break;
+    const hit = matchCardByNameHint(nameHint, evalList, matchedSlugs);
+    if (hit) {
+      matchedSlugs.add(hit.card.slug);
+      currentEvaluated.push(hit);
+    }
+  }
+
+  const lowerLb = `${entry.leaderboardName} ${entry.leaderboardSlug}`.toLowerCase();
+  const entryScope: "in_season" | "classic" | "arena" = lowerLb.includes("arena")
+    ? "arena"
+    : lowerLb.includes("classic")
+      ? "classic"
+      : lowerLb.includes("in-season") || lowerLb.includes("in_season")
+        ? "in_season"
+        : defaultMinInSeasonCards >= 4
+          ? "in_season"
+          : "classic";
+  const ageFilter: LineupAgeFilter = lowerLb.includes("u23")
+    ? "u23"
+    : lowerLb.includes("veteran")
+      ? "veterans"
+      : "all";
+  const starCap = getFormatStarCap(inferredFormat);
+  const currentInSeasonCount = currentEvaluated.filter((ev) => ev.card.inSeasonEligible).length;
+  const minInSeasonRequired =
+    entryScope === "in_season"
+      ? Math.min(currentInSeasonCount, Math.max(4, defaultMinInSeasonCards))
+      : 0;
+
+  return {
+    entry,
+    inferredFormat,
+    entryScope,
+    ageFilter,
+    entryRarity: inferRarityFromEntry(entry),
+    starCap,
+    minInSeasonRequired,
+    currentEvaluated,
+    matchedSlugs,
+  };
+}
+
+function buildEvaluatedCardMap(
+  cards: GalleryCard[],
+  options: Pick<
+    AutoBuildOptions,
+    "projectionSource" | "customProjectionsRaw" | "injuriesByName" | "gamesPerTeam" | "scheduleByTeam"
+  >,
+): { evalBySlug: Map<string, EvaluatedLineupCard>; evalList: EvaluatedLineupCard[] } {
+  const customMap = parseCustomProjections(options.customProjectionsRaw);
   const evalBySlug = new Map<string, EvaluatedLineupCard>();
   const evalList: EvaluatedLineupCard[] = [];
   for (const c of cards) {
@@ -1834,54 +1913,47 @@ export function compareCurrentVsOptimalLineups(
     evalBySlug.set(c.slug, ev);
     evalList.push(ev);
   }
+  return { evalBySlug, evalList };
+}
 
+/**
+ * Compares the user's open/submitted Sorare NBA lineups against the optimizer's best
+ * legal 5-card combination for the same format to surface concrete swap upgrades.
+ */
+export function compareCurrentVsOptimalLineups(
+  currentLineups: CurrentLineupEntry[],
+  cards: GalleryCard[],
+  options: Omit<AutoBuildOptions, "format" | "maxLineups"> & {
+    swapPoolMode?: "bench_only" | "all";
+  },
+): CurrentLineupComparison[] {
+  if (currentLineups.length === 0 || cards.length === 0) return [];
+  const captainBonusPct = options.captainBonusPct ?? 0;
+  const swapPoolMode = options.swapPoolMode ?? "all";
+  const { evalBySlug, evalList } = buildEvaluatedCardMap(cards, options);
   const ownedPlayerSlugs = new Set(cards.map((c) => c.playerSlug));
+  const resolvedEntries = currentLineups.map((entry) =>
+    resolveSubmittedLineupEntry(entry, evalBySlug, evalList, options.minInSeasonCards),
+  );
 
-  return currentLineups.map((entry) => {
-    const inferredFormat = inferFormatFromLeaderboard(
-      `${entry.leaderboardName} ${entry.leaderboardSlug} ${entry.name}`,
-    );
-    const currentEvaluated: EvaluatedLineupCard[] = [];
-    const matchedSlugs = new Set<string>();
-    for (const s of entry.cardSlugs) {
-      const hit = evalBySlug.get(s);
-      if (hit && !matchedSlugs.has(hit.card.slug)) {
-        matchedSlugs.add(hit.card.slug);
-        currentEvaluated.push(hit);
-      }
-    }
-    for (const nameHint of entry.playerNames ?? []) {
-      if (currentEvaluated.length >= 5) break;
-      const hit = matchCardByNameHint(nameHint, evalList, matchedSlugs);
-      if (hit) {
-        matchedSlugs.add(hit.card.slug);
-        currentEvaluated.push(hit);
-      }
-    }
-
-    const lowerLb = `${entry.leaderboardName} ${entry.leaderboardSlug}`.toLowerCase();
-    const entryScope: "in_season" | "classic" | "arena" = lowerLb.includes("arena")
-      ? "arena"
-      : lowerLb.includes("classic")
-        ? "classic"
-        : lowerLb.includes("in-season") || lowerLb.includes("in_season")
-          ? "in_season"
-          : options.minInSeasonCards >= 4
-            ? "in_season"
-            : "classic";
+  return resolvedEntries.map((resolved, entryIdx) => {
+    const { entry, inferredFormat, currentEvaluated, matchedSlugs, entryScope, ageFilter, starCap } =
+      resolved;
     const entryBm = findBenchmarkForFormat(
       options.benchmarks,
       inferredFormat,
       entryScope,
-      lowerLb.includes("u23") ? "u23" : lowerLb.includes("veteran") ? "veterans" : "all",
+      ageFilter,
     );
 
     let currentProjected = 0;
     let currentStars = 0;
     let bestCurrentNonCap: EvaluatedLineupCard | null = null;
     let currentCaptainEv: EvaluatedLineupCard | null = null;
+    const evaluatedEffectiveBySlug: Record<string, number> = {};
 
     for (const ev of currentEvaluated) {
+      evaluatedEffectiveBySlug[ev.card.slug] = Math.round(ev.effectiveScore * 10) / 10;
       const isCap = entry.captainCardSlug === ev.card.slug;
       const mult = isCap ? 1 + captainBonusPct / 100 : 1;
       currentProjected += ev.effectiveScore * mult;
@@ -1904,7 +1976,23 @@ export function compareCurrentVsOptimalLineups(
         ? bestCurrentNonCap.card.playerName
         : null;
 
-    const optimal = generateTopLineups(cards, {
+    let candidateCards = cards;
+    if (swapPoolMode === "bench_only" && resolvedEntries.length > 1) {
+      const lockedElsewhereSlugs = new Set<string>();
+      for (let i = 0; i < resolvedEntries.length; i += 1) {
+        if (i === entryIdx) continue;
+        for (const s of resolvedEntries[i].matchedSlugs) {
+          if (!matchedSlugs.has(s)) lockedElsewhereSlugs.add(s);
+        }
+      }
+      if (lockedElsewhereSlugs.size > 0) {
+        candidateCards = cards.filter(
+          (c) => matchedSlugs.has(c.slug) || !lockedElsewhereSlugs.has(c.slug),
+        );
+      }
+    }
+
+    const optimal = generateTopLineups(candidateCards, {
       ...options,
       format: inferredFormat,
       maxLineups: 1,
@@ -1918,6 +2006,7 @@ export function compareCurrentVsOptimalLineups(
       expectedCardCount: LINEUP_SIZE,
       unresolvedReason,
       overlaySummary,
+      evaluatedEffectiveBySlug,
     };
     const focusFor = (swaps: LineupSwapSuggestion[]): EditFocusPoint[] =>
       buildEditFocusPoints({
@@ -1925,7 +2014,7 @@ export function compareCurrentVsOptimalLineups(
         swaps,
         unresolvedReason,
         currentStars,
-        starCap: getFormatStarCap(inferredFormat),
+        starCap,
         scheduleByTeam: options.scheduleByTeam,
         marketListings: options.marketListings,
         ownedPlayerSlugs,
@@ -1985,7 +2074,6 @@ export function compareCurrentVsOptimalLineups(
       if (other === entry) continue;
       for (const n of other.playerNames ?? []) usedElsewhere.add(normalizePlayerNameKey(n));
     }
-    const starCap = getFormatStarCap(inferredFormat);
     const swaps = explainLineupSwaps(pairs, {
       currentStars,
       starCap,
@@ -2013,6 +2101,174 @@ export function compareCurrentVsOptimalLineups(
       editFocusPoints: focusFor(swaps),
     };
   });
+}
+
+export interface MutualCrossLineupSwap {
+  lineupAIndex: number;
+  lineupAName: string;
+  cardFromA: EvaluatedLineupCard;
+  lineupBIndex: number;
+  lineupBName: string;
+  cardFromB: EvaluatedLineupCard;
+  lineupADelta: number;
+  lineupBDelta: number;
+  netGain: number;
+  reason: string;
+}
+
+function scoreEvaluatedFive(
+  cards: EvaluatedLineupCard[],
+  captainBonusPct: number,
+  captainSlug: string | null,
+): number {
+  let activeCaptainSlug = captainSlug;
+  if (
+    captainBonusPct > 0 &&
+    (!activeCaptainSlug || !cards.some((ev) => ev.card.slug === activeCaptainSlug))
+  ) {
+    let best = cards[0];
+    for (const ev of cards) {
+      if (ev.effectiveScore > best.effectiveScore) best = ev;
+    }
+    activeCaptainSlug = best?.card.slug ?? null;
+  }
+  let total = 0;
+  for (const ev of cards) {
+    const mult =
+      captainBonusPct > 0 && activeCaptainSlug === ev.card.slug
+        ? 1 + captainBonusPct / 100
+        : 1;
+    total += ev.effectiveScore * mult;
+  }
+  return total;
+}
+
+function isLegalLineupFive(
+  five: EvaluatedLineupCard[],
+  target: ResolvedSubmittedEntry,
+  maxPerTeam: number,
+  excludeOut: boolean,
+  excludeQuestionable: boolean,
+): boolean {
+  let totalStars = 0;
+  let inSeasonCount = 0;
+  const players = new Set<string>();
+  for (const ev of five) {
+    const c = ev.card;
+    if (c.sealed) return false;
+    if (target.entryRarity && c.rarity !== target.entryRarity) return false;
+    if (!matchesAgeFilter(c.playerAge, target.ageFilter)) return false;
+    if (excludeOut && ev.injuryStatus === "OUT") return false;
+    if (
+      excludeQuestionable &&
+      (ev.injuryStatus === "QUESTIONABLE" ||
+        ev.injuryStatus === "DAY_TO_DAY" ||
+        ev.injuryStatus === "DOUBTFUL")
+    ) {
+      return false;
+    }
+    if (players.has(c.playerSlug)) return false;
+    players.add(c.playerSlug);
+    totalStars += c.starCost;
+    if (c.inSeasonEligible) inSeasonCount += 1;
+  }
+  if (target.starCap !== null && totalStars > target.starCap + 1e-9) return false;
+  if (inSeasonCount < target.minInSeasonRequired) return false;
+  if (exceedsMaxPerTeam(five.map((ev) => ev.card), maxPerTeam)) return false;
+  return true;
+}
+
+/**
+ * Finds legal 2-opt 1-for-1 cross-lineup mutual swaps (Lineup A's X <-> Lineup B's Y)
+ * that yield a net portfolio gain >= minNetGain while keeping both lineups legal.
+ */
+export function findMutualCrossLineupSwaps(
+  cards: GalleryCard[],
+  currentLineups: CurrentLineupEntry[],
+  options: Omit<AutoBuildOptions, "format" | "maxLineups">,
+  minNetGain = 2.5,
+): MutualCrossLineupSwap[] {
+  if (currentLineups.length < 2 || cards.length === 0) return [];
+  const captainBonusPct = options.captainBonusPct ?? 0;
+  const maxPerTeam =
+    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+  const { evalBySlug, evalList } = buildEvaluatedCardMap(cards, options);
+  const resolved = currentLineups.map((entry) =>
+    resolveSubmittedLineupEntry(entry, evalBySlug, evalList, options.minInSeasonCards),
+  );
+
+  const candidates: MutualCrossLineupSwap[] = [];
+  for (let i = 0; i < resolved.length; i += 1) {
+    const a = resolved[i];
+    if (a.currentEvaluated.length !== 5) continue;
+    const baseA = scoreEvaluatedFive(a.currentEvaluated, captainBonusPct, a.entry.captainCardSlug);
+
+    for (let j = i + 1; j < resolved.length; j += 1) {
+      const b = resolved[j];
+      if (b.currentEvaluated.length !== 5) continue;
+      const baseB = scoreEvaluatedFive(b.currentEvaluated, captainBonusPct, b.entry.captainCardSlug);
+
+      for (let idxA = 0; idxA < a.currentEvaluated.length; idxA += 1) {
+        const cardA = a.currentEvaluated[idxA];
+        for (let idxB = 0; idxB < b.currentEvaluated.length; idxB += 1) {
+          const cardB = b.currentEvaluated[idxB];
+          if (cardA.card.slug === cardB.card.slug) continue;
+          if (cardA.card.playerSlug === cardB.card.playerSlug) continue;
+
+          const nextA = a.currentEvaluated.map((ev, k) => (k === idxA ? cardB : ev));
+          const nextB = b.currentEvaluated.map((ev, k) => (k === idxB ? cardA : ev));
+
+          if (
+            !isLegalLineupFive(nextA, a, maxPerTeam, options.excludeOut, options.excludeQuestionable) ||
+            !isLegalLineupFive(nextB, b, maxPerTeam, options.excludeOut, options.excludeQuestionable)
+          ) {
+            continue;
+          }
+
+          const capA =
+            a.entry.captainCardSlug === cardA.card.slug ? cardB.card.slug : a.entry.captainCardSlug;
+          const capB =
+            b.entry.captainCardSlug === cardB.card.slug ? cardA.card.slug : b.entry.captainCardSlug;
+          const nextScoreA = scoreEvaluatedFive(nextA, captainBonusPct, capA);
+          const nextScoreB = scoreEvaluatedFive(nextB, captainBonusPct, capB);
+
+          const lineupADelta = Math.round((nextScoreA - baseA) * 10) / 10;
+          const lineupBDelta = Math.round((nextScoreB - baseB) * 10) / 10;
+          const netGain = Math.round((nextScoreA + nextScoreB - baseA - baseB) * 10) / 10;
+          if (netGain < minNetGain) continue;
+
+          const aName = a.entry.leaderboardName || `Lineup #${i + 1}`;
+          const bName = b.entry.leaderboardName || `Lineup #${j + 1}`;
+          candidates.push({
+            lineupAIndex: i,
+            lineupAName: aName,
+            cardFromA: cardA,
+            lineupBIndex: j,
+            lineupBName: bName,
+            cardFromB: cardB,
+            lineupADelta,
+            lineupBDelta,
+            netGain,
+            reason: `Mutual swap unlocks +${netGain.toFixed(1)} net pts (${aName}: ${lineupADelta >= 0 ? "+" : ""}${lineupADelta.toFixed(1)} pts, ${bName}: ${lineupBDelta >= 0 ? "+" : ""}${lineupBDelta.toFixed(1)} pts) while keeping both lineups under cap & rules.`,
+          });
+        }
+      }
+    }
+  }
+
+  candidates.sort((x, y) => y.netGain - x.netGain);
+  const picked: MutualCrossLineupSwap[] = [];
+  const usedSlugs = new Set<string>();
+  for (const item of candidates) {
+    if (usedSlugs.has(item.cardFromA.card.slug) || usedSlugs.has(item.cardFromB.card.slug)) {
+      continue;
+    }
+    usedSlugs.add(item.cardFromA.card.slug);
+    usedSlugs.add(item.cardFromB.card.slug);
+    picked.push(item);
+    if (picked.length >= 3) break;
+  }
+  return picked;
 }
 
 export interface BudgetLineupSlotMeta {
