@@ -26,6 +26,7 @@ import {
   isValidContentCardSlug,
   normalizeNameForMatch,
   parseWalletButtonText,
+  shouldHideUnselectedScrapCards,
   shouldTreatAncestorAsScrapConfirmBar,
   type DomDetectedLineup,
   type RectBoxLike,
@@ -4662,26 +4663,46 @@ import type {
     }
 
     function applyHideUnselected(enable: boolean): void {
-      const cards = document.querySelectorAll(
-        'img[src*="assets.sorare.com"], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
+      // Always restore any previously hidden elements directly by attribute (never depend on 0x0 rects).
+      document.querySelectorAll("[data-jamassist-scrap-hidden]").forEach((el) => {
+        if (el instanceof HTMLElement) {
+          el.style.display = "";
+          el.removeAttribute("data-jamassist-scrap-hidden");
+        }
+      });
+      if (!enable) return;
+
+      const nodes = document.querySelectorAll(
+        'main [data-jamassist-card-slug], main img[src*="assets.sorare.com"], main video[poster], main a[href*="/nba/cards/"], main a[href*="?card="]',
       );
       const seenCells = new Set<HTMLElement>();
-      for (const node of Array.from(cards)) {
+      const selectedCells: HTMLElement[] = [];
+      const unselectedCells: HTMLElement[] = [];
+      for (const node of Array.from(nodes)) {
         const cell = findScrapCardCell(node);
-        if (!cell || seenCells.has(cell) || cell.closest("#jamassist-scrap-hud")) continue;
+        if (!cell || seenCells.has(cell)) continue;
+        if (!cell.closest("main") || cell.closest("#jamassist-scrap-hud, #jamassist-lineup-hud")) continue;
+        if (countDistinctCardsInContainer(cell) > 1) continue;
         seenCells.add(cell);
-        if (!enable) {
-          if (cell.hasAttribute("data-jamassist-scrap-hidden")) {
-            cell.style.display = "";
-            cell.removeAttribute("data-jamassist-scrap-hidden");
-          }
-          continue;
-        }
-        if (!isTileAlreadySelectedForScrap(cell)) {
-          cell.style.display = "none";
-          cell.setAttribute("data-jamassist-scrap-hidden", "1");
+        if (isTileAlreadySelectedForScrap(cell)) {
+          selectedCells.push(cell);
+        } else {
+          unselectedCells.push(cell);
         }
       }
+      if (!shouldHideUnselectedScrapCards(selectedCells.length, unselectedCells.length)) {
+        hideCb.checked = false;
+        statusEl.textContent =
+          selectedCells.length === 0
+            ? "No selected cards are visible on this page yet. Scroll/browse to a page with selected cards before hiding unselected."
+            : "All visible cards on this page are already selected.";
+        return;
+      }
+      for (const cell of unselectedCells) {
+        cell.style.display = "none";
+        cell.setAttribute("data-jamassist-scrap-hidden", "1");
+      }
+      statusEl.textContent = `Showing ${selectedCells.length} selected card${selectedCells.length === 1 ? "" : "s"} on this page (hid ${unselectedCells.length} unselected).`;
     }
 
     function clearSearchInputSafely(): void {

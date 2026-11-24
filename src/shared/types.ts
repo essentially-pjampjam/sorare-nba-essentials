@@ -985,13 +985,13 @@ export type BackgroundRequest =
       totalFloorCents: number;
       cardCount: number;
       pricedCardCount: number;
-      rarity: Rarity;
+      rarity: PortfolioRarityScope;
       currency: Currency;
     }
   | {
       type: "FETCH_PORTFOLIO_PNL";
       username: string;
-      rarity: Rarity;
+      rarity: PortfolioRarityScope;
       currency: Currency;
       forceRefresh?: boolean;
     }
@@ -1189,7 +1189,8 @@ export interface UpdateCheckState {
   checkedAtMs: number | null;
 }
 
-export type PortfolioTimeRange = "day" | "week" | "month";
+export type PortfolioRarityScope = Rarity | "all";
+export type PortfolioTimeRange = "day" | "week" | "month" | "year" | "all";
 
 export interface PortfolioSnapshot {
   /** YYYY-MM-DD (UTC) */
@@ -1197,7 +1198,7 @@ export interface PortfolioSnapshot {
   totalFloorCents: number;
   cardCount: number;
   pricedCardCount: number;
-  rarity: Rarity;
+  rarity: PortfolioRarityScope;
   currency: Currency;
   capturedAtMs: number;
 }
@@ -1234,10 +1235,13 @@ export interface PlayerPricePoint {
 
 export interface PortfolioPnlResult {
   username: string;
-  rarity: Rarity;
+  rarity: PortfolioRarityScope;
   currency: Currency;
   records: CardOwnershipRecord[];
   scannedCards: number;
+  totalGalleryCardsInScope?: number;
+  accountCreatedAtMs?: number | null;
+  sales?: WrappedSaleRecord[];
   fetchedAtMs: number;
 }
 

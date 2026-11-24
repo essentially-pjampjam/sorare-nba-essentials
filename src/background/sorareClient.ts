@@ -2676,19 +2676,48 @@ export class SorareClient {
     return Array.from(bySlug.values());
   }
 
+  /** Fetches the manager's public Sorare account creation timestamp (`User.createdAt`) in ms. */
+  async fetchUserCreatedAtMs(username: string, signal?: AbortSignal): Promise<number | null> {
+    const clean = username.trim().toLowerCase().replace(/^@/, "");
+    if (!clean) return null;
+    try {
+      const data = await this.postGraphQL<{
+        user?: { createdAt?: string | null } | null;
+      }>(
+        `query UserCreatedAt($slug: String!) { user(slug: $slug) { createdAt } }`,
+        { slug: clean },
+        `user_created_${clean}`,
+        signal,
+      );
+      const ts = data.user?.createdAt ? Date.parse(data.user.createdAt) : NaN;
+      return Number.isFinite(ts) && ts > 0 ? ts : null;
+    } catch (err) {
+      if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+      return null;
+    }
+  }
+
   /**
    * Fetches ownership / acquisition history for owned cards (strictly batched under
-   * Sorare's 500 complexity / 7 depth caps) to power Skinledger-style Portfolio P&L.
+   * Sorare's 500 complexity / 7 depth caps) to power Portfolio P&L & historical timelines.
    */
   async fetchCardAcquisitionHistory(
     cards: GalleryCard[],
     currency: Currency,
     signal?: AbortSignal,
+    maxCards?: number,
   ): Promise<CardOwnershipRecord[]> {
-    const proCards = cards.filter((c) => c.rarity !== "common").slice(0, 30);
+    const useFast = this.hasElevatedAuth();
+    const limit = Math.max(1, maxCards ?? (useFast ? 60 : 30));
+    const proCards = [...cards]
+      .filter((c) => c.rarity !== "common")
+      .sort(
+        (a, b) =>
+          (b.lowestAskCents ?? 0) - (a.lowestAskCents ?? 0) || (b.l10 ?? 0) - (a.l10 ?? 0),
+      )
+      .slice(0, limit);
     if (proCards.length === 0) return [];
 
-    const useFast = this.hasElevatedAuth();
     const chunkSize = useFast ? 10 : 6;
     const query = `
       query CardOwnershipPnl($slugs: [String!]!) {

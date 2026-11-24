@@ -2373,6 +2373,17 @@ export function shouldTreatAncestorAsScrapConfirmBar(info: {
 }
 
 /**
+ * Only hides unselected Set cards when at least 1 selected card and 1 unselected card
+ * are visible on the current page, preventing a blank gallery when 0 selected cards match.
+ */
+export function shouldHideUnselectedScrapCards(
+  selectedCount: number,
+  unselectedCount: number,
+): boolean {
+  return selectedCount > 0 && unselectedCount > 0;
+}
+
+/**
  * True when the current Sorare URL is viewing an individual card detail page or `?card=` drawer,
  * where gallery-level "Select to scrap" controls do not exist.
  */

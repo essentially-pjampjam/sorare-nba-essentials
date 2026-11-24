@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp18",
+    title: "v3.0.1-exp18: All-Rarity Portfolio Cockpit & Hide Unselected Fix",
+    items: [
+      "Upgraded Portfolio Value & P&L into a full All-Rarity + Per-Rarity cockpit: toggle All Pro or individual rarities, view the Pro Rarity Mix allocation bar, switch between Live Value (7D-All) and Account History (back to your Sorare join date & earliest buys), compare Cost Basis vs Unrealized P&L vs OAuth Realized Sales, click Top Gainers / Biggest Drops, and see clear historical accuracy caveats.",
+      "Fixed Hide unselected on screen in the Set Scrap HUD so unticking always restores hidden cards and ticking never blanks out a page that has 0 selected cards visible.",
+    ],
+  },
+  {
     version: "3.0.1-exp17",
     title: "v3.0.1-exp17: Calibrated Set Scrap Essence Values & Live Sync",
     items: [

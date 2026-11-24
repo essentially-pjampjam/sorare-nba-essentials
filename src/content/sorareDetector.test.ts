@@ -20,6 +20,7 @@ import {
   isScrapModeEntryButtonText,
   isScrapSelectionBarText,
   isValidContentCardSlug,
+  shouldHideUnselectedScrapCards,
   shouldTreatAncestorAsScrapConfirmBar,
   type DomDocumentLike,
   type DomElementLike,
@@ -1709,5 +1710,9 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(isScrapFooterEssenceButtonText("Undo (630)")).toBe(false);
     expect(isScrapFooterEssenceButtonText("")).toBe(false);
     expect(isScrapFooterEssenceButtonText("0")).toBe(false);
+
+    expect(shouldHideUnselectedScrapCards(0, 20)).toBe(false);
+    expect(shouldHideUnselectedScrapCards(5, 0)).toBe(false);
+    expect(shouldHideUnselectedScrapCards(3, 17)).toBe(true);
   });
 });

@@ -11,7 +11,9 @@ import {
   setCardTagInMap,
 } from "./cardTagsMath";
 import {
+  buildHistoricalCostTimeline,
   computePortfolioPnl,
+  computeRarityBreakdown,
   filterPriceHistoryByRange,
   summarizePortfolioSeries,
   toUtcDateKey,
@@ -334,6 +336,137 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     expect(filterPriceHistoryByRange(pts, "week", now)).toHaveLength(3);
     expect(filterPriceHistoryByRange(pts, "month", now)).toHaveLength(4);
     expect(filterPriceHistoryByRange([], "month", now)).toEqual([]);
+  });
+
+  it("aggregates all-rarity series, rarity allocation breakdown, historical timeline & realized P&L fields", () => {
+    const day1 = Date.UTC(2025, 10, 1, 12, 0, 0);
+    const day2 = Date.UTC(2026, 10, 20, 12, 0, 0);
+    const snaps: PortfolioSnapshot[] = [
+      {
+        date: toUtcDateKey(day1),
+        totalFloorCents: 10_000,
+        cardCount: 10,
+        pricedCardCount: 10,
+        rarity: "limited",
+        currency: "EUR",
+        capturedAtMs: day1,
+      },
+      {
+        date: toUtcDateKey(day1),
+        totalFloorCents: 25_000,
+        cardCount: 2,
+        pricedCardCount: 2,
+        rarity: "rare",
+        currency: "EUR",
+        capturedAtMs: day1,
+      },
+      {
+        date: toUtcDateKey(day2),
+        totalFloorCents: 15_000,
+        cardCount: 11,
+        pricedCardCount: 11,
+        rarity: "limited",
+        currency: "EUR",
+        capturedAtMs: day2,
+      },
+      {
+        date: toUtcDateKey(day2),
+        totalFloorCents: 30_000,
+        cardCount: 2,
+        pricedCardCount: 2,
+        rarity: "rare",
+        currency: "EUR",
+        capturedAtMs: day2,
+      },
+    ];
+    const allSeries = summarizePortfolioSeries(snaps, "all", "EUR", "all", day2 + 1000);
+    expect(allSeries.points).toHaveLength(2);
+    expect(allSeries.startValueCents).toBe(35_000);
+    expect(allSeries.latestValueCents).toBe(45_000);
+    expect(allSeries.deltaCents).toBe(10_000);
+
+    const breakdown = computeRarityBreakdown([
+      makeCard({ slug: "l1", rarity: "limited", lowestAskCents: 3000 }),
+      makeCard({ slug: "r1", rarity: "rare", lowestAskCents: 7000 }),
+      makeCard({ slug: "c1", rarity: "common", lowestAskCents: null }),
+    ]);
+    expect(breakdown.totalProCards).toBe(2);
+    expect(breakdown.totalProFloorCents).toBe(10_000);
+    expect(breakdown.activeRarityCount).toBe(2);
+    expect(breakdown.items.find((i) => i.rarity === "rare")?.sharePct).toBe(70);
+
+    const records: CardOwnershipRecord[] = [
+      {
+        cardSlug: "gainer-1",
+        playerSlug: "p1",
+        playerName: "Tyrese Maxey",
+        teamSlug: "philadelphia-76ers",
+        rarity: "limited",
+        seasonYear: 2025,
+        acquiredAtMs: day1,
+        acquiredPriceCents: 2000,
+        acquisitionType: "auction",
+        currentFloorCents: 4500,
+        currency: "EUR",
+      },
+      {
+        cardSlug: "drop-1",
+        playerSlug: "p2",
+        playerName: "Paul George",
+        teamSlug: "philadelphia-76ers",
+        rarity: "rare",
+        seasonYear: 2025,
+        acquiredAtMs: day1 + 86400_000,
+        acquiredPriceCents: 8000,
+        acquisitionType: "instant_buy",
+        currentFloorCents: 5000,
+        currency: "EUR",
+      },
+      {
+        cardSlug: "reward-1",
+        playerSlug: "p3",
+        playerName: "Bench Reward",
+        teamSlug: "boston-celtics",
+        rarity: "limited",
+        seasonYear: 2026,
+        acquiredAtMs: day2 - 86400_000,
+        acquiredPriceCents: 0,
+        acquisitionType: "reward",
+        currentFloorCents: 400,
+        currency: "EUR",
+      },
+    ];
+    const pnl = computePortfolioPnl(records, {
+      activeSeasonYear: 2026,
+      sales: [
+        {
+          id: "s1",
+          cardSlug: "sold-1",
+          playerName: "Jalen Brunson",
+          rarity: "limited",
+          priceCents: 3200,
+          currency: "EUR",
+          soldAtMs: day2 - 1000,
+        },
+      ],
+    });
+    expect(pnl.topGainers[0].playerName).toBe("Tyrese Maxey");
+    expect(pnl.topLosers[0].playerName).toBe("Paul George");
+    expect(pnl.topLoser?.pnlCents).toBe(-3000);
+    expect(pnl.unpricedCostCount).toBe(1);
+    expect(pnl.realizedSalesCount).toBe(1);
+    expect(pnl.realizedRevenueCents).toBe(3200);
+    expect(pnl.acquisitionMix.auction.count).toBe(1);
+
+    const timeline = buildHistoricalCostTimeline(
+      records,
+      [],
+      9900,
+      Date.UTC(2022, 0, 26),
+      day2,
+    );
+    expect(timeline[0].label).toContain("Joined Sorare");
+    expect(timeline[timeline.length - 1].liveAnchorCents).toBe(9900);
   });
 });
 

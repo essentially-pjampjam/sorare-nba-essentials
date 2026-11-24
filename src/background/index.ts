@@ -100,6 +100,7 @@ import {
   ensurePortfolioSnapshotAlarm,
   getPortfolioSnapshots,
   PORTFOLIO_SNAPSHOT_ALARM_NAME,
+  recordGalleryPortfolioSnapshots,
   recordPortfolioSnapshot,
 } from "./portfolioStore";
 import {
@@ -319,26 +320,7 @@ async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
   if (!cleanUser) return;
   const cached = await getCached<GalleryResult>(`gallery_v7:${cleanUser}`);
   if (!cached || !cached.value.cards.length) return;
-  const rarity = settings.selectedRarity ?? "limited";
-  const matching = cached.value.cards.filter((c) => c.rarity === rarity);
-  if (matching.length === 0) return;
-  let totalFloorCents = 0;
-  let pricedCardCount = 0;
-  for (const c of matching) {
-    const val = c.lowestAskCents ?? null;
-    if (val !== null && val > 0) {
-      totalFloorCents += val;
-      pricedCardCount += 1;
-    }
-  }
-  if (pricedCardCount === 0) return;
-  await recordPortfolioSnapshot({
-    totalFloorCents,
-    cardCount: matching.length,
-    pricedCardCount,
-    rarity,
-    currency: settings.currency ?? "EUR",
-  });
+  await recordGalleryPortfolioSnapshots(cached.value.cards, settings.currency ?? "EUR");
 }
 
 async function runAlertTrackerFromStorage(): Promise<ReturnType<typeof runAlertTracker>> {
@@ -2058,25 +2040,7 @@ async function handleMessage(
         };
         if (!controller.signal.aborted) {
           await setCached(`gallery_v7:${cleanUser}`, updatedGallery);
-          const matchingRarity = updatedCards.filter((c) => c.rarity === msg.rarity);
-          let totalFloorCents = 0;
-          let pricedCardCount = 0;
-          for (const c of matchingRarity) {
-            const val = c.lowestAskCents ?? null;
-            if (val !== null && val > 0) {
-              totalFloorCents += val;
-              pricedCardCount += 1;
-            }
-          }
-          if (pricedCardCount > 0) {
-            await recordPortfolioSnapshot({
-              totalFloorCents,
-              cardCount: matchingRarity.length,
-              pricedCardCount,
-              rarity: msg.rarity,
-              currency: msg.currency,
-            });
-          }
+          await recordGalleryPortfolioSnapshots(updatedCards, msg.currency);
           broadcastProgress({
             phase: "done",
             completed: 1,
@@ -2306,7 +2270,7 @@ async function handleMessage(
         if (!cleanUser) {
           throw new Error("Enter a Sorare username or slug first.");
         }
-        const cacheKey = `portfolio_pnl_v1:${cleanUser}:${msg.rarity}:${msg.currency}`;
+        const cacheKey = `portfolio_pnl_v2:${cleanUser}:${msg.rarity}:${msg.currency}`;
         if (!msg.forceRefresh) {
           const cached = await getCached(cacheKey);
           if (cached) return { ok: true, data: cached.value };
@@ -2319,21 +2283,78 @@ async function handleMessage(
         }
         await loadSettings();
         await assertNoCooldown();
-        const targetCards = gallery.cards.filter((c) => c.rarity === msg.rarity);
-        const records = await sorareClient.fetchCardAcquisitionHistory(
-          targetCards,
-          msg.currency,
+        const targetCards =
+          msg.rarity === "all"
+            ? gallery.cards.filter((c) => c.rarity !== "common")
+            : gallery.cards.filter((c) => c.rarity === msg.rarity);
+        const existingLedger = await loadWrappedLedger(cleanUser);
+        const existingBySlug = new Map(
+          existingLedger.acquisitions.map((a) => [a.cardSlug, a] as const),
         );
+        const missingCards = targetCards.filter((c) => !existingBySlug.has(c.slug));
+        const maxFetch =
+          msg.rarity === "all" && sorareClient.hasElevatedAuth()
+            ? 120
+            : sorareClient.hasElevatedAuth()
+              ? 60
+              : 30;
+        const [newlyFetched, accountCreatedAtMs] = await Promise.all([
+          missingCards.length > 0
+            ? sorareClient.fetchCardAcquisitionHistory(missingCards, msg.currency, undefined, maxFetch)
+            : Promise.resolve([]),
+          sorareClient.fetchUserCreatedAtMs(cleanUser),
+        ]);
+        let nextLedger = existingLedger;
+        if (newlyFetched.length > 0) {
+          nextLedger = await mergeWrappedAcquisitions(cleanUser, newlyFetched);
+        }
+        let salesList = nextLedger.sales ?? [];
+        if (sorareClient.hasOAuthToken() && (msg.forceRefresh || salesList.length === 0)) {
+          try {
+            const act = await sorareClient.fetchWrappedAccountActivity({
+              cards: [],
+              currency: msg.currency,
+            });
+            if (act.sales.length > 0) {
+              nextLedger = await mergeWrappedSales(cleanUser, act.sales, act.authMode);
+              salesList = nextLedger.sales;
+            }
+          } catch {
+            // Non-fatal OAuth sales fallback
+          }
+        }
+        const mergedBySlug = new Map(
+          nextLedger.acquisitions.map((a) => [a.cardSlug, a] as const),
+        );
+        const floorBySlug = new Map<string, number>();
+        for (const c of targetCards) {
+          if (typeof c.lowestAskCents === "number" && c.lowestAskCents > 0) {
+            floorBySlug.set(c.slug, c.lowestAskCents);
+          }
+        }
+        const scopedRecords = targetCards
+          .map((c) => mergedBySlug.get(c.slug))
+          .filter((r): r is NonNullable<typeof r> => Boolean(r))
+          .map((r) => {
+            const liveFloor = floorBySlug.get(r.cardSlug);
+            return liveFloor !== undefined ? { ...r, currentFloorCents: liveFloor } : r;
+          });
+        const scopedSales =
+          msg.rarity === "all"
+            ? salesList.filter((s) => s.rarity !== "common")
+            : salesList.filter((s) => s.rarity === msg.rarity);
         const result = {
           username: cleanUser,
           rarity: msg.rarity,
           currency: msg.currency,
-          records,
-          scannedCards: records.length,
+          records: scopedRecords,
+          scannedCards: scopedRecords.length,
+          totalGalleryCardsInScope: targetCards.length,
+          accountCreatedAtMs,
+          sales: scopedSales,
           fetchedAtMs: Date.now(),
         };
         await setCached(cacheKey, result);
-        void mergeWrappedAcquisitions(cleanUser, records).catch(() => {});
         return { ok: true, data: result };
       }
       case "FETCH_PLAYER_PRICE_HISTORY": {

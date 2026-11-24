@@ -27,6 +27,7 @@ import type {
   CloudSyncStatePayload,
   PlayerPricePoint,
   PortfolioPnlResult,
+  PortfolioRarityScope,
   PortfolioSnapshot,
   ScanProgress,
   ScanResult,
@@ -446,7 +447,7 @@ export function recordPortfolioSnapshotNow(params: {
   totalFloorCents: number;
   cardCount: number;
   pricedCardCount: number;
-  rarity: Rarity;
+  rarity: PortfolioRarityScope;
   currency: Currency;
 }): Promise<PortfolioSnapshot[]> {
   return sendBackground<PortfolioSnapshot[]>({
@@ -457,7 +458,7 @@ export function recordPortfolioSnapshotNow(params: {
 
 export function fetchPortfolioPnl(
   username: string,
-  rarity: Rarity,
+  rarity: PortfolioRarityScope,
   currency: Currency,
   forceRefresh = false,
 ): Promise<PortfolioPnlResult> {

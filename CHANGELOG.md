@@ -2,6 +2,17 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp18 (2026-11-24)
+
+Fixed:
+- Set Scrap `"Hide unselected on screen"` Blank-Page & Untick Restore Bug (`sorareDomParser.ts`, `sorareDetector.ts`): fixed `applyHideUnselected()` hiding all gallery cards when 0 selected cards were visible on the active page and failing to un-hide cells on untick because `findScrapCardCell()` skipped `0x0` hidden nodes. Now restores strictly via `[data-jamassist-scrap-hidden]` first, restricts selection matching to `main`, and refuses to hide unselected cards unless at least 1 selected and 1 unselected card exist on screen (`shouldHideUnselectedScrapCards`).
+
+Added & Changed:
+- All-Rarity Portfolio & Historical Account P&L Cockpit (`portfolioMath.ts`, `portfolioStore.ts`, `sorareClient.ts`, `background/index.ts`, `PortfolioTrackerSection.tsx`, `types.ts`, `api.ts`):
+  - Added **All Pro** portfolio aggregation alongside per-rarity views (`Limited`, `Rare`, `Super Rare`, `Unique`) with a **Pro Rarity Mix** allocation bar & floor percentage share.
+  - Added atomic multi-rarity + `"all"` snapshot recording (`recordGalleryPortfolioSnapshots`), extended ranges (`7D / 30D / 6M / 1Y / All`), smooth SVG gradient charts, and a **`Live Value` / `Account History`** chart mode showing cumulative acquisition cost back to `User.createdAt` ("Member since...") anchored to Today's live floor.
+  - Added **Realized Sales** (via OAuth sales ledger), **Top Gainers vs Biggest Drops** (click to inspect player price history), **Acquisition Mix** chips, `unpricedCostCount` badges, and an explicit historical P&L accuracy disclaimer (bundles, swaps, ETH/SOL rate swings, marketplace fees, $0 crafts/rewards, and ask-based floors).
+
 ## 3.0.1-exp17 (2026-11-24)
 
 Fixed:
