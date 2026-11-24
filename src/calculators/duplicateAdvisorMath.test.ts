@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { GalleryCard } from "../shared/types";
 import {
   buildDuplicateAdvice,
+  buildLiveTierScrapMap,
   buildScrapHelperPlan,
   deriveSetSlugFromEdition,
   editionLabel,
@@ -105,10 +106,10 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     expect(withSpecialCount[0].cards.map((c) => c.action)).toEqual(["keep", "keep", "scrap"]);
   });
 
-  it("prefers exact cached scrap Essence and falls back to star-tier estimates cleanly", () => {
+  it("prefers exact cached scrap Essence and falls back to calibrated Sorare Set tier estimates cleanly", () => {
     const c = makeCommonCard("card-exact", { starCost: 2 });
     const est = estimateScrapEssence(c);
-    expect(est).toEqual({ essence: 45, isEstimated: true });
+    expect(est).toEqual({ essence: 20, isEstimated: true });
 
     const exact = estimateScrapEssence(c, { "card-exact": 62 });
     expect(exact).toEqual({ essence: 62, isEstimated: false });
@@ -130,6 +131,69 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     expect(plan.hasEstimates).toBe(false);
     expect(plan.primarySetSlug).toBe("divination");
     expect(plan.targets[0].allowExcessShiny).toBe(false);
+  });
+
+  it("matches live Sorare Set NBA gameplayTier x edition scrap values and self-calibrates peer tiers", () => {
+    // Verified live against pjampjam's Sorare NBA Divination Set Common gallery:
+    expect(estimateScrapEssence(makeCommonCard("dnp", { gameplayTier: "DNP" })).essence).toBe(5);
+    expect(estimateScrapEssence(makeCommonCard("roster", { gameplayTier: "ROSTER" })).essence).toBe(20);
+    expect(estimateScrapEssence(makeCommonCard("rp", { gameplayTier: "ROSTER_PLUS" })).essence).toBe(65);
+    expect(estimateScrapEssence(makeCommonCard("imp", { gameplayTier: "IMPACT" })).essence).toBe(200);
+    expect(
+      estimateScrapEssence(
+        makeCommonCard("imp-s", { gameplayTier: "IMPACT", cardEditionName: "divination_shiny_base" }),
+      ).essence,
+    ).toBe(250);
+    expect(
+      estimateScrapEssence(
+        makeCommonCard("imp-h", { gameplayTier: "IMPACT", cardEditionName: "divination_holo_base" }),
+      ).essence,
+    ).toBe(300);
+    expect(estimateScrapEssence(makeCommonCard("imp-p", { gameplayTier: "IMPACT_PLUS" })).essence).toBe(630);
+    expect(
+      estimateScrapEssence(
+        makeCommonCard("imp-p-s", { gameplayTier: "IMPACT_PLUS", cardEditionName: "divination_shiny_base" }),
+      ).essence,
+    ).toBe(790);
+    expect(estimateScrapEssence(makeCommonCard("star", { gameplayTier: "STAR" })).essence).toBe(2000);
+    expect(estimateScrapEssence(makeCommonCard("starp", { gameplayTier: "STAR_PLUS" })).essence).toBe(4500);
+    expect(estimateScrapEssence(makeCommonCard("goat", { gameplayTier: "GOAT" })).essence).toBe(10000);
+
+    // Live self-calibration: scanning 1 ROSTER_PLUS card (60E) updates peer un-scanned ROSTER_PLUS cards to exact 60E
+    const p1 = makeCommonCard("rp-1", { gameplayTier: "ROSTER_PLUS" });
+    const p2 = makeCommonCard("rp-2", { gameplayTier: "ROSTER_PLUS" });
+    const p3 = makeCommonCard("rp-3", { gameplayTier: "ROSTER_PLUS" });
+    const liveMap = buildLiveTierScrapMap([p1, p2, p3], { "rp-1": 60 });
+    expect(estimateScrapEssence(p3, { "rp-1": 60 }, liveMap)).toEqual({
+      essence: 60,
+      isEstimated: false,
+    });
+  });
+
+  it("uses DNP 5E (not 4500E) for injured DNP stars and flags <= 20E scrap trap hold warnings", () => {
+    const groups = buildDuplicateAdvice(
+      [
+        makeCommonCard("p1", { gameplayTier: "DNP", starCost: 4.5, l10: 47 }),
+        makeCommonCard("p2", { gameplayTier: "DNP", starCost: 4.5, l10: 47 }),
+        makeCommonCard("p3", { gameplayTier: "DNP", starCost: 4.5, l10: 47 }),
+      ],
+      {
+        keepPerPlayer: 2,
+        injuriesByName: {
+          "test player": {
+            playerName: "Test Player",
+            normalizedName: "test player",
+            status: "OUT",
+            rawStatus: "Out",
+            comment: "Groin",
+            teamName: "Orlando Magic",
+          },
+        },
+      },
+    );
+    expect(groups[0].cards[2].scrapEssence).toBe(5);
+    expect(groups[0].cards[2].action).toBe("hold");
+    expect(groups[0].cards[2].reason).toMatch(/<= 20E scrap trap/i);
   });
 
   it("holds injured low-value (<= 20E) cards with explicit trap note and never includes them in scrap plan", () => {

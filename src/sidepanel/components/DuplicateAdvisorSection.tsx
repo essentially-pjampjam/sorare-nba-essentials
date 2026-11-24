@@ -44,8 +44,23 @@ export function DuplicateAdvisorSection({
         }
       })
       .catch(() => undefined);
+
+    const onStorageChange = (
+      changes: Record<string, { newValue?: unknown }>,
+      areaName: string,
+    ) => {
+      if (areaName !== "local" || !active) return;
+      const updated = changes.jamassist_scrap_essence_cache_v1?.newValue;
+      if (updated && typeof updated === "object") {
+        setExactScrapBySlug(updated as Record<string, number>);
+      }
+    };
+    const storageApi = typeof chrome !== "undefined" ? chrome.storage?.onChanged : undefined;
+    storageApi?.addListener(onStorageChange);
+
     return () => {
       active = false;
+      storageApi?.removeListener(onStorageChange);
     };
   }, [pool, gallery?.fetchedAt]);
 
@@ -219,11 +234,11 @@ export function DuplicateAdvisorSection({
                   </span>
                   <span className="text-slate-400">
                     ({scrapPlan.totalCards} card{scrapPlan.totalCards === 1 ? "" : "s"}
-                    {scrapHasEstimates
+                      {scrapHasEstimates
                       ? exactScannedCount > 0
-                        ? `, ${exactScannedCount} exact cached + est.`
-                        : ", star-tier est."
-                      : ", exact"}
+                        ? `, ${exactScannedCount} exact cached + tier est.`
+                        : ", tier-calibrated est."
+                      : ", exact (live)"}
                     )
                   </span>
                 </div>

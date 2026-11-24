@@ -2072,21 +2072,23 @@ import type {
   }
 
   let lastScrapEssenceScanMs = 0;
-  function scanVisibleScrapEssence(): void {
-    if (!/\/nba\/series\/my-cards\/cards\/common/i.test(window.location.href)) return;
+  function scanVisibleScrapEssence(force = false): Record<string, number> {
+    if (!/\/nba\/series\/my-cards\/cards\/common/i.test(window.location.href)) return {};
     const now = Date.now();
-    if (now - lastScrapEssenceScanMs < 2500) return;
+    if (!force && now - lastScrapEssenceScanMs < 1500) return {};
     lastScrapEssenceScanMs = now;
     try {
       stampVisibleCardSlugsFromLinks();
       const found: Record<string, number> = {};
+      const seenCells = new Set<HTMLElement>();
       const nodes = document.querySelectorAll(
         '[data-jamassist-card-slug], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], img[src*="assets.sorare.com"]',
       );
       for (const node of Array.from(nodes)) {
         if (!isElementVisible(node)) continue;
         const cell = findScrapCardCell(node) ?? pickClickableContainer(node) ?? node.parentElement;
-        if (!cell) continue;
+        if (!cell || seenCells.has(cell)) continue;
+        seenCells.add(cell);
         let ess = extractScrapEssenceFromTileText(cell.textContent ?? "");
         if (!ess) {
           // In active selection mode, Sorare shows the exact integer inside each card's fullWidth footer button (or "Undo (630)").
@@ -2109,7 +2111,7 @@ import type {
               ) || b.classList.contains("fullWidth");
             if (digitsOnly && hasFooterIcon) {
               const parsed = Number(digitsOnly);
-              if (Number.isFinite(parsed) && parsed > 0 && parsed <= 20_000) {
+              if (Number.isFinite(parsed) && parsed > 0 && parsed <= 25_000) {
                 ess = parsed;
                 break;
               }
@@ -2126,7 +2128,7 @@ import type {
               "",
           );
         if (slug && isValidContentCardSlug(slug)) {
-          found[slug] = ess;
+          found[slug.toLowerCase()] = ess;
         }
       }
       if (Object.keys(found).length > 0 && isContextValid()) {
@@ -2134,8 +2136,9 @@ import type {
           .sendMessage({ type: "DETECTED_SCRAP_ESSENCE_FROM_CONTENT", entries: found })
           .catch(() => {});
       }
+      return found;
     } catch {
-      // Ignore DOM scan failures
+      return {};
     }
   }
 
@@ -2178,12 +2181,25 @@ import type {
   }
   schedulePageDailiesSync();
 
+  let passiveScrapScanTimer: number | null = null;
+  function schedulePassiveScrapEssenceScan(): void {
+    if (!/\/nba\/series\/my-cards\/cards\/common/i.test(window.location.href)) return;
+    if (passiveScrapScanTimer !== null) window.clearTimeout(passiveScrapScanTimer);
+    passiveScrapScanTimer = window.setTimeout(() => {
+      if (!isScrapSelectionModeActive()) return;
+      void requestMainWorldScrapStamp().then(() => {
+        scanVisibleScrapEssence(true);
+      });
+    }, 550);
+  }
+
   // Trigger optional auto-open on user click when on craft / configured pages, light-dismiss popover, and re-sync dailies after in-page claims/submissions
   document.addEventListener(
     "click",
     (ev) => {
       tryAutoOpenOnGesture();
       schedulePageDailiesSync();
+      schedulePassiveScrapEssenceScan();
       const target = (ev as { target?: unknown } | undefined)?.target;
       if (dailyPanelOpen) {
         const root = document.getElementById("jamassist-sorare-root");
@@ -4580,6 +4596,47 @@ import type {
     let unlockWatcherInterval: number | null = null;
     let pendingFirstCell: HTMLElement | null = null;
     let scrapConfirmRecorded = false;
+    const liveEssenceBySlug: Record<string, number> = {};
+
+    function mergeLiveEssence(entries: Record<string, number>): void {
+      for (const [slug, val] of Object.entries(entries)) {
+        if (slug && typeof val === "number" && val > 0) {
+          liveEssenceBySlug[slug.toLowerCase()] = Math.round(val);
+        }
+      }
+    }
+
+    function resolveTargetEssence(t: ScrapTargetPlayer): { essence: number; estimated: boolean } {
+      const matched = t.cardSlugs
+        .map((s) => liveEssenceBySlug[s.toLowerCase()])
+        .filter((v): v is number => typeof v === "number" && v > 0);
+      if (matched.length === 0) {
+        return { essence: t.estimatedEssence, estimated: t.hasEstimates };
+      }
+      if (matched.length >= t.count) {
+        return {
+          essence: matched.slice(0, t.count).reduce((s, n) => s + n, 0),
+          estimated: false,
+        };
+      }
+      const perCard = matched[0];
+      return {
+        essence:
+          matched.reduce((s, n) => s + n, 0) + (t.count - matched.length) * perCard,
+        estimated: true,
+      };
+    }
+
+    function resolveCurrentTotalEssence(): { essence: number; estimated: boolean } {
+      let sum = 0;
+      let est = false;
+      for (const t of targets) {
+        const info = resolveTargetEssence(t);
+        sum += info.essence;
+        if (info.estimated) est = true;
+      }
+      return { essence: sum, estimated: est };
+    }
 
     function clearTimers(): void {
       for (const id of timers) window.clearTimeout(id);
@@ -4645,8 +4702,9 @@ import type {
       // Ignore any stray card-level clicks; only count genuine bottom sticky bar confirmation clicks.
       if (isInsideGalleryCardCell(targetEl)) return;
       scrapConfirmRecorded = true;
+      const liveSummary = resolveCurrentTotalEssence();
       const estimatedEssence = Math.round(
-        totalEssence * (totalPicked / Math.max(1, totalCards)),
+        liveSummary.essence * (totalPicked / Math.max(1, totalCards)),
       );
       try {
         chrome.runtime.sendMessage({
@@ -4828,14 +4886,17 @@ import type {
     }
 
     function syncUi(): void {
+      const liveSummary = resolveCurrentTotalEssence();
+      titleEl.textContent = `Set Scrap Helper • ${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E)`;
       rowEls.forEach((r, idx) => {
         const t = targets[idx];
+        const rowInfo = resolveTargetEssence(t);
         const done = pickedCounts[idx] >= t.count;
         r.classList.toggle("done", done);
         r.classList.toggle("active", !done && idx === currentIndex);
         const badge = r.querySelector(".badge");
         if (badge) {
-          badge.textContent = `${pickedCounts[idx]}/${t.count} • ${t.hasEstimates ? "~" : ""}${t.estimatedEssence}E`;
+          badge.textContent = `${pickedCounts[idx]}/${t.count} • ${rowInfo.estimated ? "~" : ""}${rowInfo.essence.toLocaleString()}E`;
         }
       });
       if (running) {
@@ -4880,7 +4941,7 @@ import type {
       // Never click any page-level or bottom-bar "Scrap" button: selection enters ONLY via a single card.
       stampVisibleCardSlugsFromLinks();
       void requestMainWorldScrapStamp();
-      scanVisibleScrapEssence();
+      mergeLiveEssence(scanVisibleScrapEssence(true));
 
       const searchInput = findSetScrapSearchInput();
       if (searchInput) {
@@ -5014,7 +5075,7 @@ import type {
             await requestMainWorldScrapStamp();
             if (aborted) return;
           }
-          scanVisibleScrapEssence();
+          mergeLiveEssence(scanVisibleScrapEssence(true));
           const cells = findEligibleScrapTilesForTarget(target);
           const remaining = target.count - pickedCounts[idx];
           if (cells.length > 0 && remaining > 0) {
@@ -5094,7 +5155,8 @@ import type {
       if (currentIndex >= targets.length) {
         running = false;
         clearSearchInputSafely();
-        statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${hasEstimates ? "~" : ""}${totalEssence}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
+        const liveSummary = resolveCurrentTotalEssence();
+        statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
         syncUi();
         return;
       }
@@ -5138,7 +5200,8 @@ import type {
         () => {
           if (currentIndex >= targets.length) {
             clearSearchInputSafely();
-            statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${hasEstimates ? "~" : ""}${totalEssence}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
+            const liveSummary = resolveCurrentTotalEssence();
+            statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
           }
           syncUi();
         },

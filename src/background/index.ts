@@ -2471,7 +2471,7 @@ async function handleMessage(
             typeof val === "number" &&
             Number.isFinite(val) &&
             val > 0 &&
-            val <= 10_000
+            val <= 25_000
           ) {
             const rounded = Math.round(val);
             if (existing[slug] !== rounded) {

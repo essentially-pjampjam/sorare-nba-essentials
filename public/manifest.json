@@ -4,7 +4,7 @@
   "short_name": "Sorare NBA",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAid55k96SFlfTPmk1skFaoqsq14TIRjCAEj/5YMP5YyycKRROMuIuZET24tTDSKl+6JOK+v1bxIxyha//StR51Zf4bbG/pxFdOVRABLIdQQxRpt5OIq5V8cZhyi6rI51MgvVGulrPQPWJx6rS8zNebAXvzsCxpT1fihhq5sOYvpZJxXA1DHhlpMDxwCYme96JUq1gqeHnqBqP43fLAFohnNAxTgQaKecaJpyhGfFw+VZTDn5IVVrZLIfRd68bv8/A1qh7eR76YjD6y+2AGdtmZwLQ8Gm3w/NEH89gH7j8ucdokMfiJJCUrWScU+72eQg6pdduSlCmZPvuLnOMUPSvZQIDAQAB",
   "version": "3.0.1",
-  "version_name": "3.0.1-exp16",
+  "version_name": "3.0.1-exp17",
   "description": "Sorare NBA Collect Helper, Craft Reveal & Probability EV Advisor, and Essence Optimizer by pjampjam.",
   "icons": {
     "16": "icons/icon16.png",

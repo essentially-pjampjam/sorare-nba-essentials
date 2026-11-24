@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp17",
+    title: "v3.0.1-exp17: Calibrated Set Scrap Essence Values & Live Sync",
+    items: [
+      "Calibrated Set Scrap Essence estimates to match Sorare Set NBA's real gameplayTier x edition payouts (DNP 5E, Roster 20E, Key/Impact 200E, Key+ 630E, Star 2,000E, Star+ 4,500E, GOAT 10,000E; Shiny +25% / Holo +50%), instead of using outdated star estimates (500E/240E) or inflating OUT DNP stars.",
+      "Added live peer-tier calibration plus chrome.storage.onChanged auto-refresh so scanning cards on Sorare updates the Side Panel and floating HUD totals in real time.",
+    ],
+  },
+  {
     version: "3.0.1-exp16",
     title: "v3.0.1-exp16: Set Scrap Cards #2+ Selection Fix",
     items: [

@@ -2339,7 +2339,7 @@ export function isScrapFooterEssenceButtonText(rawText: string): boolean {
   const digits = clean.replace(/[\s,]+/g, "");
   if (!digits || digits.length > 5) return false;
   const n = Number(digits);
-  return Number.isFinite(n) && n >= 1 && n <= 20_000;
+  return Number.isFinite(n) && n >= 1 && n <= 25_000;
 }
 
 /**

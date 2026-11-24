@@ -48,17 +48,82 @@ export interface ScrapHelperPlan {
   primarySetSlug: string | null;
 }
 
-const STAR_TIER_ESTIMATED_SCRAP_ESSENCE: ReadonlyArray<[number, number]> = [
-  [5, 500],
-  [4.5, 340],
-  [4, 240],
-  [3.5, 160],
-  [3, 110],
-  [2.5, 70],
-  [2, 45],
-  [1.5, 30],
-  [1, 20],
+const GAMEPLAY_TIER_SCRAP_ESSENCE: Readonly<Record<string, number>> = {
+  GOAT: 10_000,
+  ICON: 10_000,
+  STAR_PLUS: 4_500,
+  STAR: 2_000,
+  IMPACT_PLUS: 630,
+  KEY_PLUS: 630,
+  IMPACT: 200,
+  KEY: 200,
+  ROSTER_PLUS: 65,
+  ROSTER: 20,
+  DNP_PLUS: 10,
+  DNP: 5,
+  RESERVE: 5,
+};
+
+const STAR_TIER_FALLBACK_GAMEPLAY_TIER: ReadonlyArray<[number, string]> = [
+  [5, "GOAT"],
+  [4.5, "STAR_PLUS"],
+  [4, "STAR"],
+  [3.5, "IMPACT_PLUS"],
+  [3, "IMPACT"],
+  [2.5, "ROSTER_PLUS"],
+  [2, "ROSTER"],
+  [1.5, "DNP_PLUS"],
+  [1, "DNP"],
 ];
+
+function applyScrapEditionMultiplier(base: number, rank: number): number {
+  const mult = rank >= 4 ? 2 : rank === 3 ? 1.5 : rank === 2 ? 1.25 : 1;
+  if (mult === 1) return base;
+  const raw = base * mult;
+  if (base >= 100) return Math.round(raw / 10) * 10;
+  if (base >= 10) return Math.round(raw / 5) * 5;
+  return Math.round(raw);
+}
+
+/**
+ * Builds a live-calibrated map keyed by `GAMEPLAY_TIER:editionRank` from cards whose exact
+ * Set scrap Essence was scanned from Sorare's live DOM (`exactScrapBySlug`).
+ */
+export function buildLiveTierScrapMap(
+  cards: GalleryCard[],
+  exactScrapBySlug?: Record<string, number>,
+): Record<string, number> {
+  if (!exactScrapBySlug) return {};
+  const buckets = new Map<string, number[]>();
+  for (const card of cards) {
+    const tier = card.gameplayTier?.trim().toUpperCase();
+    if (!tier) continue;
+    const exact = exactScrapBySlug[card.slug.toLowerCase()] ?? exactScrapBySlug[card.slug];
+    if (typeof exact !== "number" || !Number.isFinite(exact) || exact <= 0) continue;
+    const key = `${tier}:${editionRank(card)}`;
+    const list = buckets.get(key);
+    if (list) list.push(Math.round(exact));
+    else buckets.set(key, [Math.round(exact)]);
+  }
+  const out: Record<string, number> = {};
+  for (const [key, vals] of buckets.entries()) {
+    // Pick mode first (breaks ties via median) so one anomalous card never skews an entire tier.
+    const counts = new Map<number, number>();
+    for (const v of vals) counts.set(v, (counts.get(v) ?? 0) + 1);
+    const sorted = [...vals].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    let bestVal = median;
+    let bestCount = 0;
+    for (const [v, cnt] of counts.entries()) {
+      if (cnt > bestCount || (cnt === bestCount && Math.abs(v - median) < Math.abs(bestVal - median))) {
+        bestVal = v;
+        bestCount = cnt;
+      }
+    }
+    out[key] = bestVal;
+  }
+  return out;
+}
 
 /** Legendary 4 > Holo 3 > Shiny 2 > Standard 1 (Set editions like `divination_shiny_base`). */
 export function editionRank(card: GalleryCard): number {
@@ -90,31 +155,43 @@ export function deriveSetSlugFromEdition(editionName?: string | null): string | 
 
 /**
  * Returns exact cached scrap Essence when scanned from Sorare's Set scrap page,
- * or a star-tier fallback estimate clearly flagged with `isEstimated: true`.
+ * live tier-calibrated Essence from scanned peer cards of the same `gameplayTier` + edition,
+ * or Sorare Set NBA's calibrated `gameplayTier` x edition payout curve (`isEstimated: true`).
  */
 export function estimateScrapEssence(
   card: GalleryCard,
   exactScrapBySlug?: Record<string, number>,
+  liveTierScrapMap?: Record<string, number>,
 ): { essence: number; isEstimated: boolean } {
   const exact = exactScrapBySlug?.[card.slug.toLowerCase()] ?? exactScrapBySlug?.[card.slug];
   if (typeof exact === "number" && Number.isFinite(exact) && exact > 0) {
     return { essence: Math.round(exact), isEstimated: false };
   }
-  let stars = typeof card.starCost === "number" && card.starCost > 0 ? card.starCost : null;
-  if (stars === null) {
-    const ref = card.l10 ?? card.sorareClassicProjected ?? 15;
-    stars = ref >= 42 ? 5 : ref >= 36 ? 4 : ref >= 29 ? 3 : ref >= 22 ? 2 : ref >= 16 ? 1.5 : 1;
-  }
-  let base = 20;
-  for (const [tier, ess] of STAR_TIER_ESTIMATED_SCRAP_ESSENCE) {
-    if (stars >= tier - 0.15) {
-      base = ess;
-      break;
+  const rank = editionRank(card);
+  const rawTier = card.gameplayTier?.trim().toUpperCase() ?? "";
+  if (rawTier && liveTierScrapMap) {
+    const liveCalibrated = liveTierScrapMap[`${rawTier}:${rank}`];
+    if (typeof liveCalibrated === "number" && Number.isFinite(liveCalibrated) && liveCalibrated > 0) {
+      return { essence: Math.round(liveCalibrated), isEstimated: false };
     }
   }
-  const rank = editionRank(card);
-  const mult = rank >= 3 ? 2 : rank === 2 ? 1.5 : 1;
-  return { essence: Math.round(base * mult), isEstimated: true };
+  let resolvedTier = rawTier && rawTier in GAMEPLAY_TIER_SCRAP_ESSENCE ? rawTier : "";
+  if (!resolvedTier) {
+    let stars = typeof card.starCost === "number" && card.starCost > 0 ? card.starCost : null;
+    if (stars === null) {
+      const ref = card.l10 ?? card.sorareClassicProjected ?? 15;
+      stars = ref >= 42 ? 5 : ref >= 36 ? 4 : ref >= 29 ? 3 : ref >= 22 ? 2 : ref >= 16 ? 1.5 : 1;
+    }
+    resolvedTier = "DNP";
+    for (const [minStars, tierName] of STAR_TIER_FALLBACK_GAMEPLAY_TIER) {
+      if (stars >= minStars - 0.15) {
+        resolvedTier = tierName;
+        break;
+      }
+    }
+  }
+  const base = GAMEPLAY_TIER_SCRAP_ESSENCE[resolvedTier] ?? 5;
+  return { essence: applyScrapEditionMultiplier(base, rank), isEstimated: true };
 }
 
 /** Set cards: best edition first (Collection bonus). Pro cards: in-season and power first (lineup value). */
@@ -159,6 +236,7 @@ export function buildDuplicateAdvice(
   } = {},
 ): DuplicateGroup[] {
   const inLineup = new Set((options.currentLineups ?? []).flatMap((l) => l.cardSlugs));
+  const liveTierScrapMap = buildLiveTierScrapMap(cards, options.exactScrapBySlug);
   const groups = new Map<string, GalleryCard[]>();
   for (const c of cards) {
     const key = `${c.rarity}:${c.playerSlug}`;
@@ -204,7 +282,9 @@ export function buildDuplicateAdvice(
 
     const advice = sorted.map((card): DuplicateCardAdvice => {
       const scrapInfo =
-        card.rarity === "common" ? estimateScrapEssence(card, options.exactScrapBySlug) : null;
+        card.rarity === "common"
+          ? estimateScrapEssence(card, options.exactScrapBySlug, liveTierScrapMap)
+          : null;
       const scrapEssence = scrapInfo ? scrapInfo.essence : null;
       const scrapEssenceEstimated = scrapInfo ? scrapInfo.isEstimated : false;
       const make = (action: DuplicateAction, reason: string): DuplicateCardAdvice => ({

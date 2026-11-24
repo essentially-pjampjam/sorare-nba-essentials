@@ -2,6 +2,11 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp17 (2026-11-24)
+
+Fixed:
+- Set Scrap Essence Payout Calibration & Live Sync (`duplicateAdvisorMath.ts`, `DuplicateAdvisorSection.tsx`, `sorareDetector.ts`, `sorareDomParser.ts`, `background/index.ts`): replaced the outdated flat star fallback (`5★=500`, `4★=240`, `2★=45`) and wrong `1.5x/2x` edition multipliers with Sorare Set NBA's live-verified `gameplayTier` x edition payout curve (`DNP=5`, `DNP_PLUS=10`, `ROSTER=20`, `ROSTER_PLUS=65`, `IMPACT=200`, `IMPACT_PLUS=630`, `STAR=2,000`, `STAR_PLUS=4,500`, `GOAT=10,000`; `Shiny=1.25x`, `Holo=1.50x`, `Legendary=2.0x` rounded cleanly to Sorare's live `5`/`10` steps). Added `buildLiveTierScrapMap()` so scanning 1 live card calibrates un-scanned peers in the same tier+edition, wired `chrome.storage.onChanged` in `DuplicateAdvisorSection` for instant live updates while Sorare is open, synced live scanned totals in `#jamassist-scrap-hud`, added passive selection-mode DOM scanning, and raised max scannable Essence cap from `10,000` to `25,000`.
+
 ## 3.0.1-exp16 (2026-11-24)
 
 Fixed:
