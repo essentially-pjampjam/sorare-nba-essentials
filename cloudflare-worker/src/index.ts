@@ -2,9 +2,9 @@
  * Cloudflare Workers + D1 backend for pjampjam's Sorare NBA Essentials.
  *
  * Features:
- * - Passwordless 1-time Sorare Profile Verification Challenge -> HMAC-SHA256 signed JWT
- * - Strict anti-bloat guardrails: enum tags only (keep | sell | core | trade),
- *   max 500 tags/user, slug validation, and per-IP/user rate limits in D1
+ * - Official Sorare OAuth2 Code Exchange + Profile Verification fallback -> HMAC-SHA256 signed JWT
+ * - Cross-device sync (GET/PUT /api/state) for card tags, non-secret UI preferences, saved rosters & Wrapped progress
+ * - Strict anti-bloat guardrails: enum tags only, max 500 tags/user, 64 KB state limit, D1 rate limits
  * - Public read endpoint GET /api/tags/:username for gallery overlays
  */
 
@@ -14,13 +14,59 @@ export interface Env {
   MAX_TAGS_PER_USER?: string;
   CHALLENGE_TTL_MINUTES?: string;
   JWT_TTL_DAYS?: string;
+  SORARE_OAUTH_CLIENT_ID?: string;
+  SORARE_CLIENT_SECRET?: string;
+  SORARE_OAUTH_REDIRECT_URI?: string;
 }
 
 type CardTag = "keep" | "sell" | "core" | "trade";
 const ALLOWED_TAGS = new Set<CardTag>(["keep", "sell", "core", "trade"]);
+const RESERVED_CARD_SLUGS = new Set([
+  "common",
+  "limited",
+  "rare",
+  "super_rare",
+  "super-rare",
+  "unique",
+  "all",
+  "pro",
+  "custom",
+  "sets",
+  "boost",
+  "new",
+  "sealed",
+  "vault",
+  "gallery",
+  "cards",
+  "players",
+  "market",
+  "auctions",
+  "offers",
+  "collection",
+  "collections",
+]);
+const ALLOWED_PREF_KEYS = new Set([
+  "theme",
+  "density",
+  "currency",
+  "starDisplayMode",
+  "launcherPosition",
+  "showCardOverlays",
+  "showEssenceMilestones",
+  "trackDailyTasks",
+  "autoOpenOnCraft",
+  "autoOpenOnSorare",
+  "cutoffReminderEnabled",
+  "cutoffReminderMinutesBefore",
+  "alertsEnabled",
+]);
 const USERNAME_RE = /^[a-z0-9_-]{2,40}$/;
 const CARD_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,139}$/i;
 const SORARE_GRAPHQL_URL = "https://api.sorare.com/graphql";
+const SORARE_OAUTH_TOKEN_URL = "https://api.sorare.com/oauth/token";
+const DEFAULT_OAUTH_CLIENT_ID = "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8";
+const DEFAULT_OAUTH_REDIRECT_URI =
+  "https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -81,7 +127,10 @@ async function signJwt(
   return `${signingInput}.${base64UrlEncode(sig)}`;
 }
 
-async function verifyJwt(token: string, secret: string): Promise<{ sub: string } | null> {
+async function verifyJwt(
+  token: string,
+  secret: string,
+): Promise<{ sub: string; uid?: string } | null> {
   try {
     const parts = token.split(".");
     if (parts.length !== 3) return null;
@@ -102,14 +151,58 @@ async function verifyJwt(token: string, secret: string): Promise<{ sub: string }
 
     const parsed = JSON.parse(new TextDecoder().decode(base64UrlDecode(bodyB64))) as {
       sub?: string;
+      uid?: string;
       exp?: number;
     };
     const now = Math.floor(Date.now() / 1000);
     if (!parsed.sub || !parsed.exp || parsed.exp < now) return null;
-    return { sub: parsed.sub };
+    return {
+      sub: parsed.sub,
+      ...(typeof parsed.uid === "string" && parsed.uid ? { uid: parsed.uid } : {}),
+    };
   } catch {
     return null;
   }
+}
+
+function sanitizeCardTagsInput(
+  rawTags: Record<string, unknown>,
+  maxTags: number,
+): { ok: true; entries: Array<[string, CardTag]> } | { ok: false; error: string } {
+  const entries = Object.entries(rawTags);
+  if (entries.length > maxTags) {
+    return { ok: false, error: `Max ${maxTags} tags per manager.` };
+  }
+  const deduped = new Map<string, CardTag>();
+  for (const [slug, rawTag] of entries) {
+    const cleanSlug = slug.trim().toLowerCase();
+    if (!CARD_SLUG_RE.test(cleanSlug) || RESERVED_CARD_SLUGS.has(cleanSlug)) continue;
+    if (typeof rawTag !== "string" || !ALLOWED_TAGS.has(rawTag as CardTag)) {
+      return {
+        ok: false,
+        error: "Invalid tag value. Allowed values: keep, sell, core, trade.",
+      };
+    }
+    deduped.set(cleanSlug, rawTag as CardTag);
+  }
+  return { ok: true, entries: Array.from(deduped.entries()) };
+}
+
+function sanitizePreferencesInput(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!ALLOWED_PREF_KEYS.has(k)) continue;
+    if (typeof v === "string" || typeof v === "boolean" || typeof v === "number") {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function sanitizeArrayCapped(raw: unknown, maxItems: number): unknown[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, maxItems);
 }
 
 async function checkRateLimit(
@@ -293,6 +386,112 @@ export default {
       return json({ username, token });
     }
 
+    // 2b. Official Sorare OAuth2 Code Exchange -> D1 user upsert + signed JWT
+    if (request.method === "POST" && path === "/api/auth/oauth/exchange") {
+      if (!env.JWT_SECRET || !env.SORARE_CLIENT_SECRET) {
+        return json({ error: "Worker OAuth secrets are not configured." }, 500);
+      }
+      const allowed = await checkRateLimit(env.DB, `oauth:${ip}`, 15, 10 * 60_000);
+      if (!allowed) return json({ error: "Too many OAuth sign-in attempts." }, 429);
+
+      const body = (await request.json().catch(() => ({}))) as {
+        code?: string;
+        redirectUri?: string;
+      };
+      const code = typeof body.code === "string" ? body.code.trim() : "";
+      const redirectUri = typeof body.redirectUri === "string" ? body.redirectUri.trim() : "";
+      const expectedRedirect = env.SORARE_OAUTH_REDIRECT_URI ?? DEFAULT_OAUTH_REDIRECT_URI;
+      if (!code || redirectUri !== expectedRedirect) {
+        return json({ error: "Invalid authorization code or redirect URI mismatch." }, 400);
+      }
+
+      const clientId = env.SORARE_OAUTH_CLIENT_ID ?? DEFAULT_OAUTH_CLIENT_ID;
+      const formBody = new URLSearchParams({
+        client_id: clientId,
+        client_secret: env.SORARE_CLIENT_SECRET,
+        code,
+        grant_type: "authorization_code",
+        redirect_uri: redirectUri,
+      }).toString();
+
+      let accessToken = "";
+      try {
+        const tokenRes = await fetch(SORARE_OAUTH_TOKEN_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Accept: "application/json",
+          },
+          body: formBody,
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!tokenRes.ok) {
+          return json({ error: `Sorare token exchange rejected (${tokenRes.status}).` }, 401);
+        }
+        const tokenData = (await tokenRes.json()) as { access_token?: string };
+        accessToken = typeof tokenData.access_token === "string" ? tokenData.access_token : "";
+      } catch {
+        return json({ error: "Failed to contact Sorare OAuth endpoint." }, 502);
+      }
+      if (!accessToken) {
+        return json({ error: "Sorare OAuth response missing access token." }, 401);
+      }
+
+      let slug = "";
+      let sorareUserId = "";
+      let nickname: string | null = null;
+      try {
+        const meRes = await fetch(SORARE_GRAPHQL_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            query: "query CurrentOAuthUser { currentUser { id slug nickname } }",
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!meRes.ok) {
+          return json({ error: "Failed to verify Sorare identity after OAuth." }, 502);
+        }
+        const meJson = (await meRes.json()) as {
+          data?: {
+            currentUser?: { id?: string; slug?: string; nickname?: string | null } | null;
+          };
+        };
+        const u = meJson.data?.currentUser;
+        if (!u?.slug || !u?.id) {
+          return json({ error: "Sorare OAuth account lookup returned empty user." }, 401);
+        }
+        slug = u.slug.trim().toLowerCase();
+        sorareUserId = String(u.id).trim();
+        nickname = u.nickname ?? u.slug;
+      } catch {
+        return json({ error: "Error reading Sorare profile after OAuth." }, 502);
+      }
+      if (!USERNAME_RE.test(slug)) {
+        return json({ error: "Invalid Sorare username slug from OAuth." }, 400);
+      }
+
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(
+        "INSERT INTO users (username, sorare_user_id, nickname, verified_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(username) DO UPDATE SET sorare_user_id = excluded.sorare_user_id, nickname = excluded.nickname, updated_at = excluded.updated_at",
+      )
+        .bind(slug, sorareUserId, nickname, nowIso, nowIso)
+        .run();
+
+      const ttlDays = Math.max(1, Number(env.JWT_TTL_DAYS ?? "30") || 30);
+      const token = await signJwt({ sub: slug, uid: sorareUserId }, env.JWT_SECRET, ttlDays * 86_400);
+      return json({
+        token,
+        username: slug,
+        userId: sorareUserId,
+        nickname,
+      });
+    }
+
     // 3. Authenticated PUT /api/tags (strict enum + max tags anti-bloat guardrail)
     if (request.method === "PUT" && path === "/api/tags") {
       if (!env.JWT_SECRET) {
@@ -302,7 +501,7 @@ export default {
       const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
       const claims = token ? await verifyJwt(token, env.JWT_SECRET) : null;
       if (!claims) {
-        return json({ error: "Unauthorized. Complete Sorare profile verification first." }, 401);
+        return json({ error: "Unauthorized. Complete Sorare sign-in first." }, 401);
       }
 
       const allowed = await checkRateLimit(env.DB, `put:${claims.sub}`, 20, 10 * 60_000);
@@ -316,25 +515,10 @@ export default {
       }
 
       const maxTags = Math.max(10, Number(env.MAX_TAGS_PER_USER ?? "500") || 500);
-      const entries = Object.entries(body.tags);
-      if (entries.length > maxTags) {
-        return json({ error: `Max ${maxTags} tags per manager.` }, 400);
-      }
+      const cleanRes = sanitizeCardTagsInput(body.tags, maxTags);
+      if (!cleanRes.ok) return json({ error: cleanRes.error }, 400);
+      const sanitized = cleanRes.entries;
 
-      const deduped = new Map<string, CardTag>();
-      for (const [slug, rawTag] of entries) {
-        const cleanSlug = slug.trim().toLowerCase();
-        if (!CARD_SLUG_RE.test(cleanSlug)) continue;
-        if (typeof rawTag !== "string" || !ALLOWED_TAGS.has(rawTag as CardTag)) {
-          return json(
-            { error: "Invalid tag value. Allowed values: keep, sell, core, trade." },
-            400,
-          );
-        }
-        deduped.set(cleanSlug, rawTag as CardTag);
-      }
-
-      const sanitized = Array.from(deduped.entries());
       const nowIso = new Date().toISOString();
       const statements: D1PreparedStatement[] = [
         env.DB.prepare("DELETE FROM card_tags WHERE username = ?").bind(claims.sub),
@@ -359,6 +543,166 @@ export default {
       return json({
         username: claims.sub,
         count: sanitized.length,
+        updatedAtIso: nowIso,
+      });
+    }
+
+    // 3b. Cross-Device Cloud Sync GET / PUT /api/state
+    if (path === "/api/state" && (request.method === "GET" || request.method === "PUT")) {
+      if (!env.JWT_SECRET) {
+        return json({ error: "Worker JWT_SECRET is not configured." }, 500);
+      }
+      const authHeader = request.headers.get("Authorization") ?? "";
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const claims = token ? await verifyJwt(token, env.JWT_SECRET) : null;
+      if (!claims) {
+        return json({ error: "Unauthorized. Complete Sorare sign-in first." }, 401);
+      }
+      const userKey = claims.uid || claims.sub;
+
+      if (request.method === "GET") {
+        const tagRows = await env.DB.prepare(
+          "SELECT card_slug, tag, updated_at FROM card_tags WHERE username = ?",
+        )
+          .bind(claims.sub)
+          .all<{ card_slug: string; tag: CardTag; updated_at: string }>();
+
+        const tags: Record<string, CardTag> = {};
+        let latestUpdated: string | null = null;
+        for (const r of tagRows.results ?? []) {
+          if (ALLOWED_TAGS.has(r.tag) && !RESERVED_CARD_SLUGS.has(r.card_slug)) {
+            tags[r.card_slug] = r.tag;
+            if (!latestUpdated || r.updated_at > latestUpdated) {
+              latestUpdated = r.updated_at;
+            }
+          }
+        }
+
+        const stateRow = await env.DB.prepare(
+          "SELECT preferences_json, saved_rosters_json, pro_progress_json, updated_at FROM user_state WHERE user_key = ? OR username = ?",
+        )
+          .bind(userKey, claims.sub)
+          .first<{
+            preferences_json: string;
+            saved_rosters_json: string;
+            pro_progress_json: string;
+            updated_at: string;
+          }>();
+
+        let preferences: Record<string, unknown> = {};
+        let savedRosters: unknown[] = [];
+        let proProgressHistory: unknown[] = [];
+        if (stateRow) {
+          try {
+            preferences = sanitizePreferencesInput(JSON.parse(stateRow.preferences_json));
+          } catch {
+            preferences = {};
+          }
+          try {
+            savedRosters = sanitizeArrayCapped(JSON.parse(stateRow.saved_rosters_json), 25);
+          } catch {
+            savedRosters = [];
+          }
+          try {
+            proProgressHistory = sanitizeArrayCapped(JSON.parse(stateRow.pro_progress_json), 120);
+          } catch {
+            proProgressHistory = [];
+          }
+          if (!latestUpdated || stateRow.updated_at > latestUpdated) {
+            latestUpdated = stateRow.updated_at;
+          }
+        }
+
+        return json({
+          username: claims.sub,
+          userId: claims.uid ?? null,
+          tags,
+          preferences,
+          savedRosters,
+          proProgressHistory,
+          updatedAtIso: latestUpdated,
+        });
+      }
+
+      // PUT /api/state
+      const allowed = await checkRateLimit(env.DB, `state:${claims.sub}`, 30, 10 * 60_000);
+      if (!allowed) return json({ error: "Rate limit exceeded for cloud sync." }, 429);
+
+      const rawText = await request.text();
+      if (rawText.length > 65536) {
+        return json({ error: "Sync payload exceeds 64 KB limit." }, 413);
+      }
+
+      const body = (() => {
+        try {
+          return JSON.parse(rawText) as {
+            tags?: Record<string, unknown>;
+            preferences?: unknown;
+            savedRosters?: unknown;
+            proProgressHistory?: unknown;
+          };
+        } catch {
+          return null;
+        }
+      })();
+      if (!body || typeof body !== "object") {
+        return json({ error: "Invalid JSON payload." }, 400);
+      }
+
+      const maxTags = Math.max(10, Number(env.MAX_TAGS_PER_USER ?? "500") || 500);
+      const cleanTags = sanitizeCardTagsInput(
+        body.tags && typeof body.tags === "object" && !Array.isArray(body.tags) ? body.tags : {},
+        maxTags,
+      );
+      if (!cleanTags.ok) return json({ error: cleanTags.error }, 400);
+
+      const sanitized = cleanTags.entries;
+      const tagsObj: Record<string, CardTag> = {};
+      for (const [s, t] of sanitized) tagsObj[s] = t;
+
+      const preferences = sanitizePreferencesInput(body.preferences);
+      const savedRosters = sanitizeArrayCapped(body.savedRosters, 25);
+      const proProgressHistory = sanitizeArrayCapped(body.proProgressHistory, 120);
+      const nowIso = new Date().toISOString();
+
+      const statements: D1PreparedStatement[] = [
+        env.DB.prepare("DELETE FROM card_tags WHERE username = ?").bind(claims.sub),
+      ];
+      const CHUNK_ROWS = 20;
+      for (let i = 0; i < sanitized.length; i += CHUNK_ROWS) {
+        const chunk = sanitized.slice(i, i + CHUNK_ROWS);
+        const placeholders = chunk.map(() => "(?, ?, ?, ?)").join(", ");
+        const binds: string[] = [];
+        for (const [slug, tag] of chunk) {
+          binds.push(claims.sub, slug, tag, nowIso);
+        }
+        statements.push(
+          env.DB.prepare(
+            `INSERT OR REPLACE INTO card_tags (username, card_slug, tag, updated_at) VALUES ${placeholders}`,
+          ).bind(...binds),
+        );
+      }
+      statements.push(
+        env.DB.prepare(
+          "INSERT OR REPLACE INTO user_state (user_key, username, preferences_json, saved_rosters_json, pro_progress_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ).bind(
+          userKey,
+          claims.sub,
+          JSON.stringify(preferences),
+          JSON.stringify(savedRosters),
+          JSON.stringify(proProgressHistory),
+          nowIso,
+        ),
+      );
+      await env.DB.batch(statements);
+
+      return json({
+        username: claims.sub,
+        userId: claims.uid ?? null,
+        tags: tagsObj,
+        preferences,
+        savedRosters,
+        proProgressHistory,
         updatedAtIso: nowIso,
       });
     }

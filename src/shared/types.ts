@@ -800,10 +800,14 @@ export interface UserSettings {
   cardTags?: Record<string, CardTag>;
   /** Saved 5-card roster presets in Lineups tab. */
   savedRosters?: SavedRosterPreset[];
-  /** Optional Cloudflare Worker base URL for public card tag sync. */
+  /** Optional Cloudflare Worker base URL for cross-device Cloud Sync. */
   cloudSyncWorkerUrl?: string;
   /** Verified Sorare username linked to cloud sync JWT. */
   cloudSyncUsername?: string;
+  /** Immutable Sorare user ID from OAuth2 (slug changes don't lose cloud data). */
+  cloudSyncUserId?: string;
+  /** ISO timestamp of the last successful Cloud Sync pull or push. */
+  cloudLastSyncedAtIso?: string;
   /** Latest GitHub release version dismissed by the user. */
   dismissedUpdateVersion?: string;
   /** Show subtle 25% / 50% / 75% etched milestone lines on the Essence progress tube (default false). */
@@ -1003,6 +1007,18 @@ export type BackgroundRequest =
       workerUrl?: string;
     }
   | { type: "CLOUD_LOGOUT" }
+  | {
+      type: "CLOUD_OAUTH_LOGIN";
+      workerUrl?: string;
+    }
+  | {
+      type: "CLOUD_SYNC_NOW";
+      workerUrl?: string;
+    }
+  | {
+      type: "CLOUD_PULL_STATE";
+      workerUrl?: string;
+    }
   | {
       type: "SET_CARD_TAG_FROM_CONTENT";
       cardSlug: string;
@@ -1217,4 +1233,42 @@ export interface CloudPublicTagsResult {
   username: string;
   tags: Record<string, CardTag>;
   updatedAtIso: string | null;
+}
+
+export interface CloudSyncPreferences {
+  theme?: AppTheme;
+  density?: "cozy" | "compact";
+  currency?: Currency;
+  starDisplayMode?: StarDisplayMode;
+  launcherPosition?: LauncherPosition;
+  showCardOverlays?: boolean;
+  showEssenceMilestones?: boolean;
+  trackDailyTasks?: boolean;
+  autoOpenOnCraft?: boolean;
+  autoOpenOnSorare?: boolean;
+  cutoffReminderEnabled?: boolean;
+  cutoffReminderMinutesBefore?: number;
+  alertsEnabled?: boolean;
+}
+
+export interface CloudSyncStatePayload {
+  username: string;
+  userId?: string;
+  tags: Record<string, CardTag>;
+  preferences: CloudSyncPreferences;
+  savedRosters: SavedRosterPreset[];
+  proProgressHistory: ProProgressRecord[];
+  updatedAtIso: string | null;
+}
+
+export interface CloudOAuthLoginResult {
+  username: string;
+  userId: string;
+  nickname?: string;
+  verified: boolean;
+  restored?: {
+    tags: number;
+    rosters: number;
+    progress: number;
+  };
 }

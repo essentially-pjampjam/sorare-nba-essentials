@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp8",
+    title: "v3.0.1-exp8: M5 Sorare OAuth2 Cloud Sync, Card-Detail Tagging & Active-L5 RW0 Note",
+    items: [
+      "M5 Sign in with Sorare (OAuth2 + Cloudflare D1): added 1-click Sorare OAuth login and cross-device auto-sync for card tags, non-secret UI preferences, saved rosters, and Wrapped Pro progress history (API keys stay local-only).",
+      "On-Page Card-Detail Tagging & Bottom-Right Tiles: moved gallery tile tags to bottom-right, added an inline tag menu left of Sorare's List my Card button on card pages, and eliminated hover/flicker refreshes when updating tags.",
+      "Wrap-Downward Hover Overlays: truncated overlay pills stay crisp and grow downwards clear of Sorare's right-side buttons and OUT/GTD badges instead of shrinking.",
+      "Sam Merrill / Active-L5 RW0 Protection: active starters with stale RW 0 projections receive a cautious discounted L5/L10 blend with an amber RW 0 · Active L5? warning and Cap-Saver value badges in Lineups.",
+    ],
+  },
+  {
     version: "3.0.1-exp7",
     title: "v3.0.1-exp7: Card Tagging Fix, Header Dock Spacing, Left Gallery Stars & Wrapped Redesign",
     items: [

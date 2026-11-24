@@ -64,6 +64,18 @@ export function mergeUserSettingsPatch(
       ? patch.cloudSyncUsername.trim().toLowerCase()
       : current.cloudSyncUsername;
 
+  const nextCloudUserId = workerUrlChanged
+    ? ""
+    : typeof patch.cloudSyncUserId === "string"
+      ? patch.cloudSyncUserId.trim()
+      : current.cloudSyncUserId;
+
+  const nextCloudLastSynced = workerUrlChanged
+    ? ""
+    : typeof patch.cloudLastSyncedAtIso === "string"
+      ? patch.cloudLastSyncedAtIso.trim()
+      : current.cloudLastSyncedAtIso;
+
   const nextEnergyBalance =
     patch.energyBalance === null
       ? null
@@ -204,6 +216,8 @@ export function mergeUserSettingsPatch(
         : current.savedRosters,
     cloudSyncWorkerUrl: nextWorkerUrl,
     cloudSyncUsername: nextCloudUsername,
+    cloudSyncUserId: nextCloudUserId,
+    cloudLastSyncedAtIso: nextCloudLastSynced,
     dismissedUpdateVersion:
       typeof patch.dismissedUpdateVersion === "string"
         ? patch.dismissedUpdateVersion.trim()

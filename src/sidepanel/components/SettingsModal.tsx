@@ -30,7 +30,8 @@ import type {
 } from "../../shared/types";
 import {
   cloudLogout,
-  pushCloudTags,
+  cloudOAuthLogin,
+  cloudSyncNow,
   startCloudAuth,
   verifyCloudAuth,
 } from "../api";
@@ -776,12 +777,12 @@ export function SettingsModal({
           </div>
         </div>
 
-        {/* Optional Cloud Sync & Public Card Tags (Cloudflare Worker + Profile Auth) */}
+        {/* M5: Official Sorare OAuth2 & Cross-Device Cloud Sync */}
         <div className="rounded-xl border border-white/8 bg-[#0b101b] p-3 text-xs">
           <div className="mb-1 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-slate-200">
               <Cloud className="h-3.5 w-3.5 text-sky-300" />
-              Cloud Card Tags Sync (Optional)
+              Sorare Account &amp; Cloud Sync (M5)
             </div>
             {settings.cloudSyncUsername && (
               <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-px text-[10px] font-semibold text-emerald-200">
@@ -790,9 +791,9 @@ export function SettingsModal({
             )}
           </div>
           <p className="mb-2 text-[10.5px] text-slate-400">
-            Card tags (Keep / Sell / Core / Trade) always work 100% locally. Add your Cloudflare
-            Worker URL to verify via your Sorare profile (status, club name, or nickname) and share
-            public gallery tags.
+            Sign in with Sorare OAuth2 to sync card tags (Keep / Sell / Core / Trade), theme &amp;
+            UI preferences, saved rosters, and Wrapped progress across devices. Personal API keys
+            stay strictly local.
           </p>
 
           <div className="flex gap-1.5">
@@ -829,8 +830,47 @@ export function SettingsModal({
           </div>
 
           {!settings.cloudSyncUsername ? (
-            <div className="mt-2 space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="mt-2.5 space-y-2">
+              <button
+                type="button"
+                disabled={cloudBusy || !workerUrlDraft.trim()}
+                onClick={async () => {
+                  const normalized = normalizeCloudWorkerUrl(workerUrlDraft);
+                  if (!normalized) {
+                    setCloudMsg("Save a valid HTTPS Worker URL first.");
+                    return;
+                  }
+                  setCloudBusy(true);
+                  setCloudMsg(null);
+                  try {
+                    const res = await cloudOAuthLogin(normalized);
+                    onUpdateSettings({
+                      cloudSyncWorkerUrl: normalized,
+                      cloudSyncUsername: res.username,
+                      cloudSyncUserId: res.userId,
+                      cloudLastSyncedAtIso: new Date().toISOString(),
+                    });
+                    const restored = res.restored
+                      ? ` Restored ${res.restored.tags} tags, ${res.restored.rosters} rosters & ${res.restored.progress} GW records.`
+                      : "";
+                    setCloudMsg(`Signed in as @${res.username} via Sorare OAuth.${restored}`);
+                  } catch (err) {
+                    setCloudMsg(err instanceof Error ? err.message : "Sorare OAuth sign-in failed.");
+                  } finally {
+                    setCloudBusy(false);
+                  }
+                }}
+                className="w-full rounded-lg border border-sky-400/50 bg-gradient-to-r from-sky-500/25 via-indigo-500/20 to-sky-500/25 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-40"
+              >
+                {cloudBusy ? "Connecting to Sorare..." : "Sign in with Sorare"}
+              </button>
+
+              <details className="rounded-lg border border-white/8 bg-[#111726]/70 px-2.5 py-1.5 text-[10px] text-slate-400">
+                <summary className="cursor-pointer font-semibold text-slate-300 hover:text-white">
+                  Manual Profile Code Verification Fallback
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   disabled={cloudBusy || !workerUrlDraft.trim() || !settings.username.trim()}
@@ -907,40 +947,58 @@ export function SettingsModal({
                   </button>
                 </div>
               )}
+                </div>
+              </details>
             </div>
           ) : (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={cloudBusy || !workerUrlDraft.trim()}
-                onClick={async () => {
-                  setCloudBusy(true);
-                  setCloudMsg(null);
-                  try {
-                    const res = await pushCloudTags(settings.cardTags ?? {}, workerUrlDraft);
-                    setCloudMsg(`Synced ${res.count} public tags to Cloudflare D1.`);
-                  } catch (err) {
-                    setCloudMsg(err instanceof Error ? err.message : "Sync failed.");
-                  } finally {
-                    setCloudBusy(false);
-                  }
-                }}
-                className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
-              >
-                Push {Object.keys(settings.cardTags ?? {}).length} Tags to Cloud
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await cloudLogout();
-                  onUpdateSettings({ cloudSyncUsername: "" });
-                  setCloudMsg("Signed out of Cloud Tag Sync.");
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-[10.5px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
-              >
-                <LogOut className="h-3 w-3" />
-                Sign Out
-              </button>
+            <div className="mt-2.5 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={cloudBusy || !workerUrlDraft.trim()}
+                  onClick={async () => {
+                    setCloudBusy(true);
+                    setCloudMsg(null);
+                    try {
+                      const res = await cloudSyncNow(workerUrlDraft);
+                      onUpdateSettings({
+                        cloudLastSyncedAtIso: res.updatedAtIso ?? new Date().toISOString(),
+                      });
+                      setCloudMsg(
+                        `Synced ${Object.keys(res.tags).length} tags, ${res.savedRosters.length} rosters & ${res.proProgressHistory.length} GW records.`,
+                      );
+                    } catch (err) {
+                      setCloudMsg(err instanceof Error ? err.message : "Sync failed.");
+                    } finally {
+                      setCloudBusy(false);
+                    }
+                  }}
+                  className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                  Sync Now ({Object.keys(settings.cardTags ?? {}).length} tags)
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await cloudLogout();
+                    onUpdateSettings({
+                      cloudSyncUsername: "",
+                      cloudSyncUserId: "",
+                      cloudLastSyncedAtIso: "",
+                    });
+                    setCloudMsg("Signed out of Cloud Sync.");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-[10.5px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
+                >
+                  <LogOut className="h-3 w-3" />
+                  Sign Out
+                </button>
+              </div>
+              {settings.cloudLastSyncedAtIso && (
+                <div className="text-[10px] text-slate-500">
+                  Last synced: {new Date(settings.cloudLastSyncedAtIso).toLocaleString()}
+                </div>
+              )}
             </div>
           )}
 

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { compareCurrentVsOptimalLineups } from "../calculators/lineupOptimizerMath";
+import { isValidCardTagSlug, setCardTagInMap } from "../calculators/cardTagsMath";
 import type { GalleryCard } from "../shared/types";
 import {
+  CARD_OVERLAY_STYLES_CSS,
   classifySorareContext,
   computeOverlayPillFitScale,
   computeTopBarDockPlacement,
@@ -1577,5 +1579,19 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(computeOverlayPillFitScale(320, 140, 0.74)).toBe(0.74);
     expect(computeOverlayPillFitScale(0, 140)).toBe(1);
     expect(computeOverlayPillFitScale(140, 0)).toBe(1);
+  });
+
+  it("wraps hover overlay pills downward without shrinking scale and rejects non-card slugs when setting tags", () => {
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("white-space: normal !important;");
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("transform: none !important;");
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("overflow-wrap: anywhere;");
+
+    expect(isValidCardTagSlug("limited")).toBe(false);
+    expect(isValidCardTagSlug("brook-lopez-2025-limited-109")).toBe(true);
+    const updated = setCardTagInMap({}, "brook-lopez-2025-limited-109", "keep");
+    expect(updated).toEqual({ "brook-lopez-2025-limited-109": "keep" });
+    expect(setCardTagInMap(updated, "limited", "sell")).toEqual({
+      "brook-lopez-2025-limited-109": "keep",
+    });
   });
 });

@@ -2,16 +2,119 @@ import {
   normalizeCloudWorkerUrl,
   sanitizeCardTagsMap,
 } from "../calculators/cardTagsMath";
+import {
+  SORARE_OAUTH_AUTHORIZE_URL,
+  SORARE_OAUTH_CALLBACK_PATH,
+  SORARE_OAUTH_CLIENT_ID,
+} from "../shared/constants";
 import type {
   CardTag,
   CloudAuthChallenge,
   CloudAuthVerifyResult,
+  CloudOAuthLoginResult,
   CloudPublicTagsResult,
+  CloudSyncPreferences,
+  CloudSyncStatePayload,
+  UserSettings,
 } from "../shared/types";
 import { getCached, setCached } from "./cache";
 import { decryptSecret, isEncryptedSecret, sealForStorage } from "./secretStore";
 
 const CLOUD_JWT_STORAGE_KEY = "jamassist_cloud_jwt_v1";
+
+export function extractSyncablePreferences(settings: UserSettings): CloudSyncPreferences {
+  return {
+    theme: settings.theme,
+    density: settings.density,
+    currency: settings.currency,
+    starDisplayMode: settings.starDisplayMode,
+    launcherPosition: settings.launcherPosition,
+    showCardOverlays: settings.showCardOverlays,
+    showEssenceMilestones: settings.showEssenceMilestones,
+    trackDailyTasks: settings.trackDailyTasks,
+    autoOpenOnCraft: settings.autoOpenOnCraft,
+    autoOpenOnSorare: settings.autoOpenOnSorare,
+    cutoffReminderEnabled: settings.cutoffReminderEnabled,
+    cutoffReminderMinutesBefore: settings.cutoffReminderMinutesBefore,
+    alertsEnabled: settings.alertsEnabled,
+  };
+}
+
+function randomOAuthStateHex(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function loginWithSorareOAuth(
+  workerUrlRaw: string,
+): Promise<CloudOAuthLoginResult> {
+  const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
+  if (!baseUrl) {
+    throw new Error("Configure your HTTPS Cloudflare Worker URL first before signing in with Sorare.");
+  }
+  if (!chrome.identity?.launchWebAuthFlow || !chrome.identity?.getRedirectURL) {
+    throw new Error("Chrome identity API is unavailable in this browser context.");
+  }
+
+  const state = randomOAuthStateHex();
+  const redirectUri = chrome.identity.getRedirectURL(SORARE_OAUTH_CALLBACK_PATH);
+  const authUrl = new URL(SORARE_OAUTH_AUTHORIZE_URL);
+  authUrl.searchParams.set("client_id", SORARE_OAUTH_CLIENT_ID);
+  authUrl.searchParams.set("redirect_uri", redirectUri);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", "");
+  authUrl.searchParams.set("state", state);
+
+  const callbackUrlStr = await chrome.identity.launchWebAuthFlow({
+    url: authUrl.toString(),
+    interactive: true,
+  });
+  if (!callbackUrlStr) {
+    throw new Error("Sorare login was cancelled.");
+  }
+
+  const parsed = new URL(callbackUrlStr);
+  const oauthError = parsed.searchParams.get("error");
+  if (oauthError) {
+    throw new Error(`Sorare OAuth denied: ${oauthError}`);
+  }
+  const returnedState = parsed.searchParams.get("state");
+  if (!returnedState || returnedState !== state) {
+    throw new Error("Sorare OAuth state mismatch. Please retry sign-in.");
+  }
+  const code = parsed.searchParams.get("code")?.trim();
+  if (!code) {
+    throw new Error("Missing authorization code from Sorare callback.");
+  }
+
+  const res = await fetch(`${baseUrl}/api/auth/oauth/exchange`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, redirectUri }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    username?: string;
+    userId?: string;
+    nickname?: string;
+    error?: string;
+  };
+  if (!res.ok || !payload.token || !payload.username) {
+    throw new Error(
+      payload.error || `Sorare OAuth exchange failed (${res.status}).`,
+    );
+  }
+
+  await saveCloudJwt(payload.token);
+  return {
+    username: payload.username.trim().toLowerCase(),
+    userId: payload.userId ?? payload.username.trim().toLowerCase(),
+    nickname: payload.nickname,
+    verified: true,
+  };
+}
 
 async function loadCloudJwt(): Promise<string | null> {
   try {
@@ -184,7 +287,7 @@ export async function fetchPublicCloudTags(
       tags?: unknown;
       updatedAtIso?: string | null;
     };
-    const result: CloudPublicTagsResult = {
+  const result: CloudPublicTagsResult = {
       username: payload.username ?? cleanUser,
       tags: sanitizeCardTagsMap(payload.tags),
       updatedAtIso: payload.updatedAtIso ?? null,
@@ -194,4 +297,94 @@ export async function fetchPublicCloudTags(
   } catch {
     return { username: cleanUser, tags: {}, updatedAtIso: null };
   }
+}
+
+export async function pushCloudSyncState(
+  workerUrlRaw: string,
+  state: Omit<CloudSyncStatePayload, "username" | "updatedAtIso">,
+): Promise<CloudSyncStatePayload> {
+  const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
+  if (!baseUrl) {
+    throw new Error("Configure a valid HTTPS Cloudflare Worker URL first.");
+  }
+  const token = await loadCloudJwt();
+  if (!token) {
+    throw new Error("Not authenticated. Sign in with Sorare first.");
+  }
+
+  const sanitizedTags = sanitizeCardTagsMap(state.tags);
+  const res = await fetch(`${baseUrl}/api/state`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      tags: sanitizedTags,
+      preferences: state.preferences ?? {},
+      savedRosters: Array.isArray(state.savedRosters) ? state.savedRosters.slice(0, 25) : [],
+      proProgressHistory: Array.isArray(state.proProgressHistory)
+        ? state.proProgressHistory.slice(0, 120)
+        : [],
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as Partial<CloudSyncStatePayload> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(payload.error || `Failed to push cloud state (${res.status}).`);
+  }
+
+  return {
+    username: payload.username ?? "",
+    userId: payload.userId,
+    tags: sanitizeCardTagsMap(payload.tags ?? sanitizedTags),
+    preferences: payload.preferences ?? state.preferences ?? {},
+    savedRosters: Array.isArray(payload.savedRosters) ? payload.savedRosters : state.savedRosters,
+    proProgressHistory: Array.isArray(payload.proProgressHistory)
+      ? payload.proProgressHistory
+      : state.proProgressHistory,
+    updatedAtIso: payload.updatedAtIso ?? new Date().toISOString(),
+  };
+}
+
+export async function pullCloudSyncState(
+  workerUrlRaw: string,
+): Promise<CloudSyncStatePayload> {
+  const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
+  if (!baseUrl) {
+    throw new Error("Configure a valid HTTPS Cloudflare Worker URL first.");
+  }
+  const token = await loadCloudJwt();
+  if (!token) {
+    throw new Error("Not authenticated. Sign in with Sorare first.");
+  }
+
+  const res = await fetch(`${baseUrl}/api/state`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload = (await res.json().catch(() => ({}))) as Partial<CloudSyncStatePayload> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(payload.error || `Failed to pull cloud state (${res.status}).`);
+  }
+
+  return {
+    username: payload.username ?? "",
+    userId: payload.userId,
+    tags: sanitizeCardTagsMap(payload.tags ?? {}),
+    preferences: payload.preferences ?? {},
+    savedRosters: Array.isArray(payload.savedRosters) ? payload.savedRosters : [],
+    proProgressHistory: Array.isArray(payload.proProgressHistory)
+      ? payload.proProgressHistory
+      : [],
+    updatedAtIso: payload.updatedAtIso ?? null,
+  };
 }

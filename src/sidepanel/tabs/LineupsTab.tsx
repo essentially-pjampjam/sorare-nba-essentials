@@ -2921,12 +2921,32 @@ export function LineupsTab({
                           )}
                           {ev.explicitZeroProjection && !inj && (
                             <span
-                              className="shrink-0 rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[9px] font-semibold text-rose-200"
-                              title="Sorare / RotoWire projects 0 pts in the upcoming slate (likely DNP / out of rotation)"
+                              className={
+                                ev.staleZeroProjActiveForm
+                                  ? "shrink-0 rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-200"
+                                  : "shrink-0 rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[9px] font-semibold text-rose-200"
+                              }
+                              title={
+                                ev.staleZeroProjActiveForm
+                                  ? "Sorare/RotoWire still shows 0, but ESPN has no OUT tag and L5 is active (injury return / late starter update). Discounted 35% in Smart Consensus - verify starting news before lock; low-star active starters unlock cap for stars in Main lineups."
+                                  : "Sorare / RotoWire projects 0 pts in the upcoming slate (likely DNP / out of rotation)"
+                              }
                             >
-                              RW Proj 0 (DNP)
+                              {ev.staleZeroProjActiveForm ? "RW 0 · Active L5?" : "RW Proj 0 (DNP)"}
                             </span>
                           )}
+                          {!inj &&
+                            !ev.explicitZeroProjection &&
+                            c.starCost <= 2 &&
+                            ev.starSurplus >= 4 &&
+                            ev.effectiveScore >= 18 && (
+                              <span
+                                className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[9px] font-semibold text-sky-200"
+                                title="High value-per-star starter (+star surplus): frees star cap in Main lineups so you can pair higher-star anchors."
+                              >
+                                Cap-Saver
+                              </span>
+                            )}
                           {isOnFire && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[9px] font-bold text-amber-200">
                               <Flame className="h-2.5 w-2.5" />

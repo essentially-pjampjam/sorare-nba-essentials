@@ -65,6 +65,8 @@ export interface EvaluatedLineupCard {
   gamesInSlate: number;
   /** True when RotoWire / Sorare explicitly projects 0 pts despite scheduled games (DNP / out of rotation). */
   explicitZeroProjection?: boolean;
+  /** True when Sorare/RW projects 0 despite active recent L5 and no OUT injury (e.g. injury return / late rotation update). */
+  staleZeroProjActiveForm?: boolean;
   /** Skewed (log-normal) score distribution for this slate; all 0 when the player can't score. */
   p10Floor: number;
   p50Median: number;
@@ -401,6 +403,7 @@ function buildCardAnalytics(args: {
   injuryStatus: InjuryStatus;
   gamesInSlate: number;
   noGame: boolean;
+  staleZeroProjActiveForm?: boolean;
   context: SlateContext;
   l5: number | null;
   l10: number | null;
@@ -408,12 +411,14 @@ function buildCardAnalytics(args: {
   EvaluatedLineupCard,
   "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
 > {
-  const { card, effectiveScore, injuryStatus, gamesInSlate, noGame, context, l5, l10 } = args;
+  const { card, effectiveScore, injuryStatus, gamesInSlate, noGame, staleZeroProjActiveForm, context, l5, l10 } = args;
   const riskTags: string[] = [];
   const upsideTags: string[] = [];
   if (noGame) riskTags.push("0G: no game this slate");
   if (card.sorareClassicProjected === 0 && !noGame) {
-    riskTags.push("RW Proj 0 (DNP)");
+    riskTags.push(
+      staleZeroProjActiveForm ? "RW 0 · Active L5 (Verify mins)" : "RW Proj 0 (DNP)",
+    );
   }
   if (injuryStatus === "OUT") riskTags.push("OUT (injury)");
   else if (injuryStatus !== "ACTIVE") {
@@ -433,6 +438,7 @@ function buildCardAnalytics(args: {
   // Bench / low-minute players and uncertain situations swing more.
   let cv = BASE_PLAYER_CV;
   if ((l10 ?? 0) < 15) cv += 0.1;
+  if (staleZeroProjActiveForm) cv += 0.15;
   if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
   if (context.backToBack) cv += 0.05;
   if (context.blowout) cv += 0.05;
@@ -553,13 +559,32 @@ export function evaluateCardForLineup(
 
   // Smart consensus blends Sorare projected + schedule-adjusted L5 + baseline L10.
   // Weight RotoWire projected minutes highest (0.55) as the strongest DFS signal.
-  // When Sorare / RotoWire explicitly projects 0 (DNP / out of rotation), respect 0.0 instead of inflating with L5/L10.
+  // When Sorare/RW projects 0: if ESPN shows OUT or L5=0, treat as hard 0.0 DNP. If ACTIVE with L5 > 0
+  // (e.g. player just cleared to start while Sorare's cached RW projection is stale), apply a 35%-discounted
+  // recent-form blend with an "RW 0 · Active L5" warning so Main lineups can still spot Cap-Saver returns.
+  const isStaleZeroWithActiveForm =
+    isExplicitZeroProj &&
+    injuryStatus !== "OUT" &&
+    typeof l5 === "number" &&
+    Number.isFinite(l5) &&
+    l5 > 0;
+  const activeRecentW =
+    (avgAdjL5 !== null ? 0.65 : 0) + (avgAdjL10 !== null ? 0.35 : 0);
+  const recentFormFallback =
+    activeRecentW > 0
+      ? ((avgAdjL5 ?? 0) * (avgAdjL5 !== null ? 0.65 : 0) +
+          (avgAdjL10 ?? 0) * (avgAdjL10 !== null ? 0.35 : 0)) /
+        activeRecentW
+      : 0;
+
   const projWeight = sorareProj !== null ? 0.55 : 0;
   const l5Weight = avgAdjL5 !== null ? 0.25 : 0;
   const l10Weight = avgAdjL10 !== null ? 0.20 : 0;
   const totalW = projWeight + l5Weight + l10Weight;
   const blended = isExplicitZeroProj
-    ? 0
+    ? isStaleZeroWithActiveForm
+      ? recentFormFallback * 0.65
+      : 0
     : totalW > 0
       ? ((sorareProj ?? 0) * projWeight +
           (avgAdjL5 ?? 0) * l5Weight +
@@ -610,6 +635,7 @@ export function evaluateCardForLineup(
     injuryStatus,
     gamesInSlate,
     noGame,
+    staleZeroProjActiveForm: isStaleZeroWithActiveForm && !noGame,
     context,
     l5,
     l10,
@@ -624,6 +650,7 @@ export function evaluateCardForLineup(
     injuryStatus,
     gamesInSlate,
     ...(isExplicitZeroProj ? { explicitZeroProjection: true } : {}),
+    ...(isStaleZeroWithActiveForm && !noGame ? { staleZeroProjActiveForm: true } : {}),
     ...analytics,
     boostSummary: {
       powerMultiplier: card.powerMultiplier,

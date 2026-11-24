@@ -53,9 +53,15 @@ describe("mergeUserSettingsPatch", () => {
     expect(next.walletBalance?.energyAmount).toBe(325);
 
     // Subsequent save without changing Worker URL preserves cloudSyncUsername & cardTags
-    const second = mergeUserSettingsPatch(next, { cloudSyncUsername: "PJAMPJAM" }, "key123");
+    const second = mergeUserSettingsPatch(
+      next,
+      { cloudSyncUsername: "PJAMPJAM", cloudSyncUserId: "uid-42", cloudLastSyncedAtIso: "2026-11-24T03:00:00Z" },
+      "key123",
+    );
     expect(second.workerUrlChanged).toBe(false);
     expect(second.next.cloudSyncUsername).toBe("pjampjam");
+    expect(second.next.cloudSyncUserId).toBe("uid-42");
+    expect(second.next.cloudLastSyncedAtIso).toBe("2026-11-24T03:00:00Z");
     expect(second.next.cardTags).toEqual({ "card-1": "keep", "card-2": "sell" });
 
     // Nulling energyBalance clears it

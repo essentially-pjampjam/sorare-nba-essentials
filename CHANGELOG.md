@@ -2,6 +2,17 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp8 (2026-11-24)
+
+Added:
+- M5 Official Sorare OAuth2 & Cross-Device Cloud Sync (`manifest.json`, `cloudSyncClient.ts`, `cloudflare-worker/`, `background/index.ts`, `SettingsModal.tsx`): added `"identity"` permission and 1-click **"Sign in with Sorare"** via `chrome.identity.launchWebAuthFlow` + `/api/auth/oauth/exchange`, plus debounced `GET / PUT /api/state` sync across devices for card tags, non-secret UI preferences, saved rosters, and Wrapped Pro progress history (keeping personal API keys strictly local).
+- Card Detail Tag Button (`sorareDetector.ts`): injects a synced interactive tag pill immediately left of Sorare's `List my Card` button on `/nba/cards/<slug>` pages with the matching frosted menu.
+- Stale `RW 0` Active-Form & Cap-Saver Notes (`lineupOptimizerMath.ts`, `LineupsTab.tsx`): when Sorare/RotoWire still shows `0` while ESPN is not `OUT` and recent `L5 > 0` (e.g., returning starters like Sam Merrill), Smart Consensus applies a cautious 35%-discounted L5/L10 blend with an amber **`RW 0 · Active L5?`** warning pill plus subtle **`Cap-Saver`** tags for low-star value starters.
+
+Changed & Fixed:
+- Wrap-Downward Hover Card Overlays (`sorareDetector.ts`): removed shrinking hover scale so truncated overlay pills never get smaller; hover expands smoothly downward in wrapped lines cleanly clear of right-side Sorare buttons and `OUT`/`GTD` badges.
+- Bottom-Right Card Tile Tags & Zero-Flicker In-Place Sync (`sorareDetector.ts`): moved gallery tile tag buttons to **bottom-right** and updated tag edits in-place via `syncRenderedCardTagsInPlace()` without tearing down or refreshing untouched card overlays.
+
 ## 3.0.1-exp7 (2026-11-24)
 
 Fixed:

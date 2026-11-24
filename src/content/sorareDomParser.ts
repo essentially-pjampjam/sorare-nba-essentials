@@ -2108,3 +2108,97 @@ export function computeOverlayPillFitScale(
   const raw = safeWidth / naturalWidth;
   return Math.max(minScale, Math.min(1, Math.round(raw * 1000) / 1000));
 }
+
+/** Shared CSS rules for gallery overlay pills (downward multi-line wrap on hover, never shrinking) and tag popovers. */
+export const CARD_OVERLAY_STYLES_CSS = `
+      .jamassist-card-overlay-pill {
+        white-space: nowrap !important;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: var(--jam-safe-w, calc(100% - 62px));
+        will-change: max-height, padding;
+      }
+      .jamassist-card-overlay-host:hover > .jamassist-card-overlay-pill,
+      .jamassist-card-overlay-pill:hover {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        line-height: 1.28 !important;
+        border-radius: 10px !important;
+        padding: 3.5px 7.5px !important;
+        max-width: var(--jam-safe-w, calc(100% - 62px)) !important;
+        transform: none !important;
+        z-index: 34 !important;
+      }
+      .jamassist-card-tag-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+        backdrop-filter: blur(10px) saturate(140%);
+        -webkit-backdrop-filter: blur(10px) saturate(140%);
+      }
+      .jamassist-card-tag-btn:hover {
+        filter: brightness(1.14);
+      }
+      .jamassist-card-tag-btn:focus-visible,
+      .jamassist-tag-opt:focus-visible,
+      .jamassist-tag-clear:focus-visible {
+        outline: 2px solid #38bdf8;
+        outline-offset: 1px;
+      }
+      .jamassist-tag-opt {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding: 4px 8px;
+        border-radius: 7px;
+        border: 1px solid transparent;
+        background: transparent;
+        font-size: 10.5px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+        transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+      }
+      .jamassist-tag-opt:hover:not([data-active="true"]) {
+        background: rgba(255, 255, 255, 0.09);
+        color: #ffffff !important;
+      }
+      .jamassist-tag-clear {
+        width: 100%;
+        margin-top: 3px;
+        padding: 4px 8px;
+        border: none;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 0 0 6px 6px;
+        background: transparent;
+        color: #fda4af;
+        font-size: 10px;
+        font-weight: 600;
+        text-align: left;
+        cursor: pointer;
+        transition: background-color 130ms ease;
+      }
+      .jamassist-tag-clear:hover {
+        background: rgba(244, 63, 94, 0.16);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .jamassist-card-overlay-pill {
+          transition:
+            border-radius 160ms ease,
+            padding 160ms ease,
+            box-shadow 160ms ease;
+        }
+        .jamassist-card-tag-btn {
+          transition: filter 150ms ease, transform 150ms ease, border-color 150ms ease;
+        }
+        .jamassist-card-tag-btn:hover {
+          transform: translateY(-1px);
+        }
+      }
+    `;

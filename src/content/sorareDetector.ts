@@ -6,8 +6,8 @@
  * Imports only ./sorareDomParser (inlined by Rollup into a classic zero-import/zero-export IIFE).
  */
 import {
+  CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
-  computeOverlayPillFitScale,
   computeTopBarDockPlacement,
   extractCardSlugFromTextOrHref,
   extractOpenLineupsFromDocument,
@@ -26,6 +26,7 @@ import {
   toggleManualCompletion,
   type DailyManualCompletionState,
 } from "../calculators/dailyChecklistMath";
+import { isValidCardTagSlug } from "../calculators/cardTagsMath";
 import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
 (() => {
@@ -866,6 +867,25 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     };
   }
 
+  let lastOverlayBaseSig = "";
+
+  function computeOverlayBaseSignature(rawObj: unknown): string {
+    if (!rawObj || typeof rawObj !== "object") return "";
+    const rec = rawObj as {
+      ownedPlayerSlugs?: unknown[];
+      firstOwnerPlayerSlugs?: unknown[];
+      byCardSlug?: Record<string, unknown>;
+      byRarity?: Record<string, unknown>;
+      ownUsername?: unknown;
+    };
+    const u = typeof rec.ownUsername === "string" ? rec.ownUsername.trim().toLowerCase() : "";
+    const ownedLen = Array.isArray(rec.ownedPlayerSlugs) ? rec.ownedPlayerSlugs.length : 0;
+    const firstLen = Array.isArray(rec.firstOwnerPlayerSlugs) ? rec.firstOwnerPlayerSlugs.length : 0;
+    const cardKeys = rec.byCardSlug ? Object.keys(rec.byCardSlug).length : 0;
+    const rarityKeys = rec.byRarity ? Object.keys(rec.byRarity).sort().join(",") : "";
+    return `${u}|${ownedLen}|${firstLen}|${cardKeys}|${rarityKeys}`;
+  }
+
   function applyRawOverlayLookup(rawObj: unknown): void {
     if (!rawObj || typeof rawObj !== "object") return;
     const rec = rawObj as {
@@ -902,9 +922,13 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     const ownCardTags: Record<string, string> = {};
     if (rec.ownCardTags && typeof rec.ownCardTags === "object") {
       for (const [k, v] of Object.entries(rec.ownCardTags)) {
-        if (typeof v === "string" && v) ownCardTags[k.toLowerCase()] = v;
+        const cleanSlug = k.trim().toLowerCase();
+        if (typeof v === "string" && v && isValidCardTagSlug(cleanSlug)) {
+          ownCardTags[cleanSlug] = v;
+        }
       }
     }
+    lastOverlayBaseSig = computeOverlayBaseSignature(rawObj);
     overlayLookup = {
       ...top,
       byRarity,
@@ -912,6 +936,20 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       ownCardTags,
       ownUsername: typeof rec.ownUsername === "string" ? rec.ownUsername.trim().toLowerCase() : "",
     };
+  }
+
+  function syncRenderedCardTagsInPlace(): void {
+    document
+      .querySelectorAll<HTMLButtonElement>(".jamassist-card-tag-btn[data-card-slug]")
+      .forEach((btn) => {
+        const slug = btn.dataset.cardSlug;
+        if (!slug) return;
+        const desired = overlayLookup.ownCardTags[slug] ?? null;
+        const current = btn.dataset.activeTag || null;
+        if (desired === current) return;
+        const layout = btn.classList.contains("jamassist-detail-tag-btn") ? "inline" : "tile";
+        applyCardTagButtonStyle(btn, desired, layout);
+      });
   }
 
   function parseFlagsFromStorage(rawFlags: unknown): void {
@@ -949,7 +987,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   function clearDecoratedCardOverlays(): void {
     document
       .querySelectorAll<HTMLElement>(
-        ".jamassist-card-overlay-pill, .jamassist-card-tag-btn, .jamassist-tag-popover",
+        ".jamassist-card-overlay-pill, .jamassist-card-tag-btn, .jamassist-tag-popover, .jamassist-detail-tag-wrap",
       )
       .forEach((el) => el.remove());
     document
@@ -1019,8 +1057,16 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         renderDailyChecklistOverlay();
       }
       if (changes.jamassist_overlay_lookup_v1?.newValue) {
-        applyRawOverlayLookup(changes.jamassist_overlay_lookup_v1.newValue);
-        scheduleCardRedecoration(true);
+        const nextRaw = changes.jamassist_overlay_lookup_v1.newValue;
+        const prevBase = lastOverlayBaseSig;
+        const nextBase = computeOverlayBaseSignature(nextRaw);
+        applyRawOverlayLookup(nextRaw);
+        if (prevBase && prevBase === nextBase) {
+          // Pure tag edit: update only changed card tag pills in-place without clearing/flickering any card.
+          syncRenderedCardTagsInPlace();
+        } else {
+          scheduleCardRedecoration(true);
+        }
       }
     });
   } catch {
@@ -2103,92 +2149,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     if (document.getElementById("jamassist-card-overlay-styles")) return;
     const style = document.createElement("style");
     style.id = "jamassist-card-overlay-styles";
-    style.textContent = `
-      .jamassist-card-overlay-pill {
-        white-space: nowrap !important;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        transform-origin: left top;
-        max-width: var(--jam-safe-w, calc(100% - 62px));
-        will-change: transform, max-width;
-      }
-      .jamassist-card-overlay-host:hover > .jamassist-card-overlay-pill,
-      .jamassist-card-overlay-pill:hover {
-        white-space: nowrap !important;
-        max-width: calc(var(--jam-safe-w, calc(100% - 62px)) / var(--jam-hover-scale, 1)) !important;
-        transform: scale(var(--jam-hover-scale, 1));
-        z-index: 26 !important;
-      }
-      .jamassist-card-tag-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        white-space: nowrap;
-        backdrop-filter: blur(10px) saturate(140%);
-        -webkit-backdrop-filter: blur(10px) saturate(140%);
-      }
-      .jamassist-card-tag-btn:hover {
-        filter: brightness(1.14);
-      }
-      .jamassist-card-tag-btn:focus-visible,
-      .jamassist-tag-opt:focus-visible,
-      .jamassist-tag-clear:focus-visible {
-        outline: 2px solid #38bdf8;
-        outline-offset: 1px;
-      }
-      .jamassist-tag-opt {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        width: 100%;
-        padding: 4px 8px;
-        border-radius: 7px;
-        border: 1px solid transparent;
-        background: transparent;
-        font-size: 10.5px;
-        font-weight: 600;
-        cursor: pointer;
-        text-align: left;
-        transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
-      }
-      .jamassist-tag-opt:hover:not([data-active="true"]) {
-        background: rgba(255, 255, 255, 0.09);
-        color: #ffffff !important;
-      }
-      .jamassist-tag-clear {
-        width: 100%;
-        margin-top: 3px;
-        padding: 4px 8px;
-        border: none;
-        border-top: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 0 0 6px 6px;
-        background: transparent;
-        color: #fda4af;
-        font-size: 10px;
-        font-weight: 600;
-        text-align: left;
-        cursor: pointer;
-        transition: background-color 130ms ease;
-      }
-      .jamassist-tag-clear:hover {
-        background: rgba(244, 63, 94, 0.16);
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        .jamassist-card-overlay-pill {
-          transition:
-            transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-            max-width 180ms cubic-bezier(0.22, 1, 0.36, 1),
-            box-shadow 180ms ease;
-        }
-        .jamassist-card-tag-btn {
-          transition: filter 150ms ease, transform 150ms ease, border-color 150ms ease;
-        }
-        .jamassist-card-tag-btn:hover {
-          transform: translateY(-1px);
-        }
-      }
-    `;
+    style.textContent = CARD_OVERLAY_STYLES_CSS;
     (document.head ?? document.documentElement).appendChild(style);
   }
 
@@ -2324,13 +2285,18 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     return ON_PAGE_TAG_SPECS.find((s) => s.value === tag) ?? null;
   }
 
-  function applyCardTagButtonStyle(btn: HTMLButtonElement, tag: string | null): void {
+  function applyCardTagButtonStyle(
+    btn: HTMLButtonElement,
+    tag: string | null,
+    layout: "tile" | "inline" = "tile",
+  ): void {
     const spec = getTagVisualSpec(tag);
+    btn.dataset.activeTag = tag ?? "";
     btn.replaceChildren();
     if (spec) {
       const dot = document.createElement("span");
-      dot.style.width = "5.5px";
-      dot.style.height = "5.5px";
+      dot.style.width = layout === "inline" ? "7px" : "5.5px";
+      dot.style.height = layout === "inline" ? "7px" : "5.5px";
       dot.style.borderRadius = "999px";
       dot.style.background = spec.dot;
       dot.style.boxShadow = `0 0 6px ${spec.dot}`;
@@ -2341,14 +2307,26 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     } else {
       btn.textContent = "+ Tag";
     }
-    btn.style.position = "absolute";
-    btn.style.bottom = "7px";
-    btn.style.left = "7px";
+    if (layout === "inline") {
+      btn.style.position = "relative";
+      btn.style.bottom = "";
+      btn.style.right = "";
+      btn.style.left = "";
+      btn.style.height = "34px";
+      btn.style.padding = "0 12px";
+      btn.style.fontSize = "11.5px";
+    } else {
+      btn.style.position = "absolute";
+      btn.style.bottom = "7px";
+      btn.style.right = "7px";
+      btn.style.left = "";
+      btn.style.height = "";
+      btn.style.padding = spec ? "2.5px 7px" : "2.5px 7.5px";
+      btn.style.fontSize = "9.5px";
+    }
     btn.style.zIndex = "25";
     btn.style.pointerEvents = "auto";
-    btn.style.padding = spec ? "2.5px 7px" : "2.5px 7.5px";
     btn.style.borderRadius = "999px";
-    btn.style.fontSize = "9.5px";
     btn.style.fontWeight = "700";
     btn.style.letterSpacing = "0.03em";
     btn.style.cursor = "pointer";
@@ -2365,6 +2343,207 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       btn.style.border = "1px solid rgba(255, 255, 255, 0.22)";
       btn.style.color = "#cbd5e1";
     }
+  }
+
+  function openTagPopoverForButton(
+    tagBtn: HTMLButtonElement,
+    anchorEl: HTMLElement,
+    cardSlug: string,
+    placement: "above-right" | "below-right",
+  ): void {
+    const existingHere = anchorEl.querySelector<HTMLElement>(".jamassist-tag-popover");
+    document
+      .querySelectorAll<HTMLElement>(".jamassist-tag-popover")
+      .forEach((p) => p.remove());
+    if (existingHere) return;
+
+    const layout: "tile" | "inline" =
+      tagBtn.classList.contains("jamassist-detail-tag-btn") ? "inline" : "tile";
+    const pop = document.createElement("div");
+    pop.className = "jamassist-tag-popover";
+    pop.setAttribute("role", "menu");
+    pop.style.position = "absolute";
+    if (placement === "below-right") {
+      pop.style.top = "calc(100% + 6px)";
+      pop.style.right = "0px";
+    } else {
+      pop.style.bottom = "30px";
+      pop.style.right = "7px";
+    }
+    pop.style.zIndex = "42";
+    pop.style.display = "flex";
+    pop.style.flexDirection = "column";
+    pop.style.gap = "2px";
+    pop.style.minWidth = "112px";
+    pop.style.padding = "5px";
+    pop.style.borderRadius = "12px";
+    pop.style.background = "rgba(11, 16, 27, 0.96)";
+    pop.style.border = "1px solid rgba(255, 255, 255, 0.16)";
+    pop.style.boxShadow =
+      "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 28px rgba(0, 0, 0, 0.82)";
+    pop.style.backdropFilter = "blur(14px) saturate(145%)";
+    pop.style.fontFamily =
+      '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif';
+    pop.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+
+    const hdr = document.createElement("div");
+    hdr.textContent = "CARD TAG";
+    hdr.style.padding = "2px 6px 4px";
+    hdr.style.fontSize = "8.5px";
+    hdr.style.fontWeight = "800";
+    hdr.style.letterSpacing = "0.08em";
+    hdr.style.color = "#94a3b8";
+    pop.appendChild(hdr);
+
+    const curTag = overlayLookup.ownCardTags[cardSlug] ?? null;
+    const commitTag = (nextVal: "keep" | "sell" | "core" | "trade" | null) => {
+      if (nextVal) overlayLookup.ownCardTags[cardSlug] = nextVal;
+      else delete overlayLookup.ownCardTags[cardSlug];
+      applyCardTagButtonStyle(tagBtn, nextVal, layout);
+      pop.remove();
+      try {
+        chrome.runtime.sendMessage({
+          type: "SET_CARD_TAG_FROM_CONTENT",
+          cardSlug,
+          tag: nextVal,
+        });
+      } catch {
+        // Ignore
+      }
+    };
+
+    for (const opt of ON_PAGE_TAG_SPECS) {
+      const itemBtn = document.createElement("button");
+      itemBtn.type = "button";
+      itemBtn.className = "jamassist-tag-opt";
+      itemBtn.setAttribute("role", "menuitem");
+      const active = curTag === opt.value;
+      if (active) itemBtn.dataset.active = "true";
+
+      const left = document.createElement("span");
+      left.style.display = "inline-flex";
+      left.style.alignItems = "center";
+      left.style.gap = "6px";
+      const dot = document.createElement("span");
+      dot.style.width = "6.5px";
+      dot.style.height = "6.5px";
+      dot.style.borderRadius = "999px";
+      dot.style.background = opt.dot;
+      dot.style.boxShadow = active ? `0 0 7px ${opt.dot}` : "none";
+      dot.style.flexShrink = "0";
+      const lbl = document.createElement("span");
+      lbl.textContent = opt.label;
+      left.append(dot, lbl);
+      itemBtn.appendChild(left);
+
+      if (active) {
+        const chk = document.createElement("span");
+        chk.textContent = "✓";
+        chk.style.fontSize = "9.5px";
+        chk.style.fontWeight = "800";
+        itemBtn.appendChild(chk);
+        itemBtn.style.background = opt.activeBg;
+        itemBtn.style.borderColor = opt.activeBorder;
+        itemBtn.style.color = opt.activeText;
+      } else {
+        itemBtn.style.color = opt.text;
+      }
+
+      itemBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        commitTag(active ? null : opt.value);
+      });
+      pop.appendChild(itemBtn);
+    }
+
+    if (curTag) {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "jamassist-tag-clear";
+      clearBtn.setAttribute("role", "menuitem");
+      clearBtn.textContent = "Clear Tag";
+      clearBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        commitTag(null);
+      });
+      pop.appendChild(clearBtn);
+    }
+
+    anchorEl.appendChild(pop);
+  }
+
+  function injectCardDetailTagControl(): void {
+    const m = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
+    const rawSlug = m?.[1]?.toLowerCase() ?? "";
+    if (!rawSlug || !isValidCardTagSlug(rawSlug)) {
+      document.querySelectorAll<HTMLElement>(".jamassist-detail-tag-wrap").forEach((el) => el.remove());
+      return;
+    }
+    const rarity = detectRarityFromHrefOrRoute(rawSlug, window.location.href);
+    if (rarity === "common") return;
+
+    const existing = document.querySelector<HTMLElement>(
+      `.jamassist-detail-tag-wrap[data-card-slug="${rawSlug}"]`,
+    );
+    if (existing) return;
+
+    document.querySelectorAll<HTMLElement>(".jamassist-detail-tag-wrap").forEach((el) => el.remove());
+    const mainEl = document.querySelector("main") ?? document.body;
+    if (!mainEl) return;
+
+    const buttons = mainEl.querySelectorAll<HTMLElement>("button, a");
+    let listBtn: HTMLElement | null = null;
+    for (const el of buttons) {
+      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (/^(?:list my card|edit listing|cancel listing|unlist)$/i.test(txt) && isElementVisible(el)) {
+        listBtn = el;
+        break;
+      }
+    }
+    if (!listBtn || !listBtn.parentElement) return;
+
+    const parent = listBtn.parentElement;
+    const wrap = document.createElement("div");
+    wrap.className = "jamassist-detail-tag-wrap";
+    wrap.dataset.cardSlug = rawSlug;
+    wrap.style.position = "relative";
+    wrap.style.display = "inline-flex";
+    wrap.style.alignItems = "center";
+    wrap.style.flexShrink = "0";
+    wrap.style.marginRight = "8px";
+    try {
+      const parentCs = window.getComputedStyle(parent);
+      if (
+        parentCs.display.includes("flex") &&
+        parentCs.flexDirection !== "column" &&
+        parentCs.justifyContent === "space-between" &&
+        listBtn.previousElementSibling
+      ) {
+        wrap.style.marginLeft = "auto";
+      }
+    } catch {
+      // Ignore style inspect errors in VM DOM
+    }
+
+    const tagBtn = document.createElement("button");
+    tagBtn.type = "button";
+    tagBtn.className = "jamassist-card-tag-btn jamassist-detail-tag-btn";
+    tagBtn.dataset.cardSlug = rawSlug;
+    applyCardTagButtonStyle(tagBtn, overlayLookup.ownCardTags[rawSlug] ?? null, "inline");
+    tagBtn.title = "Choose card tag (Keep / Sell / Core / Trade)";
+    tagBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openTagPopoverForButton(tagBtn, wrap, rawSlug, "below-right");
+    });
+
+    wrap.appendChild(tagBtn);
+    parent.insertBefore(wrap, listBtn);
   }
 
   function detectRightTopOverlayGutter(host: HTMLElement, tileRect: DOMRect, compactTile: boolean): number {
@@ -2414,6 +2593,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     let hasMoreAnchors = false;
     try {
       ensureCardOverlayStyles();
+      injectCardDetailTagControl();
       await ensurePublicGalleryTagsForRoute();
       const anchors = Array.from(
         document.querySelectorAll<HTMLAnchorElement>(
@@ -2528,7 +2708,9 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 const leftInset = compactTile ? 5 : 7;
                 const pill = document.createElement("div");
                 pill.className = "jamassist-card-overlay-pill";
-                pill.textContent = compactTile ? tags[0] : tags.slice(0, 2).join(" • ");
+                // Keep full tags string in textContent: CSS ellipsis caps at 1 line at rest,
+                // and hover wraps cleanly downwards without shrinking font size or touching right-side buttons.
+                pill.textContent = tags.join(" • ");
                 pill.title = tags.join(" • ");
                 pill.style.position = "absolute";
                 pill.style.top = compactTile ? "5px" : "7px";
@@ -2569,9 +2751,9 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                   "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 10px rgba(0, 0, 0, 0.55)";
                 hostContainer.appendChild(pill);
 
-                // Measure natural single-line width vs safe zone left of Sorare's right-side hover buttons & OUT/GTD badge,
-                // and refresh dynamically on mouseenter when Sorare mounts/shows hover-only Add-to-List buttons.
-                const syncPillHoverScale = () => {
+                // Measure safe zone left of Sorare's right-side hover buttons & OUT/GTD badge,
+                // refreshing on mouseenter when Sorare mounts/shows hover-only Add-to-List buttons.
+                const syncPillSafeWidth = () => {
                   const liveRect = hostContainer.getBoundingClientRect();
                   const effectiveRect = liveRect.width >= 56 ? liveRect : rect;
                   const liveRightGutter = detectRightTopOverlayGutter(
@@ -2583,15 +2765,8 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                     "--jam-safe-w",
                     `calc(100% - ${leftInset + liveRightGutter}px)`,
                   );
-                  const safeWidthPx = Math.max(
-                    48,
-                    Math.floor(effectiveRect.width - leftInset - liveRightGutter),
-                  );
-                  const naturalWidthPx = pill.scrollWidth > 0 ? pill.scrollWidth + 4 : 0;
-                  const fitScale = computeOverlayPillFitScale(naturalWidthPx, safeWidthPx, 0.62);
-                  pill.style.setProperty("--jam-hover-scale", String(fitScale));
                 };
-                syncPillHoverScale();
+                syncPillSafeWidth();
                 if (!hostContainer.dataset.jamHoverScaleBound) {
                   hostContainer.dataset.jamHoverScaleBound = "1";
                   hostContainer.addEventListener(
@@ -2614,25 +2789,13 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                         "--jam-safe-w",
                         `calc(100% - ${lInset + liveRightGutter}px)`,
                       );
-                      const safeWidthPx = Math.max(
-                        48,
-                        Math.floor(liveRect.width - lInset - liveRightGutter),
-                      );
-                      const naturalWidthPx =
-                        activePill.scrollWidth > 0 ? activePill.scrollWidth + 4 : 0;
-                      const fitScale = computeOverlayPillFitScale(
-                        naturalWidthPx,
-                        safeWidthPx,
-                        0.62,
-                      );
-                      activePill.style.setProperty("--jam-hover-scale", String(fitScale));
                     },
                     { passive: true },
                   );
                 }
               }
 
-              // On the manager's own Pro gallery, provide a Gallery-matched frosted popover Tag menu (non-Common cards only).
+              // On the manager's own Pro gallery, provide a bottom-right Gallery-matched frosted popover Tag menu (non-Common cards only).
               if (
                 canTagProCards &&
                 cardSlug &&
@@ -2644,128 +2807,12 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 tagBtn.type = "button";
                 tagBtn.className = "jamassist-card-tag-btn";
                 tagBtn.dataset.cardSlug = cardSlug;
-                applyCardTagButtonStyle(tagBtn, ownTag ?? null);
+                applyCardTagButtonStyle(tagBtn, ownTag ?? null, "tile");
                 tagBtn.title = "Choose card tag (Keep / Sell / Core / Trade)";
                 tagBtn.addEventListener("click", (e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  const existingHere = hostContainer.querySelector<HTMLElement>(".jamassist-tag-popover");
-                  document
-                    .querySelectorAll<HTMLElement>(".jamassist-tag-popover")
-                    .forEach((p) => p.remove());
-                  if (existingHere) return;
-
-                  const pop = document.createElement("div");
-                  pop.className = "jamassist-tag-popover";
-                  pop.setAttribute("role", "menu");
-                  pop.style.position = "absolute";
-                  pop.style.bottom = "30px";
-                  pop.style.left = "7px";
-                  pop.style.zIndex = "42";
-                  pop.style.display = "flex";
-                  pop.style.flexDirection = "column";
-                  pop.style.gap = "2px";
-                  pop.style.minWidth = "108px";
-                  pop.style.padding = "5px";
-                  pop.style.borderRadius = "12px";
-                  pop.style.background = "rgba(11, 16, 27, 0.96)";
-                  pop.style.border = "1px solid rgba(255, 255, 255, 0.16)";
-                  pop.style.boxShadow =
-                    "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 28px rgba(0, 0, 0, 0.82)";
-                  pop.style.backdropFilter = "blur(14px) saturate(145%)";
-                  pop.style.fontFamily =
-                    '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif';
-                  pop.addEventListener("click", (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                  });
-
-                  const hdr = document.createElement("div");
-                  hdr.textContent = "CARD TAG";
-                  hdr.style.padding = "2px 6px 4px";
-                  hdr.style.fontSize = "8.5px";
-                  hdr.style.fontWeight = "800";
-                  hdr.style.letterSpacing = "0.08em";
-                  hdr.style.color = "#94a3b8";
-                  pop.appendChild(hdr);
-
-                  const curTag = overlayLookup.ownCardTags[cardSlug] ?? null;
-                  const commitTag = (nextVal: "keep" | "sell" | "core" | "trade" | null) => {
-                    if (nextVal) overlayLookup.ownCardTags[cardSlug] = nextVal;
-                    else delete overlayLookup.ownCardTags[cardSlug];
-                    applyCardTagButtonStyle(tagBtn, nextVal);
-                    pop.remove();
-                    try {
-                      chrome.runtime.sendMessage({
-                        type: "SET_CARD_TAG_FROM_CONTENT",
-                        cardSlug,
-                        tag: nextVal,
-                      });
-                    } catch {
-                      // Ignore
-                    }
-                  };
-
-                  for (const opt of ON_PAGE_TAG_SPECS) {
-                    const itemBtn = document.createElement("button");
-                    itemBtn.type = "button";
-                    itemBtn.className = "jamassist-tag-opt";
-                    itemBtn.setAttribute("role", "menuitem");
-                    const active = curTag === opt.value;
-                    if (active) itemBtn.dataset.active = "true";
-
-                    const left = document.createElement("span");
-                    left.style.display = "inline-flex";
-                    left.style.alignItems = "center";
-                    left.style.gap = "6px";
-                    const dot = document.createElement("span");
-                    dot.style.width = "6.5px";
-                    dot.style.height = "6.5px";
-                    dot.style.borderRadius = "999px";
-                    dot.style.background = opt.dot;
-                    dot.style.boxShadow = active ? `0 0 7px ${opt.dot}` : "none";
-                    dot.style.flexShrink = "0";
-                    const lbl = document.createElement("span");
-                    lbl.textContent = opt.label;
-                    left.append(dot, lbl);
-                    itemBtn.appendChild(left);
-
-                    if (active) {
-                      const chk = document.createElement("span");
-                      chk.textContent = "✓";
-                      chk.style.fontSize = "9.5px";
-                      chk.style.fontWeight = "800";
-                      itemBtn.appendChild(chk);
-                      itemBtn.style.background = opt.activeBg;
-                      itemBtn.style.borderColor = opt.activeBorder;
-                      itemBtn.style.color = opt.activeText;
-                    } else {
-                      itemBtn.style.color = opt.text;
-                    }
-
-                    itemBtn.addEventListener("click", (ev) => {
-                      ev.preventDefault();
-                      ev.stopPropagation();
-                      commitTag(active ? null : opt.value);
-                    });
-                    pop.appendChild(itemBtn);
-                  }
-
-                  if (curTag) {
-                    const clearBtn = document.createElement("button");
-                    clearBtn.type = "button";
-                    clearBtn.className = "jamassist-tag-clear";
-                    clearBtn.setAttribute("role", "menuitem");
-                    clearBtn.textContent = "Clear Tag";
-                    clearBtn.addEventListener("click", (ev) => {
-                      ev.preventDefault();
-                      ev.stopPropagation();
-                      commitTag(null);
-                    });
-                    pop.appendChild(clearBtn);
-                  }
-
-                  hostContainer.appendChild(pop);
+                  openTagPopoverForButton(tagBtn, hostContainer, cardSlug, "above-right");
                 });
                 hostContainer.appendChild(tagBtn);
               }
@@ -2808,7 +2855,10 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     renderDailyChecklistOverlay();
     applyLauncherPositionStyles();
     if (isNbaSorareUrl(window.location.href)) {
+      injectCardDetailTagControl();
       void decorateSorareCardTiles();
+    } else {
+      document.querySelectorAll<HTMLElement>(".jamassist-detail-tag-wrap").forEach((el) => el.remove());
     }
   };
 

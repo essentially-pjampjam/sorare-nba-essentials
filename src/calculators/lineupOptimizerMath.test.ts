@@ -971,25 +971,41 @@ describe("resolveSyncedLineupCardSlugs", () => {
 });
 
 describe("M1 critical fixes: RotoWire 0.0 DNP & 2-step cap-reallocation swaps", () => {
-  it("treats explicit sorareClassicProjected: 0 as DNP (0.0 pts) in blended_smart and sorare_projected when team plays", () => {
-    const dnpCard = makeCard("sam-merrill", "Sam Merrill", 19.0, 0, {
+  it("treats explicit sorareClassicProjected: 0 as DNP when L5=0/OUT, and flags discounted active L5 returns in blended_smart", () => {
+    const games = { "cleveland-cavaliers": 2 };
+
+    // True DNP / zero recent form stays hard 0.0
+    const trueDnp = makeCard("bench-dnp", "Bench DNP", 19.0, 0, {
+      l5: 0,
+      starCost: 1.5,
+      teamSlug: "cleveland-cavaliers",
+    });
+    const dnpSmart = evaluateCardForLineup(trueDnp, "blended_smart", new Map(), {}, games);
+    expect(dnpSmart.explicitZeroProjection).toBe(true);
+    expect(dnpSmart.staleZeroProjActiveForm).toBeUndefined();
+    expect(dnpSmart.effectiveScore).toBe(0);
+    expect(dnpSmart.riskTags).toContain("RW Proj 0 (DNP)");
+
+    // Active L5 player whose RW feed is still stale at 0 (Sam Merrill return case)
+    const returningCard = makeCard("sam-merrill", "Sam Merrill", 19.0, 0, {
       l5: 20.9,
       starCost: 1.5,
       teamSlug: "cleveland-cavaliers",
     });
-    const games = { "cleveland-cavaliers": 2 };
-
-    const smartEv = evaluateCardForLineup(dnpCard, "blended_smart", new Map(), {}, games);
+    const smartEv = evaluateCardForLineup(returningCard, "blended_smart", new Map(), {}, games);
     expect(smartEv.explicitZeroProjection).toBe(true);
-    expect(smartEv.effectiveScore).toBe(0);
-    expect(smartEv.riskTags).toContain("RW Proj 0 (DNP)");
+    expect(smartEv.staleZeroProjActiveForm).toBe(true);
+    expect(smartEv.effectiveScore).toBeGreaterThan(10);
+    expect(smartEv.effectiveScore).toBeLessThan(22);
+    expect(smartEv.riskTags).toContain("RW 0 · Active L5 (Verify mins)");
 
-    const rwEv = evaluateCardForLineup(dnpCard, "sorare_projected", new Map(), {}, games);
+    // Strict Sorare Fixture Predictor still honors 0.0
+    const rwEv = evaluateCardForLineup(returningCard, "sorare_projected", new Map(), {}, games);
     expect(rwEv.explicitZeroProjection).toBe(true);
     expect(rwEv.effectiveScore).toBe(0);
 
     // Explicit L10 / custom fallback still uses user's chosen baseline
-    const l10Ev = evaluateCardForLineup(dnpCard, "sorare_l10", new Map(), {}, games);
+    const l10Ev = evaluateCardForLineup(returningCard, "sorare_l10", new Map(), {}, games);
     expect(l10Ev.effectiveScore).toBeGreaterThan(0);
 
     // Null projection (no RotoWire entry) still blends L5/L10 as before

@@ -87,8 +87,12 @@ import {
 } from "./portfolioStore";
 import {
   clearCloudSession,
+  extractSyncablePreferences,
   fetchPublicCloudTags,
+  loginWithSorareOAuth,
+  pullCloudSyncState,
   pushCloudCardTags,
+  pushCloudSyncState,
   startCloudBioAuth,
   verifyCloudBioAuth,
 } from "./cloudSyncClient";
@@ -488,8 +492,106 @@ async function loadSettings(): Promise<UserSettings> {
   return merged;
 }
 
+let cloudAutoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function syncCloudFullStateNow(
+  workerUrlOverride?: string,
+): Promise<import("../shared/types").CloudSyncStatePayload> {
+  const settings = await loadSettings();
+  const workerUrl = workerUrlOverride?.trim() || settings.cloudSyncWorkerUrl?.trim() || "";
+  if (!workerUrl) {
+    throw new Error("Configure a valid HTTPS Cloudflare Worker URL first.");
+  }
+  const progress = await loadProProgressHistory();
+  const res = await pushCloudSyncState(workerUrl, {
+    tags: settings.cardTags ?? {},
+    preferences: extractSyncablePreferences(settings),
+    savedRosters: settings.savedRosters ?? [],
+    proProgressHistory: progress,
+  });
+  const { sorareApiKey: _omitSecret, ...publicSettings } = settings;
+  await chrome.storage.local.set({
+    [SETTINGS_KEY]: {
+      ...publicSettings,
+      cloudLastSyncedAtIso: res.updatedAtIso ?? new Date().toISOString(),
+    },
+  });
+  return res;
+}
+
+function scheduleAutoCloudSync(): void {
+  if (cloudAutoSyncTimer !== null) {
+    clearTimeout(cloudAutoSyncTimer);
+  }
+  cloudAutoSyncTimer = setTimeout(() => {
+    cloudAutoSyncTimer = null;
+    void loadSettings().then((s) => {
+      if (s.cloudSyncUsername && s.cloudSyncWorkerUrl) {
+        return syncCloudFullStateNow(s.cloudSyncWorkerUrl);
+      }
+      return undefined;
+    }).catch(() => undefined);
+  }, 2500);
+}
+
+async function pullAndMergeCloudState(
+  workerUrlOverride?: string,
+): Promise<{
+  state: import("../shared/types").CloudSyncStatePayload;
+  restored: { tags: number; rosters: number; progress: number };
+}> {
+  const current = await loadSettings();
+  const workerUrl = workerUrlOverride?.trim() || current.cloudSyncWorkerUrl?.trim() || "";
+  const pulled = await pullCloudSyncState(workerUrl);
+
+  const mergedTags = { ...pulled.tags, ...(current.cardTags ?? {}) };
+  const rosterById = new Map<string, import("../shared/types").SavedRosterPreset>();
+  for (const r of pulled.savedRosters) {
+    if (r?.id) rosterById.set(r.id, r);
+  }
+  for (const r of current.savedRosters ?? []) {
+    if (r?.id) rosterById.set(r.id, r);
+  }
+  const mergedRosters = Array.from(rosterById.values()).slice(0, 25);
+
+  const localProg = await loadProProgressHistory();
+  const progByKey = new Map<string, ProProgressRecord>();
+  for (const p of [...pulled.proProgressHistory, ...localProg]) {
+    if (p?.fixtureSlug && p?.lineupId) {
+      progByKey.set(`${p.fixtureSlug}::${p.lineupId}`, p);
+    }
+  }
+  const mergedProgress = Array.from(progByKey.values()).slice(0, 120);
+  await chrome.storage.local.set({ [PRO_PROGRESS_KEY]: mergedProgress });
+
+  await saveSettings(
+    {
+      ...(pulled.preferences ?? {}),
+      cardTags: mergedTags,
+      savedRosters: mergedRosters,
+      cloudLastSyncedAtIso: pulled.updatedAtIso ?? new Date().toISOString(),
+    },
+    { skipCloudSync: true },
+  );
+
+  return {
+    state: {
+      ...pulled,
+      tags: mergedTags,
+      savedRosters: mergedRosters,
+      proProgressHistory: mergedProgress,
+    },
+    restored: {
+      tags: Object.keys(pulled.tags).length,
+      rosters: pulled.savedRosters.length,
+      progress: pulled.proProgressHistory.length,
+    },
+  };
+}
+
 async function saveSettings(
   patch: Partial<UserSettings>,
+  options?: { skipCloudSync?: boolean },
 ): Promise<UserSettings> {
   const current = await loadSettings();
   // The panel only ever sees a masked key ("••••abcd"): a masked value means "unchanged".
@@ -533,6 +635,28 @@ async function saveSettings(
   }
   applyNetworkMode(next);
   syncAlertTrackerAlarm(next);
+  if (!options?.skipCloudSync && next.cloudSyncUsername && next.cloudSyncWorkerUrl) {
+    const syncTriggers: Array<keyof UserSettings> = [
+      "cardTags",
+      "savedRosters",
+      "theme",
+      "density",
+      "currency",
+      "starDisplayMode",
+      "launcherPosition",
+      "showCardOverlays",
+      "showEssenceMilestones",
+      "trackDailyTasks",
+      "autoOpenOnCraft",
+      "autoOpenOnSorare",
+      "cutoffReminderEnabled",
+      "cutoffReminderMinutesBefore",
+      "alertsEnabled",
+    ];
+    if (syncTriggers.some((k) => patch[k] !== undefined)) {
+      scheduleAutoCloudSync();
+    }
+  }
   return next;
 }
 
@@ -1052,6 +1176,7 @@ async function recordProProgress(lineups: CurrentLineupEntry[], benchmarks: Lead
   if (!lineups.some((l) => l.rank != null)) return;
   const next = mergeProProgressHistory(await loadProProgressHistory(), lineups, benchmarks, Date.now());
   await chrome.storage.local.set({ [PRO_PROGRESS_KEY]: next });
+  scheduleAutoCloudSync();
 }
 
 const inFlightGalleryByKey = new Map<string, Promise<GalleryResult | null>>();
@@ -2164,8 +2289,35 @@ async function handleMessage(
       }
       case "CLOUD_LOGOUT": {
         await clearCloudSession();
-        await saveSettings({ cloudSyncUsername: "" });
+        await saveSettings(
+          { cloudSyncUsername: "", cloudSyncUserId: "", cloudLastSyncedAtIso: "" },
+          { skipCloudSync: true },
+        );
         return { ok: true, data: true };
+      }
+      case "CLOUD_OAUTH_LOGIN": {
+        const current = await loadSettings();
+        const workerUrl = msg.workerUrl?.trim() || current.cloudSyncWorkerUrl?.trim() || "";
+        const loginRes = await loginWithSorareOAuth(workerUrl);
+        await saveSettings(
+          {
+            cloudSyncWorkerUrl: workerUrl,
+            cloudSyncUsername: loginRes.username,
+            cloudSyncUserId: loginRes.userId,
+          },
+          { skipCloudSync: true },
+        );
+        const merged = await pullAndMergeCloudState(workerUrl);
+        await syncCloudFullStateNow(workerUrl);
+        return { ok: true, data: { ...loginRes, restored: merged.restored } };
+      }
+      case "CLOUD_SYNC_NOW": {
+        const res = await syncCloudFullStateNow(msg.workerUrl);
+        return { ok: true, data: res };
+      }
+      case "CLOUD_PULL_STATE": {
+        const res = await pullAndMergeCloudState(msg.workerUrl);
+        return { ok: true, data: res.state };
       }
       case "SET_CARD_TAG_FROM_CONTENT": {
         const cleanSlug = typeof msg.cardSlug === "string" ? msg.cardSlug.trim().toLowerCase() : "";

@@ -21,7 +21,9 @@ import type {
   CardTag,
   CloudAuthChallenge,
   CloudAuthVerifyResult,
+  CloudOAuthLoginResult,
   CloudPublicTagsResult,
+  CloudSyncStatePayload,
   PlayerPricePoint,
   PortfolioPnlResult,
   PortfolioSnapshot,
@@ -525,4 +527,25 @@ export function fetchPublicCloudTags(
 
 export function cloudLogout(): Promise<boolean> {
   return sendBackground<boolean>({ type: "CLOUD_LOGOUT" });
+}
+
+export function cloudOAuthLogin(workerUrl?: string): Promise<CloudOAuthLoginResult> {
+  return sendBackground<CloudOAuthLoginResult>({
+    type: "CLOUD_OAUTH_LOGIN",
+    workerUrl,
+  });
+}
+
+export function cloudSyncNow(workerUrl?: string): Promise<CloudSyncStatePayload> {
+  return sendBackground<CloudSyncStatePayload>({
+    type: "CLOUD_SYNC_NOW",
+    workerUrl,
+  });
+}
+
+export function cloudPullState(workerUrl?: string): Promise<CloudSyncStatePayload> {
+  return sendBackground<CloudSyncStatePayload>({
+    type: "CLOUD_PULL_STATE",
+    workerUrl,
+  });
 }
