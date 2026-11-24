@@ -285,7 +285,7 @@ export async function recordSquadSnapshotToLedger(
     );
     const myRank = rankIdx >= 0 ? rankIdx + 1 : null;
     const minLineups = Math.max(1, step.minimumLineups || 3);
-    const isCleared = /^(?:CLAIMED|COMPLETED|WON|SETTLED)$/i.test(step.state);
+    const isCleared = /^(?:CLAIMED|COMPLETED|WON|FINISHED|SETTLED|ACHIEVED)$/i.test(step.state);
     const carriedStage = isCleared && myRank !== null && myRank <= minLineups;
     const key = `${snap.squadName.toLowerCase()}:${step.target}:w${weekBucket}`;
     const prev = byKey.get(key);
@@ -350,6 +350,15 @@ export async function recordScrapEventToLedger(
       delta: safeEssence,
       source: "scrap",
     });
+    // Advance the stored common Essence baseline so the immediate post-scrap DOM sync
+    // does not double-count the exact same Essence gain.
+    const prevCommon = ledger.lastEssenceByRarity?.common;
+    if (typeof prevCommon === "number" && Number.isFinite(prevCommon)) {
+      ledger.lastEssenceByRarity = {
+        ...ledger.lastEssenceByRarity,
+        common: prevCommon + safeEssence,
+      };
+    }
   }
   return saveWrappedLedger(ledger);
 }

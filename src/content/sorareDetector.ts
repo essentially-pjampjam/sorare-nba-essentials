@@ -3927,9 +3927,17 @@ import type {
     for (const el of Array.from(barCandidates)) {
       if (!(el instanceof HTMLElement)) continue;
       if (el.closest("#jamassist-scrap-hud, #jamassist-lineup-hud")) continue;
-      if (el.childElementCount > 5) continue;
+      if (el.childElementCount > 10) continue;
       const txt = (el.textContent ?? "").replace(/\s+/g, " ").trim();
       if (txt.length >= 6 && txt.length <= 90 && isScrapSelectionBarText(txt) && isElementVisible(el)) {
+        return true;
+      }
+      if (
+        (el.tagName.toLowerCase() === "button" || el.getAttribute("role") === "button") &&
+        isElementVisible(el) &&
+        isScrapConfirmationButtonText(getScrapControlLabel(el)) &&
+        !isInsideGalleryCardCell(el)
+      ) {
         return true;
       }
     }
@@ -3942,9 +3950,8 @@ import type {
       if (!isElementVisible(b) || isInsideScrapConfirmBar(b)) continue;
       const lbl = (b.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase();
       if (
-        /^(?:selected|deselect|unselect|select to scrap|select for scrap|select for scrapping|select card|select)$/.test(
-          lbl,
-        ) &&
+        (/^(?:selected|deselect|unselect|remove|added)$/.test(lbl) ||
+          isPerCardScrapSelectButtonText(lbl, true)) &&
         isInsideGalleryCardCell(b)
       ) {
         visibleSelectButtons += 1;
@@ -3954,30 +3961,45 @@ import type {
     return false;
   }
 
-  function isTileAlreadySelectedForScrap(cell: HTMLElement): boolean {
-    if (cell.getAttribute("data-jamassist-scrap-picked") === "1") return true;
-    if (cell.querySelector('[data-jamassist-scrap-picked="1"]')) return true;
+  /** Checks Sorare's own DOM attributes/buttons/checkboxes to tell if a card tile is selected for scrapping. */
+  function isTileSelectedBySorareDom(cell: HTMLElement): boolean {
     if (
       cell.getAttribute("aria-checked") === "true" ||
       cell.getAttribute("aria-selected") === "true" ||
-      cell.getAttribute("aria-pressed") === "true"
+      cell.getAttribute("aria-pressed") === "true" ||
+      cell.getAttribute("data-selected") === "true" ||
+      cell.getAttribute("data-state") === "checked" ||
+      cell.getAttribute("data-checked") === "true"
     ) {
       return true;
     }
     const checkedCb = cell.querySelector(
-      'input[type="checkbox"]:checked, [role="checkbox"][aria-checked="true"]',
+      'input[type="checkbox"]:checked, [role="checkbox"][aria-checked="true"], [data-state="checked"], [data-selected="true"]',
     );
     if (checkedCb) return true;
     const btns = Array.from(cell.querySelectorAll('button, [role="button"]'));
     for (const b of btns) {
       if (!(b instanceof HTMLElement) || b.closest(".jamassist-card-tag-btn, .jamassist-card-overlay-pill")) continue;
       const lbl = `${b.textContent ?? ""} ${b.getAttribute("aria-label") ?? ""}`.trim().toLowerCase();
-      if (/\b(?:selected|deselect|unselect|remove from scrap)\b/.test(lbl)) return true;
-      if (b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-checked") === "true") {
+      if (/\b(?:selected|deselect|unselect|remove from scrap|cancel scrap)\b/.test(lbl) || /^remove$/.test(lbl)) {
+        return true;
+      }
+      if (
+        b.getAttribute("aria-pressed") === "true" ||
+        b.getAttribute("aria-checked") === "true" ||
+        b.getAttribute("data-selected") === "true" ||
+        b.getAttribute("data-state") === "checked"
+      ) {
         return true;
       }
     }
     return false;
+  }
+
+  function isTileAlreadySelectedForScrap(cell: HTMLElement): boolean {
+    if (cell.getAttribute("data-jamassist-scrap-picked") === "1") return true;
+    if (cell.querySelector('[data-jamassist-scrap-picked="1"]')) return true;
+    return isTileSelectedBySorareDom(cell);
   }
 
   function getScrapControlLabel(el: HTMLElement): string {
@@ -4108,10 +4130,18 @@ import type {
         const belowCard =
           !imgRect || imgRect.height < 40 || btnRect.top >= imgRect.bottom - 20;
         if (!belowCard || btnRect.width < 52 || btnRect.height < 24) continue;
+        if (
+          btn.getAttribute("aria-pressed") === "true" ||
+          btn.getAttribute("aria-checked") === "true" ||
+          btn.getAttribute("data-state") === "checked" ||
+          btn.getAttribute("data-selected") === "true"
+        ) {
+          continue;
+        }
         const lbl = getScrapControlLabel(btn).toLowerCase();
         if (isScrapConfirmationButtonText(lbl)) continue;
         if (
-          /\b(?:selected|unselect|deselect|remove|cancel|list|sell|buy|trade|seal|boost|info|detail|view|open|edit|more|menu)\b/.test(
+          /\b(?:selected|unselect|deselect|remove|added|picked|cancel|list|sell|buy|trade|seal|boost|info|detail|view|open|edit|more|menu)\b/.test(
             lbl,
           )
         ) {
@@ -4122,6 +4152,45 @@ import type {
     }
 
     return null;
+  }
+
+  /** Opens a card action menu trigger, including Radix UI menus that listen to pointerdown. */
+  function openMenuTrigger(btn: HTMLElement): void {
+    const rect = btn.getBoundingClientRect();
+    const cx = Math.round(rect.left + rect.width / 2);
+    const cy = Math.round(rect.top + rect.height / 2);
+    if (typeof PointerEvent === "function") {
+      try {
+        btn.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: cx,
+            clientY: cy,
+            pointerType: "mouse",
+            isPrimary: true,
+          }),
+        );
+      } catch {
+        // Non-fatal synthetic pointerdown
+      }
+    }
+    try {
+      btn.dispatchEvent(
+        new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: cx,
+          clientY: cy,
+          view: window,
+        }),
+      );
+    } catch {
+      // Non-fatal synthetic mousedown
+    }
+    btn.click();
   }
 
   function findCardActionMenuButton(cell: HTMLElement): HTMLElement | null {
@@ -4558,16 +4627,38 @@ import type {
 
       const checkUnlocked = () => {
         if (!waitingForFirstCard || aborted) return;
-        const cellAlreadySelected =
-          pendingFirstCell && document.contains(pendingFirstCell)
-            ? isTileAlreadySelectedForScrap(pendingFirstCell)
-            : false;
-        if (!isScrapSelectionModeActive() && !cellAlreadySelected) return;
+        const target = targets[idx];
+        let matchedSelectedCell: HTMLElement | null =
+          pendingFirstCell && document.contains(pendingFirstCell) && isTileSelectedBySorareDom(pendingFirstCell)
+            ? pendingFirstCell
+            : null;
+        const modeActive = isScrapSelectionModeActive();
+        if (!modeActive && !matchedSelectedCell) return;
+
+        // If React remounted the card wrapper on entering scrap mode, find the selected tile for targets[idx].
+        if (!matchedSelectedCell && target) {
+          const normName = normalizeNameForMatch(target.playerName);
+          const slugLower = target.playerSlug.trim().toLowerCase();
+          const candidates = document.querySelectorAll(
+            'img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
+          );
+          for (const node of Array.from(candidates)) {
+            const c = findScrapCardCell(node);
+            if (!c || c.closest("#jamassist-scrap-hud") || !isTileSelectedBySorareDom(c)) continue;
+            const hay = `${c.textContent ?? ""} ${node.getAttribute("alt") ?? ""} ${node.getAttribute("src") ?? ""} ${node.getAttribute("href") ?? ""}`;
+            if (
+              (slugLower && hay.toLowerCase().includes(slugLower)) ||
+              (normName && normalizeNameForMatch(hay).includes(normName))
+            ) {
+              matchedSelectedCell = c;
+              break;
+            }
+          }
+        }
 
         // Reconcile if the user selected the highlighted target card so we never click/deselect it.
-        const target = targets[idx];
-        if (cellAlreadySelected && pendingFirstCell && target && pickedCounts[idx] < target.count) {
-          pendingFirstCell.setAttribute("data-jamassist-scrap-picked", "1");
+        if (matchedSelectedCell && target && pickedCounts[idx] < target.count) {
+          matchedSelectedCell.setAttribute("data-jamassist-scrap-picked", "1");
           pickedCounts[idx] += 1;
           totalPicked += 1;
           if (pickedCounts[idx] >= target.count) {
@@ -4666,10 +4757,27 @@ import type {
 
       const clickScrapControlOnCell = (
         cell: HTMLElement,
+        wasFirstSelection: boolean,
         done: (picked: boolean, openedCardDetail: boolean) => void,
       ): void => {
         const inMulti = isScrapSelectionModeActive();
         revealCardScrapControls(cell);
+
+        const verifySelectionAfterClick = () => {
+          if (isCardDetailLocation(window.location.pathname, window.location.search)) {
+            tryCloseOpenCardDetailDrawer();
+            done(false, true);
+            return;
+          }
+          // On the 1st card, confirm Sorare actually entered scrap selection mode or selected the card
+          // so we never falsely report a pick when CSS :hover blocked synthetic selection.
+          if (wasFirstSelection && !isScrapSelectionModeActive() && !isTileSelectedBySorareDom(cell)) {
+            done(false, false);
+            return;
+          }
+          cell.setAttribute("data-jamassist-scrap-picked", "1");
+          done(true, false);
+        };
 
         const tryDirectOrMenu = () => {
           if (aborted) {
@@ -4680,25 +4788,15 @@ import type {
           if (directControl && !isInsideScrapConfirmBar(directControl)) {
             highlightTile(cell);
             directControl.click();
-            // Verify after a short tick that Sorare stayed in the gallery and didn't navigate into a card view.
-            timers.push(
-              window.setTimeout(() => {
-                if (isCardDetailLocation(window.location.pathname, window.location.search)) {
-                  tryCloseOpenCardDetailDrawer();
-                  done(false, true);
-                  return;
-                }
-                cell.setAttribute("data-jamassist-scrap-picked", "1");
-                done(true, false);
-              }, 160),
-            );
+            // Verify after a short tick that Sorare stayed in the gallery and activated selection.
+            timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 220 : 160));
             return;
           }
 
           // Fallback: check if the card cell has a kebab/more-actions menu button containing "Select to scrap".
           const menuBtn = findCardActionMenuButton(cell);
           if (menuBtn && !isInsideScrapConfirmBar(menuBtn)) {
-            menuBtn.click();
+            openMenuTrigger(menuBtn);
             timers.push(
               window.setTimeout(() => {
                 if (aborted) {
@@ -4709,17 +4807,7 @@ import type {
                 if (menuItem && !isInsideScrapConfirmBar(menuItem)) {
                   highlightTile(cell);
                   menuItem.click();
-                  timers.push(
-                    window.setTimeout(() => {
-                      if (isCardDetailLocation(window.location.pathname, window.location.search)) {
-                        tryCloseOpenCardDetailDrawer();
-                        done(false, true);
-                        return;
-                      }
-                      cell.setAttribute("data-jamassist-scrap-picked", "1");
-                      done(true, false);
-                    }, 160),
-                  );
+                  timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 220 : 160));
                 } else {
                   // Close menu cleanly without clicking anything destructive.
                   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -4754,7 +4842,7 @@ import type {
         if (cells.length > 0 && remaining > 0) {
           const nextCell = cells[0];
           const wasFirstSelection = totalPicked === 0 && !isScrapSelectionModeActive();
-          clickScrapControlOnCell(nextCell, (picked, openedDetail) => {
+          clickScrapControlOnCell(nextCell, wasFirstSelection, (picked, openedDetail) => {
             if (aborted) return;
             if (openedDetail) {
               running = false;

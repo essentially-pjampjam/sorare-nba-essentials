@@ -97,4 +97,69 @@ describe("SorareClient.fetchPlayerPriceHistory (live schema contract)", () => {
     expect(pts).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("uses OAuth Bearer for currentUser sales in fetchWrappedAccountActivity even when APIKEY is also configured, and skips currentUser when APIKEY-only", async () => {
+    const capturedHeaders: Array<Record<string, string>> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const hdrs = (init?.headers ?? {}) as Record<string, string>;
+      capturedHeaders.push(hdrs);
+      return new Response(
+        JSON.stringify({
+          data: {
+            currentUser: {
+              tokenOffers: {
+                nodes: [
+                  {
+                    id: "sale-1",
+                    acceptedAt: "2026-11-10T12:00:00Z",
+                    senderSide: {
+                      nfts: [
+                        {
+                          slug: "nikola-jokic-2026-limited-1",
+                          rarityTyped: "limited",
+                          metadata: { playerDisplayName: "Nikola Jokic" },
+                        },
+                      ],
+                    },
+                    receiverSide: {
+                      amounts: { eurCents: 6500, usdCents: 7000, referenceCurrency: "EUR" },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. APIKEY only (no OAuth): should NOT call currentUser
+    const clientApiOnly = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, minSpacingMs: 0 }));
+    clientApiOnly.setApiKey("test-api-key");
+    const resApiOnly = await clientApiOnly.fetchWrappedAccountActivity({
+      cards: [],
+      currency: "EUR",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(resApiOnly.sales).toEqual([]);
+
+    // 2. APIKEY + OAuth token: MUST send Authorization: Bearer for currentUser sales query
+    const clientBoth = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, minSpacingMs: 0 }));
+    clientBoth.setApiKey("test-api-key");
+    clientBoth.setOAuthToken("test-oauth-jwt");
+    const resBoth = await clientBoth.fetchWrappedAccountActivity({
+      cards: [],
+      currency: "EUR",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(capturedHeaders[0]["Authorization"]).toBe("Bearer test-oauth-jwt");
+    expect(resBoth.sales).toHaveLength(1);
+    expect(resBoth.sales[0]).toMatchObject({
+      id: "sale-1",
+      playerName: "Nikola Jokic",
+      priceCents: 6500,
+    });
+  });
 });

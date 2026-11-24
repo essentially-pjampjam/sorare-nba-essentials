@@ -51,6 +51,8 @@ describe("v3.0.1-exp14 Set Scrap Safety & Per-Card Button Matching", () => {
     expect(isScrapConfirmationButtonText("Scrap 2 cards for 90 Essence")).toBe(true);
     expect(isScrapConfirmationButtonText("Confirm Scrap")).toBe(true);
     expect(isScrapConfirmationButtonText("Scrap all")).toBe(true);
+    expect(isScrapConfirmationButtonText("Scrap +45")).toBe(true);
+    expect(isScrapConfirmationButtonText("Scrap 1")).toBe(true);
     expect(isScrapConfirmationButtonText("Select to scrap")).toBe(false);
     expect(isScrapConfirmationButtonText("Select")).toBe(false);
 

@@ -134,4 +134,44 @@ describe("wrappedHistoryStore persistence & deduplication", () => {
     expect(ledger.syncedWithAuth).toBe("oauth");
     expect(ledger.lastSyncedAtMs).toBeGreaterThan(0);
   });
+
+  it("does not double-count Common Essence when a scrap event is followed by a DOM balance sync, and counts FINISHED squad stages", async () => {
+    await recordEssenceBalancesToLedger("pjampjam", { common: 100 }, "balance_sync", 1000);
+    await recordScrapEventToLedger("pjampjam", 4, 100, 2000);
+    // Sorare's DOM Essence pill immediately rises from 100 -> 200 after the scrap
+    await recordEssenceBalancesToLedger("pjampjam", { common: 200 }, "balance_sync", 2500);
+    // A genuine subsequent +50 reward IS counted
+    await recordEssenceBalancesToLedger("pjampjam", { common: 250 }, "balance_sync", 4000);
+
+    await recordSquadSnapshotToLedger(
+      "pjampjam",
+      {
+        squadName: "Buckets",
+        membersCount: 10,
+        maxMembersCount: 10,
+        captainSlug: "pjampjam",
+        members: [],
+        scannedAt: 5000,
+        steps: [
+          {
+            state: "FINISHED",
+            target: 620,
+            totalLineups: 6,
+            minimumLineups: 3,
+            totalScore: 650,
+            lineupUsers: [{ slug: "pjampjam", nickname: "pjampjam" }],
+          },
+        ],
+      },
+      5000,
+    );
+
+    const ledger = await loadWrappedLedger("pjampjam");
+    expect(ledger.essenceEarnedEvents.map((e) => ({ delta: e.delta, source: e.source }))).toEqual([
+      { delta: 100, source: "scrap" },
+      { delta: 50, source: "balance_sync" },
+    ]);
+    expect(ledger.squadStages).toHaveLength(1);
+    expect(ledger.squadStages[0]?.carriedStage).toBe(true);
+  });
 });

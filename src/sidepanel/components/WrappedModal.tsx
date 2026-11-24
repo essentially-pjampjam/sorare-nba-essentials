@@ -474,6 +474,12 @@ export function WrappedModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLElement &&
+        /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)
+      ) {
+        return;
+      }
       if (e.key === "ArrowRight") {
         goToSlide(clampedIdx + 1);
       } else if (e.key === "ArrowLeft") {

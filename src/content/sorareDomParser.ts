@@ -2264,6 +2264,7 @@ export function isScrapConfirmationButtonText(rawText: string): boolean {
   if (/\bscrap\s*\(\s*\d+\s*\)/.test(clean)) return true;
   if (/\bscrap\s+\d+\s+cards?\b/.test(clean)) return true;
   if (/\bscrap\s+(?:\d+\s+cards?\s+)?for\s+\+?\d+/.test(clean)) return true;
+  if (/^scrap\s+\+?\d+(?:\s*(?:set\s+)?(?:essence|e))?$/.test(clean)) return true;
   return false;
 }
 
@@ -2319,7 +2320,8 @@ export function isScrapSelectionBarText(rawText: string): boolean {
     /\b\d+\s+(?:cards?\s+)?selected\b/.test(clean) ||
     /\bscrap\s*\(\s*\d+\s*\)/.test(clean) ||
     /\bscrap\s+\d+\s+cards?\b/.test(clean) ||
-    /\bscrap\s+(?:\d+\s+cards?\s+)?for\s+\+?\d+\s*(?:set\s+)?(?:essence|e)\b/.test(clean) ||
+    /\bscrap\s+(?:\d+\s+cards?\s+)?for\s+\+?\d+(?:\s*(?:set\s+)?(?:essence|e))?\b/.test(clean) ||
+    /^scrap\s+\+?\d+(?:\s*(?:set\s+)?(?:essence|e))?$/.test(clean) ||
     /\b(?:deselect|unselect)\s+all\b/.test(clean) ||
     /\bclear\s+selection\b/.test(clean)
   );

@@ -1587,7 +1587,7 @@ export function buildWrappedSummary(params: {
       if (
         rankIdx >= 0 &&
         rankIdx < Math.max(1, step.minimumLineups || 3) &&
-        /^(?:CLAIMED|COMPLETED|WON|SETTLED)$/i.test(step.state)
+        /^(?:CLAIMED|COMPLETED|WON|FINISHED|SETTLED|ACHIEVED)$/i.test(step.state)
       ) {
         squadCarriedCount += 1;
       }

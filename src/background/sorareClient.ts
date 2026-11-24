@@ -245,12 +245,15 @@ export class SorareClient {
     variables: Record<string, unknown>,
     useBearer: boolean,
     signal?: AbortSignal,
+    preferBearer = false,
   ): Promise<Response> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json",
     };
-    if (this.apiKey) {
+    if (preferBearer && useBearer && this.oauthToken) {
+      headers["Authorization"] = `Bearer ${this.oauthToken}`;
+    } else if (this.apiKey) {
       headers["APIKEY"] = this.apiKey;
     } else if (useBearer && this.oauthToken) {
       headers["Authorization"] = `Bearer ${this.oauthToken}`;
@@ -271,11 +274,20 @@ export class SorareClient {
     variables: Record<string, unknown>,
     dedupeKey?: string,
     signal?: AbortSignal,
+    preferBearer = false,
   ): Promise<T> {
     return this.queue.enqueue(
       async () => {
-        let usingBearer = !this.apiKey && this.oauthToken.length > 0;
-        let response = await this.executeGraphQLFetch(query, variables, usingBearer, signal);
+        let usingBearer = preferBearer
+          ? this.oauthToken.length > 0
+          : !this.apiKey && this.oauthToken.length > 0;
+        let response = await this.executeGraphQLFetch(
+          query,
+          variables,
+          usingBearer,
+          signal,
+          preferBearer,
+        );
 
         const recoverFromBearerAuthFailure = async (): Promise<Response> => {
           const refreshed = this.onRefreshOAuth
@@ -283,7 +295,13 @@ export class SorareClient {
             : null;
           if (refreshed) {
             this.oauthToken = refreshed;
-            const retryAuth = await this.executeGraphQLFetch(query, variables, true, signal);
+            const retryAuth = await this.executeGraphQLFetch(
+              query,
+              variables,
+              true,
+              signal,
+              preferBearer,
+            );
             if (retryAuth.status !== 401) {
               return retryAuth;
             }
@@ -291,7 +309,7 @@ export class SorareClient {
           this.oauthToken = "";
           usingBearer = false;
           this.onOAuthInvalidated?.();
-          return this.executeGraphQLFetch(query, variables, false, signal);
+          return this.executeGraphQLFetch(query, variables, false, signal, false);
         };
 
         // If an OAuth Bearer token expired/revoked (HTTP 401), try refreshing once then gracefully fall back.
@@ -2828,8 +2846,8 @@ export class SorareClient {
     }
 
     const sales: WrappedSaleRecord[] = [];
-    if (useFast) {
-      // Graceful authenticated probe for accepted outgoing NBA sales (fails closed to [] if restricted).
+    if (this.hasOAuthToken()) {
+      // Graceful OAuth-authenticated probe for accepted outgoing NBA sales (currentUser requires Bearer).
       const salesQuery = `
         query WrappedAcceptedSales($first: Int!) {
           currentUser {
@@ -2885,7 +2903,7 @@ export class SorareClient {
               }> | null;
             } | null;
           } | null;
-        }>(salesQuery, { first: 25 }, `wrapped_sales_v1_${currency}`, signal);
+        }>(salesQuery, { first: 25 }, `wrapped_sales_v1_${currency}_oauth`, signal, true);
 
         for (const node of data.currentUser?.tokenOffers?.nodes ?? []) {
           const nfts = node.senderSide?.nfts ?? [];
