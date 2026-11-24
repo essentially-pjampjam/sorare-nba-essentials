@@ -151,6 +151,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
   "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
   "RECORD_WRAPPED_SCRAP_EVENT",
+  "STAMP_SCRAP_GALLERY_CELLS",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -2503,6 +2504,116 @@ async function handleMessage(
         if (!current.username) return { ok: true, data: false };
         await recordScrapEventToLedger(current.username, msg.count, msg.essence);
         return { ok: true, data: true };
+      }
+      case "STAMP_SCRAP_GALLERY_CELLS": {
+        const tabId = sender?.tab?.id;
+        if (
+          tabId === undefined ||
+          !isAllowedSorareUrl(sender?.tab?.url) ||
+          !chrome.scripting?.executeScript
+        ) {
+          return { ok: true, data: 0 };
+        }
+        try {
+          const execRes = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "MAIN",
+            func: () => {
+              const findCardPropsInFiber = (
+                el: Element,
+              ): { slug: string; edition: string; sealed: boolean } | null => {
+                const keys = Object.keys(el);
+                const fiberKey = keys.find(
+                  (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactProps$"),
+                );
+                if (!fiberKey) return null;
+                let cur: Record<string, unknown> | null = (
+                  el as unknown as Record<string, Record<string, unknown> | null>
+                )[fiberKey];
+                for (let hops = 0; hops < 18 && cur; hops += 1) {
+                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as
+                    | Record<string, unknown>
+                    | undefined;
+                  const card = (props?.card ?? props?.nft ?? null) as Record<string, unknown> | null;
+                  if (card && typeof card.slug === "string" && /-\d{4}-/.test(card.slug)) {
+                    const editionObj = card.cardEdition as Record<string, unknown> | null | undefined;
+                    const editionRaw =
+                      card.cardEditionName ??
+                      card.editionName ??
+                      editionObj?.name ??
+                      "";
+                    return {
+                      slug: card.slug.trim().toLowerCase(),
+                      edition: String(editionRaw ?? "").trim().toLowerCase(),
+                      sealed: Boolean(card.sealed),
+                    };
+                  }
+                  if (
+                    props &&
+                    typeof props.slug === "string" &&
+                    /-common-|-\d{4}-/.test(props.slug)
+                  ) {
+                    const editionObj = props.cardEdition as Record<string, unknown> | null | undefined;
+                    const editionRaw =
+                      props.cardEditionName ??
+                      props.editionName ??
+                      editionObj?.name ??
+                      "";
+                    return {
+                      slug: props.slug.trim().toLowerCase(),
+                      edition: String(editionRaw ?? "").trim().toLowerCase(),
+                      sealed: Boolean(props.sealed),
+                    };
+                  }
+                  cur = (cur.return as Record<string, unknown> | null) ?? null;
+                }
+                return null;
+              };
+
+              let stamped = 0;
+              const seenCells = new Set<HTMLElement>();
+              const nodes = document.querySelectorAll(
+                'main img[src*="assets.sorare.com"], main video[poster], main a[href*="card="], main button',
+              );
+              for (const node of Array.from(nodes)) {
+                if (!(node instanceof Element)) continue;
+                let cell: HTMLElement | null =
+                  node instanceof HTMLElement ? node : node.parentElement;
+                let bestCell: HTMLElement | null = null;
+                for (let d = 0; d < 8 && cell && cell !== document.body; d += 1) {
+                  const tag = cell.tagName.toLowerCase();
+                  if (tag === "main" || tag === "body" || tag === "html") break;
+                  const r = cell.getBoundingClientRect();
+                  if (r.width > 460 || r.height > 720) break;
+                  const mediaCount = cell.querySelectorAll(
+                    'video[poster], img[src*="cardsamplepicture"], img[src*="card"]',
+                  ).length;
+                  if (mediaCount > 1) break;
+                  if (r.width >= 110 && r.height >= 160) {
+                    bestCell = cell;
+                  }
+                  cell = cell.parentElement;
+                }
+                if (!bestCell || seenCells.has(bestCell)) continue;
+                let info = findCardPropsInFiber(node) ?? findCardPropsInFiber(bestCell);
+                if (!info) {
+                  const btn = bestCell.querySelector("button");
+                  if (btn) info = findCardPropsInFiber(btn);
+                }
+                if (!info) continue;
+                seenCells.add(bestCell);
+                bestCell.setAttribute("data-jamassist-card-slug", info.slug);
+                bestCell.setAttribute("data-jamassist-card-edition", info.edition);
+                bestCell.setAttribute("data-jamassist-card-sealed", info.sealed ? "1" : "0");
+                stamped += 1;
+              }
+              return stamped;
+            },
+          });
+          return { ok: true, data: execRes?.[0]?.result ?? 0 };
+        } catch {
+          return { ok: true, data: 0 };
+        }
       }
       case "SYNC_WRAPPED_ACTIVITY": {
         const cleanUser = msg.username.trim().toLowerCase();

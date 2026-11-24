@@ -21,7 +21,6 @@ import {
   isPerCardScrapSelectButtonText,
   isSafeScrapTileMetadata,
   isScrapConfirmationButtonText,
-  isScrapModeEntryButtonText,
   isScrapSelectionBarText,
   isValidContentCardSlug,
   normalizeNameForMatch,
@@ -2077,22 +2076,42 @@ import type {
     if (now - lastScrapEssenceScanMs < 2500) return;
     lastScrapEssenceScanMs = now;
     try {
+      stampVisibleCardSlugsFromLinks();
       const found: Record<string, number> = {};
       const nodes = document.querySelectorAll(
-        'a[href*="/nba/cards/"], [data-card-slug], img[src*="assets.sorare.com"]',
+        '[data-jamassist-card-slug], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], img[src*="assets.sorare.com"]',
       );
       for (const node of Array.from(nodes)) {
         if (!isElementVisible(node)) continue;
-        const container = pickClickableContainer(node) ?? node.parentElement;
-        if (!container) continue;
-        const ess = extractScrapEssenceFromTileText(container.textContent ?? "");
+        const cell = findScrapCardCell(node) ?? pickClickableContainer(node) ?? node.parentElement;
+        if (!cell) continue;
+        let ess = extractScrapEssenceFromTileText(cell.textContent ?? "");
+        if (!ess) {
+          // In active selection mode, Sorare shows the exact integer inside each card's fullWidth footer button (or "Undo (630)").
+          const footerBtns = Array.from(cell.querySelectorAll("button")).filter(
+            (b) => !b.closest("a[href]") && isElementVisible(b),
+          );
+          for (const b of footerBtns) {
+            const rawTxt = (b.textContent ?? "").replace(/\s+/g, " ").trim();
+            const m = rawTxt.match(/^(?:undo\s*\(\s*)?(\d{1,5})\)?$/i);
+            if (m && (b.querySelector('svg[viewBox="0 0 27 36"], svg[data-icon="iconRotateLeft"]') || b.classList.contains("fullWidth"))) {
+              const parsed = Number(m[1]);
+              if (Number.isFinite(parsed) && parsed > 0 && parsed <= 10_000) {
+                ess = parsed;
+                break;
+              }
+            }
+          }
+        }
         if (!ess) continue;
-        const slug = extractCardSlugFromTextOrHref(
-          node.getAttribute("data-card-slug") ??
-            node.getAttribute("href") ??
-            node.getAttribute("src") ??
-            "",
-        );
+        const slug =
+          cell.getAttribute("data-jamassist-card-slug") ??
+          extractCardSlugFromTextOrHref(
+            node.getAttribute("data-card-slug") ??
+              node.getAttribute("href") ??
+              node.getAttribute("src") ??
+              "",
+          );
         if (slug && isValidContentCardSlug(slug)) {
           found[slug] = ess;
         }
@@ -3861,9 +3880,31 @@ import type {
     return best;
   }
 
+  function stampVisibleCardSlugsFromLinks(): void {
+    const anchors = document.querySelectorAll('main a[href*="card="], main a[href*="/nba/cards/"]');
+    for (const a of Array.from(anchors)) {
+      if (!(a instanceof HTMLElement)) continue;
+      const slug = extractCardSlugFromTextOrHref(a.getAttribute("href") ?? "");
+      if (!slug || !isValidContentCardSlug(slug)) continue;
+      const cell = findScrapCardCell(a);
+      if (cell && !cell.getAttribute("data-jamassist-card-slug")) {
+        cell.setAttribute("data-jamassist-card-slug", slug);
+      }
+    }
+  }
+
+  async function requestMainWorldScrapStamp(): Promise<void> {
+    if (!isContextValid()) return;
+    try {
+      await chrome.runtime.sendMessage({ type: "STAMP_SCRAP_GALLERY_CELLS" });
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
   /**
    * Hard safety guard: returns true if an element sits inside Sorare's floating bottom-middle
-   * confirmation bar, a modal/dialog, footer, or any multi-card container. We NEVER click it.
+   * confirmation bar, a modal/dialog, footer, or any fixed/sticky bar. We NEVER click it.
    */
   function isInsideScrapConfirmBar(el: HTMLElement): boolean {
     if (el.closest('[role="dialog"], [aria-modal="true"], footer, [role="toolbar"]')) {
@@ -3874,7 +3915,7 @@ import type {
       return true;
     }
     let cur: HTMLElement | null = el;
-    for (let depth = 0; depth < 6 && cur && cur !== document.body; depth += 1) {
+    for (let depth = 0; depth < 7 && cur && cur !== document.body; depth += 1) {
       try {
         const pos = window.getComputedStyle(cur).position;
         if (pos === "fixed" || pos === "sticky") {
@@ -3883,7 +3924,14 @@ import type {
       } catch {
         // Ignore computed style failure
       }
-      if (cur.childElementCount <= 6) {
+      if (cur.querySelector('svg[data-icon="iconX"]') && cur.querySelector("button")) {
+        // Bottom sticky confirmation pill pairs the "Scrap" submit button with the red X cancel button.
+        const hasScrapSubmit = Array.from(cur.querySelectorAll("button")).some((b) =>
+          isScrapConfirmationButtonText(getScrapControlLabel(b as HTMLElement)),
+        );
+        if (hasScrapSubmit) return true;
+      }
+      if (cur.childElementCount <= 8) {
         const txt = (cur.textContent ?? "").replace(/\s+/g, " ").trim();
         if (txt.length >= 6 && txt.length <= 90 && isScrapSelectionBarText(txt)) {
           return true;
@@ -3894,10 +3942,24 @@ import type {
     return false;
   }
 
+  /** Final fail-closed safety barrier checked immediately before EVERY automated `.click()`. */
+  function isForbiddenScrapClickTarget(btn: HTMLElement, cell: HTMLElement): boolean {
+    if (!cell.contains(btn) || countDistinctCardsInContainer(cell) > 1) return true;
+    if (btn.tagName.toLowerCase() === "a" || Boolean(btn.closest("a[href]"))) return true;
+    if (isInsideScrapConfirmBar(btn)) return true;
+    if (btn.querySelector('svg[data-icon="iconX"], svg[data-icon="iconRotateLeft"]')) return true;
+    const rawTxt = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (isScrapConfirmationButtonText(rawTxt)) return true;
+    if (/\b(?:scrap|confirm|cancel|undo|deselect|unselect|remove)\b/i.test(rawTxt) && !/^select\s+(?:to|for)\s+scrapp?(?:ing)?$/i.test(rawTxt)) {
+      return true;
+    }
+    return false;
+  }
+
   /** True when a button lives inside a single gallery card cell (never a page toolbar). */
   function isInsideGalleryCardCell(el: HTMLElement): boolean {
     if (isInsideScrapConfirmBar(el)) return false;
-    if (el.closest('article, li, [role="listitem"], [data-testid*="card" i], a[href*="/nba/cards/"], a[href*="?card="]')) {
+    if (el.closest('article, li, [role="listitem"], [data-testid*="card" i], [data-jamassist-card-slug], a[href*="/nba/cards/"], a[href*="?card="]')) {
       return true;
     }
     let cur: HTMLElement | null = el.parentElement;
@@ -3907,7 +3969,7 @@ import type {
       if (!bounded) break;
       if (
         countDistinctCardsInContainer(cur) === 1 &&
-        cur.querySelector('img[src*="assets.sorare.com"], a[href*="/nba/cards/"], a[href*="?card="]')
+        cur.querySelector('img[src*="assets.sorare.com"], video[poster], a[href*="/nba/cards/"], a[href*="?card="]')
       ) {
         return true;
       }
@@ -3918,6 +3980,60 @@ import type {
 
   function isScrapSelectionModeActive(): boolean {
     if (/[?&]selectionMode=scrap\b/i.test(window.location.search)) return true;
+
+    // Live Sorare DOM (verified): header text "Select Cards to scrap" above gallery
+    const headers = document.querySelectorAll("div, h1, h2, h3, span");
+    for (const h of Array.from(headers)) {
+      if (!(h instanceof HTMLElement) || h.closest("#jamassist-scrap-hud, #jamassist-lineup-hud")) continue;
+      if (h.childElementCount > 1) continue;
+      if (/^select\s+cards\s+to\s+scrap$/i.test((h.textContent ?? "").replace(/\s+/g, " ").trim()) && isElementVisible(h)) {
+        return true;
+      }
+    }
+
+    // Live Sorare DOM (verified): bottom-middle sticky confirmation bar containing <button>Scrap</button> + red X (<svg data-icon="iconX">)
+    const cancelIcons = document.querySelectorAll('svg[data-icon="iconX"]');
+    for (const icon of Array.from(cancelIcons)) {
+      const bar = icon.closest('div[class*="c63"], div[class*="portal"], div');
+      const stickyBar = icon.closest("div")?.parentElement?.parentElement?.parentElement?.parentElement;
+      for (const candidate of [bar, stickyBar, icon.closest("div")?.parentElement?.parentElement]) {
+        if (!(candidate instanceof HTMLElement) || candidate.closest("#jamassist-scrap-hud")) continue;
+        const hasScrapBtn = Array.from(candidate.querySelectorAll("button")).some((b) =>
+          /^scrap$/i.test((b.textContent ?? "").replace(/\s+/g, " ").trim()),
+        );
+        if (hasScrapBtn && isElementVisible(candidate)) return true;
+      }
+    }
+
+    // Live Sorare DOM (verified): selected card displays <svg data-icon="iconRotateLeft"> "Undo (630)"
+    const undoBtn = Array.from(document.querySelectorAll("main button")).find((b) => {
+      if (!(b instanceof HTMLElement) || b.closest("#jamassist-scrap-hud")) return false;
+      const txt = (b.textContent ?? "").replace(/\s+/g, " ").trim();
+      return (
+        Boolean(b.querySelector('svg[data-icon="iconRotateLeft"]')) ||
+        /^undo\s*\(\s*\d+\s*\)$/i.test(txt)
+      ) && isElementVisible(b);
+    });
+    if (undoBtn) return true;
+
+    // Live Sorare DOM (verified): >=2 fullWidth numeric Essence footer buttons inside card cells
+    let numericEssenceButtons = 0;
+    const allMainBtns = document.querySelectorAll('main button, main [role="button"]');
+    for (const b of Array.from(allMainBtns)) {
+      if (!(b instanceof HTMLElement)) continue;
+      if (b.closest("#jamassist-scrap-hud, #jamassist-lineup-hud, .jamassist-card-tag-btn, .jamassist-card-overlay-pill")) continue;
+      if (!isElementVisible(b) || isInsideScrapConfirmBar(b)) continue;
+      const lbl = (b.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (
+        /^\d{1,5}$/.test(lbl) &&
+        (Boolean(b.querySelector('svg[viewBox="0 0 27 36"]')) || b.classList.contains("fullWidth")) &&
+        isInsideGalleryCardCell(b)
+      ) {
+        numericEssenceButtons += 1;
+        if (numericEssenceButtons >= 2) return true;
+      }
+    }
+
     const cardCheckboxes = document.querySelectorAll(
       'main input[type="checkbox"], main [role="checkbox"], [data-testid*="card" i] input[type="checkbox"]',
     );
@@ -3931,7 +4047,6 @@ import type {
         return true;
       }
     }
-    // Check Sorare's floating bottom-middle confirmation bar ("1 selected", "Scrap (2)", "Scrap 1 card", "Deselect all", etc.).
     const barCandidates = document.querySelectorAll('button, [role="button"], [role="status"], footer, aside, div');
     for (const el of Array.from(barCandidates)) {
       if (!(el instanceof HTMLElement)) continue;
@@ -3940,31 +4055,6 @@ import type {
       const txt = (el.textContent ?? "").replace(/\s+/g, " ").trim();
       if (txt.length >= 6 && txt.length <= 90 && isScrapSelectionBarText(txt) && isElementVisible(el)) {
         return true;
-      }
-      if (
-        (el.tagName.toLowerCase() === "button" || el.getAttribute("role") === "button") &&
-        isElementVisible(el) &&
-        isScrapConfirmationButtonText(getScrapControlLabel(el)) &&
-        !isInsideGalleryCardCell(el)
-      ) {
-        return true;
-      }
-    }
-    // Also detect when multiple gallery cards expose visible per-card "Select" / "Selected" buttons below them.
-    let visibleSelectButtons = 0;
-    const allBtns = document.querySelectorAll('main button, main [role="button"]');
-    for (const b of Array.from(allBtns)) {
-      if (!(b instanceof HTMLElement)) continue;
-      if (b.closest("#jamassist-scrap-hud, #jamassist-lineup-hud, .jamassist-card-tag-btn, .jamassist-card-overlay-pill")) continue;
-      if (!isElementVisible(b) || isInsideScrapConfirmBar(b)) continue;
-      const lbl = (b.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase();
-      if (
-        (/^(?:selected|deselect|unselect|remove|added)$/.test(lbl) ||
-          isPerCardScrapSelectButtonText(lbl, true)) &&
-        isInsideGalleryCardCell(b)
-      ) {
-        visibleSelectButtons += 1;
-        if (visibleSelectButtons >= 2) return true;
       }
     }
     return false;
@@ -3982,6 +4072,10 @@ import type {
     ) {
       return true;
     }
+    // Live Sorare DOM (verified): selected tile wraps artwork in .withGlow.active or swaps footer to Undo (N) + iconRotateLeft.
+    if (cell.querySelector('.withGlow.active, [class*="withGlow"][class*="active"], svg[data-icon="iconRotateLeft"]')) {
+      return true;
+    }
     const checkedCb = cell.querySelector(
       'input[type="checkbox"]:checked, [role="checkbox"][aria-checked="true"], [data-state="checked"], [data-selected="true"]',
     );
@@ -3991,6 +4085,7 @@ import type {
       if (!(b instanceof HTMLElement) || b.closest(".jamassist-card-tag-btn, .jamassist-card-overlay-pill")) continue;
       const lbl = `${b.textContent ?? ""} ${b.getAttribute("aria-label") ?? ""}`.trim().toLowerCase();
       if (
+        /^undo\s*\(\s*\d+\s*\)$/i.test((b.textContent ?? "").trim()) ||
         /\b(?:selected|deselect|unselect|remove from scrap|cancel scrap)\b/.test(lbl) ||
         /^(?:remove|added|picked)$/.test(lbl)
       ) {
@@ -4080,38 +4175,50 @@ import type {
   ): HTMLElement | null {
     // Verify cell strictly scopes to 1 card so we never grab a page-level bar button.
     if (countDistinctCardsInContainer(cell) > 1) return null;
+    if (isTileSelectedBySorareDom(cell)) return null;
 
     const allCellButtons = Array.from(cell.querySelectorAll('button, [role="button"]')).filter(
       (b): b is HTMLElement =>
         b instanceof HTMLElement &&
-        b.tagName.toLowerCase() !== "a" &&
-        !b.closest(".jamassist-card-tag-btn, .jamassist-card-overlay-pill, #jamassist-scrap-hud") &&
-        !b.classList.contains("jamassist-card-tag-btn") &&
         !(b as HTMLButtonElement).disabled &&
         b.getAttribute("aria-disabled") !== "true" &&
-        !isInsideScrapConfirmBar(b),
+        !b.closest(".jamassist-card-tag-btn, .jamassist-card-overlay-pill, #jamassist-scrap-hud") &&
+        !isForbiddenScrapClickTarget(b, cell),
     );
     const buttons = allCellButtons.filter((b) => !b.closest("a[href]"));
-
-    // Prefer visible buttons first, then CSS-hover-mounted buttons already present in the DOM.
     const sortedButtons = [...buttons].sort(
       (a, b) => Number(isElementVisible(b)) - Number(isElementVisible(a)),
     );
-    // For explicit per-card <button> labels ("Select to scrap"), also allow a real <button>
-    // nested inside a card link wrapper (never an <a> or generic role="button" wrapper).
-    const explicitCandidates = [
-      ...sortedButtons,
-      ...allCellButtons.filter(
-        (b) => b.tagName.toLowerCase() === "button" && Boolean(b.closest("a[href]")),
-      ),
-    ];
 
-    // 1. Explicit per-card "Select to scrap" / "Select" (in multi-select) / "Scrap" button.
-    for (const btn of explicitCandidates) {
+    if (inMultiSelectMode) {
+      // Live Sorare DOM (verified): in selection mode, each unselected card renders a big fullWidth footer
+      // <button> below the card showing purely the Essence integer (e.g. "630") + <svg viewBox="0 0 27 36">.
+      const numericFooterBtn = sortedButtons.find((btn) => {
+        if (!isElementVisible(btn)) return false;
+        const txt = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (!/^\d{1,5}$/.test(txt)) return false;
+        return Boolean(
+          btn.querySelector('svg[viewBox="0 0 27 36"]') || btn.classList.contains("fullWidth"),
+        );
+      });
+      if (numericFooterBtn) return numericFooterBtn;
+    } else {
+      // Live Sorare DOM (verified): before selection mode, each card already mounts a top-right hover icon
+      // <button> inside div.cvn0ezlzo with empty textContent and <svg viewBox="0 0 17 16">.
+      const hoverScrapBtn = buttons.find((btn) => {
+        if (btn.tagName.toLowerCase() !== "button") return false;
+        if (btn.querySelector("a, img, video")) return false;
+        if ((btn.textContent ?? "").replace(/\s+/g, "").trim() !== "") return false;
+        return Boolean(btn.querySelector('svg[viewBox="0 0 17 16"]'));
+      });
+      if (hoverScrapBtn) return hoverScrapBtn;
+    }
+
+    // Fallback: explicit per-card "Select to scrap" text / aria-label / title controls.
+    for (const btn of sortedButtons) {
       const textOnly = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
       const ariaOnly = (btn.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim();
       const titleOnly = (btn.getAttribute("title") ?? "").replace(/\s+/g, " ").trim();
-      const testId = (btn.getAttribute("data-testid") ?? "").replace(/\s+/g, " ").trim();
       if (
         isPerCardScrapSelectButtonText(textOnly, inMultiSelectMode) ||
         isPerCardScrapSelectButtonText(ariaOnly, inMultiSelectMode) ||
@@ -4120,55 +4227,13 @@ import type {
       ) {
         return btn;
       }
-      // Icon-only hover scrap trigger inside the card cell (identified via data-testid / aria / title).
-      const metaHint = `${ariaOnly} ${titleOnly} ${testId}`.toLowerCase();
-      if (
-        /\bscrap\b/.test(metaHint) &&
-        !isScrapConfirmationButtonText(metaHint) &&
-        !/\b(?:selected|unselect|deselect|remove|cancel|confirm)\b/.test(metaHint)
-      ) {
-        return btn;
-      }
     }
 
-    // 2. Unchecked checkbox inside the gallery card cell (visible once multi-select scrap mode is active).
     const cb = cell.querySelector(
       'input[type="checkbox"]:not(:checked):not(:disabled), [role="checkbox"][aria-checked="false"]',
     );
-    if (cb instanceof HTMLElement && !cb.closest("#jamassist-scrap-hud") && !isInsideScrapConfirmBar(cb)) {
+    if (cb instanceof HTMLElement && !isForbiddenScrapClickTarget(cb, cell)) {
       return cb;
-    }
-
-    // 3. In active multi-select scrap mode, match Sorare's big button positioned BELOW the card artwork
-    // inside this single-card cell (even if its label is icon+Essence or localized "Select").
-    if (inMultiSelectMode) {
-      const cardImg = cell.querySelector('img[src*="assets.sorare.com"]');
-      const imgRect = cardImg?.getBoundingClientRect();
-      for (const btn of sortedButtons) {
-        if (!isElementVisible(btn)) continue;
-        const btnRect = btn.getBoundingClientRect();
-        const belowCard =
-          !imgRect || imgRect.height < 40 || btnRect.top >= imgRect.bottom - 20;
-        if (!belowCard || btnRect.width < 52 || btnRect.height < 24) continue;
-        if (
-          btn.getAttribute("aria-pressed") === "true" ||
-          btn.getAttribute("aria-checked") === "true" ||
-          btn.getAttribute("data-state") === "checked" ||
-          btn.getAttribute("data-selected") === "true"
-        ) {
-          continue;
-        }
-        const lbl = getScrapControlLabel(btn).toLowerCase();
-        if (isScrapConfirmationButtonText(lbl)) continue;
-        if (
-          /\b(?:selected|unselect|deselect|remove|added|picked|cancel|list|sell|buy|trade|seal|boost|info|detail|view|open|edit|more|menu)\b/.test(
-            lbl,
-          )
-        ) {
-          continue;
-        }
-        return btn;
-      }
     }
 
     return null;
@@ -4274,6 +4339,7 @@ import type {
   }
 
   function findEligibleScrapTilesForTarget(target: ScrapTargetPlayer): HTMLElement[] {
+    stampVisibleCardSlugsFromLinks();
     const normName = normalizeNameForMatch(target.playerName);
     const slugLower = target.playerSlug.trim().toLowerCase();
     const targetCardSlugs = new Set(target.cardSlugs.map((s) => s.toLowerCase()));
@@ -4281,7 +4347,7 @@ import type {
     const seen = new Set<HTMLElement>();
 
     const nodes = document.querySelectorAll(
-      'img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
+      '[data-jamassist-card-slug], img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
     );
     for (const node of Array.from(nodes)) {
       if (!isElementVisible(node)) continue;
@@ -4290,20 +4356,33 @@ import type {
       if (!cell || seen.has(cell)) continue;
       if (cell.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud')) continue;
       if (isTileAlreadySelectedForScrap(cell)) continue;
+      if (cell.getAttribute("data-jamassist-card-sealed") === "1") continue;
+
+      const stampedEdition = (cell.getAttribute("data-jamassist-card-edition") ?? "").toLowerCase();
+      // Holo/animated chase cards render as <video>; reject unless fiber explicitly proves Standard/allowed.
+      if (cell.querySelector("video") && !stampedEdition) continue;
 
       const anchor = cell.querySelector('a[href*="/nba/cards/"], a[href*="?card="]');
       const img = cell.querySelector('img[src*="assets.sorare.com"], img[alt]');
       const src = `${node.getAttribute("src") ?? ""} ${img?.getAttribute("src") ?? ""}`.toLowerCase();
       const href = `${node.getAttribute("href") ?? ""} ${anchor?.getAttribute("href") ?? ""}`.toLowerCase();
+      const stampedSlug = (cell.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
       const dataSlug = (
-        node.getAttribute("data-card-slug") ??
-        cell.getAttribute("data-card-slug") ??
-        cell.querySelector("[data-card-slug]")?.getAttribute("data-card-slug") ??
+        stampedSlug ||
+        node.getAttribute("data-card-slug") ||
+        cell.getAttribute("data-card-slug") ||
+        cell.querySelector("[data-card-slug]")?.getAttribute("data-card-slug") ||
         ""
       ).toLowerCase();
       const alt = `${node.getAttribute("alt") ?? ""} ${img?.getAttribute("alt") ?? ""}`;
       const aria = `${node.getAttribute("aria-label") ?? ""} ${cell.getAttribute("aria-label") ?? ""}`;
       const text = cell.textContent ?? "";
+
+      // When the cell's exact slug is stamped and we know which duplicate copies to scrap, enforce exact slug match
+      // so we never click a protected/keeper copy of the same player.
+      if (dataSlug && targetCardSlugs.size > 0 && !targetCardSlugs.has(dataSlug)) {
+        continue;
+      }
 
       const exactSlug =
         (dataSlug && targetCardSlugs.has(dataSlug)) ||
@@ -4312,7 +4391,7 @@ import type {
         );
       const playerMatch =
         exactSlug ||
-        (slugLower && (src.includes(slugLower) || href.includes(slugLower))) ||
+        (slugLower && (dataSlug.includes(slugLower) || src.includes(slugLower) || href.includes(slugLower))) ||
         (normName &&
           (normalizeNameForMatch(alt).includes(normName) ||
             normalizeNameForMatch(aria).includes(normName) ||
@@ -4322,7 +4401,7 @@ import type {
       if (
         !isSafeScrapTileMetadata({
           text,
-          alt,
+          alt: `${alt} ${stampedEdition}`,
           ariaLabel: aria,
           src,
           href,
@@ -4339,28 +4418,6 @@ import type {
     // Prefer exact slug matches first.
     matches.sort((a, b) => Number(b.exactSlug) - Number(a.exactSlug));
     return matches.map((m) => m.cell);
-  }
-
-  /**
-   * Checks whether Sorare's Set gallery toolbar exposes a top-level "Scrap" mode toggle
-   * (excluding buttons inside individual card cells, dialogs, or confirmation footers).
-   */
-  function tryEnterScrapSelectionMode(): boolean {
-    if (isScrapSelectionModeActive()) return true;
-    const buttons = Array.from(document.querySelectorAll('button, [role="button"]')).filter(
-      (b): b is HTMLElement =>
-        b instanceof HTMLElement &&
-        isElementVisible(b) &&
-        !b.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud') &&
-        !b.classList.contains("jamassist-card-tag-btn") &&
-        !isInsideGalleryCardCell(b),
-    );
-    const modeBtn = buttons.find((b) => isScrapModeEntryButtonText(b.textContent ?? ""));
-    if (modeBtn) {
-      modeBtn.click();
-      return true;
-    }
-    return false;
   }
 
   function showScrapHelperHud(
@@ -4529,6 +4586,8 @@ import type {
       if (!(targetEl instanceof HTMLElement) || targetEl.closest("#jamassist-scrap-hud")) return;
       const label = getScrapControlLabel(targetEl);
       if (!isScrapConfirmationButtonText(label)) return;
+      // Ignore any stray card-level clicks; only count genuine bottom sticky bar confirmation clicks.
+      if (isInsideGalleryCardCell(targetEl)) return;
       scrapConfirmRecorded = true;
       const estimatedEssence = Math.round(
         totalEssence * (totalPicked / Math.max(1, totalCards)),
@@ -4762,7 +4821,9 @@ import type {
         }
       }
 
-      const enteredToolbarMode = tryEnterScrapSelectionMode();
+      // Never click any page-level or bottom-bar "Scrap" button: selection enters ONLY via a single card.
+      stampVisibleCardSlugsFromLinks();
+      void requestMainWorldScrapStamp();
       scanVisibleScrapEssence();
 
       const searchInput = findSetScrapSearchInput();
@@ -4806,17 +4867,17 @@ import type {
             return;
           }
           const directControl = findPerCardScrapControl(cell, inMulti || isScrapSelectionModeActive());
-          if (directControl && !isInsideScrapConfirmBar(directControl)) {
+          if (directControl && !isForbiddenScrapClickTarget(directControl, cell)) {
             highlightTile(cell);
             directControl.click();
             // Verify after a short tick that Sorare stayed in the gallery and activated selection.
-            timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 220 : 160));
+            timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 260 : 160));
             return;
           }
 
           // Fallback: check if the card cell has a kebab/more-actions menu button containing "Select to scrap".
           const menuBtn = findCardActionMenuButton(cell);
-          if (menuBtn && !isInsideScrapConfirmBar(menuBtn)) {
+          if (menuBtn && !isForbiddenScrapClickTarget(menuBtn, cell)) {
             openMenuTrigger(menuBtn);
             timers.push(
               window.setTimeout(() => {
@@ -4825,12 +4886,11 @@ import type {
                   return;
                 }
                 const menuItem = findOpenScrapMenuItem(inMulti || isScrapSelectionModeActive());
-                if (menuItem && !isInsideScrapConfirmBar(menuItem)) {
+                if (menuItem && !isInsideScrapConfirmBar(menuItem) && !isScrapConfirmationButtonText(getScrapControlLabel(menuItem))) {
                   highlightTile(cell);
                   menuItem.click();
-                  timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 220 : 160));
+                  timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 260 : 160));
                 } else {
-                  // Close menu cleanly without clicking anything destructive.
                   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
                   done(false, false);
                 }
@@ -4839,11 +4899,10 @@ import type {
             return;
           }
 
-          // Hard safety rule: NEVER fall back to clicking the <a href> card tile (which opens the card detail page).
+          // Hard safety rule: NEVER fall back to clicking the <a href> card tile or bottom Scrap bar.
           done(false, false);
         };
 
-        // Give hover-triggered controls a short frame to mount/become visible.
         timers.push(window.setTimeout(tryDirectOrMenu, 110));
       };
 
@@ -4857,6 +4916,10 @@ import type {
           return;
         }
         attempts += 1;
+        stampVisibleCardSlugsFromLinks();
+        if (attempts === 1 || attempts === 3) {
+          void requestMainWorldScrapStamp();
+        }
         scanVisibleScrapEssence();
         const cells = findEligibleScrapTilesForTarget(target);
         const remaining = target.count - pickedCounts[idx];
@@ -4924,7 +4987,7 @@ import type {
         }
       };
 
-      timers.push(window.setTimeout(pollSelect, enteredToolbarMode ? 420 : 320));
+      timers.push(window.setTimeout(pollSelect, 340));
     }
 
     function runAllLoop(): void {

@@ -1681,20 +1681,22 @@ export function App() {
                   {formatRelativeAge(scanResult.fetchedAt)}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  void getProProgressHistory()
-                    .then(setWrappedHistory)
-                    .catch(() => {});
-                  setShowWrapped(true);
-                }}
-                className="jam-wrapped-sparkle cursor-pointer text-[11px] text-white transition"
-                title="Open your seasonal Sorare NBA Wrapped recap"
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-fuchsia-100" />
-                <span>Wrapped</span>
-              </button>
+              {isExperimentalBuild && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void getProProgressHistory()
+                      .then(setWrappedHistory)
+                      .catch(() => {});
+                    setShowWrapped(true);
+                  }}
+                  className="jam-wrapped-sparkle cursor-pointer text-[11px] text-white transition"
+                  title="Open your seasonal Sorare NBA Wrapped recap (WIP preview)"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-fuchsia-100" />
+                  <span>Wrapped</span>
+                </button>
+              )}
             </div>
           </div>
         </header>
@@ -2046,12 +2048,16 @@ export function App() {
                 );
                 void updateSettings({ savedRosters: next });
               }}
-              onOpenWrapped={() => {
-                void getProProgressHistory()
-                  .then(setWrappedHistory)
-                  .catch(() => {});
-                setShowWrapped(true);
-              }}
+              onOpenWrapped={
+                isExperimentalBuild
+                  ? () => {
+                      void getProProgressHistory()
+                        .then(setWrappedHistory)
+                        .catch(() => {});
+                      setShowWrapped(true);
+                    }
+                  : undefined
+              }
               energyBalance={settings.energyBalance ?? null}
               onUpdateEnergyBalance={(next) =>
                 void updateSettings({ energyBalance: next })
@@ -2143,12 +2149,16 @@ export function App() {
               onPnlLoaded={(pnl: PortfolioPnlResult) => {
                 setPnlRecords(pnl.records);
               }}
-              onOpenWrapped={() => {
-                void getProProgressHistory()
-                  .then(setWrappedHistory)
-                  .catch(() => {});
-                setShowWrapped(true);
-              }}
+              onOpenWrapped={
+                isExperimentalBuild
+                  ? () => {
+                      void getProProgressHistory()
+                        .then(setWrappedHistory)
+                        .catch(() => {});
+                      setShowWrapped(true);
+                    }
+                  : undefined
+              }
               starDisplayMode={settings.starDisplayMode ?? "vertical"}
             />
           </div>
@@ -2168,7 +2178,7 @@ export function App() {
           />
         )}
 
-        {showWrapped && (
+        {isExperimentalBuild && showWrapped && (
           <WrappedModal
             open={showWrapped}
             onClose={() => setShowWrapped(false)}

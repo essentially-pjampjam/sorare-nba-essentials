@@ -1232,31 +1232,36 @@ main .text-slate-500 { color: #94a3b8; }
     animation: jamWrappedSweep 4.2s ease-in-out infinite;
   }
   .jam-wrapped-slide[data-dir="forward"] {
-    animation: jamWrappedEnterForward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: jamWrappedEnterForward 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .jam-wrapped-slide[data-dir="backward"] {
-    animation: jamWrappedEnterBackward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: jamWrappedEnterBackward 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .jam-wrapped-stagger-1 {
-    animation: jamWrappedRevealUp 320ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+    animation: jamWrappedRevealUp 520ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
   }
   .jam-wrapped-stagger-2 {
-    animation: jamWrappedMetricPop 420ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+    animation: jamWrappedMetricPop 640ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
   }
   .jam-wrapped-stagger-3 {
-    animation: jamWrappedRevealUp 360ms cubic-bezier(0.22, 1, 0.36, 1) 190ms both;
+    animation: jamWrappedRevealUp 560ms cubic-bezier(0.22, 1, 0.36, 1) 300ms both;
   }
   .jam-wrapped-stagger-4 {
-    animation: jamWrappedRevealUp 360ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+    animation: jamWrappedRevealUp 560ms cubic-bezier(0.22, 1, 0.36, 1) 420ms both;
   }
   .jam-wrapped-teaser-glow {
-    animation: jamWrappedTeaserPulse 1.6s ease-in-out infinite;
+    animation: jamWrappedTeaserPulse 2.4s ease-in-out infinite;
+  }
+  .jam-wrapped-teaser-bar {
+    transform-origin: left center;
+    animation: jamWrappedStoryFill 4.8s linear forwards;
   }
   .jam-wrapped-story-progress {
     transform-origin: left center;
-    animation: jamWrappedStoryFill 6.5s linear forwards;
+    animation: jamWrappedStoryFill 11s linear forwards;
   }
-  .jam-wrapped-story-progress[data-paused="true"] {
+  .jam-wrapped-story-progress[data-paused="true"],
+  .jam-wrapped-teaser-bar[data-paused="true"] {
     animation-play-state: paused;
   }
 }

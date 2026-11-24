@@ -165,6 +165,21 @@ describe("v3.0.1-exp14 Wrapped Overhaul (Zero Vice City Text, Activity Ledger, X
         sealingPoints: 20,
       }),
       makeCard({
+        slug: "caruso-2026-super-rare-4",
+        playerSlug: "alex-caruso",
+        playerName: "Alex Caruso",
+        teamSlug: "oklahoma-city-thunder",
+        teamName: "Oklahoma City Thunder",
+        seasonYear: 2026,
+        rarity: "super_rare",
+        grade: 1,
+        xp: 400,
+        powerMultiplier: 1.02,
+        l10: 24.5,
+        l5: 32.0,
+        starCost: 2,
+      }),
+      makeCard({
         slug: "jokic-2025-limited-99",
         playerSlug: "nikola-jokic",
         playerName: "Nikola Jokic",
@@ -378,12 +393,13 @@ describe("v3.0.1-exp14 Wrapped Overhaul (Zero Vice City Text, Activity Ledger, X
       setStandard: 1,
     });
 
-    // Identity: Favorite Team This Season, Favorite Player (2 copies of Jokic), Wildcard (Dyson Daniels +7.5 L5 surge)
+    // Identity: Favorite Team This Season, Favorite Player (2 copies of Jokic),
+    // Wildcard skips sealed Dyson Daniels and picks active Alex Caruso (+7.5 L5 surge)
     expect(summary.identityStats.seasonFavoriteTeamSlug).toBe("denver-nuggets");
     expect(summary.identityStats.seasonFavoriteTeamCount).toBe(2);
     expect(summary.identityStats.favoritePlayer?.playerName).toBe("Nikola Jokic");
     expect(summary.identityStats.favoritePlayer?.copiesOwned).toBe(2);
-    expect(summary.identityStats.wildcardPlayer?.playerName).toBe("Dyson Daniels");
+    expect(summary.identityStats.wildcardPlayer?.playerName).toBe("Alex Caruso");
     expect(summary.identityStats.wildcardPlayer?.surgeDelta).toBe(7.5);
 
     // Common / Set Arcade: Scraps, Squad #1 & Carries, Biggest Solo, Best Common Pull & Odds
@@ -588,5 +604,71 @@ describe("v3.0.1-exp14 Wrapped Overhaul (Zero Vice City Text, Activity Ledger, X
     // 5-star Icon Standard (0.1% odds) beats 1-star Reserve Shiny (1.0% odds)
     expect(summary.commonSetStats.bestCommonPull?.playerName).toBe("Nikola Jokic");
     expect(summary.commonSetStats.bestCommonPull?.oddsPct).toBe(0.1);
+  });
+
+  it("excludes sealed and 0-game-this-season players (e.g. John Konchar) from MVP, Favorite Player, and Wildcard, and tracks bestCraftByRarity", () => {
+    const summary = buildWrappedSummary({
+      mode: "year_end",
+      username: "pjampjam",
+      seasonYear: 2026,
+      wrappedYear: 2026,
+      progressHistory: [],
+      galleryCards: [
+        makeCard({
+          slug: "konchar-sealed",
+          playerSlug: "john-konchar",
+          playerName: "John Konchar",
+          rarity: "limited",
+          sealed: true,
+          seasonGamesPlayed: 0,
+          starCost: 2,
+          l10: 46,
+          l5: 46,
+        }),
+        makeCard({
+          slug: "konchar-sealed-2",
+          playerSlug: "john-konchar",
+          playerName: "John Konchar",
+          rarity: "limited",
+          sealed: true,
+          seasonGamesPlayed: 0,
+          starCost: 2,
+          l10: 46,
+        }),
+        makeCard({
+          slug: "lopez-limited",
+          playerSlug: "brook-lopez",
+          playerName: "Brook Lopez",
+          rarity: "limited",
+          sealed: false,
+          seasonGamesPlayed: 15,
+          starCost: 3,
+          l10: 31,
+          acquisitionType: "CARDS_FACTORY",
+          lowestAskCents: 1800,
+        }),
+        makeCard({
+          slug: "gordon-rare",
+          playerSlug: "aaron-gordon",
+          playerName: "Aaron Gordon",
+          rarity: "rare",
+          sealed: false,
+          seasonGamesPlayed: 14,
+          starCost: 2.5,
+          l10: 27,
+          l5: 34,
+          acquisitionType: "CARDS_FACTORY",
+          lowestAskCents: 7500,
+        }),
+      ],
+    });
+
+    expect(summary.mvpCardName).toBe("Brook Lopez");
+    expect(summary.identityStats.favoritePlayer?.playerName).toBe("Brook Lopez");
+    expect(summary.identityStats.wildcardPlayer?.playerName).toBe("Aaron Gordon");
+    expect(summary.activityStats.bestCraftByRarity.limited?.playerName).toBe("Brook Lopez");
+    expect(summary.activityStats.bestCraftByRarity.limited?.count).toBe(1);
+    expect(summary.activityStats.bestCraftByRarity.rare?.playerName).toBe("Aaron Gordon");
+    expect(summary.activityStats.bestCraftByRarity.rare?.count).toBe(1);
   });
 });

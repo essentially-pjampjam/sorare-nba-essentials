@@ -1071,7 +1071,8 @@ export type BackgroundRequest =
       type: "RECORD_WRAPPED_SCRAP_EVENT";
       count: number;
       essence: number;
-    };
+    }
+  | { type: "STAMP_SCRAP_GALLERY_CELLS" };
 
 export interface ScrapTargetPlayer {
   playerSlug: string;

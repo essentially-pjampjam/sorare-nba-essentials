@@ -218,7 +218,7 @@ describe("v3.0.1-exp13 Multi-Theme Daily Play Pickers (Sharpshooter & all NBA st
 describe("v3.0.1-exp13 Set Scrap DOM Safety Gates", () => {
   it("matches per-card Select to scrap controls and strictly rejects confirmation/navigation labels", () => {
     expect(isPerCardScrapSelectButtonText("Select to scrap", false)).toBe(true);
-    expect(isPerCardScrapSelectButtonText("Scrap", false)).toBe(true);
+    expect(isPerCardScrapSelectButtonText("Scrap", false)).toBe(false);
     expect(isPerCardScrapSelectButtonText("Select for scrap", false)).toBe(true);
     expect(isPerCardScrapSelectButtonText("Select", false)).toBe(false);
     expect(isPerCardScrapSelectButtonText("Select", true)).toBe(true);
@@ -532,9 +532,9 @@ describe("v3.0.1-exp13 Wrapped Overhaul (Palettes, Jan 1-5 Window, Finals/Rivalr
     expect(parseEspnFinalsScoreboard(inProgress, 2027)).toBeNull();
   });
 
-  it("never lets toolbar Scrap mode matcher click per-card 'Select to scrap' buttons", () => {
+  it("never lets toolbar Scrap mode matcher click per-card 'Select to scrap' buttons or bare 'Scrap' confirm buttons", () => {
     expect(isScrapModeEntryButtonText("Select to scrap")).toBe(false);
-    expect(isScrapModeEntryButtonText("Scrap")).toBe(true);
+    expect(isScrapModeEntryButtonText("Scrap")).toBe(false);
     expect(isScrapModeEntryButtonText("Scrap duplicates")).toBe(true);
   });
 

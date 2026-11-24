@@ -20,13 +20,22 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp15",
+    title: "v3.0.1-exp15: Live-DOM Set Scrap Safety Fix & Calm Editorial Wrapped Polish",
+    items: [
+      "Critical Set Scrap fix (verified against live Sorare Set gallery DOM): deleted page-level Scrap button matching so Sorare's bottom-middle Scrap confirmation button can NEVER be clicked; targets ONLY Card #1's hover icon button and Sorare's big numeric Essence buttons below remaining duplicate cards via MAIN-world React Fiber slug/edition stamping.",
+      "Wrapped MVP & Favorite Player fix: excludes sealed and 0-game-this-season cards when active cards exist so inactive high-L10 cards no longer hijack Top Card, plus added per-rarity Best Craft tracking (Limited / Rare / SR / Unique).",
+      "Calmer Spotify-Wrapped presentation: 4.8s readable teaser curtain with countdown bar, 11s Play slide pacing, smoother fade transitions, decluttered header/footer chrome, and WIP-only gating for Wrapped until ready for public release.",
+    ],
+  },
+  {
     version: "3.0.1-exp14",
     title: "v3.0.1-exp14: Set Scrap Auto-Resume Fix, Account History Wrapped Ledger & Teaser Animations",
     items: [
       "Set Scrap Auto-Select fix: walks to the full single-card wrapper so both hover triggers and Sorare's big buttons below each card are clickable, keeps hard safety guards away from the bottom-middle Scrap confirmation button, and adds an automatic Step-1 watcher that auto-resumes selecting the rest as soon as you select 1 card.",
       "Persistent Wrapped Activity Ledger: click Sync History once in Wrapped to store purchases, sales (with OAuth/API key), crafts, rewards, Essence earned deltas, XP drained, Squad #1/carries, Set Solo highest level, and scrapped cards locally so they never need to be re-researched.",
       "Expanded Sorare NBA Wrapped deck: adds Essence & Rarity, Training Room & Sealed Vault (most XP drained, most boosted), Market & Crafts (biggest sale, biggest purchase, best craft), Franchise & Wildcard (favorite team this season, favorite player, sleeper wildcard), and Common/Set Arcade (scraps, Squad carries, Solo level, best pull with exact pack odds).",
-      "Spotify-Wrapped-style presentation: teaser reveal curtains announcing what is coming in each slide (with instant tap-to-reveal), directional slide transitions, hero metric count-up, Play/Pause story mode, and clean 2026 visual styling with Vice City edition text removed.",
+      "Spotify-Wrapped-style presentation: teaser reveal curtains announcing what is coming in each slide (with instant tap-to-reveal), directional slide transitions, hero metric count-up, Play/Pause story mode, and clean 2026 neon pink visual styling.",
     ],
   },
   {
@@ -36,7 +45,7 @@ const RELEASE_HIGHLIGHTS: Array<{
       "OAuth 429 retry + automatic OAuth Mode (3x speed / 5,000 complexity / 50-card gallery pages & Set pack odds when signed in without an API key; optional personal API key remains 60x Fast Mode).",
       "Set Scrap Helper gallery fix: stays in the Set gallery, reveals & clicks ONLY verified per-card Select to scrap / multi-select checkboxes, never opens card detail views or clicks wrong/Holo/final Scrap buttons.",
       "Multi-theme Daily Play Pickers: detects Sharpshooter 3+ 3PM and 13+ stat/threshold themes from Sorare Apollo fields & live ESPN season averages.",
-      "Reworked Common / Set Lineups tab (mode-aware header strip, daily slate bar, Set collection filter pills, visual card strips with edition & TODAY/TMRW badges, stage target 150-290, Lock/Exclude, Set presets), calibrated MC 2k Ref, and Sorare NBA Wrapped overhaul (Nov 15 - Jan 5 Year-End + Sneak Peek, YoY Regular Season recap, Post-Finals Champion & Rivalry slide, Manager Personas, 2026 Vice City Pink palette).",
+      "Reworked Common / Set Lineups tab (mode-aware header strip, daily slate bar, Set collection filter pills, visual card strips with edition & TODAY/TMRW badges, stage target 150-290, Lock/Exclude, Set presets), calibrated MC 2k Ref, and Sorare NBA Wrapped overhaul (Nov 15 - Jan 5 Year-End + Sneak Peek, YoY Regular Season recap, Post-Finals Champion & Rivalry slide, Manager Personas, and 2026 neon pink palette).",
     ],
   },
   {

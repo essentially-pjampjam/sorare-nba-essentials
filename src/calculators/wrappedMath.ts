@@ -54,6 +54,19 @@ export interface WrappedActivityStats {
     starCost: number;
     floorCents: number | null;
   } | null;
+  bestCraftByRarity: Partial<
+    Record<
+      "limited" | "rare" | "super_rare" | "unique",
+      {
+        playerName: string;
+        rarity: "limited" | "rare" | "super_rare" | "unique";
+        l10: number | null;
+        starCost: number;
+        floorCents: number | null;
+        count: number;
+      }
+    >
+  >;
   bestRewardCard: {
     playerName: string;
     rarity: CardRarity;
@@ -1246,9 +1259,25 @@ export function buildWrappedSummary(params: {
     }
   }
 
-  // MVP card: highest L10 pro card (fallback to any card)
+  const isActiveUnsealedCard = (c: GalleryCard): boolean =>
+    !c.sealed && c.seasonGamesPlayed !== 0;
+
+  const activeCardPool = cardPool.filter(isActiveUnsealedCard);
+  const unsealedCardPool = cardPool.filter((c) => !c.sealed);
+  const mvpCandidatePool =
+    activeCardPool.length > 0
+      ? activeCardPool
+      : unsealedCardPool.length > 0
+        ? unsealedCardPool
+        : cardPool;
+
+  // MVP card: prefer unsealed cards who actually played this season (never stale 0-game sealed cards)
   const mvpCard =
-    [...cardPool].sort((a, b) => (b.l10 ?? 0) - (a.l10 ?? 0))[0] ?? null;
+    [...mvpCandidatePool].sort(
+      (a, b) =>
+        Number(Boolean(b.inSeasonEligible)) - Number(Boolean(a.inSeasonEligible)) ||
+        (b.l10 ?? 0) - (a.l10 ?? 0),
+    )[0] ?? null;
 
   // Favorite team collected overall AND specifically this season
   const teamCounts = new Map<string, number>();
@@ -1273,7 +1302,16 @@ export function buildWrappedSummary(params: {
   const favoriteTeamName = effectiveFavoriteSlug ? formatTeamSlugLabel(effectiveFavoriteSlug) : null;
   const favoriteTeamCount = effectiveFavoriteSlug ? (teamCounts.get(effectiveFavoriteSlug) ?? 0) : 0;
 
-  // Favorite Player (most copies collected across gallery, tie-broken by highest L10)
+  // Favorite Player: prefer unsealed cards active this season so sealed 0-game players never hijack Top Player
+  const activeGalleryCards = galleryCards.filter(isActiveUnsealedCard);
+  const unsealedGalleryCards = galleryCards.filter((c) => !c.sealed);
+  const favPlayerPool =
+    activeGalleryCards.length > 0
+      ? activeGalleryCards
+      : unsealedGalleryCards.length > 0
+        ? unsealedGalleryCards
+        : galleryCards;
+
   const playerCopyMap = new Map<
     string,
     {
@@ -1285,7 +1323,7 @@ export function buildWrappedSummary(params: {
       pictureUrl: string | null;
     }
   >();
-  for (const c of galleryCards) {
+  for (const c of favPlayerPool) {
     if (!c.playerSlug) continue;
     const prev = playerCopyMap.get(c.playerSlug);
     const l10Val = typeof c.l10 === "number" && Number.isFinite(c.l10) ? c.l10 : null;
@@ -1313,9 +1351,9 @@ export function buildWrappedSummary(params: {
         (b.bestL10 ?? 0) - (a.bestL10 ?? 0),
     )[0] ?? null;
 
-  // Wildcard Pick: low-star sleeper (<= 2.5★) with biggest L5 hot surge or best L10/star efficiency
-  const wildcardCandidates = cardPool
-    .filter((c) => c.starCost <= 2.5 && (c.l10 ?? 0) >= 12 && c.slug !== mvpCard?.slug)
+  // Wildcard Pick: unsealed active low-star sleeper (<= 2.5★) with L5 surge or best L10/star efficiency
+  const wildcardCandidates = mvpCandidatePool
+    .filter((c) => isActiveUnsealedCard(c) && c.starCost <= 2.5 && (c.l10 ?? 0) >= 12 && c.slug !== mvpCard?.slug)
     .map((c) => {
       const l10 = c.l10 ?? 0;
       const l5 = typeof c.l5 === "number" && Number.isFinite(c.l5) ? c.l5 : null;
@@ -1412,21 +1450,47 @@ export function buildWrappedSummary(params: {
     if (raw.includes("REWARD")) rewardedSlugs.add(c.slug);
   }
 
+  const craftedCardsList = Array.from(craftedSlugs)
+    .map((slug) => cardsBySlug.get(slug))
+    .filter((c): c is GalleryCard => Boolean(c));
+
   const bestCraftCard =
-    Array.from(craftedSlugs)
-      .map((slug) => cardsBySlug.get(slug))
-      .filter((c): c is GalleryCard => Boolean(c))
-      .sort(
-        (a, b) =>
-          (b.lowestAskCents ?? 0) - (a.lowestAskCents ?? 0) ||
-          (b.l10 ?? 0) - (a.l10 ?? 0),
-      )[0] ?? null;
+    [...craftedCardsList].sort(
+      (a, b) =>
+        Number(b.seasonGamesPlayed !== 0) - Number(a.seasonGamesPlayed !== 0) ||
+        (b.lowestAskCents ?? 0) - (a.lowestAskCents ?? 0) ||
+        (b.l10 ?? 0) - (a.l10 ?? 0),
+    )[0] ?? null;
+
+  const bestCraftByRarity: WrappedActivityStats["bestCraftByRarity"] = {};
+  for (const rKey of ["limited", "rare", "super_rare", "unique"] as const) {
+    const matching = craftedCardsList.filter((c) => c.rarity === rKey);
+    if (matching.length === 0) continue;
+    const top = [...matching].sort(
+      (a, b) =>
+        Number(b.seasonGamesPlayed !== 0) - Number(a.seasonGamesPlayed !== 0) ||
+        (b.lowestAskCents ?? 0) - (a.lowestAskCents ?? 0) ||
+        (b.l10 ?? 0) - (a.l10 ?? 0),
+    )[0];
+    bestCraftByRarity[rKey] = {
+      playerName: top.playerName,
+      rarity: rKey,
+      l10: top.l10 !== null ? Math.round(top.l10 * 10) / 10 : null,
+      starCost: top.starCost,
+      floorCents: top.lowestAskCents ?? null,
+      count: matching.length,
+    };
+  }
 
   const bestRewardCardObj =
     Array.from(rewardedSlugs)
       .map((slug) => cardsBySlug.get(slug))
       .filter((c): c is GalleryCard => Boolean(c))
-      .sort((a, b) => (b.l10 ?? 0) - (a.l10 ?? 0))[0] ?? null;
+      .sort(
+        (a, b) =>
+          Number(b.seasonGamesPlayed !== 0) - Number(a.seasonGamesPlayed !== 0) ||
+          (b.l10 ?? 0) - (a.l10 ?? 0),
+      )[0] ?? null;
 
   const allSales = activityLedger?.sales ?? [];
   const periodSales = allSales.filter((s) =>
@@ -1487,6 +1551,7 @@ export function buildWrappedSummary(params: {
           floorCents: bestCraftCard.lowestAskCents ?? null,
         }
       : null,
+    bestCraftByRarity,
     bestRewardCard: bestRewardCardObj
       ? {
           playerName: bestRewardCardObj.playerName,

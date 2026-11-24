@@ -11,7 +11,13 @@ import {
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
   formatDisplayPlayerName,
+  isCardDetailLocation,
   isPartialLineupPage,
+  isPerCardScrapSelectButtonText,
+  isSafeScrapTileMetadata,
+  isScrapConfirmationButtonText,
+  isScrapModeEntryButtonText,
+  isScrapSelectionBarText,
   isValidContentCardSlug,
   type DomDocumentLike,
   type DomElementLike,
@@ -1609,5 +1615,38 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(setCardTagInMap(updated, "limited", "sell")).toEqual({
       "brook-lopez-2025-limited-109": "keep",
     });
+  });
+
+  it("enforces Set Scrap confirmation safety on live Sorare DOM labels and header checks", () => {
+    // Live Sorare bottom sticky bar uses bare "Scrap" right beside the red iconX button: MUST be forbidden.
+    expect(isScrapConfirmationButtonText("Scrap")).toBe(true);
+    expect(isScrapModeEntryButtonText("Scrap")).toBe(false);
+    expect(isPerCardScrapSelectButtonText("Scrap", false)).toBe(false);
+    expect(isPerCardScrapSelectButtonText("Scrap", true)).toBe(false);
+
+    // Live Sorare gallery header in selection mode:
+    expect(isScrapSelectionBarText("Select Cards to scrap")).toBe(true);
+
+    // Live card detail location check keeps scrap helper out of card views:
+    expect(
+      isCardDetailLocation(
+        "/nba/series/my-cards/cards/common/divination",
+        "?dk=player.slug&card=paolo-banchero-20021112-2026-common-1",
+      ),
+    ).toBe(true);
+    expect(
+      isCardDetailLocation(
+        "/nba/series/my-cards/cards/common/divination",
+        "?dk=player.slug&s=Cards+Highest+Average+Score",
+      ),
+    ).toBe(false);
+
+    // Never scrap Holo, Legendary, Shiny (unless opt-in), Sealed, or In Lineup
+    expect(
+      isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_holo_base", allowExcessShiny: true }),
+    ).toBe(false);
+    expect(
+      isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_standard_base" }),
+    ).toBe(true);
   });
 });

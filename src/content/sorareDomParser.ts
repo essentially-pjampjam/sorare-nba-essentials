@@ -2224,7 +2224,7 @@ export function isSafeScrapTileMetadata(meta: {
 }): boolean {
   const combined = `${meta.text} ${meta.alt ?? ""} ${meta.ariaLabel ?? ""} ${meta.src ?? ""} ${meta.href ?? ""}`.toLowerCase();
   if (
-    /\b(?:holo|holographic|legendary|mythic|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)\b/.test(
+    /(?:^|[\s_-])(?:holo|holographic|legendary|mythic|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)(?:$|[\s_-])/.test(
       combined,
     )
   ) {
@@ -2248,17 +2248,18 @@ export function isScrapModeEntryButtonText(rawText: string): boolean {
   if (/\b(?:confirm|yes|submit|proceed|continue|essence|delete|burn|selected|ok|select)\b/.test(clean)) {
     return false;
   }
-  return /^(?:scrap|scrap cards|scrap duplicates)$/.test(clean);
+  return /^(?:scrap cards|scrap duplicates)$/.test(clean);
 }
 
 /**
  * Strictly identifies Sorare's batch/final Scrap confirmation button labels
- * (e.g. "Scrap 5 cards", "Scrap (3)", "Scrap for 250 Essence", "Confirm Scrap", "Scrap all").
+ * (e.g. "Scrap", "Scrap 5 cards", "Scrap (3)", "Scrap for 250 Essence", "Confirm Scrap", "Scrap all").
  * Hard safety rule: our automation must NEVER click any element matching this predicate.
  */
 export function isScrapConfirmationButtonText(rawText: string): boolean {
   const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
   if (!clean || clean.length > 90) return false;
+  if (clean === "scrap") return true;
   if (/\b(?:confirm|yes|submit|proceed|continue|delete|burn)\b/.test(clean)) return true;
   if (/\bscrap\s+(?:all|selected)\b/.test(clean)) return true;
   if (/\bscrap\s*\(\s*\d+\s*\)/.test(clean)) return true;
@@ -2270,7 +2271,7 @@ export function isScrapConfirmationButtonText(rawText: string): boolean {
 
 /**
  * Strictly identifies a per-card button/menuitem label that selects ONE gallery card for scrapping.
- * NEVER matches confirmation buttons (e.g. "Scrap 5 cards", "Confirm", "Scrap for 250 Essence")
+ * NEVER matches bare "Scrap" or confirmation buttons (e.g. "Scrap 5 cards", "Confirm", "Scrap for 250 Essence")
  * or deselection/sell/list actions.
  */
 export function isPerCardScrapSelectButtonText(
@@ -2281,7 +2282,7 @@ export function isPerCardScrapSelectButtonText(
   if (!clean || clean.length > 42) return false;
   if (isScrapConfirmationButtonText(clean)) return false;
   if (
-    /\b(?:confirm|yes|submit|proceed|continue|delete|burn|selected|unselect|deselect|remove|cancel|clear|list|sell|buy|trade|seal|boost|info|detail|view|open)\b/.test(
+    /\b(?:confirm|yes|submit|proceed|continue|delete|burn|selected|unselect|deselect|remove|cancel|clear|undo|list|sell|buy|trade|seal|boost|info|detail|view|open)\b/.test(
       clean,
     )
   ) {
@@ -2296,7 +2297,7 @@ export function isPerCardScrapSelectButtonText(
     return false;
   }
   if (
-    /^(?:select to scrap|select for scrap|select for scrapping|add to scrap|scrap|scrap card|scrap this card)$/.test(
+    /^(?:select to scrap|select for scrap|select for scrapping|add to scrap|scrap card|scrap this card)$/.test(
       withoutPlusEssence,
     )
   ) {
@@ -2309,14 +2310,15 @@ export function isPerCardScrapSelectButtonText(
 }
 
 /**
- * Detects Sorare's active multi-select scrap bar text (e.g. "1 selected", "3 cards selected",
- * "Scrap (2)", "Scrap 2 cards", "Scrap for 45 Essence", "Deselect all") proving the gallery
- * is currently in scrap selection mode.
+ * Detects Sorare's active multi-select scrap bar text (e.g. "Select Cards to scrap",
+ * "1 selected", "3 cards selected", "Scrap (2)", "Scrap 2 cards", "Scrap for 45 Essence",
+ * "Deselect all") proving the gallery is currently in scrap selection mode.
  */
 export function isScrapSelectionBarText(rawText: string): boolean {
   const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
   if (!clean || clean.length > 90) return false;
   return (
+    clean === "select cards to scrap" ||
     /\b\d+\s+(?:cards?\s+)?selected\b/.test(clean) ||
     /\bscrap\s*\(\s*\d+\s*\)/.test(clean) ||
     /\bscrap\s+\d+\s+cards?\b/.test(clean) ||

@@ -1,16 +1,12 @@
 import {
-  Award,
   ChevronLeft,
   ChevronRight,
   Download,
-  Flame,
-  Layers,
   Pause,
   Play,
   RefreshCw,
   Shield,
   Sparkles,
-  Trophy,
   X,
   Zap,
 } from "lucide-react";
@@ -193,7 +189,7 @@ function useAnimatedMetricText(targetText: string, active: boolean): string {
       return;
     }
 
-    const durationMs = 620;
+    const durationMs = 850;
     let rafId = 0;
     const startTs = performance.now();
 
@@ -256,7 +252,7 @@ export function WrappedModal({
   const [isTeasing, setIsTeasing] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
   const [holdPaused, setHoldPaused] = useState(false);
-  const remainingPlayMsRef = useRef(6500);
+  const remainingPlayMsRef = useRef(11000);
   const playStartedAtRef = useRef<number | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -387,8 +383,18 @@ export function WrappedModal({
 
   const topRosterCards = useMemo(() => {
     const proCards = galleryCards.filter((c) => c.rarity !== "common");
-    const pool = proCards.length > 0 ? proCards : galleryCards;
-    return [...pool].sort((a, b) => (b.l10 ?? 0) - (a.l10 ?? 0)).slice(0, 3);
+    const basePool = proCards.length > 0 ? proCards : galleryCards;
+    const activePool = basePool.filter((c) => !c.sealed && c.seasonGamesPlayed !== 0);
+    const unsealedPool = basePool.filter((c) => !c.sealed);
+    const pool =
+      activePool.length > 0 ? activePool : unsealedPool.length > 0 ? unsealedPool : basePool;
+    return [...pool]
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.inSeasonEligible)) - Number(Boolean(a.inSeasonEligible)) ||
+          (b.l10 ?? 0) - (a.l10 ?? 0),
+      )
+      .slice(0, 3);
   }, [galleryCards]);
 
   const proCardCount = useMemo(
@@ -447,7 +453,7 @@ export function WrappedModal({
     [clampedIdx, slides.length],
   );
 
-  // Teaser beat on revealable slides (skipped immediately if prefers-reduced-motion is active)
+  // Teaser beat (~5s calm Spotify-Wrapped anticipation) before smoothly revealing stats
   useEffect(() => {
     if (!open || !activeSlide.revealable || prefersReducedMotion()) {
       setIsTeasing(false);
@@ -456,17 +462,17 @@ export function WrappedModal({
     setIsTeasing(true);
     const timer = window.setTimeout(() => {
       setIsTeasing(false);
-    }, 1150);
+    }, 4800);
     return () => window.clearTimeout(timer);
   }, [open, activeSlide.id, activeSlide.revealable, mode]);
 
   // Reset per-slide auto-play budget whenever the active slide, mode, or Play toggle resets
   useEffect(() => {
-    remainingPlayMsRef.current = 6500;
+    remainingPlayMsRef.current = 11000;
     playStartedAtRef.current = null;
   }, [open, activeSlide.id, mode, autoPlay, isTeasing]);
 
-  // Auto-play story progression (with WCAG 2.2.2 Pause control and accurate hold-to-pause resume)
+  // Auto-play story progression (11s calm reading window per revealed slide, with hold-to-pause support)
   useEffect(() => {
     if (!open || !autoPlay || holdPaused || isTeasing) return;
     if (clampedIdx >= slides.length - 1) {
@@ -476,7 +482,7 @@ export function WrappedModal({
     const waitMs = Math.max(80, remainingPlayMsRef.current);
     playStartedAtRef.current = Date.now();
     const timer = window.setTimeout(() => {
-      remainingPlayMsRef.current = 6500;
+      remainingPlayMsRef.current = 11000;
       playStartedAtRef.current = null;
       goToSlide(clampedIdx + 1);
     }, waitMs);
@@ -549,9 +555,9 @@ export function WrappedModal({
           backgroundImage: `radial-gradient(90% 180px at 50% -20px, ${palette.canvasGlowA}, transparent 72%)`,
         }}
       >
-        {/* Top bar */}
-        <div className="mb-2.5 flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+        {/* Top bar (clean editorial header + compact inline Sync control) */}
+        <div className="mb-3 flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-gradient-to-br ${palette.gradientBar} shadow-md`}
             >
@@ -567,49 +573,39 @@ export function WrappedModal({
                 </span>
               </div>
               <p className="truncate text-[10.5px] text-slate-400">
-                {displayHandle} • {summary.seasonLabel} • {summary.title}
+                {displayHandle} • {summary.seasonLabel}
+                {syncNotice ? ` • ${syncNotice}` : ""}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Wrapped modal"
-            className="cursor-pointer rounded-full border border-white/10 bg-white/5 p-1.5 text-slate-300 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {/* Account History Persistence Strip */}
-        <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-[10px]">
-          <div className="min-w-0 truncate text-slate-300">
-            {syncNotice ? (
-              <span className="font-semibold text-emerald-300">{syncNotice}</span>
-            ) : summary.hasSyncedLedger ? (
-              <span>
-                <strong className="text-fuchsia-200">History cached</strong> •{" "}
-                {pluralize(
-                  (activityLedger?.acquisitions.length ?? 0) + (activityLedger?.sales.length ?? 0),
-                  "deal",
-                )}
-                {commonSetStats.squadStagesTracked > 0
-                  ? ` • ${pluralize(commonSetStats.squadStagesTracked, "squad stage")}`
-                  : ""}
-              </span>
-            ) : (
-              <span>Sync account history once & save locally for Wrapped</span>
-            )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!username || syncingHistory}
+              onClick={() => void handleSyncHistory(summary.hasSyncedLedger)}
+              title={
+                summary.hasSyncedLedger
+                  ? `History cached (${pluralize(
+                      (activityLedger?.acquisitions.length ?? 0) + (activityLedger?.sales.length ?? 0),
+                      "deal",
+                    )}) - click to refresh`
+                  : "Sync account history once & save locally for Wrapped"
+              }
+              aria-label={summary.hasSyncedLedger ? "Refresh history" : "Sync History"}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-fuchsia-400/30 bg-fuchsia-500/12 px-2.5 py-1 text-[10px] font-bold text-fuchsia-100 transition hover:bg-fuchsia-500/22 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <RefreshCw className={`h-2.5 w-2.5 ${syncingHistory ? "animate-spin" : ""}`} />
+              <span>{syncingHistory ? "Syncing..." : summary.hasSyncedLedger ? "Synced" : "Sync History"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Wrapped modal"
+              className="cursor-pointer rounded-full border border-white/10 bg-white/5 p-1.5 text-slate-300 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={!username || syncingHistory}
-            onClick={() => void handleSyncHistory(summary.hasSyncedLedger)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-2 py-0.5 text-[10px] font-bold text-fuchsia-100 transition hover:bg-fuchsia-500/25 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <RefreshCw className={`h-2.5 w-2.5 ${syncingHistory ? "animate-spin" : ""}`} />
-            {syncingHistory ? "Syncing..." : summary.hasSyncedLedger ? "Refresh" : "Sync History"}
-          </button>
         </div>
 
         {/* Mode segmented control */}
@@ -718,25 +714,28 @@ export function WrappedModal({
                 <button
                   type="button"
                   onClick={() => setIsTeasing(false)}
-                  className="my-auto flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-white/15 bg-black/35 px-4 py-8 text-center transition hover:border-white/30 hover:bg-black/45"
+                  className="my-auto flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-white/15 bg-black/35 px-5 py-9 text-center transition hover:border-white/30 hover:bg-black/45"
                 >
-                  <span className="jam-wrapped-teaser-glow inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-white/85">
+                  <span className="jam-wrapped-teaser-glow inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-0.5 text-[10px] font-bold uppercase tracking-widest text-white/90">
                     <Sparkles className="h-3 w-3" />
                     {activeSlide.eyebrow}
                   </span>
-                  <p className="mt-3 text-base font-extrabold leading-snug text-white">
+                  <p className="mt-4 text-base font-extrabold leading-relaxed text-white">
                     {activeSlide.teaserLine}
                   </p>
-                  <span className="mt-4 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                  <div className="mt-5 h-1 w-28 overflow-hidden rounded-full bg-white/15">
+                    <span
+                      key={`teaser-bar-${activeSlide.id}-${mode}`}
+                      data-paused={holdPaused ? "true" : "false"}
+                      className={`jam-wrapped-teaser-bar block h-full w-full rounded-full bg-gradient-to-r ${theme.barFill}`}
+                    />
+                  </div>
+                  <span className="mt-3 text-[10px] font-semibold uppercase tracking-wider text-white/55">
                     Tap to reveal now
                   </span>
                 </button>
               ) : (
                 <>
-                  {/* Story Teaser Lead-in Line */}
-                  <p className="jam-wrapped-stagger-1 mt-1.5 text-[10.5px] font-medium italic text-white/70">
-                    {activeSlide.teaserLine}
-                  </p>
 
                   {activeSlide.id === "overview" && (
                     <div className="my-1.5">
@@ -999,6 +998,33 @@ export function WrappedModal({
                           </div>
                         </div>
                       </div>
+                      {Object.keys(activityStats.bestCraftByRarity ?? {}).length > 0 && (
+                        <div className="jam-wrapped-stagger-4 mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-2 text-[9.5px]">
+                          <span className="font-bold uppercase tracking-wider text-slate-400">
+                            Crafts by Rarity:
+                          </span>
+                          {(
+                            [
+                              { key: "limited", label: "Lim", cls: "bg-amber-500/20 text-amber-200 border-amber-400/30" },
+                              { key: "rare", label: "Rare", cls: "bg-rose-500/20 text-rose-200 border-rose-400/30" },
+                              { key: "super_rare", label: "SR", cls: "bg-sky-500/20 text-sky-200 border-sky-400/30" },
+                              { key: "unique", label: "Uniq", cls: "bg-purple-500/20 text-purple-200 border-purple-400/30" },
+                            ] as const
+                          ).map(({ key, label, cls }) => {
+                            const rec = activityStats.bestCraftByRarity[key];
+                            if (!rec) return null;
+                            return (
+                              <span
+                                key={key}
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-semibold ${cls}`}
+                              >
+                                <span>{label}:</span>
+                                <span className="text-white">{rec.playerName}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1275,43 +1301,8 @@ export function WrappedModal({
           </div>
         </div>
 
-        {/* Clean Bento Quick-Stats Strip */}
-        <div className="mt-3 grid grid-cols-3 gap-2 text-[10.5px]">
-          <div className="flex flex-col gap-0.5 rounded-xl border border-white/8 bg-[#12131f] px-2.5 py-2">
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-slate-400">
-              <Flame className="h-3 w-3 text-fuchsia-400" />
-              Game Weeks
-            </span>
-            <span className="text-xs font-extrabold tabular-nums text-white">
-              {summary.totalGameWeeks}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 rounded-xl border border-white/8 bg-[#12131f] px-2.5 py-2">
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-slate-400">
-              <Trophy className="h-3 w-3 text-emerald-400" />
-              MVP L10
-            </span>
-            <span className="truncate text-xs font-extrabold tabular-nums text-white">
-              {summary.mvpCardL10 !== null ? summary.mvpCardL10.toFixed(1) : "--"}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 rounded-xl border border-white/8 bg-[#12131f] px-2.5 py-2">
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-slate-400">
-              {summary.favoriteTeamName ? (
-                <Award className="h-3 w-3 text-sky-400" />
-              ) : (
-                <Layers className="h-3 w-3 text-sky-400" />
-              )}
-              {summary.favoriteTeamName ? "Top Team" : "Cards"}
-            </span>
-            <span className="truncate text-xs font-extrabold text-white" title={summary.favoriteTeamName ?? undefined}>
-              {summary.favoriteTeamName ?? summary.totalCardsOwned}
-            </span>
-          </div>
-        </div>
-
         {/* Navigation + Story Auto-Play Pause + 16:9 PNG Export */}
-        <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
+        <div className="mt-3 flex items-center justify-between gap-2 pt-1">
           <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/45 p-1">
             <button
               type="button"

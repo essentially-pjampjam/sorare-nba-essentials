@@ -2,6 +2,15 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp15 (2026-11-24)
+
+Fixed:
+- Critical Set Scrap Bottom-Bar Safety & Live-DOM Selector (`background/index.ts`, `sorareDomParser.ts`, `sorareDetector.ts`): removed `tryEnterScrapSelectionMode()` so automation NEVER clicks outside a card cell or any button labeled `"Scrap"` (matching Sorare's live sticky bottom-middle bar pairing `"Scrap"` with `svg[data-icon="iconX"]`). Hardened `isScrapConfirmationButtonText()` to block bare `"Scrap"`, added `isForbiddenScrapClickTarget()` fail-closed checks on every automated click, matched Sorare's live top-right hover icon button (`<svg viewBox="0 0 17 16">`) and post-first-select numeric Essence footer buttons (`<svg viewBox="0 0 27 36">` / `.fullWidth`), excluded `<video>` Holo cells, recognized `.withGlow.active` / `Undo (N)` selected state, and added `STAMP_SCRAP_GALLERY_CELLS` MAIN-world React Fiber card-slug/edition/sealed stamper so selection mode never loses track of exact duplicate slugs after `<a href>` is removed.
+- Wrapped Active-Player MVP / Favorite Filter & WIP Gating (`wrappedMath.ts`, `WrappedModal.tsx`, `App.tsx`): excluded sealed and 0-game-this-season cards (e.g. inactive cards carrying stale last-season L10s) from `mvpCard`, `favoritePlayer`, and `wildcardPlayer` whenever active unsealed cards exist; gated Sorare NBA Wrapped strictly to `-exp` WIP builds (`isExperimentalBuild`) so public releases only expose it once finalized.
+
+Added & Changed:
+- Best Craft by Rarity & Decluttered Calm Wrapped Pacing (`wrappedMath.ts`, `WrappedModal.tsx`, `index.css`): added `bestCraftByRarity` tracking (`Limited`, `Rare`, `Super Rare`, `Unique`) in **Market & Crafts**, calmed the Spotify-style teaser curtain to `4.8s` with a smooth countdown bar + `11s` calm reading window in `Play` mode, softened slide fade/stagger curves (`520ms-640ms`), and decluttered the header/footer chrome inside `WrappedModal`.
+
 ## 3.0.1-exp14 (2026-11-24)
 
 Fixed:

@@ -74,14 +74,13 @@ describe("WrappedModal", () => {
     expect(html).toContain("Reward Hit Rate");
     expect(html).toContain("100% (1/1)");
     expect(html).toContain("Share 16:9 PNG");
-    expect(html).toContain("54.2");
-    expect(html).toContain("Denver Nuggets");
+    expect(html).toContain("Nikola Jokic");
     expect(html).toContain("2026 WRAPPED");
     expect(html).not.toContain("Vice City");
     expect(html).not.toContain("VICE CITY");
     expect(html).toContain("Sync History");
     expect(html).toContain("Play story auto-play");
-    expect(html).toContain("First up: let&#x27;s see how often you stepped onto the hardwood");
+    expect(html).toContain("First Game Week on the board");
   });
 
   it("renders 0% width hit-rate meter when there are no tracked lineups", () => {
