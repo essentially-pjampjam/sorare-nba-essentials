@@ -364,37 +364,49 @@ export const APP_THEMES: Array<{
   id: AppTheme;
   label: string;
   swatch: string;
+  surfaceSwatch: string;
+  accentSwatch: string;
   description: string;
 }> = [
   {
     id: "obsidian_gray",
     label: "Obsidian Gray (Default)",
     swatch: "#17191d",
+    surfaceSwatch: "#242730",
+    accentSwatch: "#eab308",
     description: "Deep matte dark charcoal with subtle gold glow",
   },
   {
     id: "midnight_navy",
     label: "Midnight Navy",
-    swatch: "#111726",
-    description: "Classic Sorare deep slate blue",
+    swatch: "#0f1e3a",
+    surfaceSwatch: "#182d54",
+    accentSwatch: "#38bdf8",
+    description: "Electric slate blue with cool cyan highlights",
   },
   {
     id: "court_emerald",
     label: "Court Emerald",
-    swatch: "#111a16",
-    description: "Charcoal pine with emerald hardwood glow",
+    swatch: "#0d291e",
+    surfaceSwatch: "#143d2c",
+    accentSwatch: "#10b981",
+    description: "Deep pine with vivid hardwood emerald glow",
   },
   {
     id: "royal_amethyst",
     label: "Amethyst Noir",
-    swatch: "#171321",
-    description: "Deep onyx with violet spotlight accents",
+    swatch: "#221338",
+    surfaceSwatch: "#311b52",
+    accentSwatch: "#a855f7",
+    description: "Rich indigo-violet with spotlight accents",
   },
   {
     id: "crimson_arena",
     label: "Arena Crimson",
-    swatch: "#1b1316",
-    description: "Carbon gray with NBA crimson highlights",
+    swatch: "#301119",
+    surfaceSwatch: "#451724",
+    accentSwatch: "#f43f5e",
+    description: "NBA crimson velvet with bold ember highlights",
   },
 ];
 
@@ -421,7 +433,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   },
   energyBalance: null,
   starDisplayMode: "vertical",
-  launcherPosition: "bottom_center",
+  launcherPosition: "bottom_left",
   showCardOverlays: true,
   autoShowInPageWizards: true,
   showEssenceMilestones: false,

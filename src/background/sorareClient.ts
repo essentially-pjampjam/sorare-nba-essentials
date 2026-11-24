@@ -1068,6 +1068,9 @@ export class SorareClient {
               seasonYear
               inSeasonEligible
               grade
+              xp
+              xpNeededForCurrentGrade
+              xpNeededForNextGrade
               power
               pictureUrl(derivative: "tinified")
               ownershipHistory { transferType }
@@ -1110,6 +1113,9 @@ export class SorareClient {
       seasonYear: number;
       inSeasonEligible: boolean;
       grade: number;
+      xp?: number | null;
+      xpNeededForCurrentGrade?: number | null;
+      xpNeededForNextGrade?: number | null;
       power: string;
       pictureUrl?: string | null;
       cardEditionName?: string | null;
@@ -1233,6 +1239,11 @@ export class SorareClient {
         seasonYear: n.seasonYear,
         inSeasonEligible: n.inSeasonEligible,
         grade: n.grade,
+        xp: typeof n.xp === "number" ? n.xp : null,
+        xpNeededForCurrentGrade:
+          typeof n.xpNeededForCurrentGrade === "number" ? n.xpNeededForCurrentGrade : null,
+        xpNeededForNextGrade:
+          typeof n.xpNeededForNextGrade === "number" ? n.xpNeededForNextGrade : null,
         powerMultiplier: effectivePower,
         pictureUrl: n.pictureUrl ?? null,
         isFirstOwner: transfers.length === 1,

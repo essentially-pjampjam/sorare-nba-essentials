@@ -35,7 +35,7 @@ describe("EnergyBoostAdvisorCard", () => {
         savedEnergyBalance={null}
       />,
     );
-    expect(html).toContain("Energy &amp; Level-Up Boost Advisor");
+    expect(html).toContain("XP Reserve &amp; Level-Up Boost Advisor");
     expect(html).toContain("Build a Pro lineup or sync your Open Lineups");
   });
 
@@ -83,8 +83,9 @@ describe("EnergyBoostAdvisorCard", () => {
 
     expect(html).toContain("Shai Gilgeous-Alexander");
     expect(html).toContain("Chet Holmgren");
-    expect(html).toContain("Optimal 300 E Allocation Plan");
-    expect(html).toContain("Synced (450 E)");
+    expect(html).toContain("Optimal 300 XP Allocation Plan");
+    expect(html).toContain("Synced (450 XP)");
+    expect(html).toContain("Boost Mode");
     expect(html).toContain("High Impact");
   });
 });

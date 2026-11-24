@@ -17,6 +17,7 @@ import {
   evaluateSlotEnergyBoost,
   lineupContextFromSuggestedLineup,
   lineupContextsFromCurrentLineups,
+  liveXpNeededForNextLevel,
   maxReachableLevelForBudget,
   nextMilestoneLevel,
   resolveTargetLevelForStep,
@@ -88,31 +89,46 @@ describe("energyBoostMath", () => {
     expect(clampCardLevel(-3)).toBe(0);
     expect(clampCardLevel(Number.NaN)).toBe(0);
     expect(clampCardLevel(25)).toBe(20);
-    expect(energyCostForNextLevel(0)).toBe(75);
+    expect(energyCostForNextLevel(0)).toBe(200);
+    expect(energyCostForNextLevel(3)).toBe(1000);
     expect(energyCostForNextLevel(20)).toBe(0);
-    expect(energyCostBetweenLevels(0, 3)).toBe(75 + 100 + 125);
+    expect(energyCostBetweenLevels(0, 3)).toBe(200 + 400 + 600);
     expect(energyCostBetweenLevels(5, 2)).toBe(0);
     expect(nextMilestoneLevel(0)).toBe(5);
     expect(nextMilestoneLevel(5)).toBe(10);
     expect(nextMilestoneLevel(19)).toBe(20);
+
+    // Real Sorare GraphQL partial XP progress (Dillon Brooks: 1304 / 2200 => 896 XP)
+    const live = liveXpNeededForNextLevel({
+      grade: 3,
+      xp: 1304,
+      xpNeededForNextGrade: 2200,
+    });
+    expect(live.isLive).toBe(true);
+    expect(live.cost).toBe(896);
   });
 
   it("resolves target levels across step modes and budget constraints", () => {
-    const reach = maxReachableLevelForBudget(0, 310);
-    expect(reach.targetGrade).toBe(3); // 75 + 100 + 125 = 300 <= 310
+    const reach = maxReachableLevelForBudget(0, 1250);
+    expect(reach.targetGrade).toBe(3); // 200 + 400 + 600 = 1200 <= 1250
     expect(reach.levelsGained).toBe(3);
-    expect(reach.energyCost).toBe(300);
-    expect(reach.remainingEnergy).toBe(10);
+    expect(reach.energyCost).toBe(1200);
+    expect(reach.remainingEnergy).toBe(50);
 
-    const plus3 = resolveTargetLevelForStep(2, "plus_3", 200);
+    const plus3 = resolveTargetLevelForStep(2, "plus_3", 800);
     expect(plus3.targetGrade).toBe(5);
-    expect(plus3.energyCost).toBe(125 + 150 + 175);
-    expect(plus3.affordable).toBe(false); // 450 > 200
-    expect(plus3.maxAffordableLevels).toBe(1); // 125 <= 200
+    expect(plus3.energyCost).toBe(600 + 1000 + 1400);
+    expect(plus3.affordable).toBe(false); // 3000 > 800
+    expect(plus3.maxAffordableLevels).toBe(1); // 600 <= 800
 
-    const withinBudget = resolveTargetLevelForStep(0, "within_budget", 200);
-    expect(withinBudget.targetGrade).toBe(2); // 75 + 100 = 175 <= 200
+    const withinBudget = resolveTargetLevelForStep(0, "within_budget", 650);
+    expect(withinBudget.targetGrade).toBe(2); // 200 + 400 = 600 <= 650
     expect(withinBudget.affordable).toBe(true);
+
+    const liveOverride = resolveTargetLevelForStep(3, "plus_1", 1000, 896);
+    expect(liveOverride.targetGrade).toBe(4);
+    expect(liveOverride.energyCost).toBe(896);
+    expect(liveOverride.affordable).toBe(true);
 
     const maxed = resolveTargetLevelForStep(20, "plus_1", 500);
     expect(maxed.levelsGained).toBe(0);
@@ -172,14 +188,14 @@ describe("energyBoostMath", () => {
     };
 
     const starBoost = evaluateSlotEnergyBoost(context, context.slots[0], {
-      stepMode: "plus_3",
+      stepMode: "plus_1",
       availableEnergy: 500,
     });
     expect(starBoost.verdict).toBe("high_impact");
     expect(starBoost.badgeLabel).toBe("High Impact");
-    expect(starBoost.energyCost).toBe(300); // 75 + 100 + 125
-    expect(starBoost.deltaPts).toBeGreaterThan(0.6);
-    expect(starBoost.deltaRewardPct).toBeGreaterThan(0.5);
+    expect(starBoost.energyCost).toBe(200); // 0 -> 1
+    expect(starBoost.deltaPts).toBeGreaterThan(0.2);
+    expect(starBoost.deltaRewardPct).toBeGreaterThan(0.2);
     expect(starBoost.deltaCashEvUsd).toBeGreaterThan(0);
     expect(starBoost.deltaEssenceEv).toBeGreaterThan(0);
     expect(starBoost.evSource).toBe("live_tiers");
@@ -188,7 +204,7 @@ describe("energyBoostMath", () => {
       stepMode: "plus_1",
       availableEnergy: 500,
     });
-    expect(highLevelBoost.energyCost).toBe(1500); // 16 -> 17
+    expect(highLevelBoost.energyCost).toBe(13200); // 16 -> 17
     expect(highLevelBoost.affordable).toBe(false);
     expect(highLevelBoost.verdict).toBe("save_energy");
 
@@ -200,7 +216,7 @@ describe("energyBoostMath", () => {
     expect(outBoost.verdict).toBe("save_energy");
   });
 
-  it("recommends Save Energy when a lineup is far below the competition cutoff", () => {
+  it("recommends Save XP when a lineup is far below the competition cutoff", () => {
     const card = makeCard({ grade: 1, powerMultiplier: 1.055 });
     const hopelessContext: EnergyBoostLineupContext = {
       lineupId: "hopeless-1",
@@ -217,7 +233,7 @@ describe("energyBoostMath", () => {
       stepMode: "plus_1",
     });
     expect(rec.verdict).toBe("save_energy");
-    expect(rec.badgeLabel).toBe("Save Energy");
+    expect(rec.badgeLabel).toBe("Save XP");
   });
 
   it("ranks recommendations and allocates an Energy budget across starters without double-charging", () => {
@@ -377,5 +393,59 @@ describe("energyBoostMath", () => {
     expect(proCtxs[0].format).toBe("champion_16");
     expect(proCtxs[1].seasonScope).toBe("classic");
     expect(proCtxs[1].format).toBe("contender_11");
+  });
+
+  it("uses live API XP progress and skips cards on active boost cooldown", () => {
+    const partialCard = makeCard({
+      slug: "dillon-brooks-2026-limited-107",
+      playerName: "Dillon Brooks",
+      grade: 3,
+      xp: 1304,
+      xpNeededForCurrentGrade: 1200,
+      xpNeededForNextGrade: 2200,
+    });
+    const cooldownCard = makeCard({
+      slug: "brook-lopez-2025-limited-109",
+      playerName: "Brook Lopez",
+      grade: 2,
+      xp: 600,
+      xpNeededForNextGrade: 1200,
+      boostCooldownUntilMs: Date.now() + 6 * 86_400_000,
+      boostCooldownLabel: "6d 21h",
+    });
+    const ctx: EnergyBoostLineupContext = {
+      lineupId: "live-ctx",
+      lineupName: "Limited In-Season Contender",
+      sourceKind: "open",
+      format: "contender_11",
+      seasonScope: "in_season",
+      totalScore: 139.5,
+      stdDev: 18,
+      benchmark: makeBenchmark(),
+      slots: [
+        { slotLabel: "G", card: cooldownCard, slotScore: 36, gamesInSlate: 2, injuryStatus: "ACTIVE" },
+        { slotLabel: "F", card: partialCard, slotScore: 34, gamesInSlate: 2, injuryStatus: "ACTIVE" },
+      ],
+    };
+
+    const recBrooks = evaluateSlotEnergyBoost(ctx, ctx.slots[1], {
+      stepMode: "plus_1",
+      availableEnergy: 1000,
+    });
+    expect(recBrooks.xpSource).toBe("live_api");
+    expect(recBrooks.energyCost).toBe(896);
+    expect(recBrooks.affordable).toBe(true);
+
+    const recLopez = evaluateSlotEnergyBoost(ctx, ctx.slots[0], {
+      stepMode: "plus_1",
+      availableEnergy: 1000,
+    });
+    expect(recLopez.onCooldown).toBe(true);
+    expect(recLopez.badgeLabel).toContain("Cooldown");
+    expect(recLopez.verdict).toBe("save_energy");
+
+    const plan = allocateEnergyBudgetPlan([ctx], 1000);
+    expect(plan.allocations.every((a) => a.cardSlug !== cooldownCard.slug)).toBe(true);
+    expect(plan.allocations.some((a) => a.cardSlug === partialCard.slug && a.energyCost === 896)).toBe(true);
   });
 });

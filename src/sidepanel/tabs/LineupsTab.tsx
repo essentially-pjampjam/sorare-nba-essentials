@@ -3095,6 +3095,7 @@ export function LineupsTab({
             generatedLineupContexts={generatedLineupBoostContexts}
             savedEnergyBalance={energyBalance}
             detectedEnergyAmount={walletBalance?.energyAmount ?? null}
+            activeRarity={activeRarity}
             onUpdateEnergyBalance={onUpdateEnergyBalance}
           />
           <InjuryImpactPanel impacts={injuryImpacts} />

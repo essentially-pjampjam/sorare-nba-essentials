@@ -48,30 +48,30 @@ export const XP_BONUS_PER_LEVEL = 0.005;
 export const CARD_LEVEL_MILESTONES: readonly number[] = [5, 10, 15, 20];
 
 /**
- * Energy cost required to advance a Pro card by 1 level from `grade = index` to `index + 1`.
- * Strictly increasing across levels 0..19 so marginal points per 100 Energy decreases with level.
+ * XP cost required to advance a Pro card by 1 level from `grade = index` to `index + 1`.
+ * Calibrated from live Sorare NBA card thresholds (Lv0->1: 200, Lv1->2: 400, Lv2->3: 600, Lv3->4: 1,000, ...).
  */
 export const LEVEL_UP_ENERGY_COST_BY_GRADE: readonly number[] = [
-  75, // 0 -> 1
-  100, // 1 -> 2
-  125, // 2 -> 3
-  150, // 3 -> 4
-  175, // 4 -> 5  (0 -> 5 cumulative: 625)
-  225, // 5 -> 6
-  275, // 6 -> 7
-  325, // 7 -> 8
-  400, // 8 -> 9
-  475, // 9 -> 10 (5 -> 10 cumulative: 1,700; 0 -> 10 cumulative: 2,325)
-  575, // 10 -> 11
-  675, // 11 -> 12
-  800, // 12 -> 13
-  950, // 13 -> 14
-  1100, // 14 -> 15 (10 -> 15 cumulative: 4,100)
-  1300, // 15 -> 16
-  1500, // 16 -> 17
-  1750, // 17 -> 18
-  2000, // 18 -> 19
-  2300, // 19 -> 20 (15 -> 20 cumulative: 8,850)
+  200, // 0 -> 1  (total 200)
+  400, // 1 -> 2  (total 600)
+  600, // 2 -> 3  (total 1,200)
+  1000, // 3 -> 4 (total 2,200)
+  1400, // 4 -> 5 (total 3,600)
+  1800, // 5 -> 6
+  2300, // 6 -> 7
+  2900, // 7 -> 8
+  3600, // 8 -> 9
+  4400, // 9 -> 10
+  5300, // 10 -> 11
+  6300, // 11 -> 12
+  7400, // 12 -> 13
+  8600, // 13 -> 14
+  10000, // 14 -> 15
+  11500, // 15 -> 16
+  13200, // 16 -> 17
+  15000, // 17 -> 18
+  17000, // 18 -> 19
+  19500, // 19 -> 20
 ];
 
 export type EnergyBoostStepMode =
@@ -135,6 +135,9 @@ export interface EnergyBoostRecommendation {
   targetGrade: number;
   levelsGained: number;
   energyCost: number;
+  xpSource: "live_api" | "estimated_curve";
+  onCooldown?: boolean;
+  cooldownLabel?: string | null;
   affordable: boolean;
   maxAffordableGrade: number;
   maxAffordableLevels: number;
@@ -262,10 +265,34 @@ export function energyCostBetweenLevels(
   return total;
 }
 
+/** Exact or schedule-based XP needed for the immediate next level (`grade -> grade + 1`). */
+export function liveXpNeededForNextLevel(card: {
+  grade: number;
+  xp?: number | null;
+  xpNeededForNextGrade?: number | null;
+}): { cost: number; isLive: boolean } {
+  const g = clampCardLevel(card.grade);
+  if (g >= MAX_CARD_LEVEL) return { cost: 0, isLive: false };
+  if (
+    typeof card.xp === "number" &&
+    Number.isFinite(card.xp) &&
+    typeof card.xpNeededForNextGrade === "number" &&
+    Number.isFinite(card.xpNeededForNextGrade) &&
+    card.xpNeededForNextGrade > 0
+  ) {
+    return {
+      cost: Math.max(0, Math.round(card.xpNeededForNextGrade - card.xp)),
+      isLive: true,
+    };
+  }
+  return { cost: LEVEL_UP_ENERGY_COST_BY_GRADE[g] ?? 0, isLive: false };
+}
+
 /** Finds the highest target level reachable from `currentGrade` within `availableEnergy`. */
 export function maxReachableLevelForBudget(
   currentGrade: number | null | undefined,
   availableEnergy: number | null | undefined,
+  firstStepOverrideCost?: number | null,
 ): {
   targetGrade: number;
   levelsGained: number;
@@ -280,7 +307,10 @@ export function maxReachableLevelForBudget(
   let target = start;
   let spent = 0;
   while (target < MAX_CARD_LEVEL) {
-    const stepCost = LEVEL_UP_ENERGY_COST_BY_GRADE[target] ?? 0;
+    const stepCost =
+      target === start && typeof firstStepOverrideCost === "number" && Number.isFinite(firstStepOverrideCost)
+        ? Math.max(0, Math.round(firstStepOverrideCost))
+        : LEVEL_UP_ENERGY_COST_BY_GRADE[target] ?? 0;
     if (spent + stepCost > budget) break;
     spent += stepCost;
     target += 1;
@@ -311,6 +341,7 @@ export function resolveTargetLevelForStep(
   currentGrade: number | null | undefined,
   stepMode: EnergyBoostStepMode = "plus_1",
   availableEnergy?: number | null,
+  firstStepOverrideCost?: number | null,
 ): {
   currentGrade: number;
   targetGrade: number;
@@ -326,11 +357,11 @@ export function resolveTargetLevelForStep(
     Number.isFinite(availableEnergy) &&
     availableEnergy >= 0;
   const budgetReach = hasBudget
-    ? maxReachableLevelForBudget(start, availableEnergy)
+    ? maxReachableLevelForBudget(start, availableEnergy, firstStepOverrideCost)
     : {
         targetGrade: MAX_CARD_LEVEL,
         levelsGained: MAX_CARD_LEVEL - start,
-        energyCost: energyCostBetweenLevels(start, MAX_CARD_LEVEL),
+        energyCost: 0,
         remainingEnergy: 0,
       };
 
@@ -372,7 +403,15 @@ export function resolveTargetLevelForStep(
       break;
   }
 
-  const energyCost = energyCostBetweenLevels(start, target);
+  const hasOverride =
+    typeof firstStepOverrideCost === "number" &&
+    Number.isFinite(firstStepOverrideCost) &&
+    firstStepOverrideCost >= 0;
+  const energyCost =
+    target > start && hasOverride
+      ? Math.max(0, Math.round(firstStepOverrideCost!)) +
+        energyCostBetweenLevels(start + 1, target)
+      : energyCostBetweenLevels(start, target);
   const affordable = !hasBudget || energyCost <= Math.floor(availableEnergy!);
 
   return {
@@ -616,6 +655,8 @@ function classifyBoostVerdict(args: {
   distanceToNearestCutoffPts: number;
   injuryStatus?: InjuryStatus;
   gamesInSlate?: number;
+  onCooldown?: boolean;
+  cooldownLabel?: string | null;
 }): { verdict: EnergyBoostVerdict; badgeLabel: string; reason: string } {
   if (args.currentGrade >= MAX_CARD_LEVEL) {
     return {
@@ -625,13 +666,21 @@ function classifyBoostVerdict(args: {
     };
   }
 
+  if (args.onCooldown) {
+    return {
+      verdict: "save_energy",
+      badgeLabel: args.cooldownLabel ? `Cooldown (${args.cooldownLabel})` : "Cooldown",
+      reason: `XP boost is on cooldown${args.cooldownLabel ? ` (${args.cooldownLabel} left)` : ""}; wait before boosting this card.`,
+    };
+  }
+
   if (args.injuryStatus === "OUT" || args.gamesInSlate === 0 || args.deltaPts <= 0 || args.energyCost <= 0) {
     return {
       verdict: "save_energy",
-      badgeLabel: "Save Energy",
+      badgeLabel: "Save XP",
       reason:
         args.injuryStatus === "OUT"
-          ? "Player is listed OUT; save Energy for active starters."
+          ? "Player is listed OUT; save XP for active starters."
           : args.gamesInSlate === 0
             ? "0 games in this Game Week slate; leveling adds 0 points."
             : "No projected score gain from leveling this card right now.",
@@ -645,24 +694,24 @@ function classifyBoostVerdict(args: {
       : `${args.distanceToNearestCutoffPts.toFixed(1)} pts from ${args.nearestCutoffLabel}`;
   const budgetNote =
     !args.affordable && args.availableEnergy !== null
-      ? ` (needs ${args.energyCost} E, ${args.energyCost - args.availableEnergy} E over budget)`
+      ? ` (needs ${args.energyCost} XP, ${args.energyCost - args.availableEnergy} XP over reserve)`
       : "";
 
   // Far below viability: lineup has very low reward probability even after boosting
   if (args.rewardProbAfter < MIN_VIABLE_CASH_PCT && args.distanceToNearestCutoffPts < -28) {
     return {
       verdict: "save_energy",
-      badgeLabel: "Save Energy",
+      badgeLabel: "Save XP",
       reason: `Lineup sits ${distSign} (${args.rewardProbAfter.toFixed(1)}% reward odds); card XP alone won't bridge the gap.${budgetNote}`,
     };
   }
 
-  // Expensive high-level card with poor return per 100 Energy
+  // Expensive high-level card with poor return per 100 XP
   if (args.currentGrade >= 14 && args.evPer100Energy < 0.08 && args.ptsPer100Energy < 0.04) {
     return {
       verdict: "save_energy",
-      badgeLabel: "Save Energy",
-      reason: `Lv ${args.currentGrade}->${args.currentGrade + args.levelsGained} costs ${args.energyCost} Energy for only +${args.deltaPts.toFixed(2)} pts (${args.ptsPer100Energy.toFixed(2)} pts/100E).${budgetNote}`,
+      badgeLabel: "Save XP",
+      reason: `Lv ${args.currentGrade}->${args.currentGrade + args.levelsGained} costs ${args.energyCost} XP for only +${args.deltaPts.toFixed(2)} pts (${args.ptsPer100Energy.toFixed(2)} pts/100XP).${budgetNote}`,
     };
   }
 
@@ -675,7 +724,7 @@ function classifyBoostVerdict(args: {
     return {
       verdict: "high_impact",
       badgeLabel: "High Impact",
-      reason: `High-leverage boost (${distSign}): +${args.deltaPts.toFixed(2)} pts & +${args.deltaRewardPct.toFixed(2)}% Reward odds for ${args.energyCost} Energy (${args.ptsPer100Energy.toFixed(2)} pts/100E).${budgetNote}`,
+      reason: `High-leverage boost (${distSign}): +${args.deltaPts.toFixed(2)} pts & +${args.deltaRewardPct.toFixed(2)}% Reward odds for ${args.energyCost} XP (${args.ptsPer100Energy.toFixed(2)} pts/100XP).${budgetNote}`,
     };
   }
 
@@ -683,7 +732,7 @@ function classifyBoostVerdict(args: {
     return {
       verdict: "good_value",
       badgeLabel: "Solid Boost",
-      reason: `Good Energy ROI (${distSign}): +${args.deltaPts.toFixed(2)} pts (+${args.deltaRewardPct.toFixed(2)}% Reward / +${args.deltaCashPct.toFixed(2)}% Cash) for ${args.energyCost} Energy.${budgetNote}`,
+      reason: `Good XP ROI (${distSign}): +${args.deltaPts.toFixed(2)} pts (+${args.deltaRewardPct.toFixed(2)}% Reward / +${args.deltaCashPct.toFixed(2)}% Cash) for ${args.energyCost} XP.${budgetNote}`,
     };
   }
 
@@ -691,14 +740,14 @@ function classifyBoostVerdict(args: {
     return {
       verdict: "marginal",
       badgeLabel: "Low ROI",
-      reason: `Modest impact (${distSign}): +${args.deltaPts.toFixed(2)} pts for ${args.energyCost} Energy (${args.ptsPer100Energy.toFixed(2)} pts/100E).${budgetNote}`,
+      reason: `Modest impact (${distSign}): +${args.deltaPts.toFixed(2)} pts for ${args.energyCost} XP (${args.ptsPer100Energy.toFixed(2)} pts/100XP).${budgetNote}`,
     };
   }
 
   return {
     verdict: "save_energy",
-    badgeLabel: "Save Energy",
-    reason: `Low marginal cutoff impact (${distSign}) relative to ${args.energyCost} Energy cost.${budgetNote}`,
+    badgeLabel: "Save XP",
+    reason: `Low marginal cutoff impact (${distSign}) relative to ${args.energyCost} XP cost.${budgetNote}`,
   };
 }
 
@@ -718,7 +767,20 @@ export function evaluateSlotEnergyBoost(
       ? Math.floor(options.availableEnergy)
       : null;
 
-  const step = resolveTargetLevelForStep(slot.card.grade, stepMode, availableEnergy);
+  const liveStep = liveXpNeededForNextLevel(slot.card);
+  const onCooldown =
+    typeof slot.card.boostCooldownUntilMs === "number" &&
+    Number.isFinite(slot.card.boostCooldownUntilMs) &&
+    slot.card.boostCooldownUntilMs > Date.now();
+  const cooldownLabel = onCooldown ? (slot.card.boostCooldownLabel ?? "Cooldown") : null;
+  const step = resolveTargetLevelForStep(
+    slot.card.grade,
+    stepMode,
+    availableEnergy,
+    liveStep.isLive ? liveStep.cost : null,
+  );
+  const xpSource: "live_api" | "estimated_curve" =
+    liveStep.isLive && step.levelsGained <= 1 ? "live_api" : "estimated_curve";
   const scoreBoost = computeSlotLevelBoostGain({
     currentSlotScore: slot.slotScore,
     currentPowerMultiplier: slot.card.powerMultiplier,
@@ -845,6 +907,8 @@ export function evaluateSlotEnergyBoost(
     distanceToNearestCutoffPts,
     injuryStatus: slot.injuryStatus,
     gamesInSlate: slot.gamesInSlate,
+    onCooldown,
+    cooldownLabel,
   });
 
   return {
@@ -869,6 +933,9 @@ export function evaluateSlotEnergyBoost(
     targetGrade: step.targetGrade,
     levelsGained: step.levelsGained,
     energyCost: cost,
+    xpSource,
+    onCooldown,
+    cooldownLabel,
     affordable: step.affordable,
     maxAffordableGrade: step.maxAffordableGrade,
     maxAffordableLevels: step.maxAffordableLevels,
@@ -992,6 +1059,13 @@ export function allocateEnergyBudgetPlan(
       seenCardSlugs.add(slot.card.slug);
       const g = clampCardLevel(slot.card.grade);
       if (g >= MAX_CARD_LEVEL) continue;
+      if (
+        typeof slot.card.boostCooldownUntilMs === "number" &&
+        Number.isFinite(slot.card.boostCooldownUntilMs) &&
+        slot.card.boostCooldownUntilMs > Date.now()
+      ) {
+        continue;
+      }
       if (slot.injuryStatus === "OUT" || slot.gamesInSlate === 0 || slot.slotScore <= 0) continue;
       cardStates.push({
         contextIdx: cIdx,
@@ -1037,7 +1111,10 @@ export function allocateEnergyBudgetPlan(
 
     for (const st of cardStates) {
       if (st.currentGrade >= MAX_CARD_LEVEL) continue;
-      const stepCost = energyCostForNextLevel(st.currentGrade);
+      const stepCost =
+        st.currentGrade === st.initialGrade
+          ? liveXpNeededForNextLevel(st.slot.card).cost
+          : energyCostForNextLevel(st.currentGrade);
       if (stepCost <= 0 || stepCost > remaining) continue;
 
       const baseCtx = sortedContexts[st.contextIdx];

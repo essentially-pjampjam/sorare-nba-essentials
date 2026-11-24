@@ -10,52 +10,53 @@ interface StarRatingBadgeProps {
 }
 
 interface TierVisual {
-  wrapper: string;
   starColor: string;
   textColor: string;
-  supercharged: boolean;
+  filterStyle?: string;
+  className: string;
 }
 
+/**
+ * Every star stays golden regardless of rarity or count; higher star tiers gain
+ * progressively richer gold tones, drop-shadow halo, and 5★ radiant shimmer.
+ */
 function getStarTierVisual(stars: number): TierVisual {
   if (stars >= 5) {
     return {
-      wrapper: "border-amber-300/75 bg-amber-950/90 jam-star-supercharged",
-      starColor: "#fcd34d",
+      starColor: "#fef08a",
       textColor: "text-amber-200",
-      supercharged: true,
+      className: "jam-star-5-glow",
     };
   }
   if (stars >= 4) {
     return {
-      wrapper:
-        "border-violet-400/65 bg-violet-950/88 shadow-[0_0_8px_rgba(167,139,250,0.4)]",
-      starColor: "#c4b5fd",
-      textColor: "text-violet-200",
-      supercharged: false,
+      starColor: "#fde047",
+      textColor: "text-yellow-200",
+      filterStyle: "drop-shadow(0 0 4px rgba(250, 204, 21, 0.55))",
+      className: "",
     };
   }
   if (stars >= 3) {
     return {
-      wrapper:
-        "border-sky-400/55 bg-sky-950/85 shadow-[0_0_6px_rgba(56,189,248,0.28)]",
-      starColor: "#7dd3fc",
-      textColor: "text-sky-200",
-      supercharged: false,
+      starColor: "#fcd34d",
+      textColor: "text-amber-300",
+      filterStyle: "drop-shadow(0 0 2.5px rgba(251, 191, 36, 0.38))",
+      className: "",
     };
   }
   if (stars >= 2) {
     return {
-      wrapper: "border-emerald-400/45 bg-emerald-950/80",
-      starColor: "#6ee7b7",
-      textColor: "text-emerald-200",
-      supercharged: false,
+      starColor: "#fbbf24",
+      textColor: "text-amber-300",
+      filterStyle: "drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.7))",
+      className: "",
     };
   }
   return {
-    wrapper: "border-white/15 bg-black/80",
-    starColor: "#cbd5e1",
-    textColor: "text-slate-300",
-    supercharged: false,
+    starColor: "#f59e0b",
+    textColor: "text-amber-400",
+    filterStyle: "drop-shadow(0 1px 1px rgba(0, 0, 0, 0.65))",
+    className: "",
   };
 }
 
@@ -130,8 +131,25 @@ function ConstellationCluster({
     <StarIcon key={key} size={size} color={color} half={isHalf} uid={`${uid}-${key}`} />
   );
 
-  // Build geometric rows matching requested star formations:
-  // 0.5/1: centered single, 2: line of 2, 3: triangle (1 over 2), 4: 2x2 square, 5: 2-1-2 star cluster
+  // Explicit geometric shapes:
+  // 0.5 / 1: single centered, 1.5: centered stack/pair, 2: horizontal line,
+  // 3: triangle (1 top center over 2 bottom), 4: 2x2 square, 5: 5-point pentagon star shape
+  if (full === 5) {
+    return (
+      <span className="inline-flex flex-col items-center justify-center leading-none">
+        <span className="inline-flex items-center justify-center">{s("p0")}</span>
+        <span className="inline-flex items-center justify-center gap-[4px] -mt-[1px]">
+          {s("p1")}
+          {s("p2")}
+        </span>
+        <span className="inline-flex items-center justify-center gap-[1px] -mt-[0.5px]">
+          {s("p3")}
+          {s("p4")}
+        </span>
+      </span>
+    );
+  }
+
   const rows: React.ReactNode[][] = [];
   if (full === 0) {
     rows.push([s("h", true)]);
@@ -144,14 +162,10 @@ function ConstellationCluster({
     rows.push([s("f0")]);
     rows.push([s("f1"), s("f2")]);
     if (half) rows.push([s("h", true)]);
-  } else if (full === 4) {
+  } else {
     rows.push([s("f0"), s("f1")]);
     rows.push([s("f2"), s("f3")]);
     if (half) rows.push([s("h", true)]);
-  } else {
-    rows.push([s("f0"), s("f1")]);
-    rows.push([s("f2")]);
-    rows.push([s("f3"), s("f4")]);
   }
 
   return (
@@ -166,8 +180,8 @@ function ConstellationCluster({
 }
 
 /**
- * Displays Sorare NBA player star cost using either a stacked vertical column,
- * geometric constellation cluster, or classic numeric pill, with tiered glow styling.
+ * Displays Sorare NBA player star cost in pure gold with progressive glow:
+ * borderless floating column (vertical) or geometric shape (constellation), plus numeric modes.
  */
 export function StarRatingBadge({
   stars,
@@ -181,16 +195,21 @@ export function StarRatingBadge({
   const label = Number.isInteger(clamped) ? String(clamped) : clamped.toFixed(1);
   const { full, half } = splitStars(clamped);
   const visual = getStarTierVisual(clamped);
-  const iconSize = variant === "card_corner" ? 7 : 8.5;
+  const iconSize = variant === "card_corner" ? 7.5 : 8.5;
   const hoverTitle = title ?? `${label}★ star rating${est ? " (est.)" : ""}`;
+  const pillChrome =
+    variant === "card_corner"
+      ? "rounded bg-black/70 px-1 py-0.5 backdrop-blur-xs"
+      : "rounded px-1 py-0.5 bg-amber-400/10";
 
   if (mode === "number_only") {
     return (
       <span
         title={hoverTitle}
-        className={`inline-flex items-center rounded border px-1 py-0.5 font-bold leading-none tabular-nums ${
+        style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
+        className={`inline-flex items-center font-bold leading-none tabular-nums ${pillChrome} ${
           variant === "card_corner" ? "text-[8.5px]" : "text-[10px]"
-        } ${visual.wrapper} ${visual.textColor}`}
+        } ${visual.textColor} ${visual.className}`}
       >
         {label}
         {est && <span className="ml-0.5 text-[7.5px] font-normal opacity-70">e</span>}
@@ -202,9 +221,10 @@ export function StarRatingBadge({
     return (
       <span
         title={hoverTitle}
-        className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 font-bold leading-none tabular-nums ${
+        style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
+        className={`inline-flex items-center gap-0.5 font-bold leading-none tabular-nums ${pillChrome} ${
           variant === "card_corner" ? "text-[8.5px]" : "text-[10px]"
-        } ${visual.wrapper} ${visual.textColor}`}
+        } ${visual.textColor} ${visual.className}`}
       >
         <span>{label}★</span>
         {est && <span className="text-[7.5px] font-normal opacity-70">est.</span>}
@@ -216,9 +236,10 @@ export function StarRatingBadge({
     return (
       <span
         title={hoverTitle}
-        className={`inline-flex items-center gap-1 rounded border px-1 py-0.5 font-bold leading-none tabular-nums ${
-          variant === "card_corner" ? "text-[8.5px]" : "text-[9.5px]"
-        } ${visual.wrapper} ${visual.textColor}`}
+        style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
+        className={`inline-flex items-center gap-1 font-bold leading-none tabular-nums ${
+          variant === "card_corner" ? "rounded bg-black/65 px-1 py-0.5 text-[8.5px]" : "text-[9.5px]"
+        } ${visual.textColor} ${visual.className}`}
       >
         <ConstellationCluster
           full={full}
@@ -237,9 +258,8 @@ export function StarRatingBadge({
       <span
         title={hoverTitle}
         aria-label={`${label} stars`}
-        className={`inline-flex flex-col items-center justify-center rounded border ${
-          variant === "card_corner" ? "px-1 py-1" : "min-w-[22px] px-1 py-1"
-        } ${visual.wrapper}`}
+        style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
+        className={`inline-flex flex-col items-center justify-center bg-transparent ${visual.className}`}
       >
         <ConstellationCluster
           full={full}
@@ -252,14 +272,13 @@ export function StarRatingBadge({
     );
   }
 
-  // Default: "vertical" stack locked from top to bottom + centered half star if any
+  // Default: borderless vertical stack locked from top to bottom + centered half star
   return (
     <span
       title={hoverTitle}
       aria-label={`${label} stars`}
-      className={`inline-flex flex-col items-center justify-start gap-[1px] rounded border ${
-        variant === "card_corner" ? "px-0.5 py-1" : "min-w-[16px] px-1 py-1"
-      } ${visual.wrapper}`}
+      style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
+      className={`inline-flex flex-col items-center justify-start gap-[0.5px] bg-transparent ${visual.className}`}
     >
       {Array.from({ length: full }).map((_, i) => (
         <StarIcon

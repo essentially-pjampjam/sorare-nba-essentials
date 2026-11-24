@@ -15,12 +15,13 @@ const VALID_STAR_DISPLAY_MODES = new Set<StarDisplayMode>([
   "number_only",
 ]);
 const VALID_LAUNCHER_POSITIONS = new Set<LauncherPosition>([
+  "bottom_left",
   "bottom_center",
   "bottom_right",
-  "bottom_left",
   "top_center",
   "middle_left",
   "middle_right",
+  "top_bar",
 ]);
 
 function sanitizeCardTags(raw: unknown): Record<string, CardTag> {
@@ -227,7 +228,7 @@ export function mergeUserSettingsPatch(
     launcherPosition:
       patch.launcherPosition && VALID_LAUNCHER_POSITIONS.has(patch.launcherPosition)
         ? patch.launcherPosition
-        : current.launcherPosition ?? "bottom_center",
+        : current.launcherPosition ?? "bottom_left",
     showCardOverlays:
       typeof patch.showCardOverlays === "boolean"
         ? patch.showCardOverlays

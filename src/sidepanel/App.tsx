@@ -1609,10 +1609,10 @@ export function App() {
                     .catch(() => {});
                   setShowWrapped(true);
                 }}
-                className="jam-wrapped-sparkle inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-amber-100 transition hover:brightness-110"
+                className="jam-wrapped-sparkle cursor-pointer text-[11px] text-amber-100 transition"
                 title="Open your seasonal Sorare NBA Wrapped recap"
               >
-                <Sparkles className="h-2.5 w-2.5 text-amber-300" />
+                <Sparkles className="h-3 w-3 text-amber-300" />
                 Wrapped
               </button>
             </div>

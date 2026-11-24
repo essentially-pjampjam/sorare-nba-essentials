@@ -288,18 +288,21 @@ export function GalleryTab({
   }, [gallery, sealedBaselines]);
 
   const tagCounts = useMemo(() => countCardTags(cardTags), [cardTags]);
+  const [openTagPickerSlug, setOpenTagPickerSlug] = useState<string | null>(null);
 
-  const cycleCardTag = (cardSlug: string) => {
-    if (!onSetCardTag) return;
-    const current = cardTags[cardSlug] ?? null;
-    if (!current) {
-      onSetCardTag(cardSlug, "keep");
-      return;
-    }
-    const idx = CARD_TAG_VALUES.indexOf(current);
-    const next = idx >= 0 && idx < CARD_TAG_VALUES.length - 1 ? CARD_TAG_VALUES[idx + 1] : null;
-    onSetCardTag(cardSlug, next);
-  };
+  useEffect(() => {
+    if (!openTagPickerSlug) return;
+    const closePicker = () => setOpenTagPickerSlug(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenTagPickerSlug(null);
+    };
+    window.addEventListener("click", closePicker);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", closePicker);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openTagPickerSlug]);
 
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -992,7 +995,7 @@ export function GalleryTab({
                   </span>
                 ) : undefined
               }
-              rightBadge={
+              afterPortrait={
                 <StarRatingBadge
                   stars={c.starCost}
                   mode={starDisplayMode}
@@ -1127,19 +1130,69 @@ export function GalleryTab({
               actionRight={
                 <div className="flex items-center gap-1">
                   {poolMode === "pro" && onSetCardTag && (
-                    <button
-                      type="button"
-                      onClick={() => cycleCardTag(c.slug)}
-                      className={`rounded-lg border px-1.5 py-1 text-[9.5px] font-bold transition ${
-                        cardTags[c.slug]
-                          ? CARD_TAG_META[cardTags[c.slug]].activeClass
-                          : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
-                      }`}
-                      title="Cycle card tag: Keep -> Sell -> Core -> Trade -> Clear"
-                      aria-label={`Tag ${c.playerName}`}
+                    <div
+                      className="relative"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {cardTags[c.slug] ? CARD_TAG_META[cardTags[c.slug]].shortLabel : "Tag"}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenTagPickerSlug((prev) => (prev === c.slug ? null : c.slug))
+                        }
+                        className={`rounded-lg border px-1.5 py-1 text-[9.5px] font-bold transition ${
+                          cardTags[c.slug]
+                            ? CARD_TAG_META[cardTags[c.slug]].activeClass
+                            : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
+                        }`}
+                        title="Choose card tag (Keep / Sell / Core / Trade)"
+                        aria-label={`Tag ${c.playerName}`}
+                        aria-expanded={openTagPickerSlug === c.slug}
+                      >
+                        {cardTags[c.slug] ? CARD_TAG_META[cardTags[c.slug]].shortLabel : "Tag"}
+                      </button>
+                      {openTagPickerSlug === c.slug && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 top-full z-30 mt-1 flex min-w-[96px] flex-col gap-0.5 rounded-xl border border-white/15 bg-[#0e1422] p-1 shadow-xl"
+                        >
+                          {CARD_TAG_VALUES.map((tagVal) => {
+                            const activeTag = cardTags[c.slug] === tagVal;
+                            return (
+                              <button
+                                key={tagVal}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onSetCardTag(c.slug, activeTag ? null : tagVal);
+                                  setOpenTagPickerSlug(null);
+                                }}
+                                className={`flex items-center justify-between rounded-lg px-2 py-1 text-left text-[10px] font-semibold transition ${
+                                  activeTag
+                                    ? CARD_TAG_META[tagVal].activeClass
+                                    : "text-slate-300 hover:bg-white/10 hover:text-white"
+                                }`}
+                              >
+                                <span>{CARD_TAG_META[tagVal].label}</span>
+                                {activeTag && <span className="text-[9px]">✓</span>}
+                              </button>
+                            );
+                          })}
+                          {cardTags[c.slug] && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                onSetCardTag(c.slug, null);
+                                setOpenTagPickerSlug(null);
+                              }}
+                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[9.5px] text-rose-300 hover:bg-rose-500/15"
+                            >
+                              Clear Tag
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {poolMode === "pro" && (
                     <button

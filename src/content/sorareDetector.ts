@@ -90,6 +90,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   let lastCraftState: boolean | null = null;
   let lastSentEssenceSig = "";
   let lastSentWalletSig = "";
+  let lastSentCooldownSig = "";
   let lastSentLineupsSig = "";
   let currentDetected: string | null = null;
   let currentRouteKind: "craft" | "quests" | "lineups" | "collections" | "market" | "general" = "general";
@@ -288,15 +289,15 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`;
       const hasEnergySvg = Boolean(
         btn.querySelector(
-          'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[stroke*="#22c55e" i], svg[class*="energy" i]',
+          'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
         ),
       );
       if (
         hasEnergySvg ||
-        /\/energy\b/i.test(hrefAttr) ||
-        /energy/i.test(ariaTitle)
+        /\/(energy|xp)\b/i.test(hrefAttr) ||
+        /(energy|xp\s*reserve)/i.test(ariaTitle)
       ) {
-        const energyMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*E)?$/i);
+        const energyMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*(?:E|XP))?$/i);
         if (energyMatch) {
           const val = Number(energyMatch[1]);
           if (Number.isFinite(val) && val >= 0 && val <= 250000) {
@@ -318,17 +319,43 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
     if (energyAmount === null) {
       const energyNodes = document.querySelectorAll<HTMLElement>(
-        'a[href*="/energy" i], [aria-label*="energy" i], [data-testid*="energy" i], [title*="energy" i]',
+        'a[href*="/energy" i], a[href*="/xp" i], [aria-label*="energy" i], [aria-label*="xp" i], [data-testid*="energy" i], [data-testid*="xp" i], [title*="energy" i], [title*="xp" i]',
       );
       for (const el of energyNodes) {
         const raw = (el.textContent || "").replace(/[\s,\u00a0]+/g, "");
-        const m = raw.match(/^(\d{1,6})(?:e|energy)?$/i);
+        const m = raw.match(/^(\d{1,6})(?:e|xp|energy)?$/i);
         if (m) {
           const val = Number(m[1]);
           if (Number.isFinite(val) && val >= 0 && val <= 250000) {
             energyAmount = val;
             break;
           }
+        }
+      }
+    }
+
+    if (energyAmount === null) {
+      const sideContainers = document.querySelectorAll<HTMLElement>("aside, nav");
+      for (const sc of sideContainers) {
+        const txt = (sc.textContent || "").replace(/[\u00a0\u202f]/g, " ");
+        const m = txt.match(/XP\s*RESERVE\s*(\d[\d,]{0,6})/i);
+        if (m?.[1]) {
+          const val = Number(m[1].replace(/,/g, ""));
+          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
+            energyAmount = val;
+            break;
+          }
+        }
+      }
+    }
+
+    if (energyAmount === null && /\/nba\/cards\//i.test(window.location.pathname)) {
+      const mainEl = document.querySelector("main") ?? document.body;
+      const m = (mainEl?.textContent || "").match(/\b(\d[\d,]{0,6})\s*XP\s*available\b/i);
+      if (m?.[1]) {
+        const val = Number(m[1].replace(/,/g, ""));
+        if (Number.isFinite(val) && val >= 0 && val <= 250000) {
+          energyAmount = val;
         }
       }
     }
@@ -342,6 +369,52 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       return null;
     }
     return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount };
+  }
+
+  function parseCooldownMsFromLabel(label: string): number {
+    let totalMs = 0;
+    const d = label.match(/(\d+)\s*d/i);
+    const h = label.match(/(\d+)\s*h/i);
+    const m = label.match(/(\d+)\s*m/i);
+    if (d) totalMs += Number(d[1]) * 86_400_000;
+    if (h) totalMs += Number(h[1]) * 3_600_000;
+    if (m) totalMs += Number(m[1]) * 60_000;
+    return totalMs;
+  }
+
+  function detectCardBoostCooldownFromDom(): {
+    cardSlug: string;
+    cooldownLabel: string;
+    expiresAtMs: number;
+  } | null {
+    const m = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
+    if (!m?.[1]) return null;
+    const cardSlug = m[1].toLowerCase();
+    const mainEl = document.querySelector("main") ?? document.body;
+    if (!mainEl) return null;
+    const candidates = mainEl.querySelectorAll<HTMLElement>("span, div, p");
+    for (const el of candidates) {
+      if (el.children.length > 2) continue;
+      const txt = (el.textContent || "").trim();
+      if (!txt || txt.length > 20) continue;
+      const match = txt.match(/^(\d+\s*d\s+\d+\s*h|\d+\s*h\s+\d+\s*m|\d+\s*[dhm])$/i);
+      if (!match) continue;
+      const parentTxt = (
+        el.parentElement?.parentElement?.textContent ||
+        el.parentElement?.textContent ||
+        ""
+      ).toLowerCase();
+      if (!parentTxt.includes("xp") && !parentTxt.includes("level")) continue;
+      const ms = parseCooldownMsFromLabel(match[1]);
+      if (ms > 0) {
+        return {
+          cardSlug,
+          cooldownLabel: match[1].replace(/\s+/g, " "),
+          expiresAtMs: Date.now() + ms,
+        };
+      }
+    }
+    return null;
   }
 
   function detectOpenLineupsFromDom(): DomDetectedLineup[] {
@@ -457,6 +530,24 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
     }
 
+    const cooldown = detectCardBoostCooldownFromDom();
+    if (cooldown) {
+      const cSig = `${cooldown.cardSlug}:${cooldown.cooldownLabel}`;
+      if (cSig !== lastSentCooldownSig) {
+        lastSentCooldownSig = cSig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
+            cardSlug: cooldown.cardSlug,
+            cooldownLabel: cooldown.cooldownLabel,
+            expiresAtMs: cooldown.expiresAtMs,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+
     const domLineups = detectOpenLineupsFromDom();
     if (domLineups.length > 0) {
       const lSig = JSON.stringify(domLineups);
@@ -476,10 +567,11 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   }
 
   type DockPos =
+    | "bottom_left"
     | "bottom_center"
     | "bottom_right"
-    | "bottom_left"
     | "top_center"
+    | "top_bar"
     | "middle_left"
     | "middle_right";
 
@@ -495,7 +587,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     autoOpenOnSorare: false,
     autoShowInPageWizards: true,
     trackDailyTasks: true,
-    launcherPosition: "bottom_center",
+    launcherPosition: "bottom_left",
     showCardOverlays: true,
   };
 
@@ -534,23 +626,80 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
   let launcherWrapEl: HTMLDivElement | null = null;
 
+  function computeLeftSidebarOffset(): number {
+    let rightEdge = 18;
+    const vw = window.innerWidth || 1280;
+    const sidebars = document.querySelectorAll<HTMLElement>(
+      'aside, nav, [data-testid*="sidebar" i]',
+    );
+    for (const el of sidebars) {
+      if (typeof el.getBoundingClientRect !== "function") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 48 && r.width <= 360 && r.height >= 200 && r.left <= 24) {
+        rightEdge = Math.max(rightEdge, Math.round(r.right + 14));
+      }
+    }
+    return Math.min(rightEdge, Math.max(18, vw - 260));
+  }
+
+  function computeTopBarOffset(): { top: number; right: number } {
+    const vw = window.innerWidth || 1280;
+    const header = document.querySelector<HTMLElement>("header");
+    const headerRect =
+      header && typeof header.getBoundingClientRect === "function"
+        ? header.getBoundingClientRect()
+        : null;
+    const top =
+      headerRect && headerRect.height >= 40 && headerRect.height <= 96
+        ? Math.max(6, Math.round(headerRect.top + (headerRect.height - 36) / 2))
+        : 10;
+    let right = 210;
+    if (header) {
+      let leftmostRightIcon = vw;
+      const headerBtns = header.querySelectorAll<HTMLElement>("a, button");
+      for (const el of headerBtns) {
+        if (typeof el.getBoundingClientRect !== "function") continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (r.left > vw * 0.52 && r.top >= 0 && r.bottom <= 96) {
+          if (r.left < leftmostRightIcon) {
+            leftmostRightIcon = r.left;
+          }
+        }
+      }
+      if (leftmostRightIcon < vw) {
+        right = Math.max(130, Math.round(vw - leftmostRightIcon + 10));
+      }
+    }
+    return { top, right };
+  }
+
   function applyLauncherPositionStyles(): void {
-    const pos = autoOpenFlags.launcherPosition || "bottom_center";
+    const pos = autoOpenFlags.launcherPosition || "bottom_left";
     const posClasses = [
       "pos-bottom_center",
       "pos-bottom_right",
       "pos-bottom_left",
       "pos-top_center",
+      "pos-top_bar",
       "pos-middle_left",
       "pos-middle_right",
     ];
+    const leftOffset = `${computeLeftSidebarOffset()}px`;
+    const topBar = computeTopBarOffset();
     if (launcherWrapEl) {
       launcherWrapEl.classList.remove(...posClasses);
       launcherWrapEl.classList.add(`pos-${pos}`);
+      launcherWrapEl.style.left = pos === "bottom_left" ? leftOffset : "";
+      launcherWrapEl.style.top = pos === "top_bar" ? `${topBar.top}px` : "";
+      launcherWrapEl.style.right = pos === "top_bar" ? `${topBar.right}px` : "";
     }
     if (dailyPopoverEl) {
       dailyPopoverEl.classList.remove(...posClasses);
       dailyPopoverEl.classList.add(`pos-${pos}`);
+      dailyPopoverEl.style.left = pos === "bottom_left" ? leftOffset : "";
+      dailyPopoverEl.style.top = pos === "top_bar" ? `${topBar.top + 46}px` : "";
+      dailyPopoverEl.style.right = pos === "top_bar" ? `${topBar.right}px` : "";
     }
   }
 
@@ -682,10 +831,11 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       showCardOverlays?: boolean;
     };
     const validPositions = new Set<DockPos>([
+      "bottom_left",
       "bottom_center",
       "bottom_right",
-      "bottom_left",
       "top_center",
+      "top_bar",
       "middle_left",
       "middle_right",
     ]);
@@ -697,14 +847,16 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       launcherPosition:
         typeof f.launcherPosition === "string" && validPositions.has(f.launcherPosition as DockPos)
           ? (f.launcherPosition as DockPos)
-          : "bottom_center",
+          : "bottom_left",
       showCardOverlays: f.showCardOverlays ?? true,
     };
   }
 
   function clearDecoratedCardOverlays(): void {
     document
-      .querySelectorAll<HTMLElement>(".jamassist-card-overlay-pill, .jamassist-card-tag-btn")
+      .querySelectorAll<HTMLElement>(
+        ".jamassist-card-overlay-pill, .jamassist-card-tag-btn, .jamassist-tag-popover",
+      )
       .forEach((el) => el.remove());
     document
       .querySelectorAll<HTMLElement>("[data-jamassist-decorated]")
@@ -1084,8 +1236,9 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
       .wrap.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 16px; }
       .wrap.pos-bottom_right { right: 18px; bottom: 18px; }
-      .wrap.pos-bottom_left { left: 18px; bottom: 18px; }
+      .wrap.pos-bottom_left { left: var(--jam-left-offset, 18px); bottom: 18px; }
       .wrap.pos-top_center { left: 50%; transform: translateX(-50%); top: 14px; }
+      .wrap.pos-top_bar { right: var(--jam-topbar-right, 210px); top: var(--jam-topbar-top, 10px); padding: 3px; border-radius: 14px; }
       .wrap.pos-middle_left { left: 14px; top: 50%; transform: translateY(-50%); }
       .wrap.pos-middle_right { right: 14px; top: 50%; transform: translateY(-50%); }
       .pill {
@@ -1251,8 +1404,9 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
       .daily-popover.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 64px; }
       .daily-popover.pos-bottom_right { right: 18px; bottom: 66px; }
-      .daily-popover.pos-bottom_left { left: 18px; bottom: 66px; }
+      .daily-popover.pos-bottom_left { left: var(--jam-left-offset, 18px); bottom: 66px; }
       .daily-popover.pos-top_center { left: 50%; transform: translateX(-50%); top: 62px; }
+      .daily-popover.pos-top_bar { right: var(--jam-topbar-right, 210px); top: calc(var(--jam-topbar-top, 10px) + 46px); }
       .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 34px); }
       .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 34px); }
       .daily-hdr {
@@ -1756,13 +1910,23 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     (ev) => {
       tryAutoOpenOnGesture();
       schedulePageDailiesSync();
+      const target = (ev as { target?: unknown } | undefined)?.target;
       if (dailyPanelOpen) {
         const root = document.getElementById("jamassist-sorare-root");
-        const target = (ev as { target?: unknown } | undefined)?.target;
         if (root && target !== root) {
           dailyPanelOpen = false;
           renderDailyChecklistOverlay();
         }
+      }
+      if (
+        !(
+          target instanceof Element &&
+          target.closest(".jamassist-tag-popover, .jamassist-card-tag-btn")
+        )
+      ) {
+        document
+          .querySelectorAll<HTMLElement>(".jamassist-tag-popover")
+          .forEach((p) => p.remove());
       }
     },
     { capture: true, passive: true },
@@ -1770,9 +1934,14 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
   window.addEventListener("keydown", (ev) => {
     const key = (ev as { key?: string } | undefined)?.key;
-    if (key === "Escape" && dailyPanelOpen) {
-      dailyPanelOpen = false;
-      renderDailyChecklistOverlay();
+    if (key === "Escape") {
+      if (dailyPanelOpen) {
+        dailyPanelOpen = false;
+        renderDailyChecklistOverlay();
+      }
+      document
+        .querySelectorAll<HTMLElement>(".jamassist-tag-popover")
+        .forEach((p) => p.remove());
     }
   });
 
@@ -1784,14 +1953,56 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       return queryMatch[1].toLowerCase();
     }
     const pathMatch = href.match(
-      /\/nba\/(?:cards|players)\/([a-z0-9-]+?)(?:-\d{4}-(?:common|limited|rare|super_rare|unique)(?:-\d+)?)?(?:[/?#]|$)/i,
+      /\/(?:nba\/)?(?:cards|players)\/([a-z0-9-]+?)(?:-\d{4}-(?:common|limited|rare|super_rare|unique)(?:-\d+)?)?(?:[/?#]|$)/i,
     );
     return pathMatch?.[1]?.toLowerCase() ?? null;
   }
 
-  function extractCardSlugFromHref(href: string): string | null {
-    const m = href.match(/\/nba\/cards\/([a-z0-9_-]+)/i);
-    return m?.[1]?.toLowerCase() ?? null;
+  function extractCardSlugFromHref(
+    href: string,
+    container?: HTMLElement | null,
+  ): string | null {
+    const direct =
+      href.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i) ??
+      href.match(/[?&]card=([a-z0-9_-]+)/i);
+    if (direct?.[1]) return direct[1].toLowerCase();
+    if (container) {
+      const nested = container.querySelector<HTMLAnchorElement>(
+        'a[href*="/cards/"], a[href*="card="]',
+      );
+      if (nested) {
+        const nh = nested.getAttribute("href") ?? "";
+        const nm =
+          nh.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i) ??
+          nh.match(/[?&]card=([a-z0-9_-]+)/i);
+        if (nm?.[1]) return nm[1].toLowerCase();
+      }
+      const img = container.querySelector<HTMLImageElement>("img[src]");
+      const src = img?.getAttribute("src") ?? "";
+      const im = src.match(
+        /\/cards\/([a-z0-9-]+-\d{4}-(?:common|limited|rare|super_rare|unique)-\d+)/i,
+      );
+      if (im?.[1]) return im[1].toLowerCase();
+    }
+    return null;
+  }
+
+  function ensureCardOverlayStyles(): void {
+    if (document.getElementById("jamassist-card-overlay-styles")) return;
+    const style = document.createElement("style");
+    style.id = "jamassist-card-overlay-styles";
+    style.textContent = `
+      .jamassist-card-overlay-host:hover > .jamassist-card-overlay-pill,
+      .jamassist-card-overlay-pill:hover {
+        max-width: calc(100% - 14px) !important;
+        white-space: normal !important;
+        z-index: 32 !important;
+      }
+      .jamassist-card-overlay-pill {
+        transition: max-width 180ms ease, box-shadow 180ms ease;
+      }
+    `;
+    (document.head ?? document.documentElement).appendChild(style);
   }
 
   function extractVisitedClubUsername(href: string): string | null {
@@ -1908,10 +2119,11 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     }
     decoratingBusy = true;
     try {
+      ensureCardOverlayStyles();
       await ensurePublicGalleryTagsForRoute();
       const anchors = Array.from(
         document.querySelectorAll<HTMLAnchorElement>(
-          'a[href*="/nba/cards/"], a[href*="/nba/players/"], a[href*="card="], a[href*="player="]',
+          'a[href*="/nba/cards/"], a[href*="/cards/"], a[href*="/nba/players/"], a[href*="card="], a[href*="player="]',
         ),
       ).filter((a) => !a.dataset.jamassistDecorated && isElementVisible(a));
 
@@ -1919,7 +2131,13 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       const targets = anchors.slice(0, 60);
       const BATCH = 20;
       const canTagProCards = isOwnProGalleryRoute();
-      const TAG_CYCLE: Array<string | null> = ["keep", "sell", "core", "trade", null];
+      const TAG_OPTIONS: Array<{ value: string | null; label: string; color: string }> = [
+        { value: "keep", label: "Keep", color: "#a7f3d0" },
+        { value: "sell", label: "Sell", color: "#fecdd3" },
+        { value: "core", label: "Core", color: "#bae6fd" },
+        { value: "trade", label: "Trade", color: "#fde68a" },
+        { value: null, label: "Clear", color: "#94a3b8" },
+      ];
 
       for (let i = 0; i < targets.length; i += BATCH) {
         const chunk = targets.slice(i, i + BATCH);
@@ -1941,14 +2159,14 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 parentEl !== document.body &&
                 !/^(BODY|MAIN|SECTION|UL)$/i.test(parentEl!.tagName) &&
                 parentEl!.querySelectorAll(
-                  'a[href*="/nba/cards/"], a[href*="/nba/players/"]',
+                  'a[href*="/nba/cards/"], a[href*="/cards/"], a[href*="/nba/players/"]',
                 ).length === 1;
               const hostContainer = useOuterHost ? parentEl! : container;
               if (hostContainer.querySelector(".jamassist-card-overlay-pill")) continue;
               const rect = container.getBoundingClientRect();
               if (rect.width < 56 || rect.height < 56) continue;
 
-              const cardSlug = extractCardSlugFromHref(hrefAttr);
+              const cardSlug = extractCardSlugFromHref(hrefAttr, container);
               const cardMeta = cardSlug ? overlayLookup.byCardSlug[cardSlug] : undefined;
               const rarity =
                 cardMeta?.rarity ?? detectRarityFromHrefOrRoute(cardSlug, hrefAttr);
@@ -1991,12 +2209,14 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
               if (cs.position === "static") {
                 hostContainer.style.position = "relative";
               }
+              hostContainer.classList.add("jamassist-card-overlay-host");
 
               if (tags.length > 0) {
                 const compactTile = rect.width < 115;
                 const pill = document.createElement("div");
                 pill.className = "jamassist-card-overlay-pill";
                 pill.textContent = compactTile ? tags[0] : tags.slice(0, 2).join(" • ");
+                pill.title = tags.join(" • ");
                 pill.style.position = "absolute";
                 pill.style.top = compactTile ? "5px" : "7px";
                 pill.style.left = compactTile ? "5px" : "7px";
@@ -2041,7 +2261,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 hostContainer.appendChild(pill);
               }
 
-              // On the manager's own Pro gallery, provide a 1-click Tag pill (non-Common cards only).
+              // On the manager's own Pro gallery, provide a popover Tag menu (non-Common cards only).
               if (
                 canTagProCards &&
                 cardSlug &&
@@ -2053,25 +2273,74 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 tagBtn.type = "button";
                 tagBtn.className = "jamassist-card-tag-btn";
                 applyCardTagButtonStyle(tagBtn, ownTag ?? null);
-                tagBtn.title = "Click to cycle Sorare NBA Essentials tag: Keep -> Sell -> Core -> Trade -> Clear";
+                tagBtn.title = "Choose Sorare NBA Essentials tag";
                 tagBtn.addEventListener("click", (e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  const cur = overlayLookup.ownCardTags[cardSlug] ?? null;
-                  const idx = cur ? TAG_CYCLE.indexOf(cur) : -1;
-                  const next = TAG_CYCLE[(idx + 1) % TAG_CYCLE.length];
-                  if (next) overlayLookup.ownCardTags[cardSlug] = next;
-                  else delete overlayLookup.ownCardTags[cardSlug];
-                  applyCardTagButtonStyle(tagBtn, next);
-                  try {
-                    chrome.runtime.sendMessage({
-                      type: "SET_CARD_TAG_FROM_CONTENT",
-                      cardSlug,
-                      tag: next,
+                  const existingHere = hostContainer.querySelector<HTMLElement>(".jamassist-tag-popover");
+                  document
+                    .querySelectorAll<HTMLElement>(".jamassist-tag-popover")
+                    .forEach((p) => p.remove());
+                  if (existingHere) return;
+
+                  const pop = document.createElement("div");
+                  pop.className = "jamassist-tag-popover";
+                  pop.style.position = "absolute";
+                  pop.style.bottom = "26px";
+                  pop.style.left = "6px";
+                  pop.style.zIndex = "40";
+                  pop.style.display = "flex";
+                  pop.style.flexDirection = "column";
+                  pop.style.gap = "2px";
+                  pop.style.minWidth = "78px";
+                  pop.style.padding = "4px";
+                  pop.style.borderRadius = "10px";
+                  pop.style.background = "rgba(11, 16, 27, 0.97)";
+                  pop.style.border = "1px solid rgba(255, 255, 255, 0.18)";
+                  pop.style.boxShadow = "0 12px 26px rgba(0, 0, 0, 0.78)";
+                  pop.style.backdropFilter = "blur(12px)";
+                  pop.style.fontFamily =
+                    '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif';
+                  pop.addEventListener("click", (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                  });
+
+                  const curTag = overlayLookup.ownCardTags[cardSlug] ?? null;
+                  for (const opt of TAG_OPTIONS) {
+                    const itemBtn = document.createElement("button");
+                    itemBtn.type = "button";
+                    const active = curTag === opt.value;
+                    itemBtn.textContent = active ? `✓ ${opt.label}` : opt.label;
+                    itemBtn.style.textAlign = "left";
+                    itemBtn.style.padding = "3px 7px";
+                    itemBtn.style.borderRadius = "6px";
+                    itemBtn.style.border = "none";
+                    itemBtn.style.background = active ? "rgba(255, 255, 255, 0.12)" : "transparent";
+                    itemBtn.style.color = opt.color;
+                    itemBtn.style.fontSize = "10px";
+                    itemBtn.style.fontWeight = "700";
+                    itemBtn.style.cursor = "pointer";
+                    itemBtn.addEventListener("click", (ev) => {
+                      ev.preventDefault();
+                      ev.stopPropagation();
+                      if (opt.value) overlayLookup.ownCardTags[cardSlug] = opt.value;
+                      else delete overlayLookup.ownCardTags[cardSlug];
+                      applyCardTagButtonStyle(tagBtn, opt.value);
+                      pop.remove();
+                      try {
+                        chrome.runtime.sendMessage({
+                          type: "SET_CARD_TAG_FROM_CONTENT",
+                          cardSlug,
+                          tag: opt.value,
+                        });
+                      } catch {
+                        // Ignore
+                      }
                     });
-                  } catch {
-                    // Ignore
+                    pop.appendChild(itemBtn);
                   }
+                  hostContainer.appendChild(pop);
                 });
                 hostContainer.appendChild(tagBtn);
               }
@@ -2098,6 +2367,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
     }
     syncBottomLauncherVisibility(true);
+    applyLauncherPositionStyles();
     reportContext();
     schedulePageDailiesSync();
     renderDailyChecklistOverlay();
@@ -2108,6 +2378,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
   window.addEventListener("popstate", handleSpaNavigation);
   window.addEventListener("hashchange", handleSpaNavigation);
+  window.addEventListener("resize", () => applyLauncherPositionStyles());
   const navApi = (
     window as Window & {
       navigation?: { addEventListener?: (type: string, listener: () => void) => void };

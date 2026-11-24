@@ -49,6 +49,7 @@ const STAR_MODE_OPTIONS: Array<{ id: StarDisplayMode; label: string; hint: strin
 
 const LAUNCHER_POS_OPTIONS: Array<{ id: LauncherPosition; label: string; gridArea: string }> = [
   { id: "top_center", label: "Top", gridArea: "col-start-2 row-start-1" },
+  { id: "top_bar", label: "Header", gridArea: "col-start-3 row-start-1" },
   { id: "middle_left", label: "Mid L", gridArea: "col-start-1 row-start-2" },
   { id: "middle_right", label: "Mid R", gridArea: "col-start-3 row-start-2" },
   { id: "bottom_left", label: "Bot L", gridArea: "col-start-1 row-start-3" },
@@ -174,7 +175,7 @@ export function SettingsModal({
       showEssenceMilestones: settings.showEssenceMilestones ?? false,
       trackDailyTasks: settings.trackDailyTasks ?? true,
       starDisplayMode: settings.starDisplayMode ?? "vertical",
-      launcherPosition: settings.launcherPosition ?? "bottom_center",
+      launcherPosition: settings.launcherPosition ?? "bottom_left",
       showCardOverlays: settings.showCardOverlays ?? true,
       autoPriceTopN: settings.autoPriceTopN,
       projectionSource: settings.projectionSource,
@@ -440,13 +441,21 @@ export function SettingsModal({
                   }`}
                 >
                   <span
-                    className="relative flex h-6 w-8 shrink-0 flex-col justify-between overflow-hidden rounded-md border border-white/25 p-1"
-                    style={{ backgroundColor: t.swatch }}
+                    className="relative flex h-7 w-9 shrink-0 flex-col justify-between overflow-hidden rounded-md border border-white/25 p-1 shadow-inner"
+                    style={{
+                      background: `linear-gradient(135deg, ${t.swatch} 0%, ${t.surfaceSwatch} 100%)`,
+                    }}
                   >
-                    <span className="h-1 w-full rounded-full bg-white/20" />
-                    <span className="flex items-center gap-0.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                      <span className="h-1 w-3 rounded-full bg-sky-400/75" />
+                    <span
+                      className="h-1.5 w-full rounded-full"
+                      style={{ backgroundColor: t.accentSwatch, opacity: 0.9 }}
+                    />
+                    <span className="flex items-center justify-between gap-0.5">
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: t.accentSwatch }}
+                      />
+                      <span className="h-1 w-4 rounded-full bg-white/45" />
                     </span>
                   </span>
                   <div className="min-w-0 flex-1">
@@ -466,18 +475,19 @@ export function SettingsModal({
         <div className="rounded-xl border border-white/10 bg-[#0b101b] p-3 text-xs">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-semibold text-slate-100">Star Rating Display</span>
-            <div className="flex items-center gap-1.5">
-              <StarRatingBadge
-                stars={5}
-                mode={settings.starDisplayMode ?? "vertical"}
-                variant="card_corner"
-              />
-              <StarRatingBadge
-                stars={3.5}
-                mode={settings.starDisplayMode ?? "vertical"}
-                variant="card_corner"
-              />
-            </div>
+            <span className="text-[9.5px] text-amber-300/80">1★ - 5★ preview</span>
+          </div>
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-[#141c2f] px-2.5 py-2">
+            {[1, 2, 3, 3.5, 4, 5].map((lvl) => (
+              <div key={lvl} className="flex flex-col items-center gap-1">
+                <StarRatingBadge
+                  stars={lvl}
+                  mode={settings.starDisplayMode ?? "vertical"}
+                  variant="row_badge"
+                />
+                <span className="text-[8.5px] tabular-nums text-slate-400">{lvl}★</span>
+              </div>
+            ))}
           </div>
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
             {STAR_MODE_OPTIONS.map((opt) => {
@@ -507,13 +517,13 @@ export function SettingsModal({
             <span className="font-semibold text-slate-100">Sorare Floating Dock Anchor</span>
             <span className="text-[10px] text-slate-400">
               {LAUNCHER_POS_OPTIONS.find(
-                (o) => o.id === (settings.launcherPosition ?? "bottom_center"),
-              )?.label ?? "Bot Ctr"}
+                (o) => o.id === (settings.launcherPosition ?? "bottom_left"),
+              )?.label ?? "Bot L"}
             </span>
           </div>
           <div className="grid h-24 grid-cols-3 grid-rows-3 gap-1.5 rounded-xl border border-white/10 bg-[#141c2f] p-2">
             {LAUNCHER_POS_OPTIONS.map((pos) => {
-              const selected = (settings.launcherPosition ?? "bottom_center") === pos.id;
+              const selected = (settings.launcherPosition ?? "bottom_left") === pos.id;
               return (
                 <button
                   key={pos.id}

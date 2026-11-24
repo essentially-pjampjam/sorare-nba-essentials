@@ -9,6 +9,7 @@ interface PlayerCardRowProps {
   rarity: CardRarity;
   pictureUrl?: string | null;
   leftBadge?: ReactNode;
+  afterPortrait?: ReactNode;
   rightBadge?: ReactNode;
   portraitBadge?: ReactNode;
   statusBadge?: ReactNode;
@@ -51,6 +52,7 @@ export function PlayerCardRow({
   rarity,
   pictureUrl,
   leftBadge,
+  afterPortrait,
   rightBadge,
   portraitBadge,
   statusBadge,
@@ -69,7 +71,7 @@ export function PlayerCardRow({
 
   return (
     <div
-      className="jam-card-container relative overflow-hidden rounded-xl border border-white/8 bg-[#0b101b]"
+      className="jam-card-container relative rounded-xl border border-white/8 bg-[#0b101b]"
       style={{ borderLeftWidth: "3px", borderLeftColor: accentColor }}
     >
       <div className="jam-card-inner text-xs">
@@ -104,6 +106,8 @@ export function PlayerCardRow({
             </div>
             {portraitBadge}
           </div>
+
+          {afterPortrait && <div className="shrink-0">{afterPortrait}</div>}
 
           {/* 2-Line Typography */}
           <div className="min-w-0 flex-1">

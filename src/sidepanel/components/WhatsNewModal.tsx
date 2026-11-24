@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp6",
+    title: "v3.0.1-exp6: Live Sorare XP & Cooldowns, Golden Borderless Stars & Popover Tags",
+    items: [
+      "XP Reserve & Level-Up Boost Advisor: reads real Sorare card XP progress, applies Sorare's true progressive XP schedule (200 / 400 / 600 / 1000...), detects XP Reserve and card boost cooldowns (6d 21h) on sorare.com, and adds a 1-click Boost Mode shortcut.",
+      "Golden Borderless Tiered Stars: unified all stars to pure gold with progressive glow, borderless Vertical/Constellation layouts, 5-point pentagon cluster at 5★, left-side portrait placement in Gallery, and a live 1★..5★ preview strip in Settings.",
+      "Popover Card Tags & Smooth Hover Overlays: replaced tag click-cycling with Keep / Sell / Core / Trade menus in both Gallery and sorare.com, fixed /nba/my-cards slug detection, and made truncated overlays expand on hover.",
+      "Sidebar-Aware Dock & Wrapped Alignment: defaulted dock to bottom-left beside Sorare's sidebar, added Header top-bar integration next to the cart icon, and matched the Wrapped button cleanly to the tab bar.",
+    ],
+  },
+  {
     version: "3.0.1-exp5",
     title: "v3.0.1-exp5: M3 Visual Refresh, Tiered Star Display, Energy Filter & 4-Tab Settings",
     items: [

@@ -73,7 +73,7 @@ import { decryptSecret, isEncryptedSecret, MASK_PREFIX, maskSecret, sealForStora
 import { openPageLineupsAsEntries, syncLineupsFromOpenTabs, watchLineupPages } from "./lineupScanner";
 import { getDiscoveredPacks, getSavedShopStatus, scanShopStatusFromOpenTab, syncPacksFromOpenTabs, syncShopStatusFromOpenTabs, syncShopStatusFromTab, watchShopPages } from "./shopScanner";
 import { getSavedPickerMissions, scanPickerMissionsFromOpenTabs, syncAllMissionTabs, syncMissionTab, watchMissionPages } from "./missionScanner";
-import { applySealedOverrides, syncSealedStatesFromOpenTabs, watchSealedStates } from "./cardStateScanner";
+import { applySealedOverrides, saveBoostCooldownOverride, syncSealedStatesFromOpenTabs, watchSealedStates } from "./cardStateScanner";
 import {
   checkForExtensionUpdate,
   ensureUpdateCheckAlarm,
@@ -122,6 +122,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_LINEUPS_FROM_CONTENT",
   "CLOUD_FETCH_PUBLIC_TAGS",
   "SET_CARD_TAG_FROM_CONTENT",
+  "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -443,14 +444,15 @@ async function loadSettings(): Promise<UserSettings> {
             ? stored.starDisplayMode
             : "vertical",
         launcherPosition:
+          stored.launcherPosition === "bottom_left" ||
           stored.launcherPosition === "bottom_center" ||
           stored.launcherPosition === "bottom_right" ||
-          stored.launcherPosition === "bottom_left" ||
           stored.launcherPosition === "top_center" ||
           stored.launcherPosition === "middle_left" ||
-          stored.launcherPosition === "middle_right"
+          stored.launcherPosition === "middle_right" ||
+          stored.launcherPosition === "top_bar"
             ? stored.launcherPosition
-            : "bottom_center",
+            : "bottom_left",
         showCardOverlays:
           typeof stored.showCardOverlays === "boolean"
             ? stored.showCardOverlays
@@ -505,7 +507,7 @@ async function saveSettings(
       autoOpenOnSorare: next.autoOpenOnSorare,
       autoShowInPageWizards: next.autoShowInPageWizards ?? true,
       trackDailyTasks: next.trackDailyTasks ?? true,
-      launcherPosition: next.launcherPosition ?? "bottom_center",
+      launcherPosition: next.launcherPosition ?? "bottom_left",
       showCardOverlays: next.showCardOverlays ?? true,
     },
   });
@@ -2176,6 +2178,14 @@ async function handleMessage(
           void pushCloudCardTags(updated.cloudSyncWorkerUrl, updated.cardTags ?? nextTags).catch(() => undefined);
         }
         return { ok: true, data: updated.cardTags ?? nextTags };
+      }
+      case "DETECTED_BOOST_COOLDOWN_FROM_CONTENT": {
+        const cleanSlug = typeof msg.cardSlug === "string" ? msg.cardSlug.trim().toLowerCase() : "";
+        if (!cleanSlug || !msg.cooldownLabel || typeof msg.expiresAtMs !== "number") {
+          return { ok: false, error: "Invalid boost cooldown payload" };
+        }
+        await saveBoostCooldownOverride(cleanSlug, msg.cooldownLabel, msg.expiresAtMs);
+        return { ok: true, data: true };
       }
       default:
         return { ok: false, error: "Unknown request type" };

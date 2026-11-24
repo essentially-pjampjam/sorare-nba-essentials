@@ -61,5 +61,8 @@ describe("mergeUserSettingsPatch", () => {
     // Nulling energyBalance clears it
     const clearedEnergy = mergeUserSettingsPatch(second.next, { energyBalance: null }, "key123");
     expect(clearedEnergy.next.energyBalance).toBeNull();
+    const third = mergeUserSettingsPatch(next, { launcherPosition: "top_bar" }, "key123");
+    expect(third.next.launcherPosition).toBe("top_bar");
+    expect(DEFAULT_SETTINGS.launcherPosition).toBe("bottom_left");
   });
 });

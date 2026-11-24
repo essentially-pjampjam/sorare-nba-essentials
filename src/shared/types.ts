@@ -316,6 +316,13 @@ export interface GalleryCard {
   sorareClassicProjected: number | null;
   sorareDailyProjected: number | null;
   starCost: number;
+  /** Live Sorare card XP & grade thresholds from Card GraphQL fields. */
+  xp?: number | null;
+  xpNeededForCurrentGrade?: number | null;
+  xpNeededForNextGrade?: number | null;
+  /** Live Sorare XP boost cooldown timestamp (ms) & display label (e.g. "6d 21h"). */
+  boostCooldownUntilMs?: number | null;
+  boostCooldownLabel?: string | null;
 }
 
 export interface CurrentLineupEntry {
@@ -1000,6 +1007,12 @@ export type BackgroundRequest =
       type: "SET_CARD_TAG_FROM_CONTENT";
       cardSlug: string;
       tag: CardTag | null;
+    }
+  | {
+      type: "DETECTED_BOOST_COOLDOWN_FROM_CONTENT";
+      cardSlug: string;
+      cooldownLabel: string;
+      expiresAtMs: number;
     };
 
 export type BackgroundResponse<T = unknown> =
@@ -1171,12 +1184,13 @@ export type StarDisplayMode =
   | "number_only";
 
 export type LauncherPosition =
+  | "bottom_left"
   | "bottom_center"
   | "bottom_right"
-  | "bottom_left"
   | "top_center"
   | "middle_left"
-  | "middle_right";
+  | "middle_right"
+  | "top_bar";
 
 export interface SavedRosterPreset {
   id: string;

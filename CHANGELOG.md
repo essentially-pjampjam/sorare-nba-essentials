@@ -2,6 +2,16 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp6 (2026-11-24)
+
+Added:
+- Live Sorare XP & Cooldown Accuracy (`sorareClient.ts`, `cardStateScanner.ts`, `energyBoostMath.ts`, `sorareDetector.ts`, `EnergyBoostAdvisorCard.tsx`): fetches real card `xp`, `xpNeededForCurrentGrade`, and `xpNeededForNextGrade` from Sorare GraphQL, applies Sorare's real progressive XP schedule (`200, 400, 600, 1000, 1400...`), detects `XP RESERVE` from Sorare's sidebar/card pages plus active card boost cooldowns (`6d 21h`) with persistent cooldown overrides, renames the advisor to **XP Reserve & Level-Up Boost Advisor**, and adds a 1-click **`Boost Mode`** shortcut (`?selectionMode=boost`).
+- Popover Tag Menus & Hover-Expanding Overlays (`GalleryTab.tsx`, `sorareDetector.ts`): replaced click-cycling on card tags with clean popover tag menus (`Keep`, `Sell`, `Core`, `Trade`, `Clear`) in both the Side Panel and `sorare.com`, fixed `/nba/my-cards` card slug matching (`IMG` fallback + `/cards/` path support), and made truncated card overlays smoothly expand on hover.
+- Top-Bar Dock Anchor & Sidebar-Aware Bottom-Left Default (`sorareDetector.ts`, `SettingsModal.tsx`, `settingsMerge.ts`): set **`Bot L`** (`bottom_left`) as the default dock anchor positioned safely past Sorare's left sidebar (`--jam-left-offset`) and added **`Header`** (`top_bar`) docking cleanly left of Sorare's top-right shopping cart button.
+
+Changed & Fixed:
+- Golden Borderless Tiered Stars & Gallery Left Placement (`StarRatingBadge.tsx`, `PlayerCardRow.tsx`, `GalleryTab.tsx`, `SettingsModal.tsx`, `index.css`): unified all star ratings to pure gold across rarities, removed dark chip backgrounds/borders in `Vertical` and `Constellation` modes, shaped `5★` as a true 5-point pentagon star cluster with progressive golden glow, moved stars to the left side beside portraits in Gallery (kept top-right on Lineup strips), added a live `1★..5★` preview strip and vivid theme palette cards in Settings, and aligned the top-bar **`Wrapped`** button + **`WrappedModal`** bar cleanly.
+
 ## 3.0.1-exp5 (2026-11-24)
 
 Added:
