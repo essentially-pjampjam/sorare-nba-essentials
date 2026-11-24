@@ -986,6 +986,21 @@ export function GalleryTab({
               teamName={c.teamName}
               rarity={c.rarity}
               pictureUrl={c.pictureUrl}
+              leftBadge={
+                <div className="flex min-w-[22px] items-center justify-center">
+                  <StarRatingBadge
+                    stars={c.starCost}
+                    mode={starDisplayMode}
+                    variant="row_badge"
+                    est={c.starSource !== "live"}
+                    title={
+                      c.starSource === "live"
+                        ? `${c.starCost}★ live star rating from Sorare`
+                        : `${c.starCost}★ estimated from L10 (Sorare rating not loaded)`
+                    }
+                  />
+                </div>
+              }
               portraitBadge={
                 poolMode === "pro" && cardTags[c.slug] ? (
                   <span
@@ -994,19 +1009,6 @@ export function GalleryTab({
                     {CARD_TAG_META[cardTags[c.slug]].label}
                   </span>
                 ) : undefined
-              }
-              afterPortrait={
-                <StarRatingBadge
-                  stars={c.starCost}
-                  mode={starDisplayMode}
-                  variant="row_badge"
-                  est={c.starSource !== "live"}
-                  title={
-                    c.starSource === "live"
-                      ? `${c.starCost}★ live star rating from Sorare`
-                      : `${c.starCost}★ estimated from L10 (Sorare rating not loaded)`
-                  }
-                />
               }
               statusBadge={
                 <div className="flex flex-wrap items-center gap-1">
@@ -1153,10 +1155,21 @@ export function GalleryTab({
                       {openTagPickerSlug === c.slug && (
                         <div
                           role="menu"
-                          className="absolute right-0 top-full z-30 mt-1 flex min-w-[96px] flex-col gap-0.5 rounded-xl border border-white/15 bg-[#0e1422] p-1 shadow-xl"
+                          className="absolute right-0 top-full z-30 mt-1 flex min-w-[108px] flex-col gap-0.5 rounded-xl border border-white/15 bg-[#0b101b]/95 p-1.5 shadow-xl backdrop-blur-md"
                         >
+                          <div className="px-2 pb-1 pt-0.5 text-[8.5px] font-extrabold uppercase tracking-wider text-slate-400">
+                            Card Tag
+                          </div>
                           {CARD_TAG_VALUES.map((tagVal) => {
                             const activeTag = cardTags[c.slug] === tagVal;
+                            const dotColor =
+                              tagVal === "keep"
+                                ? "bg-emerald-400"
+                                : tagVal === "sell"
+                                  ? "bg-rose-400"
+                                  : tagVal === "core"
+                                    ? "bg-sky-400"
+                                    : "bg-amber-400";
                             return (
                               <button
                                 key={tagVal}
@@ -1166,13 +1179,16 @@ export function GalleryTab({
                                   onSetCardTag(c.slug, activeTag ? null : tagVal);
                                   setOpenTagPickerSlug(null);
                                 }}
-                                className={`flex items-center justify-between rounded-lg px-2 py-1 text-left text-[10px] font-semibold transition ${
+                                className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition ${
                                   activeTag
                                     ? CARD_TAG_META[tagVal].activeClass
-                                    : "text-slate-300 hover:bg-white/10 hover:text-white"
+                                    : "border-transparent text-slate-200 hover:bg-white/10 hover:text-white"
                                 }`}
                               >
-                                <span>{CARD_TAG_META[tagVal].label}</span>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
+                                  <span>{CARD_TAG_META[tagVal].label}</span>
+                                </span>
                                 {activeTag && <span className="text-[9px]">✓</span>}
                               </button>
                             );
@@ -1185,7 +1201,7 @@ export function GalleryTab({
                                 onSetCardTag(c.slug, null);
                                 setOpenTagPickerSlug(null);
                               }}
-                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[9.5px] text-rose-300 hover:bg-rose-500/15"
+                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[9.5px] font-semibold text-rose-300 hover:bg-rose-500/15"
                             >
                               Clear Tag
                             </button>

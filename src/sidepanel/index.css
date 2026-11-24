@@ -1098,30 +1098,60 @@ main .text-slate-500 { color: #94a3b8; }
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.32rem 0.55rem;
-  border-radius: 0.6rem;
-  font-weight: 600;
+  justify-content: center;
+  min-width: 96px;
+  gap: 0.38rem;
+  padding: 0.36rem 0.85rem;
+  border-radius: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
   line-height: 1.25;
   overflow: hidden;
-  border: 1px solid rgba(196, 181, 253, 0.45);
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.24) 0%, rgba(251, 191, 36, 0.18) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px -6px rgba(167, 139, 250, 0.5);
+  border: 1px solid rgba(245, 208, 254, 0.58);
+  background: linear-gradient(135deg, #7e22ce 0%, #a21caf 52%, #be185d 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 18px -6px rgba(217, 70, 239, 0.72);
   isolation: isolate;
 }
 
 .jam-wrapped-sparkle:hover {
-  border-color: rgba(253, 224, 71, 0.65);
+  border-color: rgba(250, 232, 255, 0.82);
   filter: brightness(1.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 22px -5px rgba(232, 121, 249, 0.82);
 }
 
 .jam-wrapped-sparkle::after {
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
-  width: 45%;
-  background: linear-gradient(90deg, transparent, rgba(254, 243, 199, 0.36), transparent);
+  width: 44%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
   pointer-events: none;
+}
+
+.jam-wrapped-cta {
+  background: linear-gradient(135deg, #7e22ce 0%, #a21caf 52%, #be185d 100%);
+  border: 1px solid rgba(245, 208, 254, 0.55);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 6px 18px -6px rgba(217, 70, 239, 0.68);
+}
+
+.jam-wrapped-cta:hover:not(:disabled) {
+  filter: brightness(1.1);
+  border-color: rgba(250, 232, 255, 0.8);
+}
+
+.jam-wrapped-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 @media (prefers-reduced-motion: no-preference) {

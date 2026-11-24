@@ -1773,3 +1773,318 @@ export function parseWalletButtonText(text: string): {
 
   return null;
 }
+
+const RESERVED_CARD_ROUTE_SEGMENTS = new Set([
+  "common",
+  "limited",
+  "rare",
+  "super_rare",
+  "super-rare",
+  "unique",
+  "all",
+  "pro",
+  "custom",
+  "sets",
+  "boost",
+  "new",
+  "sealed",
+  "vault",
+  "gallery",
+  "cards",
+  "players",
+  "market",
+  "auctions",
+  "offers",
+  "collection",
+  "collections",
+]);
+
+export function isReservedCardRouteSegment(seg: string): boolean {
+  return RESERVED_CARD_ROUTE_SEGMENTS.has(seg.trim().toLowerCase());
+}
+
+function isLikelyIndividualCardSlug(raw: string | null | undefined): string | null {
+  const clean = (raw ?? "").trim().toLowerCase();
+  if (!clean || clean.length > 140) return null;
+  if (RESERVED_CARD_ROUTE_SEGMENTS.has(clean)) return null;
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(clean)) return null;
+  // Real Sorare card slugs always contain a hyphen and at least one digit (e.g. player-2026-limited-42).
+  if (!clean.includes("-") || !/\d/.test(clean)) return null;
+  return clean;
+}
+
+/**
+ * Extracts a player slug from a Sorare card/player href while ignoring bare rarity route
+ * segments like `/nba/my-cards/cards/limited`.
+ */
+export function extractPlayerSlugFromHref(href: string): string | null {
+  const queryMatch = href.match(
+    /[?&](?:card|player)=([a-z0-9-]+?)(?:-\d{4}-(?:common|limited|rare|super_rare|unique)(?:-\d+)?)?(?:[&#]|$)/i,
+  );
+  if (queryMatch?.[1]) {
+    const candidate = queryMatch[1].toLowerCase();
+    if (!RESERVED_CARD_ROUTE_SEGMENTS.has(candidate)) return candidate;
+  }
+  const cardPathMatch = href.match(
+    /\/(?:nba\/)?cards\/(?:(?:common|limited|rare|super[_-]rare|unique|pro|all)\/)?([a-z0-9-]+?)(?:-\d{4}-(?:common|limited|rare|super_rare|unique)(?:-\d+)?)?(?:[/?#]|$)/i,
+  );
+  if (cardPathMatch?.[1]) {
+    const candidate = cardPathMatch[1].toLowerCase();
+    if (!RESERVED_CARD_ROUTE_SEGMENTS.has(candidate)) return candidate;
+  }
+  const playerPathMatch = href.match(/\/(?:nba\/)?players\/([a-z0-9-]+)(?:[/?#]|$)/i);
+  if (playerPathMatch?.[1]) {
+    const candidate = playerPathMatch[1].toLowerCase();
+    if (!RESERVED_CARD_ROUTE_SEGMENTS.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+function extractCardSlugFromSingleHref(rawHref: string): string | null {
+  // Always inspect explicit ?card=<slug> query parameter BEFORE /cards/<seg> path segments
+  // because Sorare gallery URLs use `/nba/my-cards/cards/limited?card=<card-slug>`.
+  const queryMatch = rawHref.match(/[?&]card=([a-z0-9_-]+)/i);
+  const fromQuery = isLikelyIndividualCardSlug(queryMatch?.[1]);
+  if (fromQuery) return fromQuery;
+
+  const pathMatch = rawHref.match(
+    /\/(?:nba\/)?cards\/(?:(?:common|limited|rare|super[_-]rare|unique|pro|all)\/)?([a-z0-9_-]+)/i,
+  );
+  const fromPath = isLikelyIndividualCardSlug(pathMatch?.[1]);
+  if (fromPath) return fromPath;
+
+  return null;
+}
+
+export interface CardSlugExtractionCandidates {
+  dataCardSlug?: string | null;
+  nestedHrefs?: string[];
+  imgSrcs?: string[];
+  tileText?: string | null;
+  playerSlug?: string | null;
+  rarity?: string | null;
+  ownedCardSlugs?: string[];
+}
+
+/**
+ * Extracts an individual Sorare card slug for a gallery/market tile, never returning bare
+ * route keywords such as `"limited"` or `"rare"`.
+ */
+export function extractCardSlugFromTextOrHref(
+  href: string,
+  candidates?: CardSlugExtractionCandidates,
+): string | null {
+  const direct = extractCardSlugFromSingleHref(href);
+  if (direct) return direct;
+
+  const fromDataAttr = isLikelyIndividualCardSlug(candidates?.dataCardSlug);
+  if (fromDataAttr) return fromDataAttr;
+
+  if (candidates?.nestedHrefs) {
+    for (const nh of candidates.nestedHrefs) {
+      const matched = extractCardSlugFromSingleHref(nh);
+      if (matched) return matched;
+    }
+  }
+
+  if (candidates?.imgSrcs) {
+    for (const src of candidates.imgSrcs) {
+      const im = src.match(
+        /([a-z0-9-]+-\d{4}-(?:common|limited|rare|super_rare|unique)-\d+)/i,
+      );
+      const fromImg = isLikelyIndividualCardSlug(im?.[1]);
+      if (fromImg) return fromImg;
+    }
+  }
+
+  // Last-resort disambiguation from the manager's known owned slugs when the tile only links to a player.
+  const playerSlug = candidates?.playerSlug?.trim().toLowerCase();
+  const rarity = candidates?.rarity?.trim().toLowerCase();
+  const owned = candidates?.ownedCardSlugs;
+  if (playerSlug && owned && owned.length > 0) {
+    const prefix = `${playerSlug}-`;
+    const matches = owned
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => {
+        if (!s.startsWith(prefix)) return false;
+        if (rarity && !s.includes(`-${rarity}-`)) return false;
+        return Boolean(isLikelyIndividualCardSlug(s));
+      });
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1 && candidates?.tileText) {
+      const serialMatch =
+        candidates.tileText.match(/#\s*(\d{1,5})\b/) ??
+        candidates.tileText.match(/\b(\d{1,5})\s*\/\s*\d{2,5}\b/);
+      if (serialMatch?.[1]) {
+        const serialMatches = matches.filter((s) => s.endsWith(`-${serialMatch[1]}`));
+        if (serialMatches.length === 1) return serialMatches[0];
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface RectBoxLike {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  height?: number;
+}
+
+export interface TopBarDockPlacement {
+  top: number;
+  right: number;
+  popoverTop: number;
+  popoverRight: number;
+}
+
+/**
+ * Finds a clean, non-overlapping top-bar slot for the quick launcher to the left of Sorare's
+ * top-right utility buttons (shopping cart, notifications, wallet, avatar) while maintaining
+ * breathing space from left/center navigation items.
+ */
+export function computeTopBarDockPlacement(params: {
+  viewportWidth: number;
+  headerRect: RectBoxLike | null;
+  obstacles: RectBoxLike[];
+  launcherWidth: number;
+  launcherHeight: number;
+  gapPx?: number;
+}): TopBarDockPlacement {
+  const vw = Math.max(320, Math.round(params.viewportWidth || 1280));
+  const w = Math.max(40, Math.round(params.launcherWidth || 148));
+  const h = Math.max(28, Math.round(params.launcherHeight || 38));
+  const gap = Math.max(8, Math.round(params.gapPx ?? 14));
+  const edgePad = 12;
+
+  const validObstacles = params.obstacles
+    .filter((o) => {
+      const ow = o.right - o.left;
+      const oh = o.bottom - o.top;
+      return (
+        Number.isFinite(o.left) &&
+        Number.isFinite(o.right) &&
+        ow >= 14 &&
+        ow <= vw * 0.52 &&
+        oh >= 14 &&
+        oh <= 84 &&
+        o.right > 0 &&
+        o.left < vw
+      );
+    })
+    .map((o) => ({
+      left: Math.max(0, o.left),
+      right: Math.min(vw, o.right),
+      centerY: (o.top + o.bottom) / 2,
+    }));
+
+  // Vertically center with actual top-bar buttons when available, else header box.
+  let centerY = 28;
+  if (validObstacles.length > 0) {
+    const ys = validObstacles.map((o) => o.centerY).sort((a, b) => a - b);
+    centerY = ys[Math.floor(ys.length / 2)];
+  } else if (
+    params.headerRect &&
+    params.headerRect.bottom > params.headerRect.top &&
+    params.headerRect.bottom - params.headerRect.top <= 104
+  ) {
+    centerY = (params.headerRect.top + params.headerRect.bottom) / 2;
+  }
+  const top = Math.max(4, Math.round(centerY - h / 2));
+
+  // Merge overlapping or tightly adjacent horizontal obstacle intervals into clusters.
+  const sorted = [...validObstacles].sort((a, b) => a.left - b.left);
+  const clusters: Array<{ left: number; right: number }> = [];
+  for (const o of sorted) {
+    const prev = clusters[clusters.length - 1];
+    if (prev && o.left <= prev.right + 6) {
+      prev.right = Math.max(prev.right, o.right);
+    } else {
+      clusters.push({ left: o.left, right: o.right });
+    }
+  }
+
+  let right: number;
+  if (clusters.length === 0) {
+    // Fallback well clear of typical profile + wallet + bell + shopping cart width (~250px).
+    right = Math.min(Math.max(edgePad, vw - w - edgePad), 270);
+  } else {
+    // Build all free horizontal gaps between clusters within [edgePad, vw - edgePad].
+    const freeGaps: Array<{ start: number; end: number; boundedRightByObstacle: boolean }> = [];
+    let cursor = edgePad;
+    for (const c of clusters) {
+      if (c.left > cursor) {
+        freeGaps.push({
+          start: cursor,
+          end: c.left,
+          boundedRightByObstacle: true,
+        });
+      }
+      cursor = Math.max(cursor, c.right);
+    }
+    if (vw - edgePad > cursor) {
+      freeGaps.push({
+        start: cursor,
+        end: vw - edgePad,
+        boundedRightByObstacle: false,
+      });
+    }
+
+    // Prefer the rightmost free gap directly to the left of a right-side cluster that fits w + 2*gap.
+    const idealGap = [...freeGaps]
+      .reverse()
+      .find((g) => g.boundedRightByObstacle && g.end - g.start >= w + gap * 2);
+
+    if (idealGap) {
+      const desiredRightEdge = idealGap.end - gap;
+      right = Math.round(vw - desiredRightEdge);
+    } else {
+      // Next best: any free gap (even with tighter 6px clearance) to the left of the right cluster, widest first.
+      const leftSideGaps = freeGaps
+        .filter((g) => g.boundedRightByObstacle && g.end - g.start >= w + 8)
+        .sort((a, b) => b.end - b.start - (a.end - a.start));
+      if (leftSideGaps.length > 0) {
+        const chosen = leftSideGaps[0];
+        const pad = Math.min(gap, Math.floor((chosen.end - chosen.start - w) / 2));
+        right = Math.round(vw - (chosen.end - pad));
+      } else {
+        // Fallback: anchor cleanly to the left of the rightmost cluster (shopping cart / utility group).
+        const rightCluster = clusters[clusters.length - 1];
+        const desiredRightEdge = rightCluster.left - gap;
+        right = Math.round(vw - desiredRightEdge);
+      }
+    }
+
+    const maxRight = Math.max(edgePad, vw - w - edgePad);
+    right = Math.max(edgePad, Math.min(right, maxRight));
+  }
+
+  const popoverTop = top + h + 8;
+  const popoverRight = Math.max(edgePad, Math.min(right, Math.max(edgePad, vw - 310)));
+  return { top, right, popoverTop, popoverRight };
+}
+
+/**
+ * Computes the single-line hover scale factor so an overflowing card overlay pill scales
+ * down cleanly inside its safe left zone without ever crossing into right-side hover buttons
+ * or OUT/GTD badges.
+ */
+export function computeOverlayPillFitScale(
+  naturalWidth: number,
+  safeWidth: number,
+  minScale = 0.74,
+): number {
+  if (
+    !Number.isFinite(naturalWidth) ||
+    !Number.isFinite(safeWidth) ||
+    naturalWidth <= 0 ||
+    safeWidth <= 0 ||
+    naturalWidth <= safeWidth
+  ) {
+    return 1;
+  }
+  const raw = safeWidth / naturalWidth;
+  return Math.max(minScale, Math.min(1, Math.round(raw * 1000) / 1000));
+}

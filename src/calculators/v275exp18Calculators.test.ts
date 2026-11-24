@@ -428,11 +428,14 @@ describe("v2.7.5-exp18 cardTagsMath", () => {
       "Valid-Card-1": "keep",
       "valid-card-1": "core",
       "valid-card-2": "trade",
+      limited: "keep",
+      rare: "sell",
       "bad-tag-card": "delete_me",
       "bad slug with spaces": "keep",
     };
     const clean = sanitizeCardTagsMap(raw);
     expect(clean).toEqual({ "valid-card-1": "core", "valid-card-2": "trade" });
+    expect(setCardTagInMap(clean, "limited", "keep")).toEqual(clean);
     expect(countCardTags(clean)).toEqual({ keep: 0, sell: 0, core: 1, trade: 1 });
 
     // 500-tag cap

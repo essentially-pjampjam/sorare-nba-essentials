@@ -64,5 +64,21 @@ describe("mergeUserSettingsPatch", () => {
     const third = mergeUserSettingsPatch(next, { launcherPosition: "top_bar" }, "key123");
     expect(third.next.launcherPosition).toBe("top_bar");
     expect(DEFAULT_SETTINGS.launcherPosition).toBe("bottom_left");
+
+    // Scrubs bare rarity/route keywords (e.g. "limited") from cardTags while keeping real card slugs
+    const scrubbed = mergeUserSettingsPatch(
+      next,
+      {
+        cardTags: {
+          limited: "keep",
+          rare: "sell",
+          "aaron-gordon-2026-limited-42": "core",
+        },
+      },
+      "key123",
+    );
+    expect(scrubbed.next.cardTags).toEqual({
+      "aaron-gordon-2026-limited-42": "core",
+    });
   });
 });

@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp7",
+    title: "v3.0.1-exp7: Card Tagging Fix, Header Dock Spacing, Left Gallery Stars & Wrapped Redesign",
+    items: [
+      "Fixed on-page Pro card tagging on /nba/my-cards/cards/<rarity>?card=... so each card keeps its own slug (no longer tagging every card at once), synced Gallery tags onto sorare.com cards, and styled the on-page tag menu with Gallery's Keep / Sell / Core / Trade palette in a frosted obsidian overlay.",
+      "Fixed Header (top_bar) dock detection so the quick launcher detects Sorare's shopping cart, notifications, wallet, and nav controls and anchors cleanly in the open header gap without overlapping.",
+      "Moved Gallery star ratings to the left of each player portrait icon, eliminated the 2-line hover flicker on card overlays, and scaled overflowing overlay text cleanly left of Sorare's right-side hover buttons and OUT/GTD badges.",
+      "Redesigned the Wrapped top-bar button (wider electric fuchsia-magenta pill, no gold tint) and rebuilt WrappedModal with editorial spotlight posters, MVP player portraits, Reward Hit Rate bar, and arrow-key navigation.",
+    ],
+  },
+  {
     version: "3.0.1-exp6",
     title: "v3.0.1-exp6: Live Sorare XP & Cooldowns, Golden Borderless Stars & Popover Tags",
     items: [

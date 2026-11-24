@@ -3,7 +3,11 @@ import { compareCurrentVsOptimalLineups } from "../calculators/lineupOptimizerMa
 import type { GalleryCard } from "../shared/types";
 import {
   classifySorareContext,
+  computeOverlayPillFitScale,
+  computeTopBarDockPlacement,
+  extractCardSlugFromTextOrHref,
   extractOpenLineupsFromDocument,
+  extractPlayerSlugFromHref,
   formatDisplayPlayerName,
   isPartialLineupPage,
   type DomDocumentLike,
@@ -1406,5 +1410,125 @@ describe("sorareDomParser & sorareDetector", () => {
     });
     const superRare = extractOpenLineupsFromDocument(parseHtmlToDocument(html("nba_super_rare_contender")), url);
     expect(superRare[0]).toMatchObject({ leaderboardName: "Classic Super Rare Contender", starCap: 11 });
+  });
+});
+
+describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale", () => {
+  it("extracts individual card slugs from /nba/my-cards/cards/limited?card=... and never returns bare rarity words", () => {
+    expect(
+      extractCardSlugFromTextOrHref("/nba/my-cards/cards/limited?card=aaron-gordon-2026-limited-42"),
+    ).toBe("aaron-gordon-2026-limited-42");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/my-cards/cards/rare?card=nikola-jokic-2026-rare-7"),
+    ).toBe("nikola-jokic-2026-rare-7");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/my-cards/cards/limited/luka-doncic-2026-limited-12"),
+    ).toBe("luka-doncic-2026-limited-12");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/cards/dillon-brooks-2026-limited-91"),
+    ).toBe("dillon-brooks-2026-limited-91");
+
+    // Bare rarity route links MUST return null (fixes tagging one card tagging every card!)
+    expect(extractCardSlugFromTextOrHref("/nba/my-cards/cards/limited")).toBeNull();
+    expect(extractCardSlugFromTextOrHref("/nba/my-cards/cards/rare")).toBeNull();
+    expect(extractCardSlugFromTextOrHref("/nba/cards/super_rare")).toBeNull();
+    expect(extractPlayerSlugFromHref("/nba/my-cards/cards/limited")).toBeNull();
+    expect(
+      extractPlayerSlugFromHref("/nba/my-cards/cards/limited?card=aaron-gordon-2026-limited-42"),
+    ).toBe("aaron-gordon");
+
+    // Falls back to data-card-slug, nested href, img src, or unique owned (playerSlug, rarity) match
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        dataCardSlug: "aaron-gordon-2026-limited-42",
+      }),
+    ).toBe("aaron-gordon-2026-limited-42");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        playerSlug: "aaron-gordon",
+        rarity: "limited",
+        ownedCardSlugs: ["aaron-gordon-2026-limited-42", "nikola-jokic-2026-limited-12"],
+      }),
+    ).toBe("aaron-gordon-2026-limited-42");
+    // Ambiguous multi-copy player resolves by serial when visible, otherwise stays null
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        playerSlug: "aaron-gordon",
+        rarity: "limited",
+        tileText: "Aaron Gordon #88 / 5000",
+        ownedCardSlugs: ["aaron-gordon-2026-limited-42", "aaron-gordon-2026-limited-88"],
+      }),
+    ).toBe("aaron-gordon-2026-limited-88");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        playerSlug: "aaron-gordon",
+        rarity: "limited",
+        ownedCardSlugs: ["aaron-gordon-2026-limited-42", "aaron-gordon-2026-limited-88"],
+      }),
+    ).toBeNull();
+  });
+
+  it("places top_bar launcher cleanly to the left of the shopping cart & right utility cluster with gap clearance", () => {
+    const vw = 1280;
+    const launcherWidth = 172;
+    const gapPx = 14;
+    // Left nav (20..420), shopping cart (1020..1056), bell (1064..1100), wallet (1108..1192), profile (1200..1244)
+    const placement = computeTopBarDockPlacement({
+      viewportWidth: vw,
+      headerRect: { left: 0, right: vw, top: 0, bottom: 64, height: 64 },
+      obstacles: [
+        { left: 20, right: 120, top: 14, bottom: 50 },
+        { left: 132, right: 420, top: 14, bottom: 50 },
+        { left: 1020, right: 1056, top: 14, bottom: 50 }, // Shopping cart
+        { left: 1064, right: 1100, top: 14, bottom: 50 }, // Notifications
+        { left: 1108, right: 1192, top: 14, bottom: 50 }, // Wallet
+        { left: 1200, right: 1244, top: 14, bottom: 50 }, // Profile
+      ],
+      launcherWidth,
+      launcherHeight: 36,
+      gapPx,
+    });
+    const launcherRightEdge = vw - placement.right;
+    const launcherLeftEdge = launcherRightEdge - launcherWidth;
+    expect(launcherRightEdge).toBeLessThanOrEqual(1020 - gapPx);
+    expect(launcherLeftEdge).toBeGreaterThanOrEqual(420 + gapPx);
+    expect(placement.top).toBe(14);
+    expect(placement.popoverTop).toBeGreaterThan(placement.top + 36);
+  });
+
+  it("handles narrow viewports and missing header obstacles safely for top_bar dock", () => {
+    const emptyHeader = computeTopBarDockPlacement({
+      viewportWidth: 1280,
+      headerRect: null,
+      obstacles: [],
+      launcherWidth: 160,
+      launcherHeight: 36,
+    });
+    expect(emptyHeader.right).toBeGreaterThanOrEqual(240);
+    expect(emptyHeader.top).toBeGreaterThanOrEqual(4);
+
+    const tight = computeTopBarDockPlacement({
+      viewportWidth: 640,
+      headerRect: { left: 0, right: 640, top: 0, bottom: 60, height: 60 },
+      obstacles: [
+        { left: 16, right: 260, top: 12, bottom: 48 },
+        { left: 460, right: 620, top: 12, bottom: 48 },
+      ],
+      launcherWidth: 160,
+      launcherHeight: 36,
+      gapPx: 14,
+    });
+    const rightEdge = 640 - tight.right;
+    const leftEdge = rightEdge - 160;
+    expect(rightEdge).toBeLessThanOrEqual(460 - 14);
+    expect(leftEdge).toBeGreaterThanOrEqual(260 + 14);
+  });
+
+  it("computes single-line hover fit scale within safe bounds without exceeding minScale or 1", () => {
+    expect(computeOverlayPillFitScale(110, 140)).toBe(1);
+    expect(computeOverlayPillFitScale(160, 140)).toBeCloseTo(0.875, 3);
+    expect(computeOverlayPillFitScale(320, 140, 0.74)).toBe(0.74);
+    expect(computeOverlayPillFitScale(0, 140)).toBe(1);
+    expect(computeOverlayPillFitScale(140, 0)).toBe(1);
   });
 });

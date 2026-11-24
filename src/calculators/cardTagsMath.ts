@@ -5,6 +5,39 @@ export const MAX_TAGS_PER_USER = 500;
 export const MAX_CARD_SLUG_LENGTH = 140;
 export const MAX_SAVED_ROSTERS = 25;
 
+/** Bare Sorare route / rarity path segments that must never be mistaken for an individual card slug. */
+export const RESERVED_CARD_SLUG_WORDS: ReadonlySet<string> = new Set([
+  "common",
+  "limited",
+  "rare",
+  "super_rare",
+  "super-rare",
+  "unique",
+  "all",
+  "pro",
+  "custom",
+  "sets",
+  "boost",
+  "new",
+  "sealed",
+  "vault",
+  "gallery",
+  "cards",
+  "players",
+  "market",
+  "auctions",
+  "offers",
+  "collection",
+  "collections",
+]);
+
+export function isValidCardTagSlug(slug: string): boolean {
+  const clean = slug.trim().toLowerCase();
+  if (!clean || clean.length > MAX_CARD_SLUG_LENGTH) return false;
+  if (RESERVED_CARD_SLUG_WORDS.has(clean)) return false;
+  return /^[a-z0-9][a-z0-9_-]*$/i.test(clean);
+}
+
 export const CARD_TAG_META: Record<
   CardTag,
   {
@@ -57,8 +90,7 @@ export function sanitizeCardTagsMap(raw: unknown): Record<string, CardTag> {
   for (const [slug, tag] of Object.entries(raw as Record<string, unknown>)) {
     if (count >= MAX_TAGS_PER_USER) break;
     const cleanSlug = slug.trim().toLowerCase();
-    if (!cleanSlug || cleanSlug.length > MAX_CARD_SLUG_LENGTH) continue;
-    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(cleanSlug)) continue;
+    if (!isValidCardTagSlug(cleanSlug)) continue;
     if (!isValidCardTag(tag)) continue;
     if (!(cleanSlug in out)) count += 1;
     out[cleanSlug] = tag;
@@ -72,7 +104,7 @@ export function setCardTagInMap(
   tag: CardTag | null,
 ): Record<string, CardTag> {
   const cleanSlug = cardSlug.trim().toLowerCase();
-  if (!cleanSlug || cleanSlug.length > MAX_CARD_SLUG_LENGTH) return tags;
+  if (!isValidCardTagSlug(cleanSlug)) return tags;
   const next = { ...tags };
   if (tag === null) {
     delete next[cleanSlug];

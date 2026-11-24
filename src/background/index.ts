@@ -1,5 +1,5 @@
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
-import { setCardTagInMap } from "../calculators/cardTagsMath";
+import { isValidCardTagSlug, sanitizeCardTagsMap, setCardTagInMap } from "../calculators/cardTagsMath";
 import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } from "../calculators/lineupOptimizerMath";
 import { selectOpenGameWeek } from "../calculators/countdownMath";
 import { selectDailyPickerWindow } from "../calculators/dailySlateMath";
@@ -481,6 +481,7 @@ async function loadSettings(): Promise<UserSettings> {
         milestoneRulesByRarity: sanitizeMilestoneRulesMap(
           stored.milestoneRulesByRarity,
         ),
+        cardTags: sanitizeCardTagsMap(stored.cardTags),
       };
 
   applyNetworkMode(merged);
@@ -2168,7 +2169,7 @@ async function handleMessage(
       }
       case "SET_CARD_TAG_FROM_CONTENT": {
         const cleanSlug = typeof msg.cardSlug === "string" ? msg.cardSlug.trim().toLowerCase() : "";
-        if (!cleanSlug || cleanSlug.length > 140 || !/^[a-z0-9][a-z0-9_-]*$/i.test(cleanSlug)) {
+        if (!isValidCardTagSlug(cleanSlug)) {
           return { ok: false, error: "Invalid card slug" };
         }
         const current = await loadSettings();

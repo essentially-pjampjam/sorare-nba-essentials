@@ -1,3 +1,4 @@
+import { sanitizeCardTagsMap } from "../calculators/cardTagsMath";
 import type {
   CardTag,
   LauncherPosition,
@@ -6,7 +7,6 @@ import type {
   UserSettings,
 } from "./types";
 
-const VALID_CARD_TAGS = new Set<CardTag>(["keep", "sell", "core", "trade"]);
 const VALID_STAR_DISPLAY_MODES = new Set<StarDisplayMode>([
   "vertical",
   "constellation",
@@ -25,19 +25,7 @@ const VALID_LAUNCHER_POSITIONS = new Set<LauncherPosition>([
 ]);
 
 function sanitizeCardTags(raw: unknown): Record<string, CardTag> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, CardTag> = {};
-  for (const [slug, tag] of Object.entries(raw as Record<string, unknown>)) {
-    if (
-      typeof slug === "string" &&
-      slug.length > 0 &&
-      typeof tag === "string" &&
-      VALID_CARD_TAGS.has(tag as CardTag)
-    ) {
-      out[slug] = tag as CardTag;
-    }
-  }
-  return out;
+  return sanitizeCardTagsMap(raw);
 }
 
 function sanitizeSavedRosters(raw: unknown): SavedRosterPreset[] {

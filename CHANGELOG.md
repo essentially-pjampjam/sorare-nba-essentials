@@ -2,6 +2,16 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp7 (2026-11-24)
+
+Fixed:
+- Individual Card Tagging & Sync (`sorareDomParser.ts`, `sorareDetector.ts`, `cardTagsMath.ts`, `settingsMerge.ts`, `background/index.ts`): fixed `/nba/my-cards/cards/<rarity>?card=<slug>` parsing so `?card=` is extracted before `/cards/<rarity>` (stopping every card from sharing `"limited"` as its slug), scrubbed legacy bare rarity keywords from saved `cardTags`, added `[data-card-slug]` / unique owned `(playerSlug, rarity)` fallback, and aligned the on-page tag button & popover to the exact Gallery `Keep / Sell / Core / Trade / Clear Tag` color palette inside the frosted obsidian overlay frame.
+- Header Top-Bar Dock Spacing (`sorareDomParser.ts`, `sorareDetector.ts`): replaced the fixed right offset heuristic with `computeTopBarDockPlacement`, scanning visible header/nav/cart/notifications/wallet/profile controls and anchoring the quick launcher in the open horizontal gap to the left of Sorare's shopping cart with explicit spacing on both sides and post-hydration re-measurement.
+- Gallery Star Placement & Hover Overlay Scaling (`GalleryTab.tsx`, `sorareDomParser.ts`, `sorareDetector.ts`): moved `StarRatingBadge` to the **left** of the player portrait icon in Gallery rows (`leftBadge`), kept `.jamassist-card-overlay-pill` strictly single-line (`white-space: nowrap`) to eliminate 2-line hover flicker, and smoothly scaled overflowing overlay pills inside a safe right-gutter zone so they never slide under Sorare's right-side hover buttons or `OUT`/`GTD` badges.
+
+Changed:
+- Electric Wrapped Button & Poster Modal Redesign (`App.tsx`, `index.css`, `WrappedModal.tsx`): widened the top-bar **`Wrapped`** button with an unmistakable electric fuchsia-purple-magenta gradient (removing the muddy gold tint) and redesigned **`WrappedModal`** with a cohesive dark editorial poster aesthetic, native `closedby="any"` light dismiss, arrow-key slide navigation, live Reward Hit Rate bar, MVP player & core portraits, achievement stat pills, and a trading-card summary recap.
+
 ## 3.0.1-exp6 (2026-11-24)
 
 Added:
