@@ -2,6 +2,16 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp14 (2026-11-24)
+
+Fixed:
+- Set Scrap Auto-Select Hover + Big Per-Card Buttons + Auto-Resume (`sorareDomParser.ts`, `sorareDetector.ts`): fixed `findScrapCardCell()` breaking early on `.jamassist-card-tag-btn` so Sorare's hover button and big per-card select buttons rendered below each card now live inside the matched single-card cell; upgraded hover dispatch to real `PointerEvent` + `MouseEvent` coordinates; added explicit `isScrapConfirmationButtonText()` and `isInsideScrapConfirmBar()` hard safety guards so Sorare's bottom-middle confirmation `Scrap` button is NEVER clicked; and added an automatic Step-1 unlock watcher (`MutationObserver` + poll) so if the first card requires a real mouse hover click, the HUD highlights it and automatically resumes clicking the big per-card buttons below every remaining target card as soon as you pick 1 card.
+- Removed `"Vice City Edition"` text everywhere in Sorare NBA Wrapped (`wrappedMath.ts`, `WrappedModal.tsx`, `wrappedShareCard.ts`): preserved the 2026 neon magenta/pink visual aesthetic cleanly under a simple `2026 WRAPPED` badge.
+
+Added:
+- Persistent Wrapped Account Activity Ledger (`wrappedHistoryStore.ts`, `sorareClient.ts`, `missionScanner.ts`, `background/index.ts`, `types.ts`, `api.ts`): saves account activity locally in `chrome.storage.local` (`wrapped_activity_ledger_v1`) so Wrapped never has to re-research old history. Incrementally syncs Pro card acquisition history (purchases, crafts, rewards, trades) + authenticated outgoing sales (OAuth/API key), and passively accumulates period-specific Essence earned deltas, per-card XP training baselines, Set Squad `#1` & carried-stage records, Set Solo highest cleared `CareerStep` levels, and user-confirmed Set card scraps.
+- Rich Wrapped Story Deck & Spotify-Wrapped Teaser Reveals (`wrappedMath.ts`, `WrappedModal.tsx`, `wrappedShareCard.ts`, `index.css`): expanded Wrapped to include Essence Earned, Rarity & Set Edition Breakdown, Training Room (Most XP Drained into 1 player, Most Boosted Card, Total XP & Sealed Vault), Market & Crafts (Biggest Sale, Biggest Purchase, Best Craft, Auction Steal), Franchise & Wildcard (Favorite Team collected this season, Favorite Player, low-star Wildcard sleeper), and Common / Set Arcade (Scrapped cards, Squad `#1` & stages carried, Biggest Solo level, Best Common pull with exact pack pull odds). Added directional slide transitions, 1.15s interactive teaser curtains announcing what is coming next (`Tap to reveal now`), staggered compositor-only reveals with hero metric count-up, and an accessible `Play` / `Pause` story mode (plus hold-to-pause and full `prefers-reduced-motion` support).
+
 ## 3.0.1-exp13 (2026-11-24)
 
 Fixed:

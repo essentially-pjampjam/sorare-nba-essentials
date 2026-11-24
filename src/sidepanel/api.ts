@@ -34,6 +34,7 @@ import type {
   UserSettings,
   WalletBalanceInfo,
   WatchlistAlert,
+  WrappedActivityLedger,
 } from "../shared/types";
 
 export async function sendBackground<T>(
@@ -569,5 +570,25 @@ export function startSetScrapHelper(payload: {
   return sendBackground<boolean>({
     type: "START_SET_SCRAP_HELPER",
     ...payload,
+  });
+}
+
+export function getWrappedActivityLedger(username?: string): Promise<WrappedActivityLedger> {
+  return sendBackground<WrappedActivityLedger>({
+    type: "GET_WRAPPED_ACTIVITY_LEDGER",
+    ...(username ? { username } : {}),
+  });
+}
+
+export function syncWrappedActivity(
+  username: string,
+  currency: Currency,
+  forceRefresh = false,
+): Promise<WrappedActivityLedger> {
+  return sendBackground<WrappedActivityLedger>({
+    type: "SYNC_WRAPPED_ACTIVITY",
+    username,
+    currency,
+    forceRefresh,
   });
 }

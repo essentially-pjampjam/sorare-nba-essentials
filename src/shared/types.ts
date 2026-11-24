@@ -1059,6 +1059,18 @@ export type BackgroundRequest =
   | {
       type: "DETECTED_SCRAP_ESSENCE_FROM_CONTENT";
       entries: Record<string, number>;
+    }
+  | { type: "GET_WRAPPED_ACTIVITY_LEDGER"; username?: string }
+  | {
+      type: "SYNC_WRAPPED_ACTIVITY";
+      username: string;
+      currency: Currency;
+      forceRefresh?: boolean;
+    }
+  | {
+      type: "RECORD_WRAPPED_SCRAP_EVENT";
+      count: number;
+      essence: number;
     };
 
 export interface ScrapTargetPlayer {
@@ -1229,6 +1241,73 @@ export interface PortfolioPnlResult {
 }
 
 export type WrappedMode = "regular_season" | "playoffs" | "year_end";
+
+export interface WrappedSaleRecord {
+  id: string;
+  cardSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  priceCents: number;
+  currency: Currency;
+  soldAtMs: number;
+}
+
+export interface WrappedEssenceDeltaEvent {
+  timestampMs: number;
+  rarity: CardRarity;
+  delta: number;
+  source: "balance_sync" | "scrap" | "reward" | "activity";
+}
+
+export interface WrappedXpSnapshot {
+  cardSlug: string;
+  playerSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  initialXp: number;
+  latestXp: number;
+  latestGrade: number;
+  firstSeenMs: number;
+  updatedAtMs: number;
+}
+
+export interface WrappedSquadStageRecord {
+  key: string;
+  squadName: string;
+  target: number;
+  state: string;
+  minimumLineups: number;
+  myRank: number | null;
+  carriedStage: boolean;
+  recordedAtMs: number;
+}
+
+export interface WrappedSoloRecord {
+  highestLevel: number;
+  highestTarget: number;
+  stagesWon: number;
+  updatedAtMs: number;
+}
+
+export interface WrappedScrapEvent {
+  timestampMs: number;
+  count: number;
+  essence: number;
+}
+
+export interface WrappedActivityLedger {
+  username: string;
+  lastSyncedAtMs: number | null;
+  syncedWithAuth: "oauth" | "api_key" | "public" | "local";
+  acquisitions: CardOwnershipRecord[];
+  sales: WrappedSaleRecord[];
+  essenceEarnedEvents: WrappedEssenceDeltaEvent[];
+  lastEssenceByRarity?: Partial<Record<CardRarity, number>>;
+  xpSnapshots: Record<string, WrappedXpSnapshot>;
+  squadStages: WrappedSquadStageRecord[];
+  soloRecord: WrappedSoloRecord | null;
+  scrapEvents: WrappedScrapEvent[];
+}
 
 export type CardTag = "keep" | "sell" | "core" | "trade";
 

@@ -1,9 +1,13 @@
 import type {
   CardOwnershipRecord,
+  CardRarity,
   Currency,
   EssenceBalances,
   GalleryCard,
   ProProgressRecord,
+  SetPackInfo,
+  SquadSnapshot,
+  WrappedActivityLedger,
   WrappedMode,
 } from "../shared/types";
 import { computePortfolioPnl } from "./portfolioMath";
@@ -12,10 +16,139 @@ import { summarizeProHistory } from "./proProgressMath";
 export interface WrappedSlide {
   id: string;
   eyebrow: string;
+  /** Short Spotify-Wrapped-style setup line announcing what is coming in this slide */
+  teaserLine: string;
+  /** True when the slide opens with a brief teaser beat before revealing the hero metric */
+  revealable?: boolean;
   headline: string;
   metric: string;
   subtext: string;
   accent: "emerald" | "sky" | "amber" | "violet";
+}
+
+export interface WrappedActivityStats {
+  essenceEarnedInPeriod: number;
+  totalEssenceEarnedAllTime: number;
+  cardsBoughtCount: number;
+  cardsCraftedCount: number;
+  cardsRewardedCount: number;
+  cardsTradedCount: number;
+  cardsSoldCount: number;
+  totalActionsCount: number;
+  biggestPurchase: {
+    playerName: string;
+    rarity: CardRarity;
+    priceCents: number;
+    acquisitionType: string;
+  } | null;
+  biggestSale: {
+    playerName: string;
+    rarity: CardRarity;
+    priceCents: number;
+  } | null;
+  totalSalesRevenueCents: number;
+  bestCraft: {
+    playerName: string;
+    rarity: CardRarity;
+    l10: number | null;
+    starCost: number;
+    floorCents: number | null;
+  } | null;
+  bestRewardCard: {
+    playerName: string;
+    rarity: CardRarity;
+    l10: number | null;
+    starCost: number;
+  } | null;
+}
+
+export interface WrappedXpVaultStats {
+  totalGalleryXp: number;
+  xpGainedInPeriod: number;
+  mostXpDrainedCard: {
+    playerName: string;
+    rarity: CardRarity;
+    xp: number;
+    grade: number;
+    xpGain: number;
+    xpBoostPct: number;
+  } | null;
+  mostBoostedCard: {
+    playerName: string;
+    rarity: CardRarity;
+    totalBoostPct: number;
+    xpBoostPct: number;
+    grade: number;
+  } | null;
+  sealedCardsCount: number;
+  totalSealingPoints: number;
+  topSealedCard: {
+    playerName: string;
+    rarity: CardRarity;
+    sealingPoints: number;
+  } | null;
+}
+
+export interface WrappedRarityBreakdown {
+  unique: number;
+  super_rare: number;
+  rare: number;
+  limited: number;
+  common: number;
+  setLegendary: number;
+  setHolo: number;
+  setShiny: number;
+  setStandard: number;
+}
+
+export interface WrappedIdentityStats {
+  seasonFavoriteTeamSlug: string | null;
+  seasonFavoriteTeamName: string | null;
+  seasonFavoriteTeamCount: number;
+  favoritePlayer: {
+    playerName: string;
+    playerSlug: string;
+    copiesOwned: number;
+    teamName: string | null;
+    bestL10: number | null;
+    pictureUrl: string | null;
+  } | null;
+  wildcardPlayer: {
+    playerName: string;
+    playerSlug: string;
+    starCost: number;
+    l10: number;
+    l5: number | null;
+    surgeDelta: number | null;
+    efficiencyRatio: number;
+    reason: string;
+    pictureUrl: string | null;
+  } | null;
+}
+
+export interface WrappedCommonSetStats {
+  totalCommonCards: number;
+  scrappedCardsCount: number;
+  scrappedEssenceTotal: number;
+  squadName: string | null;
+  squadFirstPlaceCount: number;
+  squadCarriedCount: number;
+  squadStagesTracked: number;
+  biggestSoloLevel: number;
+  biggestSoloTarget: number;
+  soloStagesWon: number;
+  bestCommonPull: {
+    playerName: string;
+    teamName: string | null;
+    edition: "Legendary" | "Holo" | "Shiny" | "Standard";
+    starCost: number;
+    tierLabel: string;
+    l10: number | null;
+    oddsPct: number;
+    oddsLabel: string;
+    oddsSource: string;
+    pictureUrl: string | null;
+  } | null;
 }
 
 export interface WrappedAnnualPalette {
@@ -143,6 +276,13 @@ export interface WrappedSummaryData {
   totalCardsOwned: number;
   totalFloorCents: number;
   currency: Currency;
+  activityStats: WrappedActivityStats;
+  xpVaultStats: WrappedXpVaultStats;
+  rarityBreakdown: WrappedRarityBreakdown;
+  identityStats: WrappedIdentityStats;
+  commonSetStats: WrappedCommonSetStats;
+  hasSyncedLedger: boolean;
+  ledgerSyncedAtMs: number | null;
   slides: WrappedSlide[];
 }
 
@@ -163,16 +303,16 @@ const MODE_META: Record<WrappedMode, { title: string; subtitle: string }> = {
 
 /**
  * Predetermined annual Wrapped color palettes.
- * 2026 stays Vice City Neon Pink/Magenta (GTA VI launch year tribute);
+ * 2026 uses the signature Electric Pink/Magenta neon look (no "Vice City" text anywhere);
  * subsequent years deterministically cycle through curated signature themes.
  */
 export const WRAPPED_ANNUAL_PALETTES: readonly WrappedAnnualPalette[] = [
   {
     year: 2026,
-    id: "vice_city_pink",
-    name: "Vice City Neon",
-    editionLabel: "VICE CITY EDITION",
-    tagline: "Neon pink skies, late-night lineups & pure synthwave heat",
+    id: "neon_magenta_2026",
+    name: "Electric Neon",
+    editionLabel: "",
+    tagline: "Neon magenta lights, late-night lineups & pure hardwood heat",
     gradientBar: "from-purple-600 via-fuchsia-500 to-pink-500",
     heroShell: "border-fuchsia-400/40 from-[#230e2f] via-[#121126] to-[#090b12]",
     heroSpotlight:
@@ -801,8 +941,150 @@ export function buildFinalsVerdict(args: {
 }
 
 /**
+ * Returns true when a timestamp (ms) falls inside the selected Wrapped period window:
+ * - regular_season: Oct 1 of seasonYear through Apr 20 of seasonYear + 1
+ * - playoffs: Apr 15 through Jul 10 of seasonYear + 1
+ * - year_end: Jan 1 through Dec 31 of wrappedYear
+ */
+export function isTimestampInWrappedPeriod(
+  tsMs: number | null | undefined,
+  mode: WrappedMode,
+  seasonYear: number,
+  wrappedYear: number,
+): boolean {
+  if (typeof tsMs !== "number" || !Number.isFinite(tsMs) || tsMs <= 0) return false;
+  if (mode === "year_end") {
+    const start = Date.UTC(wrappedYear, 0, 1);
+    const end = Date.UTC(wrappedYear + 1, 0, 1);
+    return tsMs >= start && tsMs < end;
+  }
+  if (mode === "playoffs") {
+    const start = Date.UTC(seasonYear + 1, 3, 15);
+    const end = Date.UTC(seasonYear + 1, 6, 15);
+    return tsMs >= start && tsMs <= end;
+  }
+  const start = Date.UTC(seasonYear, 9, 1);
+  const end = Date.UTC(seasonYear + 1, 3, 25);
+  return tsMs >= start && tsMs <= end;
+}
+
+const VERIFIED_BRONZE_SLOT4_ODDS_PCT: Record<string, { label: string; pct: number }> = {
+  GOAT: { label: "Icon (5★)", pct: 0.1 },
+  STAR_PLUS: { label: "Star+ (4.5★)", pct: 0.4 },
+  STAR: { label: "Star (4★)", pct: 1.5 },
+  IMPACT_PLUS: { label: "Key+ (3.5★)", pct: 2.76 },
+  IMPACT: { label: "Key (3★)", pct: 15.64 },
+  ROSTER_PLUS: { label: "Roster+ (2.5★)", pct: 11.94 },
+  ROSTER: { label: "Roster (2★)", pct: 67.66 },
+  DNP_PLUS: { label: "Reserve+ (1.5★)", pct: 10.5 },
+  DNP: { label: "Reserve (1★)", pct: 59.5 },
+};
+
+function inferGameplayTierFromStars(stars: number): string {
+  if (stars >= 5) return "GOAT";
+  if (stars >= 4.5) return "STAR_PLUS";
+  if (stars >= 4) return "STAR";
+  if (stars >= 3.5) return "IMPACT_PLUS";
+  if (stars >= 3) return "IMPACT";
+  if (stars >= 2.5) return "ROSTER_PLUS";
+  if (stars >= 2) return "ROSTER";
+  if (stars >= 1.5) return "DNP_PLUS";
+  return "DNP";
+}
+
+function detectCommonEdition(card: GalleryCard): "Legendary" | "Holo" | "Shiny" | "Standard" {
+  const ed = `${card.cardEditionName ?? ""} ${card.slug}`.toLowerCase();
+  if (ed.includes("legendary")) return "Legendary";
+  if (ed.includes("holo")) return "Holo";
+  if (ed.includes("shiny")) return "Shiny";
+  return "Standard";
+}
+
+/**
+ * Computes transparent pull odds for a Common/Set card using live Set pack slot #4 odds
+ * when available, or verified Sorare Set Bronze #4 / Legendary Chase / Holo edition odds.
+ */
+export function resolveCommonPullOdds(
+  card: GalleryCard,
+  setPacks?: SetPackInfo[],
+): {
+  edition: "Legendary" | "Holo" | "Shiny" | "Standard";
+  tierLabel: string;
+  oddsPct: number;
+  oddsLabel: string;
+  oddsSource: string;
+} {
+  const edition = detectCommonEdition(card);
+  const tierKey = (card.gameplayTier ?? inferGameplayTierFromStars(card.starCost)).toUpperCase();
+  const fallback =
+    VERIFIED_BRONZE_SLOT4_ODDS_PCT[tierKey] ??
+    VERIFIED_BRONZE_SLOT4_ODDS_PCT[inferGameplayTierFromStars(card.starCost)] ??
+    { label: `${card.starCost}★`, pct: 15.64 };
+
+  // Prefer live Bronze Pack best-slot (#4) odds when loaded from Sorare Shop API
+  let livePct: number | null = null;
+  let livePackTitle: string | null = null;
+  if (Array.isArray(setPacks) && setPacks.length > 0) {
+    const bronzePack =
+      setPacks.find((p) => /bronze/i.test(p.slug) && !/live-today/i.test(p.slug) && p.slots.length > 0) ??
+      setPacks.find((p) => p.slots.length > 0);
+    if (bronzePack) {
+      const bestSlot = bronzePack.slots[bronzePack.slots.length - 1] ?? [];
+      const found = bestSlot.find((o) => o.tier.toUpperCase() === tierKey);
+      if (found && found.basisPoints > 0) {
+        livePct = Math.round((found.basisPoints / 100) * 100) / 100;
+        livePackTitle = bronzePack.title;
+      }
+    }
+  }
+
+  const tierPct = livePct ?? fallback.pct;
+  const tierSource = livePackTitle ? `${livePackTitle} Slot #4` : "Bronze Pack Slot #4";
+
+  if (edition === "Legendary") {
+    return {
+      edition,
+      tierLabel: fallback.label,
+      oddsPct: 1.0,
+      oddsLabel: "1.0% Legendary bonus slot",
+      oddsSource: "Legendary Chase Pack",
+    };
+  }
+  if (edition === "Holo") {
+    return {
+      edition,
+      tierLabel: fallback.label,
+      oddsPct: 0.5,
+      oddsLabel: `0.5% Holo • ${tierPct}% ${fallback.label}`,
+      oddsSource: `Full Holo / ${tierSource}`,
+    };
+  }
+  if (edition === "Shiny") {
+    return {
+      edition,
+      tierLabel: fallback.label,
+      oddsPct: Math.min(tierPct, 1.0),
+      oddsLabel: `1.0% Full Shiny • ${tierPct}% ${fallback.label}`,
+      oddsSource: `Shiny / ${tierSource}`,
+    };
+  }
+  return {
+    edition,
+    tierLabel: fallback.label,
+    oddsPct: tierPct,
+    oddsLabel: `${tierPct}% ${fallback.label} pull`,
+    oddsSource: tierSource,
+  };
+}
+
+function formatMoneySimple(cents: number, symbol: string): string {
+  return `${symbol}${(cents / 100).toFixed(2)}`;
+}
+
+/**
  * Builds the multi-slide Wrapped story deck and 16:9 PNG summary payload
- * from local Pro Progress history, Gallery cards, P&L records, and Essence balances.
+ * from local Pro Progress history, persistent Account Activity Ledger,
+ * Gallery cards, P&L records, Squad/Solo records, and Essence balances.
  */
 export function buildWrappedSummary(params: {
   mode: WrappedMode;
@@ -814,6 +1096,9 @@ export function buildWrappedSummary(params: {
   progressHistory: ProProgressRecord[];
   galleryCards: GalleryCard[];
   ownershipRecords?: CardOwnershipRecord[];
+  activityLedger?: WrappedActivityLedger | null;
+  squadSnapshot?: SquadSnapshot | null;
+  setPacks?: SetPackInfo[];
   essenceByRarity?: EssenceBalances;
   commonEssence?: number;
   currency?: Currency;
@@ -828,6 +1113,9 @@ export function buildWrappedSummary(params: {
     progressHistory,
     galleryCards,
     ownershipRecords = [],
+    activityLedger = null,
+    squadSnapshot = null,
+    setPacks,
     essenceByRarity,
     commonEssence = 0,
     currency = "EUR",
@@ -924,25 +1212,57 @@ export function buildWrappedSummary(params: {
           ? `${hitRateDeltaPct}% Hit Rate vs ${prevSeasonLabel}`
           : `Steady Pace vs ${prevSeasonLabel}`,
     subtext: !hasPreviousData
-      ? `First tracked season in Essentials - next year unlocks full ${prevSeasonLabel} → ${seasonLabel} YoY comparison.`
-      : `${prevSeasonLabel}: ${pluralize(prevWeeks.length, "GW")} (${prevHitPct}% hit) → ${seasonLabel}: ${pluralize(currWeeks.length, "GW")} (${currHitPct}% hit)${
+      ? `First tracked season in Essentials - next year unlocks full ${prevSeasonLabel} -> ${seasonLabel} YoY comparison.`
+      : `${prevSeasonLabel}: ${pluralize(prevWeeks.length, "GW")} (${prevHitPct}% hit) -> ${seasonLabel}: ${pluralize(currWeeks.length, "GW")} (${currHitPct}% hit)${
           bestScoreDelta !== null ? ` • Peak ${bestScoreDelta >= 0 ? "+" : ""}${bestScoreDelta.toFixed(1)} pts` : ""
         }`,
   };
 
-  // MVP card: highest L10 pro card (fallback to any card)
+  // Card pools & rarity breakdown
   const proCards = galleryCards.filter((c) => c.rarity !== "common");
+  const commonCards = galleryCards.filter((c) => c.rarity === "common");
   const cardPool = proCards.length > 0 ? proCards : galleryCards;
+  const cardsBySlug = new Map(galleryCards.map((c) => [c.slug, c]));
+
+  const rarityBreakdown: WrappedRarityBreakdown = {
+    unique: 0,
+    super_rare: 0,
+    rare: 0,
+    limited: 0,
+    common: 0,
+    setLegendary: 0,
+    setHolo: 0,
+    setShiny: 0,
+    setStandard: 0,
+  };
+  for (const c of galleryCards) {
+    rarityBreakdown[c.rarity] += 1;
+    if (c.rarity === "common") {
+      const ed = detectCommonEdition(c);
+      if (ed === "Legendary") rarityBreakdown.setLegendary += 1;
+      else if (ed === "Holo") rarityBreakdown.setHolo += 1;
+      else if (ed === "Shiny") rarityBreakdown.setShiny += 1;
+      else rarityBreakdown.setStandard += 1;
+    }
+  }
+
+  // MVP card: highest L10 pro card (fallback to any card)
   const mvpCard =
     [...cardPool].sort((a, b) => (b.l10 ?? 0) - (a.l10 ?? 0))[0] ?? null;
 
-  // Favorite team collected (prefer Pro cards when tied, then all cards)
+  // Favorite team collected overall AND specifically this season
   const teamCounts = new Map<string, number>();
+  const seasonTeamCounts = new Map<string, number>();
   for (const c of galleryCards) {
     if (!c.teamSlug) continue;
     teamCounts.set(c.teamSlug, (teamCounts.get(c.teamSlug) ?? 0) + 1);
+    if (c.seasonYear >= seasonYear) {
+      seasonTeamCounts.set(c.teamSlug, (seasonTeamCounts.get(c.teamSlug) ?? 0) + 1);
+    }
   }
   const topTeamEntry = [...teamCounts.entries()].sort((a, b) => b[1] - a[1])[0] ?? null;
+  const topSeasonTeamEntry =
+    [...seasonTeamCounts.entries()].sort((a, b) => b[1] - a[1])[0] ?? topTeamEntry;
   const detectedTeamSlug = topTeamEntry ? topTeamEntry[0] : null;
   const effectiveFavoriteSlug = explicitFavoriteTeamSlug?.trim().toLowerCase() || detectedTeamSlug;
   const favoriteSource: "profile" | "collection" | "none" = explicitFavoriteTeamSlug?.trim()
@@ -952,6 +1272,373 @@ export function buildWrappedSummary(params: {
       : "none";
   const favoriteTeamName = effectiveFavoriteSlug ? formatTeamSlugLabel(effectiveFavoriteSlug) : null;
   const favoriteTeamCount = effectiveFavoriteSlug ? (teamCounts.get(effectiveFavoriteSlug) ?? 0) : 0;
+
+  // Favorite Player (most copies collected across gallery, tie-broken by highest L10)
+  const playerCopyMap = new Map<
+    string,
+    {
+      playerName: string;
+      playerSlug: string;
+      copiesOwned: number;
+      teamName: string | null;
+      bestL10: number | null;
+      pictureUrl: string | null;
+    }
+  >();
+  for (const c of galleryCards) {
+    if (!c.playerSlug) continue;
+    const prev = playerCopyMap.get(c.playerSlug);
+    const l10Val = typeof c.l10 === "number" && Number.isFinite(c.l10) ? c.l10 : null;
+    if (!prev) {
+      playerCopyMap.set(c.playerSlug, {
+        playerName: c.playerName,
+        playerSlug: c.playerSlug,
+        copiesOwned: 1,
+        teamName: c.teamName,
+        bestL10: l10Val,
+        pictureUrl: c.pictureUrl ?? null,
+      });
+    } else {
+      prev.copiesOwned += 1;
+      if (l10Val !== null && (prev.bestL10 === null || l10Val > prev.bestL10)) {
+        prev.bestL10 = l10Val;
+      }
+      if (!prev.pictureUrl && c.pictureUrl) prev.pictureUrl = c.pictureUrl;
+    }
+  }
+  const favoritePlayer =
+    [...playerCopyMap.values()].sort(
+      (a, b) =>
+        b.copiesOwned - a.copiesOwned ||
+        (b.bestL10 ?? 0) - (a.bestL10 ?? 0),
+    )[0] ?? null;
+
+  // Wildcard Pick: low-star sleeper (<= 2.5★) with biggest L5 hot surge or best L10/star efficiency
+  const wildcardCandidates = cardPool
+    .filter((c) => c.starCost <= 2.5 && (c.l10 ?? 0) >= 12 && c.slug !== mvpCard?.slug)
+    .map((c) => {
+      const l10 = c.l10 ?? 0;
+      const l5 = typeof c.l5 === "number" && Number.isFinite(c.l5) ? c.l5 : null;
+      const surgeDelta = l5 !== null ? Math.round((l5 - l10) * 10) / 10 : null;
+      const efficiencyRatio = Math.round((l10 / Math.max(1, c.starCost)) * 10) / 10;
+      const score = efficiencyRatio + (surgeDelta !== null && surgeDelta > 0 ? surgeDelta * 1.4 : 0);
+      return { card: c, l10, l5, surgeDelta, efficiencyRatio, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  const topWildcard = wildcardCandidates[0] ?? null;
+  const wildcardPlayer: WrappedIdentityStats["wildcardPlayer"] = topWildcard
+    ? {
+        playerName: topWildcard.card.playerName,
+        playerSlug: topWildcard.card.playerSlug,
+        starCost: topWildcard.card.starCost,
+        l10: Math.round(topWildcard.l10 * 10) / 10,
+        l5: topWildcard.l5 !== null ? Math.round(topWildcard.l5 * 10) / 10 : null,
+        surgeDelta: topWildcard.surgeDelta,
+        efficiencyRatio: topWildcard.efficiencyRatio,
+        reason:
+          topWildcard.surgeDelta !== null && topWildcard.surgeDelta >= 3
+            ? `${topWildcard.card.starCost}★ sleeper running +${topWildcard.surgeDelta.toFixed(1)} L5 hot`
+            : `${topWildcard.card.starCost}★ bargain engine (${topWildcard.efficiencyRatio} pts/★)`,
+        pictureUrl: topWildcard.card.pictureUrl ?? null,
+      }
+    : null;
+
+  const identityStats: WrappedIdentityStats = {
+    seasonFavoriteTeamSlug: topSeasonTeamEntry?.[0] ?? null,
+    seasonFavoriteTeamName: topSeasonTeamEntry?.[0]
+      ? formatTeamSlugLabel(topSeasonTeamEntry[0])
+      : null,
+    seasonFavoriteTeamCount: topSeasonTeamEntry?.[1] ?? 0,
+    favoritePlayer,
+    wildcardPlayer,
+  };
+
+  // Merge ownership records from Portfolio P&L + persistent Activity Ledger (deduplicated by cardSlug)
+  const mergedAcqMap = new Map<string, CardOwnershipRecord>();
+  for (const r of activityLedger?.acquisitions ?? []) {
+    if (r?.cardSlug) mergedAcqMap.set(r.cardSlug, r);
+  }
+  for (const r of ownershipRecords) {
+    if (!r?.cardSlug) continue;
+    const prev = mergedAcqMap.get(r.cardSlug);
+    mergedAcqMap.set(r.cardSlug, prev ? { ...prev, ...r } : r);
+  }
+  const allAcquisitions = Array.from(mergedAcqMap.values());
+  const periodAcquisitions = allAcquisitions.filter((r) =>
+    isTimestampInWrappedPeriod(r.acquiredAtMs, mode, seasonYear, wrappedYear),
+  );
+  const effectiveAcquisitions =
+    periodAcquisitions.length > 0 ? periodAcquisitions : allAcquisitions;
+
+  // Also infer crafts & rewards from GalleryCard.acquisitionType when full ledger hasn't synced yet
+  const craftedSlugs = new Set<string>();
+  const rewardedSlugs = new Set<string>();
+  let cardsBoughtCount = 0;
+  let cardsTradedCount = 0;
+  let biggestPurchase: WrappedActivityStats["biggestPurchase"] = null;
+
+  for (const acq of effectiveAcquisitions) {
+    if (acq.acquisitionType === "craft") craftedSlugs.add(acq.cardSlug);
+    else if (acq.acquisitionType === "reward") rewardedSlugs.add(acq.cardSlug);
+    else if (acq.acquisitionType === "trade") cardsTradedCount += 1;
+    else if (acq.acquisitionType === "auction" || acq.acquisitionType === "instant_buy") {
+      cardsBoughtCount += 1;
+      if (
+        typeof acq.acquiredPriceCents === "number" &&
+        acq.acquiredPriceCents > 0 &&
+        (!biggestPurchase || acq.acquiredPriceCents > biggestPurchase.priceCents)
+      ) {
+        biggestPurchase = {
+          playerName: acq.playerName,
+          rarity: acq.rarity,
+          priceCents: acq.acquiredPriceCents,
+          acquisitionType: acq.acquisitionType === "auction" ? "Auction" : "Instant Buy",
+        };
+      }
+    }
+  }
+  for (const c of proCards) {
+    const raw = (c.acquisitionType ?? "").toUpperCase();
+    if (raw.includes("CRAFT") || raw.includes("FACTORY")) craftedSlugs.add(c.slug);
+    if (raw.includes("REWARD")) rewardedSlugs.add(c.slug);
+  }
+
+  const bestCraftCard =
+    Array.from(craftedSlugs)
+      .map((slug) => cardsBySlug.get(slug))
+      .filter((c): c is GalleryCard => Boolean(c))
+      .sort(
+        (a, b) =>
+          (b.lowestAskCents ?? 0) - (a.lowestAskCents ?? 0) ||
+          (b.l10 ?? 0) - (a.l10 ?? 0),
+      )[0] ?? null;
+
+  const bestRewardCardObj =
+    Array.from(rewardedSlugs)
+      .map((slug) => cardsBySlug.get(slug))
+      .filter((c): c is GalleryCard => Boolean(c))
+      .sort((a, b) => (b.l10 ?? 0) - (a.l10 ?? 0))[0] ?? null;
+
+  const allSales = activityLedger?.sales ?? [];
+  const periodSales = allSales.filter((s) =>
+    isTimestampInWrappedPeriod(s.soldAtMs, mode, seasonYear, wrappedYear),
+  );
+  const effectiveSales = periodSales.length > 0 ? periodSales : allSales;
+  const topSale =
+    [...effectiveSales].sort((a, b) => b.priceCents - a.priceCents)[0] ?? null;
+  const totalSalesRevenueCents = effectiveSales.reduce((s, x) => s + x.priceCents, 0);
+
+  const allEssenceEvents = activityLedger?.essenceEarnedEvents ?? [];
+  const periodEssenceEvents = allEssenceEvents.filter((e) =>
+    isTimestampInWrappedPeriod(e.timestampMs, mode, seasonYear, wrappedYear),
+  );
+  const essenceEarnedInPeriod = periodEssenceEvents.reduce((s, e) => s + Math.max(0, e.delta), 0);
+  const totalEssenceEarnedAllTime = allEssenceEvents.reduce((s, e) => s + Math.max(0, e.delta), 0);
+
+  // Common / Set scrap events
+  const allScraps = activityLedger?.scrapEvents ?? [];
+  const periodScraps = allScraps.filter((e) =>
+    isTimestampInWrappedPeriod(e.timestampMs, mode, seasonYear, wrappedYear),
+  );
+  const effectiveScraps = periodScraps.length > 0 ? periodScraps : allScraps;
+  const scrappedCardsCount = effectiveScraps.reduce((s, e) => s + e.count, 0);
+  const scrappedEssenceTotal = effectiveScraps.reduce((s, e) => s + e.essence, 0);
+
+  const activityStats: WrappedActivityStats = {
+    essenceEarnedInPeriod,
+    totalEssenceEarnedAllTime,
+    cardsBoughtCount,
+    cardsCraftedCount: craftedSlugs.size,
+    cardsRewardedCount: rewardedSlugs.size,
+    cardsTradedCount,
+    cardsSoldCount: effectiveSales.length,
+    totalActionsCount:
+      totalLineups +
+      cardsBoughtCount +
+      craftedSlugs.size +
+      rewardedSlugs.size +
+      cardsTradedCount +
+      effectiveSales.length +
+      scrappedCardsCount,
+    biggestPurchase,
+    biggestSale: topSale
+      ? {
+          playerName: topSale.playerName,
+          rarity: topSale.rarity,
+          priceCents: topSale.priceCents,
+        }
+      : null,
+    totalSalesRevenueCents,
+    bestCraft: bestCraftCard
+      ? {
+          playerName: bestCraftCard.playerName,
+          rarity: bestCraftCard.rarity,
+          l10: bestCraftCard.l10 !== null ? Math.round(bestCraftCard.l10 * 10) / 10 : null,
+          starCost: bestCraftCard.starCost,
+          floorCents: bestCraftCard.lowestAskCents ?? null,
+        }
+      : null,
+    bestRewardCard: bestRewardCardObj
+      ? {
+          playerName: bestRewardCardObj.playerName,
+          rarity: bestRewardCardObj.rarity,
+          l10: bestRewardCardObj.l10 !== null ? Math.round(bestRewardCardObj.l10 * 10) / 10 : null,
+          starCost: bestRewardCardObj.starCost,
+        }
+      : null,
+  };
+
+  // XP, Boosting & Sealed Vault Stats
+  const xpSnapshots = activityLedger?.xpSnapshots ?? {};
+  let totalGalleryXp = 0;
+  let xpGainedInPeriod = 0;
+  let mostXpDrainedCard: WrappedXpVaultStats["mostXpDrainedCard"] = null;
+  let mostBoostedCard: WrappedXpVaultStats["mostBoostedCard"] = null;
+  let sealedCardsCount = 0;
+  let totalSealingPoints = 0;
+  let topSealedCard: WrappedXpVaultStats["topSealedCard"] = null;
+
+  for (const c of proCards) {
+    const xp = typeof c.xp === "number" && Number.isFinite(c.xp) ? Math.max(0, Math.round(c.xp)) : 0;
+    const snap = xpSnapshots[c.slug];
+    const xpGain = snap ? Math.max(0, snap.latestXp - snap.initialXp) : 0;
+    const xpBoostPct = Math.round(((c.powerBreakdown?.xp ?? 0) * 100) * 10) / 10;
+    const totalBoostPct = Math.round(((c.powerMultiplier - 1) * 100) * 10) / 10;
+
+    totalGalleryXp += xp;
+    xpGainedInPeriod += xpGain;
+
+    if (
+      xp > 0 &&
+      (!mostXpDrainedCard ||
+        xp > mostXpDrainedCard.xp ||
+        (xp === mostXpDrainedCard.xp && c.grade > mostXpDrainedCard.grade))
+    ) {
+      mostXpDrainedCard = {
+        playerName: c.playerName,
+        rarity: c.rarity,
+        xp,
+        grade: c.grade,
+        xpGain,
+        xpBoostPct,
+      };
+    }
+
+    if (
+      totalBoostPct > 0 &&
+      (!mostBoostedCard ||
+        totalBoostPct > mostBoostedCard.totalBoostPct ||
+        (totalBoostPct === mostBoostedCard.totalBoostPct && c.grade > mostBoostedCard.grade))
+    ) {
+      mostBoostedCard = {
+        playerName: c.playerName,
+        rarity: c.rarity,
+        totalBoostPct,
+        xpBoostPct,
+        grade: c.grade,
+      };
+    }
+
+    if (c.sealed) {
+      sealedCardsCount += 1;
+      const pts = typeof c.sealingPoints === "number" && Number.isFinite(c.sealingPoints) ? c.sealingPoints : 0;
+      totalSealingPoints += pts;
+      if (!topSealedCard || pts > topSealedCard.sealingPoints) {
+        topSealedCard = {
+          playerName: c.playerName,
+          rarity: c.rarity,
+          sealingPoints: pts,
+        };
+      }
+    }
+  }
+
+  const xpVaultStats: WrappedXpVaultStats = {
+    totalGalleryXp,
+    xpGainedInPeriod,
+    mostXpDrainedCard,
+    mostBoostedCard,
+    sealedCardsCount,
+    totalSealingPoints,
+    topSealedCard,
+  };
+
+  // Common / Set Section: Squad #1 & Carries, Biggest Solo Level, Best Common Pull & Odds
+  const myNormUser = (username ?? "").trim().toLowerCase().replace(/^@/, "");
+  const ledgerSquadStages = activityLedger?.squadStages ?? [];
+  let squadFirstPlaceCount = 0;
+  let squadCarriedCount = 0;
+  let squadStagesTracked = ledgerSquadStages.length;
+  let squadName: string | null =
+    squadSnapshot?.squadName ?? ledgerSquadStages[ledgerSquadStages.length - 1]?.squadName ?? null;
+
+  if (ledgerSquadStages.length > 0) {
+    for (const st of ledgerSquadStages) {
+      if (st.myRank === 1) squadFirstPlaceCount += 1;
+      if (st.carriedStage) squadCarriedCount += 1;
+    }
+  } else if (squadSnapshot && myNormUser) {
+    squadStagesTracked = squadSnapshot.steps.length;
+    for (const step of squadSnapshot.steps) {
+      const rankIdx = step.lineupUsers.findIndex(
+        (u) => u.slug.trim().toLowerCase() === myNormUser || u.nickname.trim().toLowerCase() === myNormUser,
+      );
+      if (rankIdx === 0) squadFirstPlaceCount += 1;
+      if (
+        rankIdx >= 0 &&
+        rankIdx < Math.max(1, step.minimumLineups || 3) &&
+        /^(?:CLAIMED|COMPLETED|WON|SETTLED)$/i.test(step.state)
+      ) {
+        squadCarriedCount += 1;
+      }
+    }
+  }
+
+  const editionRank: Record<"Legendary" | "Holo" | "Shiny" | "Standard", number> = {
+    Legendary: 4,
+    Holo: 3,
+    Shiny: 2,
+    Standard: 1,
+  };
+  const bestCommonCard =
+    [...commonCards].sort((a, b) => {
+      const edDiff = editionRank[detectCommonEdition(b)] - editionRank[detectCommonEdition(a)];
+      if (edDiff !== 0) return edDiff;
+      if (b.starCost !== a.starCost) return b.starCost - a.starCost;
+      return (b.l10 ?? 0) - (a.l10 ?? 0);
+    })[0] ?? null;
+
+  const bestCommonPull: WrappedCommonSetStats["bestCommonPull"] = bestCommonCard
+    ? (() => {
+        const odds = resolveCommonPullOdds(bestCommonCard, setPacks);
+        return {
+          playerName: bestCommonCard.playerName,
+          teamName: bestCommonCard.teamName,
+          edition: odds.edition,
+          starCost: bestCommonCard.starCost,
+          tierLabel: odds.tierLabel,
+          l10: bestCommonCard.l10 !== null ? Math.round(bestCommonCard.l10 * 10) / 10 : null,
+          oddsPct: odds.oddsPct,
+          oddsLabel: odds.oddsLabel,
+          oddsSource: odds.oddsSource,
+          pictureUrl: bestCommonCard.pictureUrl ?? null,
+        };
+      })()
+    : null;
+
+  const commonSetStats: WrappedCommonSetStats = {
+    totalCommonCards: commonCards.length,
+    scrappedCardsCount,
+    scrappedEssenceTotal,
+    squadName,
+    squadFirstPlaceCount,
+    squadCarriedCount,
+    squadStagesTracked,
+    biggestSoloLevel: activityLedger?.soloRecord?.highestLevel ?? 0,
+    biggestSoloTarget: activityLedger?.soloRecord?.highestTarget ?? 0,
+    soloStagesWon: activityLedger?.soloRecord?.stagesWon ?? 0,
+    bestCommonPull,
+  };
 
   // Year-End Sneak Peek: wrap previous season + early peek of current season
   const currentSeasonCards = cardPool.filter((c) => c.seasonYear >= seasonYear);
@@ -987,8 +1674,8 @@ export function buildWrappedSummary(params: {
     : 0;
   const totalEssence = Math.max(0, Math.round(proEssence + (commonEssence ?? 0)));
 
-  // Best auction steal from P&L history (or fallback to best L10/floor value card)
-  const pnl = computePortfolioPnl(ownershipRecords, { activeSeasonYear: seasonYear });
+  // Best auction steal from merged P&L history (or fallback to best L10/floor value card)
+  const pnl = computePortfolioPnl(allAcquisitions, { activeSeasonYear: seasonYear });
   let bestAuctionStealLabel: string | null = null;
   if (pnl.bestAuctionWon && pnl.bestAuctionWon.pnlCents !== null) {
     const sign = pnl.bestAuctionWon.pnlCents >= 0 ? "+" : "-";
@@ -1038,13 +1725,20 @@ export function buildWrappedSummary(params: {
 
   const overviewEyebrow =
     mode === "year_end"
-      ? `${prevSeasonLabel} → ${seasonLabel} ${annualPalette.editionLabel}`
+      ? `${prevSeasonLabel} -> ${seasonLabel} YEAR-END WRAPPED`
       : `${seasonLabel} ${meta.title.toUpperCase()}`;
+
+  const essenceDisplayMetric =
+    essenceEarnedInPeriod > 0
+      ? `+${essenceEarnedInPeriod.toLocaleString()} E`
+      : `${totalEssence.toLocaleString()} E`;
 
   const slides: WrappedSlide[] = [
     {
       id: "overview",
       eyebrow: overviewEyebrow,
+      teaserLine: "First up: let's see how often you stepped onto the hardwood...",
+      revealable: false,
       headline:
         totalGameWeeks > 0
           ? totalGameWeeks === 1
@@ -1061,6 +1755,8 @@ export function buildWrappedSummary(params: {
     {
       id: "peak",
       eyebrow: mode === "regular_season" ? "PEAK & YEAR-OVER-YEAR" : "PEAK PERFORMANCE",
+      teaserLine: "One Game Week, every rotation clicked at once...",
+      revealable: true,
       headline: bestScore !== null ? "Your highest scoring lineup" : "Chase your first reward",
       metric: bestScore !== null ? `${bestScore.toFixed(1)} PTS` : "--",
       subtext:
@@ -1074,31 +1770,144 @@ export function buildWrappedSummary(params: {
       accent: "emerald",
     },
     {
-      id: "mvp",
-      eyebrow: "FRANCHISE CORNERSTONE",
-      headline: mvpCard ? mvpCard.playerName : "No cards scanned yet",
-      metric: mvpCard ? `${(mvpCard.l10 ?? 0).toFixed(1)} L10` : "--",
-      subtext: favoriteTeamName
-        ? `Favorite team collected: ${favoriteTeamName} (${pluralize(favoriteTeamCount, "card")})`
-        : `${pluralize(galleryCards.length, "card")} in gallery`,
-      accent: "amber",
+      id: "activity",
+      eyebrow: "ESSENCE, RARITY & GRIND",
+      teaserLine: "You didn't just watch - look at everything you stacked...",
+      revealable: true,
+      headline:
+        essenceEarnedInPeriod > 0
+          ? "Essence earned this period"
+          : "Your Essence Vault & Collection Mix",
+      metric: essenceDisplayMetric,
+      subtext:
+        activityStats.totalActionsCount > 0
+          ? `${pluralize(activityStats.totalActionsCount, "tracked move")} • ${pluralize(proCards.length, "Pro card")} & ${pluralize(commonCards.length, "Set card")}`
+          : `${pluralize(galleryCards.length, "card")} across ${[
+              rarityBreakdown.unique > 0 ? `${rarityBreakdown.unique} Unique` : null,
+              rarityBreakdown.super_rare > 0 ? `${rarityBreakdown.super_rare} SR` : null,
+              rarityBreakdown.rare > 0 ? `${rarityBreakdown.rare} Rare` : null,
+              rarityBreakdown.limited > 0 ? `${rarityBreakdown.limited} Limited` : null,
+            ]
+              .filter(Boolean)
+              .join(" • ") || "your gallery"}`,
+      accent: "violet",
+    },
+    {
+      id: "xp_vault",
+      eyebrow: "TRAINING ROOM & VAULT",
+      teaserLine: "One card got the royal treatment in your training room...",
+      revealable: true,
+      headline: mostXpDrainedCard
+        ? `Most XP drained into ${mostXpDrainedCard.playerName}`
+        : mostBoostedCard
+          ? `Most boosted: ${mostBoostedCard.playerName}`
+          : "Training Room & Sealed Vault",
+      metric: mostXpDrainedCard
+        ? `${mostXpDrainedCard.xp.toLocaleString()} XP`
+        : totalGalleryXp > 0
+          ? `${totalGalleryXp.toLocaleString()} XP`
+          : `${pluralize(sealedCardsCount, "Sealed")}`,
+      subtext:
+        [
+          mostXpDrainedCard ? `Grade ${mostXpDrainedCard.grade}` : null,
+          mostBoostedCard ? `Top boost: ${mostBoostedCard.playerName} (+${mostBoostedCard.totalBoostPct}%)` : null,
+          sealedCardsCount > 0
+            ? `${pluralize(sealedCardsCount, "sealed card")} (${totalSealingPoints} VP)`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" • ") || "Load your Pro gallery to unlock XP training & Vault stats.",
+      accent: "sky",
     },
     {
       id: "market",
-      eyebrow: "MARKET & ESSENCE",
-      headline: bestAuctionStealLabel ?? "Essence Vault",
-      metric: `${totalEssence.toLocaleString()} E`,
+      eyebrow: "MARKET, SALES & CRAFTS",
+      teaserLine: "Biggest payday, boldest buy, and sharpest craft...",
+      revealable: true,
+      headline: activityStats.biggestSale
+        ? `Biggest Sale: ${activityStats.biggestSale.playerName}`
+        : activityStats.biggestPurchase
+          ? `Biggest Buy: ${activityStats.biggestPurchase.playerName}`
+          : activityStats.bestCraft
+            ? `Best Craft: ${activityStats.bestCraft.playerName}`
+            : bestAuctionStealLabel ?? "Market & Craft Ledger",
+      metric: activityStats.biggestSale
+        ? formatMoneySimple(activityStats.biggestSale.priceCents, currencySymbol)
+        : activityStats.biggestPurchase
+          ? formatMoneySimple(activityStats.biggestPurchase.priceCents, currencySymbol)
+          : `${totalEssence.toLocaleString()} E`,
       subtext:
-        totalFloorCents > 0
-          ? `Est. Pro Gallery Floor: ${currencySymbol}${(totalFloorCents / 100).toFixed(2)} across ${pluralize(proCards.length, "Pro card")}`
-          : "Scan Gallery floors & P&L history to unlock your best auction steal.",
+        [
+          activityStats.bestCraft ? `Best craft: ${activityStats.bestCraft.playerName}` : null,
+          activityStats.biggestPurchase
+            ? `Top buy: ${activityStats.biggestPurchase.playerName} (${formatMoneySimple(activityStats.biggestPurchase.priceCents, currencySymbol)})`
+            : null,
+          totalFloorCents > 0
+            ? `Pro floor: ${formatMoneySimple(totalFloorCents, currencySymbol)}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" • ") || "Click Sync Account History to store purchases, sales & crafts locally.",
       accent: "violet",
+    },
+    {
+      id: "mvp",
+      eyebrow: "FRANCHISE, TEAM & WILDCARD",
+      teaserLine: "Your gallery has a favorite jersey - and a sneaky wildcard...",
+      revealable: true,
+      headline: mvpCard ? mvpCard.playerName : "No cards scanned yet",
+      metric: mvpCard ? `${(mvpCard.l10 ?? 0).toFixed(1)} L10` : "--",
+      subtext: identityStats.seasonFavoriteTeamName
+        ? `Most collected this season: ${identityStats.seasonFavoriteTeamName} (${pluralize(identityStats.seasonFavoriteTeamCount, "card")})`
+        : favoriteTeamName
+          ? `Favorite team collected: ${favoriteTeamName} (${pluralize(favoriteTeamCount, "card")})`
+          : `${pluralize(galleryCards.length, "card")} in gallery`,
+      accent: "amber",
+    },
+    {
+      id: "common_set",
+      eyebrow: "COMMON & SET ARCADE",
+      teaserLine: "Over on the Set court: pulls, scraps, Solo & Squad carries...",
+      revealable: true,
+      headline: bestCommonPull
+        ? `Best Pull: ${bestCommonPull.playerName}`
+        : commonCards.length > 0
+          ? `${pluralize(commonCards.length, "Set Card")} Collected`
+          : "Set Arcade & Squad Hub",
+      metric: bestCommonPull
+        ? `${bestCommonPull.oddsPct}% ODDS`
+        : scrappedCardsCount > 0
+          ? `${scrappedCardsCount} SCRAPPED`
+          : `${commonCards.length} SET`,
+      subtext:
+        [
+          squadFirstPlaceCount > 0
+            ? `Placed #1 in Squad ${pluralize(squadFirstPlaceCount, "time")}`
+            : null,
+          squadCarriedCount > 0
+            ? `Carried squad through ${pluralize(squadCarriedCount, "stage")}`
+            : null,
+          commonSetStats.biggestSoloLevel > 0
+            ? `Biggest Solo: Lv.${commonSetStats.biggestSoloLevel} (${commonSetStats.biggestSoloTarget} PTS)`
+            : null,
+          scrappedCardsCount > 0
+            ? `${pluralize(scrappedCardsCount, "card")} scrapped`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" • ") ||
+        (bestCommonPull
+          ? `${bestCommonPull.edition} • ${bestCommonPull.oddsLabel} (${bestCommonPull.oddsSource})`
+          : "Scan Set Squad & Solo pages to unlock your Common & Set career highlights."),
+      accent: "sky",
     },
     ...(mode === "playoffs" || (mode === "regular_season" && finalsVerdict.outcome !== "finals_pending")
       ? [
           {
             id: "finals",
             eyebrow: finalsVerdict.badge,
+            teaserLine: "June arrived. Only one franchise hoisted the Larry O'Brien...",
+            revealable: true,
             headline: finalsVerdict.headline,
             metric: finalsVerdict.championName
               ? finalsVerdict.seriesScore
@@ -1113,6 +1922,8 @@ export function buildWrappedSummary(params: {
     {
       id: "summary",
       eyebrow: `${persona.archetype}`,
+      teaserLine: "Put it all together, and we know your exact manager DNA...",
+      revealable: true,
       headline: username ? `@${username.replace(/^@/, "")}` : "Sorare NBA Manager",
       metric: `${rewardHitRatePct}% HIT RATE`,
       subtext: persona.slogan,
@@ -1150,6 +1961,13 @@ export function buildWrappedSummary(params: {
     totalCardsOwned: galleryCards.length,
     totalFloorCents,
     currency,
+    activityStats,
+    xpVaultStats,
+    rarityBreakdown,
+    identityStats,
+    commonSetStats,
+    hasSyncedLedger: Boolean(activityLedger?.lastSyncedAtMs),
+    ledgerSyncedAtMs: activityLedger?.lastSyncedAtMs ?? null,
     slides,
   };
 }

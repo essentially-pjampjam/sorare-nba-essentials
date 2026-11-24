@@ -80,7 +80,8 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
   ctx.fillRect(50, 20, CANVAS_W - 100, 4);
 
   // Header
-  const pill = `${data.wrappedYear} ${pal.editionLabel} • ${data.persona.archetype}`;
+  const editionTag = pal.editionLabel ? `${data.wrappedYear} ${pal.editionLabel}` : `${data.wrappedYear} WRAPPED`;
+  const pill = `${editionTag} • ${data.persona.archetype}`;
   ctx.font = "700 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   const pillW = Math.ceil(ctx.measureText(pill).width) + 26;
   roundRectPath(ctx, 54, 48, pillW, 30, 15);
@@ -145,16 +146,25 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
       color: "#f9a8d4",
     },
     {
-      label: "TOTAL ESSENCE",
-      value: `${data.totalEssence.toLocaleString()} E`,
-      sub: "Pro + Set Essence Vault",
+      label: data.activityStats.essenceEarnedInPeriod > 0 ? "ESSENCE EARNED" : "TOTAL ESSENCE",
+      value:
+        data.activityStats.essenceEarnedInPeriod > 0
+          ? `+${data.activityStats.essenceEarnedInPeriod.toLocaleString()} E`
+          : `${data.totalEssence.toLocaleString()} E`,
+      sub:
+        data.xpVaultStats.mostXpDrainedCard
+          ? `Top XP: ${data.xpVaultStats.mostXpDrainedCard.playerName} (${data.xpVaultStats.mostXpDrainedCard.xp.toLocaleString()} XP)`
+          : "Pro + Set Essence Vault",
       color: "#c4b5fd",
     },
     {
-      label: "FAVORITE TEAM COLLECTED",
-      value: data.favoriteTeamName ?? "--",
-      sub:
-        data.favoriteTeamCount > 0
+      label: data.commonSetStats.bestCommonPull ? "SET ARCADE & BEST PULL" : "FAVORITE TEAM COLLECTED",
+      value: data.commonSetStats.bestCommonPull
+        ? data.commonSetStats.bestCommonPull.playerName
+        : data.identityStats.seasonFavoriteTeamName ?? data.favoriteTeamName ?? "--",
+      sub: data.commonSetStats.bestCommonPull
+        ? `${data.commonSetStats.bestCommonPull.edition} • ${data.commonSetStats.bestCommonPull.oddsLabel}`
+        : data.favoriteTeamCount > 0
           ? `${pluralize(data.favoriteTeamCount, "card")} owned`
           : "Most collected NBA franchise",
       color: "#67e8f9",

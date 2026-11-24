@@ -328,12 +328,14 @@ describe("v3.0.1-exp13 Wrapped Overhaul (Palettes, Jan 1-5 Window, Finals/Rivalr
     expect(detectDefaultWrappedMode(new Date(2027, 0, 10)).mode).toBe("regular_season");
   });
 
-  it("keeps 2026 Vice City Pink palette and cycles distinct palettes for future years", () => {
+  it("keeps 2026 neon pink palette (without Vice City text) and cycles distinct palettes for future years", () => {
     const p2026 = getWrappedPaletteForYear(2026);
     const p2027 = getWrappedPaletteForYear(2027);
     const p2028 = getWrappedPaletteForYear(2028);
-    expect(p2026.id).toBe("vice_city_pink");
-    expect(p2026.editionLabel).toBe("VICE CITY EDITION");
+    expect(p2026.id).toBe("neon_magenta_2026");
+    expect(p2026.editionLabel).toBe("");
+    expect(p2026.name.toLowerCase()).not.toContain("vice city");
+    expect(p2026.gradientBar).toContain("pink-500");
     expect(p2027.id).not.toBe(p2026.id);
     expect(p2028.id).not.toBe(p2027.id);
     expect(pluralize(1, "GW")).toBe("1 GW");

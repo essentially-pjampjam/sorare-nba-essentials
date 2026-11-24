@@ -1,0 +1,137 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  loadWrappedLedger,
+  mergeWrappedAcquisitions,
+  mergeWrappedSales,
+  recordEssenceBalancesToLedger,
+  recordGalleryXpToLedger,
+  recordScrapEventToLedger,
+  recordSoloProgressToLedger,
+  recordSquadSnapshotToLedger,
+} from "./wrappedHistoryStore";
+import type { GalleryCard, SquadSnapshot } from "../shared/types";
+
+describe("wrappedHistoryStore persistence & deduplication", () => {
+  let mem: Record<string, unknown> = {};
+
+  beforeEach(() => {
+    mem = {};
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => ({ [key]: mem[key] })),
+          set: vi.fn(async (obj: Record<string, unknown>) => {
+            Object.assign(mem, obj);
+          }),
+        },
+      },
+    };
+  });
+
+  it("tracks only positive Essence gains, XP deltas, Squad #1/carries, Solo highest level, scraps, and deduplicates deals", async () => {
+    // 1. Essence baseline -> gain -> spend (spend must NOT add a negative delta)
+    await recordEssenceBalancesToLedger("pjampjam", { limited: 500, common: 100 }, "balance_sync", 1000);
+    await recordEssenceBalancesToLedger("pjampjam", { limited: 750, common: 220 }, "balance_sync", 2000);
+    await recordEssenceBalancesToLedger("pjampjam", { limited: 200, common: 50 }, "balance_sync", 3000);
+
+    // 2. Gallery XP snapshots
+    const cardV1: GalleryCard = {
+      slug: "jokic-1",
+      rarity: "limited",
+      seasonYear: 2026,
+      inSeasonEligible: true,
+      grade: 3,
+      xp: 1200,
+      powerMultiplier: 1.06,
+      teamName: "Denver Nuggets",
+      teamSlug: "denver-nuggets",
+      playerSlug: "nikola-jokic",
+      playerName: "Nikola Jokic",
+      positions: ["basketball_center"],
+      l10: 54,
+      l5: 56,
+      sorareClassicProjected: 55,
+      sorareDailyProjected: 55,
+      starCost: 5,
+    };
+    await recordGalleryXpToLedger("pjampjam", [cardV1], 1000);
+    await recordGalleryXpToLedger("pjampjam", [{ ...cardV1, xp: 2450, grade: 5 }], 2000);
+
+    // 3. Squad snapshot (#1 & carried)
+    const snap: SquadSnapshot = {
+      squadName: "Buckets",
+      membersCount: 10,
+      maxMembersCount: 10,
+      captainSlug: "pjampjam",
+      members: [],
+      scannedAt: 2000,
+      steps: [
+        {
+          state: "CLAIMED",
+          target: 580,
+          totalLineups: 6,
+          minimumLineups: 3,
+          totalScore: 640,
+          lineupUsers: [{ slug: "pjampjam", nickname: "pjampjam" }],
+        },
+      ],
+    };
+    await recordSquadSnapshotToLedger("pjampjam", snap, 2000);
+    // Re-scanning same week deduplicates rather than double-counting
+    await recordSquadSnapshotToLedger("pjampjam", snap, 2500);
+
+    // 4. Solo & Scraps & Sales & Acquisitions
+    await recordSoloProgressToLedger("pjampjam", 4, 240, 4, 2000);
+    await recordSoloProgressToLedger("pjampjam", 2, 180, 2, 3000); // Keeps max
+    await recordScrapEventToLedger("pjampjam", 8, 200, 2500);
+    await mergeWrappedSales(
+      "pjampjam",
+      [
+        {
+          id: "s1",
+          cardSlug: "c1",
+          playerName: "Luka Doncic",
+          rarity: "limited",
+          priceCents: 8900,
+          currency: "EUR",
+          soldAtMs: 2500,
+        },
+      ],
+      "oauth",
+    );
+    await mergeWrappedAcquisitions(
+      "pjampjam",
+      [
+        {
+          cardSlug: "jokic-1",
+          playerSlug: "nikola-jokic",
+          playerName: "Nikola Jokic",
+          teamSlug: "denver-nuggets",
+          rarity: "limited",
+          seasonYear: 2026,
+          acquiredAtMs: 1500,
+          acquiredPriceCents: 5500,
+          acquisitionType: "auction",
+          currentFloorCents: 6000,
+          currency: "EUR",
+        },
+      ],
+      "oauth",
+      true,
+    );
+
+    const ledger = await loadWrappedLedger("pjampjam");
+    expect(ledger.essenceEarnedEvents.map((e) => e.delta)).toEqual([250, 120, 200]);
+    expect(ledger.xpSnapshots["jokic-1"]?.initialXp).toBe(1200);
+    expect(ledger.xpSnapshots["jokic-1"]?.latestXp).toBe(2450);
+    expect(ledger.squadStages).toHaveLength(1);
+    expect(ledger.squadStages[0]?.myRank).toBe(1);
+    expect(ledger.squadStages[0]?.carriedStage).toBe(true);
+    expect(ledger.soloRecord).toMatchObject({ highestLevel: 4, highestTarget: 240, stagesWon: 4 });
+    expect(ledger.scrapEvents).toEqual([{ timestampMs: 2500, count: 8, essence: 200 }]);
+    expect(ledger.sales).toHaveLength(1);
+    expect(ledger.acquisitions).toHaveLength(1);
+    expect(ledger.syncedWithAuth).toBe("oauth");
+    expect(ledger.lastSyncedAtMs).toBeGreaterThan(0);
+  });
+});

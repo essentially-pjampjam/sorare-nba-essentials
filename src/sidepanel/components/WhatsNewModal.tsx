@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp14",
+    title: "v3.0.1-exp14: Set Scrap Auto-Resume Fix, Account History Wrapped Ledger & Teaser Animations",
+    items: [
+      "Set Scrap Auto-Select fix: walks to the full single-card wrapper so both hover triggers and Sorare's big buttons below each card are clickable, keeps hard safety guards away from the bottom-middle Scrap confirmation button, and adds an automatic Step-1 watcher that auto-resumes selecting the rest as soon as you select 1 card.",
+      "Persistent Wrapped Activity Ledger: click Sync History once in Wrapped to store purchases, sales (with OAuth/API key), crafts, rewards, Essence earned deltas, XP drained, Squad #1/carries, Set Solo highest level, and scrapped cards locally so they never need to be re-researched.",
+      "Expanded Sorare NBA Wrapped deck: adds Essence & Rarity, Training Room & Sealed Vault (most XP drained, most boosted), Market & Crafts (biggest sale, biggest purchase, best craft), Franchise & Wildcard (favorite team this season, favorite player, sleeper wildcard), and Common/Set Arcade (scraps, Squad carries, Solo level, best pull with exact pack odds).",
+      "Spotify-Wrapped-style presentation: teaser reveal curtains announcing what is coming in each slide (with instant tap-to-reveal), directional slide transitions, hero metric count-up, Play/Pause story mode, and clean 2026 visual styling with Vice City edition text removed.",
+    ],
+  },
+  {
     version: "3.0.1-exp13",
     title: "v3.0.1-exp13: OAuth Mode, Set Scrap Fix, Multi-Theme Pickers, Set Lineups Rework & Wrapped",
     items: [

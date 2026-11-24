@@ -4,6 +4,7 @@ import type {
   RawDailyMissionSnapshot,
   RawPickerTaskSnapshot,
 } from "../shared/types";
+import { recordSoloProgressToLedger } from "./wrappedHistoryStore";
 
 const PICKER_MISSIONS_KEY = "picker_missions_v1";
 const CONTENT_FLAGS_KEY = "jamassist_content_flags_v1";
@@ -20,6 +21,12 @@ export interface PageMissionsReadResult {
   tasks: RawPickerTaskSnapshot[];
   dailyMissions: RawDailyMissionSnapshot[];
   setSoloSubmitted: boolean | null;
+  userSlug?: string;
+  soloProgress?: {
+    highestLevel: number;
+    highestTarget: number;
+    stagesWon: number;
+  } | null;
 }
 
 /**
@@ -373,11 +380,48 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     });
   }
 
-  // Detect active Set Daily Solo / Hot Streak lineup when on Set Play or Series Lineup pages
+  // Detect active Set Daily Solo / Hot Streak lineup and cleared CareerStep levels on Set pages
   let setSoloSubmitted: boolean | null = null;
+  let soloProgress: { highestLevel: number; highestTarget: number; stagesWon: number } | null = null;
+  const meEntity = Object.entries(ex).find(([k]) => k.startsWith("CurrentUser"))?.[1];
+  const myUserSlug = typeof meEntity?.slug === "string" ? meEntity.slug : "";
   if (pageMode === "set" && /\/series(\/|$)/i.test(location.pathname)) {
-    const me = Object.entries(ex).find(([k]) => k.startsWith("CurrentUser"))?.[1];
-    const mySlug = typeof me?.slug === "string" ? me.slug : "";
+    const mySlug = myUserSlug;
+    // Read CareerStep nodes from Sorare's Set Solo ladder to capture highest cleared level & target
+    const careerSteps: Array<{ target: number; state: string; rankIdx: number }> = [];
+    for (const [key, entity] of Object.entries(ex)) {
+      if (!entity || typeof entity !== "object") continue;
+      const tn = String(entity.__typename ?? "");
+      if (tn !== "CareerStep" && !key.startsWith("CareerStep:")) continue;
+      const target = typeof entity.target === "number" && Number.isFinite(entity.target) ? entity.target : 0;
+      const state = String(entity.state ?? entity.aasmState ?? "").toUpperCase();
+      const stepNum =
+        typeof entity.step === "number" && Number.isFinite(entity.step)
+          ? entity.step
+          : typeof entity.level === "number" && Number.isFinite(entity.level)
+            ? entity.level
+            : 0;
+      if (target > 0) {
+        careerSteps.push({ target, state, rankIdx: stepNum });
+      }
+    }
+    if (careerSteps.length > 0) {
+      careerSteps.sort((a, b) => a.target - b.target);
+      let highestLevel = 0;
+      let highestTarget = 0;
+      let stagesWon = 0;
+      careerSteps.forEach((step, i) => {
+        const cleared = /^(?:CLAIMED|COMPLETED|WON|FINISHED|SETTLED)$/.test(step.state);
+        if (cleared) {
+          stagesWon += 1;
+          highestLevel = Math.max(highestLevel, step.rankIdx > 0 ? step.rankIdx : i + 1);
+          highestTarget = Math.max(highestTarget, step.target);
+        }
+      });
+      if (stagesWon > 0) {
+        soloProgress = { highestLevel, highestTarget, stagesWon };
+      }
+    }
     for (const [key, entity] of Object.entries(ex)) {
       if (!entity || typeof entity !== "object") continue;
       const tn = String(entity.__typename ?? "");
@@ -421,10 +465,17 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     }
   }
 
-  if (tasks.length === 0 && dailyMissions.length === 0 && setSoloSubmitted === null) {
+  if (tasks.length === 0 && dailyMissions.length === 0 && setSoloSubmitted === null && !soloProgress) {
     return { error: "No daily pickers or missions on this page. Open Sorare's Play missions." };
   }
-  return { mode: pageMode, tasks, dailyMissions, setSoloSubmitted };
+  return {
+    mode: pageMode,
+    tasks,
+    dailyMissions,
+    setSoloSubmitted,
+    ...(myUserSlug ? { userSlug: myUserSlug } : {}),
+    ...(soloProgress ? { soloProgress } : {}),
+  };
 }
 
 export async function getSavedPickerMissions(): Promise<PickerMissionsByMode> {
@@ -532,6 +583,15 @@ async function readTab(tabId: number): Promise<PickerMissionsSnapshot | null> {
   const all = await getSavedPickerMissions();
   const snapshot = mergeMissionSnapshots(all[data.mode], data, now);
   await chrome.storage.local.set({ [PICKER_MISSIONS_KEY]: { ...all, [data.mode]: snapshot } });
+  if (data.userSlug && data.soloProgress && data.soloProgress.stagesWon > 0) {
+    await recordSoloProgressToLedger(
+      data.userSlug,
+      data.soloProgress.highestLevel,
+      data.soloProgress.highestTarget,
+      data.soloProgress.stagesWon,
+      now,
+    ).catch(() => {});
+  }
   return snapshot;
 }
 

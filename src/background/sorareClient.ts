@@ -36,6 +36,7 @@ import type {
   Rarity,
   So5FixtureSummary,
   SetPackInfo,
+  WrappedSaleRecord,
 } from "../shared/types";
 import {
   RateLimitedError,
@@ -2784,6 +2785,148 @@ export class SorareClient {
         currency,
       };
     });
+  }
+
+  /**
+   * Fetches incremental account activity for Sorare NBA Wrapped:
+   * 1. Acquisition / craft / reward / purchase history for owned cards not yet cached in the local ledger.
+   * 2. When authenticated (OAuth or API key), gracefully probes accepted sales so Wrapped can highlight
+   *    the user's biggest sale & total sales revenue without re-querying old records on every open.
+   */
+  async fetchWrappedAccountActivity(params: {
+    cards: GalleryCard[];
+    currency: Currency;
+    knownCardSlugs?: Set<string>;
+    signal?: AbortSignal;
+  }): Promise<{
+    acquisitions: CardOwnershipRecord[];
+    sales: WrappedSaleRecord[];
+    authMode: "oauth" | "api_key" | "public";
+  }> {
+    const { cards, currency, knownCardSlugs = new Set<string>(), signal } = params;
+    const authMode: "oauth" | "api_key" | "public" = this.hasApiKey()
+      ? "api_key"
+      : this.hasOAuthToken()
+        ? "oauth"
+        : "public";
+    const useFast = this.hasElevatedAuth();
+
+    // Prioritize unscanned Pro cards (highest L10 first) so we never re-query already stored cards.
+    const proUnscanned = cards
+      .filter((c) => c.rarity !== "common" && !knownCardSlugs.has(c.slug))
+      .sort((a, b) => (b.l10 ?? 0) - (a.l10 ?? 0))
+      .slice(0, useFast ? 120 : 24);
+
+    const acquisitions: CardOwnershipRecord[] = [];
+    if (proUnscanned.length > 0) {
+      const batchSize = useFast ? 30 : 24;
+      for (let i = 0; i < proUnscanned.length; i += batchSize) {
+        const chunk = proUnscanned.slice(i, i + batchSize);
+        const res = await this.fetchCardAcquisitionHistory(chunk, currency, signal);
+        acquisitions.push(...res);
+      }
+    }
+
+    const sales: WrappedSaleRecord[] = [];
+    if (useFast) {
+      // Graceful authenticated probe for accepted outgoing NBA sales (fails closed to [] if restricted).
+      const salesQuery = `
+        query WrappedAcceptedSales($first: Int!) {
+          currentUser {
+            tokenOffers(
+              sport: NBA
+              direction: SENT
+              status: ACCEPTED
+              first: $first
+            ) {
+              nodes {
+                id
+                acceptedAt
+                senderSide {
+                  nfts {
+                    slug
+                    rarityTyped
+                    metadata {
+                      ... on TokenCardMetadata {
+                        playerDisplayName
+                      }
+                    }
+                  }
+                }
+                receiverSide {
+                  amounts {
+                    eurCents
+                    usdCents
+                    referenceCurrency
+                  }
+                }
+              }
+            }
+          }
+        }
+      `;
+      try {
+        const data = await this.postGraphQL<{
+          currentUser?: {
+            tokenOffers?: {
+              nodes?: Array<{
+                id?: string | null;
+                acceptedAt?: string | null;
+                senderSide?: {
+                  nfts?: Array<{
+                    slug?: string | null;
+                    rarityTyped?: string | null;
+                    metadata?: { playerDisplayName?: string | null } | null;
+                  }> | null;
+                } | null;
+                receiverSide?: {
+                  amounts?: MonetaryAmountsRaw | null;
+                } | null;
+              }> | null;
+            } | null;
+          } | null;
+        }>(salesQuery, { first: 25 }, `wrapped_sales_v1_${currency}`, signal);
+
+        for (const node of data.currentUser?.tokenOffers?.nodes ?? []) {
+          const nfts = node.senderSide?.nfts ?? [];
+          if (nfts.length !== 1) continue; // Single-card sales only (exclude multi-card bundles)
+          const nft = nfts[0];
+          const cents = convertAmountsToCurrencyCents(node.receiverSide?.amounts, currency);
+          const soldTs = node.acceptedAt ? Date.parse(node.acceptedAt) : NaN;
+          if (!node.id || !nft?.slug || cents === null || cents <= 0 || !Number.isFinite(soldTs)) {
+            continue;
+          }
+          const rawRarity = (nft.rarityTyped ?? "limited").toLowerCase();
+          const rarity: CardRarity =
+            rawRarity === "rare" ||
+            rawRarity === "super_rare" ||
+            rawRarity === "unique" ||
+            rawRarity === "common"
+              ? rawRarity
+              : "limited";
+          sales.push({
+            id: node.id,
+            cardSlug: nft.slug,
+            playerName:
+              nft.metadata?.playerDisplayName?.trim() ||
+              nft.slug
+                .replace(/-\d{4}-.*$/, "")
+                .split("-")
+                .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+                .join(" "),
+            rarity,
+            priceCents: cents,
+            currency,
+            soldAtMs: soldTs,
+          });
+        }
+      } catch (err) {
+        if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+        // Gracefully ignore if Sorare restricts tokenOffers for current auth tier
+      }
+    }
+
+    return { acquisitions, sales, authMode };
   }
 
   /**

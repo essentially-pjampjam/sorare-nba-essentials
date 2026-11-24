@@ -379,7 +379,10 @@ describe("v2.7.5-exp18 wrappedMath", () => {
       commonEssence: 500,
     });
 
-    expect(wrapped.slides).toHaveLength(5);
+    expect(wrapped.slides.length).toBeGreaterThanOrEqual(8);
+    expect(wrapped.slides.map((s) => s.id)).toEqual(
+      expect.arrayContaining(["overview", "peak", "activity", "xp_vault", "market", "mvp", "common_set", "summary"]),
+    );
     expect(wrapped.totalGameWeeks).toBe(2);
     expect(wrapped.bestScore).toBe(295.4);
     expect(wrapped.longestRewardStreak).toBe(2);

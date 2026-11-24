@@ -1154,11 +1154,109 @@ main .text-slate-500 { color: #94a3b8; }
   background-size: 22px 22px;
 }
 
+/* Spotify Wrapped-inspired directional transitions, teaser curtain & staggered compositor reveals.
+   Static final state is default; motion is strictly opt-in under prefers-reduced-motion: no-preference. */
+@keyframes jamWrappedEnterForward {
+  from {
+    opacity: 0;
+    transform: translate3d(26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes jamWrappedEnterBackward {
+  from {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes jamWrappedRevealUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes jamWrappedMetricPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes jamWrappedStoryFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes jamWrappedTeaserPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .jam-star-5-glow {
     animation: jamStarPulse 2.2s ease-in-out infinite;
   }
   .jam-wrapped-sparkle::after {
     animation: jamWrappedSweep 4.2s ease-in-out infinite;
+  }
+  .jam-wrapped-slide[data-dir="forward"] {
+    animation: jamWrappedEnterForward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .jam-wrapped-slide[data-dir="backward"] {
+    animation: jamWrappedEnterBackward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .jam-wrapped-stagger-1 {
+    animation: jamWrappedRevealUp 320ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+  }
+  .jam-wrapped-stagger-2 {
+    animation: jamWrappedMetricPop 420ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+  }
+  .jam-wrapped-stagger-3 {
+    animation: jamWrappedRevealUp 360ms cubic-bezier(0.22, 1, 0.36, 1) 190ms both;
+  }
+  .jam-wrapped-stagger-4 {
+    animation: jamWrappedRevealUp 360ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+  }
+  .jam-wrapped-teaser-glow {
+    animation: jamWrappedTeaserPulse 1.6s ease-in-out infinite;
+  }
+  .jam-wrapped-story-progress {
+    transform-origin: left center;
+    animation: jamWrappedStoryFill 6.5s linear forwards;
+  }
+  .jam-wrapped-story-progress[data-paused="true"] {
+    animation-play-state: paused;
   }
 }

@@ -76,6 +76,12 @@ describe("WrappedModal", () => {
     expect(html).toContain("Share 16:9 PNG");
     expect(html).toContain("54.2");
     expect(html).toContain("Denver Nuggets");
+    expect(html).toContain("2026 WRAPPED");
+    expect(html).not.toContain("Vice City");
+    expect(html).not.toContain("VICE CITY");
+    expect(html).toContain("Sync History");
+    expect(html).toContain("Play story auto-play");
+    expect(html).toContain("First up: let&#x27;s see how often you stepped onto the hardwood");
   });
 
   it("renders 0% width hit-rate meter when there are no tracked lineups", () => {

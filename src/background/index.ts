@@ -77,6 +77,15 @@ import {
 } from "./rateLimitQueue";
 import { SorareClient } from "./sorareClient";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
+import {
+  loadWrappedLedger,
+  mergeWrappedAcquisitions,
+  mergeWrappedSales,
+  recordEssenceBalancesToLedger,
+  recordGalleryXpToLedger,
+  recordScrapEventToLedger,
+  recordSquadSnapshotToLedger,
+} from "./wrappedHistoryStore";
 import { decryptSecret, isEncryptedSecret, MASK_PREFIX, maskSecret, sealForStorage } from "./secretStore";
 import { openPageLineupsAsEntries, syncLineupsFromOpenTabs, watchLineupPages } from "./lineupScanner";
 import { getDiscoveredPacks, getSavedShopStatus, scanShopStatusFromOpenTab, syncPacksFromOpenTabs, syncShopStatusFromOpenTabs, syncShopStatusFromTab, watchShopPages } from "./shopScanner";
@@ -141,6 +150,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "SET_CARD_TAG_FROM_CONTENT",
   "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
   "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
+  "RECORD_WRAPPED_SCRAP_EVENT",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -1835,6 +1845,16 @@ async function handleMessage(
             ...(changed ? { essenceByRarity: nextBalances } : {}),
             ...(commonChanged ? { commonEssence: nextCommon } : {}),
           });
+          if (current.username) {
+            void recordEssenceBalancesToLedger(
+              current.username,
+              {
+                ...nextBalances,
+                ...(nextCommon !== undefined ? { common: nextCommon } : {}),
+              },
+              "balance_sync",
+            ).catch(() => {});
+          }
           broadcastMessage({
             type: "ESSENCE_UPDATED",
             essenceByRarity: nextBalances,
@@ -1964,6 +1984,9 @@ async function handleMessage(
           msg.forceRefresh,
           msg.cacheOnly,
         );
+        if (result && result.cards.length > 0 && result.username) {
+          void recordGalleryXpToLedger(result.username, result.cards).catch(() => {});
+        }
         return { ok: true, data: result };
       }
       case "FETCH_BARGAINS": {
@@ -2170,7 +2193,12 @@ async function handleMessage(
         return { ok: true, data: snap };
       }
       case "SCAN_SQUAD_ACTIVITY": {
-        return { ok: true, data: await scanSquadFromOpenTab() };
+        const snap = await scanSquadFromOpenTab();
+        const current = await loadSettings();
+        if (current.username) {
+          void recordSquadSnapshotToLedger(current.username, snap).catch(() => {});
+        }
+        return { ok: true, data: snap };
       }
       case "GET_SET_PACK_ADVISOR": {
         await loadSettings();
@@ -2304,6 +2332,7 @@ async function handleMessage(
           fetchedAtMs: Date.now(),
         };
         await setCached(cacheKey, result);
+        void mergeWrappedAcquisitions(cleanUser, records).catch(() => {});
         return { ok: true, data: result };
       }
       case "FETCH_PLAYER_PRICE_HISTORY": {
@@ -2462,6 +2491,63 @@ async function handleMessage(
           await chrome.storage.local.set({ [SCRAP_ESSENCE_CACHE_KEY]: existing });
         }
         return { ok: true, data: Object.keys(existing).length };
+      }
+      case "GET_WRAPPED_ACTIVITY_LEDGER": {
+        const current = await loadSettings();
+        const targetUser = (msg.username || current.username || "").trim().toLowerCase();
+        const ledger = await loadWrappedLedger(targetUser);
+        return { ok: true, data: ledger };
+      }
+      case "RECORD_WRAPPED_SCRAP_EVENT": {
+        const current = await loadSettings();
+        if (!current.username) return { ok: true, data: false };
+        await recordScrapEventToLedger(current.username, msg.count, msg.essence);
+        return { ok: true, data: true };
+      }
+      case "SYNC_WRAPPED_ACTIVITY": {
+        const cleanUser = msg.username.trim().toLowerCase();
+        if (!cleanUser) {
+          throw new Error("Enter a Sorare username or sign in first.");
+        }
+        await loadSettings();
+        let ledger = await loadWrappedLedger(cleanUser);
+        const gallery =
+          (await fetchGalleryForLineups(cleanUser, false, true)) ??
+          (await fetchGalleryForLineups(cleanUser, false, false));
+        if (gallery && gallery.cards.length > 0) {
+          ledger = await recordGalleryXpToLedger(cleanUser, gallery.cards);
+        }
+        const savedSquad = await getSavedSquadSnapshot();
+        if (savedSquad) {
+          ledger = await recordSquadSnapshotToLedger(cleanUser, savedSquad);
+        }
+        const staleMs = 12 * 60 * 60 * 1000;
+        const alreadyKnown = new Set(
+          msg.forceRefresh ? [] : ledger.acquisitions.map((a) => a.cardSlug),
+        );
+        const needsGraphqlSync =
+          Boolean(msg.forceRefresh) ||
+          !ledger.lastSyncedAtMs ||
+          Date.now() - ledger.lastSyncedAtMs > staleMs ||
+          Boolean(gallery && gallery.cards.some((c) => c.rarity !== "common" && !alreadyKnown.has(c.slug)));
+        if (needsGraphqlSync && gallery) {
+          await assertNoCooldown();
+          const fetched = await sorareClient.fetchWrappedAccountActivity({
+            cards: gallery.cards,
+            currency: msg.currency,
+            knownCardSlugs: alreadyKnown,
+          });
+          ledger = await mergeWrappedAcquisitions(
+            cleanUser,
+            fetched.acquisitions,
+            fetched.authMode,
+            true,
+          );
+          if (fetched.sales.length > 0) {
+            ledger = await mergeWrappedSales(cleanUser, fetched.sales, fetched.authMode);
+          }
+        }
+        return { ok: true, data: ledger };
       }
       case "START_SET_SCRAP_HELPER": {
         const targetUrl = msg.targetUrl?.trim();

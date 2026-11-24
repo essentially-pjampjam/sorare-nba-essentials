@@ -2252,6 +2252,22 @@ export function isScrapModeEntryButtonText(rawText: string): boolean {
 }
 
 /**
+ * Strictly identifies Sorare's batch/final Scrap confirmation button labels
+ * (e.g. "Scrap 5 cards", "Scrap (3)", "Scrap for 250 Essence", "Confirm Scrap", "Scrap all").
+ * Hard safety rule: our automation must NEVER click any element matching this predicate.
+ */
+export function isScrapConfirmationButtonText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 90) return false;
+  if (/\b(?:confirm|yes|submit|proceed|continue|delete|burn)\b/.test(clean)) return true;
+  if (/\bscrap\s+(?:all|selected)\b/.test(clean)) return true;
+  if (/\bscrap\s*\(\s*\d+\s*\)/.test(clean)) return true;
+  if (/\bscrap\s+\d+\s+cards?\b/.test(clean)) return true;
+  if (/\bscrap\s+(?:\d+\s+cards?\s+)?for\s+\+?\d+/.test(clean)) return true;
+  return false;
+}
+
+/**
  * Strictly identifies a per-card button/menuitem label that selects ONE gallery card for scrapping.
  * NEVER matches confirmation buttons (e.g. "Scrap 5 cards", "Confirm", "Scrap for 250 Essence")
  * or deselection/sell/list actions.
@@ -2261,19 +2277,31 @@ export function isPerCardScrapSelectButtonText(
   inMultiSelectMode: boolean,
 ): boolean {
   const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
-  if (!clean || clean.length > 32) return false;
-  if (/\d/.test(clean)) return false;
+  if (!clean || clean.length > 42) return false;
+  if (isScrapConfirmationButtonText(clean)) return false;
   if (
-    /\b(?:confirm|yes|submit|proceed|continue|essence|delete|burn|selected|unselect|deselect|remove|cancel|list|sell|buy|trade|seal|boost|info|detail|view|open)\b/.test(
+    /\b(?:confirm|yes|submit|proceed|continue|delete|burn|selected|unselect|deselect|remove|cancel|clear|list|sell|buy|trade|seal|boost|info|detail|view|open)\b/.test(
       clean,
     )
   ) {
     return false;
   }
-  if (/^(?:select to scrap|select for scrap|add to scrap|scrap|scrap card|scrap this card)$/.test(clean)) {
+  // Allow optional single-card "+45E" / "(+45 Essence)" suffix ONLY after an explicit select-to-scrap verb,
+  // while still rejecting "Scrap for 250 Essence" or any multi-card count.
+  const withoutPlusEssence = clean
+    .replace(/\s*[•·|/-]?\s*\(?\s*\+\s*\d{1,4}\s*(?:set\s+)?(?:essence|e)\s*\)?$/, "")
+    .trim();
+  if (/\d/.test(withoutPlusEssence) || /\bessence\b/.test(withoutPlusEssence)) {
+    return false;
+  }
+  if (
+    /^(?:select to scrap|select for scrap|select for scrapping|add to scrap|scrap|scrap card|scrap this card)$/.test(
+      withoutPlusEssence,
+    )
+  ) {
     return true;
   }
-  if (inMultiSelectMode && /^(?:select|select card|pick)$/.test(clean)) {
+  if (inMultiSelectMode && /^(?:select|select card|pick|add)$/.test(withoutPlusEssence)) {
     return true;
   }
   return false;
@@ -2281,15 +2309,19 @@ export function isPerCardScrapSelectButtonText(
 
 /**
  * Detects Sorare's active multi-select scrap bar text (e.g. "1 selected", "3 cards selected",
- * "Scrap (2)", "Scrap 2 cards") proving the gallery is currently in scrap selection mode.
+ * "Scrap (2)", "Scrap 2 cards", "Scrap for 45 Essence", "Deselect all") proving the gallery
+ * is currently in scrap selection mode.
  */
 export function isScrapSelectionBarText(rawText: string): boolean {
   const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
-  if (!clean || clean.length > 80) return false;
+  if (!clean || clean.length > 90) return false;
   return (
     /\b\d+\s+(?:cards?\s+)?selected\b/.test(clean) ||
     /\bscrap\s*\(\s*\d+\s*\)/.test(clean) ||
-    /\bscrap\s+\d+\s+cards?\b/.test(clean)
+    /\bscrap\s+\d+\s+cards?\b/.test(clean) ||
+    /\bscrap\s+(?:\d+\s+cards?\s+)?for\s+\+?\d+\s*(?:set\s+)?(?:essence|e)\b/.test(clean) ||
+    /\b(?:deselect|unselect)\s+all\b/.test(clean) ||
+    /\bclear\s+selection\b/.test(clean)
   );
 }
 
