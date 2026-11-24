@@ -288,12 +288,12 @@ dialog::backdrop {
   }
 }
 
-/* Fallback for any other [role="tab"] outside .jam-nav-tab / .jam-subtab */
-[role="tab"]:not(.jam-nav-tab):not(.jam-subtab)[aria-selected="true"] {
+/* Fallback for any other [role="tab"] outside .jam-nav-tab / .jam-subtab / .jam-wrapped-tab */
+[role="tab"]:not(.jam-nav-tab):not(.jam-subtab):not(.jam-wrapped-tab)[aria-selected="true"] {
   position: relative;
 }
 
-[role="tab"]:not(.jam-nav-tab):not(.jam-subtab)[aria-selected="true"]::after {
+[role="tab"]:not(.jam-nav-tab):not(.jam-subtab):not(.jam-wrapped-tab)[aria-selected="true"]::after {
   content: "";
   position: absolute;
   inset: auto 8px 0;

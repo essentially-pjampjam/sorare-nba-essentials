@@ -103,6 +103,8 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   let pillEl: HTMLButtonElement | null = null;
   let autoOpenedThisRoute = false;
   let decoratingBusy = false;
+  let redecoratePending = false;
+  let clearBeforeRedecorate = false;
   let publicGalleryTagsUser = "";
   let publicGalleryTagsMap: Record<string, string> = {};
   let lastHref = window.location.href;
@@ -694,43 +696,19 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         ? Math.ceil(launcherRect.width)
         : launcherMinimized
           ? 76
-          : 170;
+          : 290;
     const launcherHeight =
       launcherRect && launcherRect.height >= 24 ? Math.ceil(launcherRect.height) : 36;
 
-    // Collect all visible interactive controls sitting in the top header band (including
-    // shopping cart, notifications, wallet, profile avatar, search inputs, and nav buttons)
-    // even if Sorare renders right-side utilities outside <header>.
-    const selector = [
-      "header a",
-      "header button",
-      'header [role="button"]',
-      "header input",
-      "header [aria-haspopup]",
-      '[role="banner"] a',
-      '[role="banner"] button',
-      '[role="banner"] [role="button"]',
-      '[role="banner"] input',
-      "nav a",
-      "nav button",
-      'nav [role="button"]',
-      '[aria-label*="cart" i]',
-      '[aria-label*="bag" i]',
-      '[aria-label*="shop" i]',
-      '[aria-label*="notif" i]',
-      '[aria-label*="wallet" i]',
-      '[aria-label*="cash" i]',
-      '[aria-label*="search" i]',
-      '[aria-label*="profile" i]',
-      '[aria-haspopup="dialog"]',
-      '[data-testid*="cart" i]',
-      'a[href*="/cart" i]',
-      'a[href*="/checkout" i]',
-    ].join(", ");
+    // Collect ALL visible interactive controls & top-bar SVG icons sitting in the top header band
+    // (including shopping cart, notifications, wallet, profile avatar, search inputs, and nav buttons)
+    // even when Sorare renders its top utility bar inside a plain <div> rather than <header>.
+    const interactiveSelector =
+      'a, button, [role="button"], input, [aria-haspopup], [tabindex="0"], [data-testid*="cart" i]';
 
     const seen = new Set<Element>();
     const obstacles: RectBoxLike[] = [];
-    const nodes = document.querySelectorAll<HTMLElement>(selector);
+    const nodes = document.querySelectorAll<HTMLElement>(interactiveSelector);
     for (const el of nodes) {
       if (seen.has(el)) continue;
       seen.add(el);
@@ -738,13 +716,34 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       if (typeof el.getBoundingClientRect !== "function") continue;
       const r = el.getBoundingClientRect();
       if (r.width < 14 || r.height < 14) continue;
-      if (r.top < -4 || r.bottom > bandBottom) continue;
+      if (r.top < -4 || r.bottom > bandBottom || r.top > bandBottom - 12) continue;
       if (r.width > vw * 0.52) continue;
       const cs = window.getComputedStyle(el);
       if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") {
         continue;
       }
       obstacles.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    }
+
+    // Also catch unlabeled clickable icon wrappers (e.g. <div onClick><svg/></div> shopping cart)
+    // sitting in the top header band.
+    const topSvgs = document.querySelectorAll<SVGElement>("svg");
+    for (const svg of topSvgs) {
+      if (svg.closest("#jamassist-sorare-root")) continue;
+      if (typeof svg.getBoundingClientRect !== "function") continue;
+      const r = svg.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12 || r.width > 48 || r.height > 48) continue;
+      if (r.top < -4 || r.bottom > bandBottom || r.top > bandBottom - 12) continue;
+      const cs = window.getComputedStyle(svg);
+      if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") {
+        continue;
+      }
+      obstacles.push({
+        left: Math.max(0, r.left - 8),
+        right: Math.min(vw, r.right + 8),
+        top: Math.max(0, r.top - 6),
+        bottom: r.bottom + 6,
+      });
     }
 
     return computeTopBarDockPlacement({
@@ -776,21 +775,25 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       "pos-middle_left",
       "pos-middle_right",
     ];
-    const leftOffset = `${computeLeftSidebarOffset()}px`;
-    const topBar = computeTopBarOffset();
     if (launcherWrapEl) {
       launcherWrapEl.classList.remove(...posClasses);
       launcherWrapEl.classList.add(`pos-${pos}`);
-      launcherWrapEl.style.left = pos === "bottom_left" ? leftOffset : "";
-      launcherWrapEl.style.top = pos === "top_bar" ? `${topBar.top}px` : "";
-      launcherWrapEl.style.right = pos === "top_bar" ? `${topBar.right}px` : "";
     }
     if (dailyPopoverEl) {
       dailyPopoverEl.classList.remove(...posClasses);
       dailyPopoverEl.classList.add(`pos-${pos}`);
+    }
+    const leftOffset = `${computeLeftSidebarOffset()}px`;
+    const topBar = pos === "top_bar" ? computeTopBarOffset() : null;
+    if (launcherWrapEl) {
+      launcherWrapEl.style.left = pos === "bottom_left" ? leftOffset : "";
+      launcherWrapEl.style.top = topBar ? `${topBar.top}px` : "";
+      launcherWrapEl.style.right = topBar ? `${topBar.right}px` : "";
+    }
+    if (dailyPopoverEl) {
       dailyPopoverEl.style.left = pos === "bottom_left" ? leftOffset : "";
-      dailyPopoverEl.style.top = pos === "top_bar" ? `${topBar.popoverTop}px` : "";
-      dailyPopoverEl.style.right = pos === "top_bar" ? `${topBar.popoverRight}px` : "";
+      dailyPopoverEl.style.top = topBar ? `${topBar.popoverTop}px` : "";
+      dailyPopoverEl.style.right = topBar ? `${topBar.popoverRight}px` : "";
     }
   }
 
@@ -954,6 +957,16 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       .forEach((el) => delete el.dataset.jamassistDecorated);
   }
 
+  function scheduleCardRedecoration(clearFirst = false): void {
+    if (decoratingBusy) {
+      redecoratePending = true;
+      if (clearFirst) clearBeforeRedecorate = true;
+      return;
+    }
+    if (clearFirst) clearDecoratedCardOverlays();
+    void decorateSorareCardTiles();
+  }
+
   try {
     // Only read non-secret auto-open flags, public slug lookup & cached daily missions/shop status; API keys stay isolated
     chrome.storage.local.get(
@@ -980,8 +993,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         applyLauncherPositionStyles();
         requestAnimationFrame(() => applyLauncherPositionStyles());
         window.setTimeout(() => {
-          clearDecoratedCardOverlays();
-          void decorateSorareCardTiles();
+          scheduleCardRedecoration(true);
         }, 50);
       },
     );
@@ -992,8 +1004,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         renderDailyChecklistOverlay();
         applyLauncherPositionStyles();
         requestAnimationFrame(() => applyLauncherPositionStyles());
-        clearDecoratedCardOverlays();
-        void decorateSorareCardTiles();
+        scheduleCardRedecoration(true);
       }
       if (changes.picker_missions_v1?.newValue) {
         storedPickerMissions = changes.picker_missions_v1.newValue as PickerMissionsByMode;
@@ -1009,8 +1020,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
       if (changes.jamassist_overlay_lookup_v1?.newValue) {
         applyRawOverlayLookup(changes.jamassist_overlay_lookup_v1.newValue);
-        clearDecoratedCardOverlays();
-        void decorateSorareCardTiles();
+        scheduleCardRedecoration(true);
       }
     });
   } catch {
@@ -1062,6 +1072,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       dailyPillBtnEl.classList.add("hidden");
       dailyPopoverEl.classList.add("hidden");
       dailyPanelOpen = false;
+      if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
       return;
     }
 
@@ -1077,12 +1088,14 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       dailyPillBtnEl.classList.add("hidden");
       dailyPopoverEl.classList.add("hidden");
       dailyPanelOpen = false;
+      if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
       return;
     }
 
     dailyPillBtnEl.classList.remove("hidden");
     dailyPillBtnEl.textContent = `Dailies • ${pendingItems.length} left`;
     dailyPillBtnEl.title = `${pendingItems.length} Sorare NBA daily task${pendingItems.length === 1 ? "" : "s"} left before 07:00 UTC reset`;
+    if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
     dailyPillBtnEl.classList.toggle("active", dailyPanelOpen);
 
     if (!dailyPanelOpen) {
@@ -2354,32 +2367,36 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     }
   }
 
-  function detectRightTopOverlayGutter(container: HTMLElement, tileRect: DOMRect, compactTile: boolean): number {
+  function detectRightTopOverlayGutter(host: HTMLElement, tileRect: DOMRect, compactTile: boolean): number {
     // Always reserve enough gutter on the right for Sorare's hover action buttons (Add to list)
-    // and top-right OUT / GTD status badges.
-    let gutter = compactTile ? 36 : 56;
-    const candidates = container.querySelectorAll<HTMLElement>(
-      'button, [role="button"], [aria-label*="list" i], [aria-label*="out" i], [aria-label*="gtd" i], span, div',
+    // and top-right OUT / GTD status badges inside the card host.
+    let gutter = compactTile ? 38 : 60;
+    const candidates = host.querySelectorAll<HTMLElement>(
+      'button, [role="button"], [aria-label*="list" i], [aria-label*="out" i], [aria-label*="gtd" i], [aria-label*="menu" i], span, div, svg',
     );
     let checked = 0;
     for (const el of candidates) {
-      if (checked >= 40) break;
-      if (el.classList.contains("jamassist-card-overlay-pill") || el.classList.contains("jamassist-card-tag-btn")) {
+      if (checked >= 60) break;
+      if (
+        el.classList.contains("jamassist-card-overlay-pill") ||
+        el.classList.contains("jamassist-card-tag-btn") ||
+        el.closest(".jamassist-tag-popover")
+      ) {
         continue;
       }
       checked += 1;
       const r = el.getBoundingClientRect();
-      if (r.width < 14 || r.height < 12 || r.width > tileRect.width * 0.45 || r.height > 44) {
+      if (r.width < 12 || r.height < 12 || r.width > tileRect.width * 0.48 || r.height > 46) {
         continue;
       }
-      const nearTop = r.top >= tileRect.top - 2 && r.bottom <= tileRect.top + 48;
-      const nearRight = r.right >= tileRect.right - 22 && r.left >= tileRect.left + tileRect.width * 0.52;
+      const nearTop = r.top >= tileRect.top - 4 && r.bottom <= tileRect.top + 52;
+      const nearRight = r.right >= tileRect.right - 26 && r.left >= tileRect.left + tileRect.width * 0.45;
       if (nearTop && nearRight) {
         const needed = Math.ceil(tileRect.right - r.left + 8);
         if (needed > gutter) gutter = needed;
       }
     }
-    const maxGutter = Math.max(compactTile ? 36 : 56, Math.floor(tileRect.width * 0.42));
+    const maxGutter = Math.max(compactTile ? 38 : 60, Math.floor(tileRect.width * 0.46));
     return Math.min(gutter, maxGutter);
   }
 
@@ -2394,6 +2411,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       return;
     }
     decoratingBusy = true;
+    let hasMoreAnchors = false;
     try {
       ensureCardOverlayStyles();
       await ensurePublicGalleryTagsForRoute();
@@ -2405,6 +2423,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
       if (anchors.length === 0) return;
       const targets = anchors.slice(0, 60);
+      hasMoreAnchors = anchors.length > targets.length;
       const BATCH = 20;
       const canTagProCards = isOwnProGalleryRoute();
       const ownedCardSlugs = Array.from(
@@ -2421,8 +2440,6 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
             for (const link of chunk) {
               link.dataset.jamassistDecorated = "1";
               const hrefAttr = link.getAttribute("href") ?? "";
-              const slug = extractPlayerSlugFromHref(hrefAttr);
-              if (!slug) continue;
 
               const container =
                 (link.closest("article, [data-testid*='card' i], li") as HTMLElement | null) ??
@@ -2438,18 +2455,27 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 ).length === 1;
               const hostContainer = useOuterHost ? parentEl! : container;
               if (hostContainer.querySelector(".jamassist-card-overlay-pill")) continue;
-              const rect = container.getBoundingClientRect();
+              const containerRect = container.getBoundingClientRect();
+              const rawHostRect = hostContainer.getBoundingClientRect();
+              const rect =
+                rawHostRect.width >= 56 && rawHostRect.height >= 56 ? rawHostRect : containerRect;
               if (rect.width < 56 || rect.height < 56) continue;
 
               const routeRarity = detectRarityFromHrefOrRoute(null, hrefAttr);
+              let slug = extractPlayerSlugFromHref(hrefAttr);
               const cardSlug = extractCardSlugFromDom(
                 hrefAttr,
                 link,
-                container,
+                hostContainer,
                 slug,
                 routeRarity,
                 ownedCardSlugs,
               );
+              if (!slug && cardSlug) {
+                slug = extractPlayerSlugFromHref(`/nba/cards/${cardSlug}`);
+              }
+              if (!slug) continue;
+
               const cardMeta = cardSlug ? overlayLookup.byCardSlug[cardSlug] : undefined;
               const rarity =
                 cardMeta?.rarity ?? detectRarityFromHrefOrRoute(cardSlug, hrefAttr);
@@ -2487,7 +2513,8 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
               }
               const hotLabel = cardMeta?.hotLabel ?? activeBucket.hotMap[slug];
               if (hotLabel) {
-                tags.push(`🔥 ${hotLabel}`);
+                const cleanHot = hotLabel.replace(/🔥/g, "").trim();
+                if (cleanHot) tags.push(`🔥 ${cleanHot}`);
               }
 
               const cs = window.getComputedStyle(hostContainer);
@@ -2499,7 +2526,6 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
               if (tags.length > 0) {
                 const compactTile = rect.width < 115;
                 const leftInset = compactTile ? 5 : 7;
-                const rightGutter = detectRightTopOverlayGutter(container, rect, compactTile);
                 const pill = document.createElement("div");
                 pill.className = "jamassist-card-overlay-pill";
                 pill.textContent = compactTile ? tags[0] : tags.slice(0, 2).join(" • ");
@@ -2507,7 +2533,6 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 pill.style.position = "absolute";
                 pill.style.top = compactTile ? "5px" : "7px";
                 pill.style.left = `${leftInset}px`;
-                pill.style.setProperty("--jam-safe-w", `calc(100% - ${leftInset + rightGutter}px)`);
                 pill.style.zIndex = "20";
                 pill.style.pointerEvents = "none";
                 pill.style.padding = compactTile ? "1.5px 5.5px" : "2.5px 7.5px";
@@ -2543,10 +2568,68 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 pill.style.boxShadow =
                   "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 10px rgba(0, 0, 0, 0.55)";
                 hostContainer.appendChild(pill);
-                // Measure natural single-line width vs safe zone left of Sorare's right-side hover buttons & OUT/GTD badge.
-                const safeWidthPx = Math.max(48, Math.floor(rect.width - leftInset - rightGutter));
-                const fitScale = computeOverlayPillFitScale(pill.scrollWidth, safeWidthPx, 0.74);
-                pill.style.setProperty("--jam-hover-scale", String(fitScale));
+
+                // Measure natural single-line width vs safe zone left of Sorare's right-side hover buttons & OUT/GTD badge,
+                // and refresh dynamically on mouseenter when Sorare mounts/shows hover-only Add-to-List buttons.
+                const syncPillHoverScale = () => {
+                  const liveRect = hostContainer.getBoundingClientRect();
+                  const effectiveRect = liveRect.width >= 56 ? liveRect : rect;
+                  const liveRightGutter = detectRightTopOverlayGutter(
+                    hostContainer,
+                    effectiveRect,
+                    compactTile,
+                  );
+                  pill.style.setProperty(
+                    "--jam-safe-w",
+                    `calc(100% - ${leftInset + liveRightGutter}px)`,
+                  );
+                  const safeWidthPx = Math.max(
+                    48,
+                    Math.floor(effectiveRect.width - leftInset - liveRightGutter),
+                  );
+                  const naturalWidthPx = pill.scrollWidth > 0 ? pill.scrollWidth + 4 : 0;
+                  const fitScale = computeOverlayPillFitScale(naturalWidthPx, safeWidthPx, 0.62);
+                  pill.style.setProperty("--jam-hover-scale", String(fitScale));
+                };
+                syncPillHoverScale();
+                if (!hostContainer.dataset.jamHoverScaleBound) {
+                  hostContainer.dataset.jamHoverScaleBound = "1";
+                  hostContainer.addEventListener(
+                    "mouseenter",
+                    () => {
+                      const activePill = hostContainer.querySelector<HTMLElement>(
+                        ".jamassist-card-overlay-pill",
+                      );
+                      if (!activePill) return;
+                      const liveRect = hostContainer.getBoundingClientRect();
+                      if (liveRect.width < 56) return;
+                      const isCompact = liveRect.width < 115;
+                      const lInset = isCompact ? 5 : 7;
+                      const liveRightGutter = detectRightTopOverlayGutter(
+                        hostContainer,
+                        liveRect,
+                        isCompact,
+                      );
+                      activePill.style.setProperty(
+                        "--jam-safe-w",
+                        `calc(100% - ${lInset + liveRightGutter}px)`,
+                      );
+                      const safeWidthPx = Math.max(
+                        48,
+                        Math.floor(liveRect.width - lInset - liveRightGutter),
+                      );
+                      const naturalWidthPx =
+                        activePill.scrollWidth > 0 ? activePill.scrollWidth + 4 : 0;
+                      const fitScale = computeOverlayPillFitScale(
+                        naturalWidthPx,
+                        safeWidthPx,
+                        0.62,
+                      );
+                      activePill.style.setProperty("--jam-hover-scale", String(fitScale));
+                    },
+                    { passive: true },
+                  );
+                }
               }
 
               // On the manager's own Pro gallery, provide a Gallery-matched frosted popover Tag menu (non-Common cards only).
@@ -2697,6 +2780,17 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
     } finally {
       decoratingBusy = false;
+      if (redecoratePending) {
+        const shouldClear = clearBeforeRedecorate;
+        redecoratePending = false;
+        clearBeforeRedecorate = false;
+        if (shouldClear) clearDecoratedCardOverlays();
+        void decorateSorareCardTiles();
+      } else if (hasMoreAnchors) {
+        window.setTimeout(() => {
+          void decorateSorareCardTiles();
+        }, 80);
+      }
     }
   }
 

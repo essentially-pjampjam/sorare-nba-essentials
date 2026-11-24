@@ -118,9 +118,13 @@ export function WrappedModal({
   useEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
-    if (open && !el.open) {
-      el.showModal();
-    } else if (!open && el.open) {
+    if (open) {
+      setSlideIdx(0);
+      setExportStatus(null);
+      if (!el.open) {
+        el.showModal();
+      }
+    } else if (el.open) {
       el.close();
     }
   }, [open]);
@@ -265,7 +269,7 @@ export function WrappedModal({
                 setMode(m.id);
                 setSlideIdx(0);
               }}
-              className={`cursor-pointer rounded-lg px-2 py-1.5 font-bold transition ${
+              className={`jam-wrapped-tab cursor-pointer rounded-lg px-2 py-1.5 font-bold transition ${
                 mode === m.id
                   ? "bg-gradient-to-r from-purple-600 via-fuchsia-600 to-pink-600 text-white shadow-[0_2px_10px_rgba(217,70,239,0.45)]"
                   : "text-slate-400 hover:bg-white/5 hover:text-slate-100"
@@ -342,7 +346,13 @@ export function WrappedModal({
                   <div className="h-2 overflow-hidden rounded-full bg-white/10">
                     <div
                       className={`h-full rounded-full bg-gradient-to-r ${theme.barFill} transition-all duration-500`}
-                      style={{ width: `${Math.max(4, Math.min(100, summary.rewardHitRatePct))}%` }}
+                      style={{
+                        width: `${
+                          summary.rewardHitRatePct > 0
+                            ? Math.max(4, Math.min(100, summary.rewardHitRatePct))
+                            : 0
+                        }%`,
+                      }}
                     />
                   </div>
                 </div>
@@ -416,11 +426,11 @@ export function WrappedModal({
                 </div>
 
                 {topRosterCards.length > 1 && (
-                  <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/35 px-2.5 py-2">
-                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="mt-3 flex items-center gap-2 rounded-xl border border-white/10 bg-black/35 px-2.5 py-2">
+                    <span className="shrink-0 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
                       Core
                     </span>
-                    <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                    <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
                       {topRosterCards.slice(1).map((card) => (
                         <div key={card.slug} className="flex min-w-0 items-center gap-1.5">
                           <div className="h-6 w-6 shrink-0 overflow-hidden rounded-lg border border-white/15 bg-zinc-900">

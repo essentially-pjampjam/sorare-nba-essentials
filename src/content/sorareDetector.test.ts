@@ -1437,6 +1437,13 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
       extractPlayerSlugFromHref("/nba/my-cards/cards/limited?card=aaron-gordon-2026-limited-42"),
     ).toBe("aaron-gordon");
 
+    // Handles URL-encoded ?card= query values cleanly
+    expect(
+      extractCardSlugFromTextOrHref(
+        "/nba/my-cards/cards/limited?card=aaron-gordon-2026-limited-42%20",
+      ),
+    ).toBe("aaron-gordon-2026-limited-42");
+
     // Falls back to data-card-slug, nested href, img src, or unique owned (playerSlug, rarity) match
     expect(
       extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
@@ -1522,11 +1529,51 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     const leftEdge = rightEdge - 160;
     expect(rightEdge).toBeLessThanOrEqual(460 - 14);
     expect(leftEdge).toBeGreaterThanOrEqual(260 + 14);
+
+    // Realistic 16px flex gaps between Cart/Bell/Wallet/Profile merge into one right utility cluster
+    const spacedHeader = computeTopBarDockPlacement({
+      viewportWidth: 1040,
+      headerRect: { left: 0, right: 1040, top: 0, bottom: 64, height: 64 },
+      obstacles: [
+        { left: 20, right: 420, top: 14, bottom: 50 },
+        { left: 720, right: 756, top: 14, bottom: 50 }, // Cart
+        { left: 772, right: 808, top: 14, bottom: 50 }, // Bell (16px gap)
+        { left: 824, right: 910, top: 14, bottom: 50 }, // Wallet (16px gap)
+        { left: 926, right: 966, top: 14, bottom: 50 }, // Profile (16px gap)
+      ],
+      launcherWidth: 260,
+      launcherHeight: 36,
+      gapPx: 14,
+    });
+    expect(spacedHeader.belowHeader).toBe(false);
+    expect(1040 - spacedHeader.right).toBeLessThanOrEqual(720 - 14);
+    expect(1040 - spacedHeader.right - 260).toBeGreaterThanOrEqual(420 + 14);
+
+    // Narrow Side Panel viewport where header gap (140px) cannot fit expanded 285px launcher:
+    // MUST drop cleanly below header instead of overlapping Cart/Bell/Wallet!
+    const packedNarrow = computeTopBarDockPlacement({
+      viewportWidth: 840,
+      headerRect: { left: 0, right: 840, top: 0, bottom: 64, height: 64 },
+      obstacles: [
+        { left: 20, right: 420, top: 14, bottom: 50 },
+        { left: 560, right: 596, top: 14, bottom: 50 }, // Cart
+        { left: 608, right: 644, top: 14, bottom: 50 }, // Bell (12px gap)
+        { left: 656, right: 740, top: 14, bottom: 50 }, // Wallet (12px gap)
+        { left: 752, right: 796, top: 14, bottom: 50 }, // Profile (12px gap)
+      ],
+      launcherWidth: 285,
+      launcherHeight: 36,
+      gapPx: 14,
+    });
+    expect(packedNarrow.belowHeader).toBe(true);
+    expect(packedNarrow.top).toBeGreaterThanOrEqual(64);
   });
 
   it("computes single-line hover fit scale within safe bounds without exceeding minScale or 1", () => {
     expect(computeOverlayPillFitScale(110, 140)).toBe(1);
     expect(computeOverlayPillFitScale(160, 140)).toBeCloseTo(0.875, 3);
+    expect(computeOverlayPillFitScale(145, 92, 0.62)).toBeCloseTo(0.634, 3);
+    expect(computeOverlayPillFitScale(320, 140, 0.62)).toBe(0.62);
     expect(computeOverlayPillFitScale(320, 140, 0.74)).toBe(0.74);
     expect(computeOverlayPillFitScale(0, 140)).toBe(1);
     expect(computeOverlayPillFitScale(140, 0)).toBe(1);

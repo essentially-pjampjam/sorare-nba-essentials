@@ -1843,9 +1843,17 @@ export function extractPlayerSlugFromHref(href: string): string | null {
 function extractCardSlugFromSingleHref(rawHref: string): string | null {
   // Always inspect explicit ?card=<slug> query parameter BEFORE /cards/<seg> path segments
   // because Sorare gallery URLs use `/nba/my-cards/cards/limited?card=<card-slug>`.
-  const queryMatch = rawHref.match(/[?&]card=([a-z0-9_-]+)/i);
-  const fromQuery = isLikelyIndividualCardSlug(queryMatch?.[1]);
-  if (fromQuery) return fromQuery;
+  const queryMatch = rawHref.match(/[?&]card=([^&#]+)/i);
+  if (queryMatch?.[1]) {
+    let decoded = queryMatch[1];
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      // Keep raw value if malformed percent-encoding
+    }
+    const fromQuery = isLikelyIndividualCardSlug(decoded);
+    if (fromQuery) return fromQuery;
+  }
 
   const pathMatch = rawHref.match(
     /\/(?:nba\/)?cards\/(?:(?:common|limited|rare|super[_-]rare|unique|pro|all)\/)?([a-z0-9_-]+)/i,
@@ -1938,12 +1946,14 @@ export interface TopBarDockPlacement {
   right: number;
   popoverTop: number;
   popoverRight: number;
+  belowHeader?: boolean;
 }
 
 /**
  * Finds a clean, non-overlapping top-bar slot for the quick launcher to the left of Sorare's
  * top-right utility buttons (shopping cart, notifications, wallet, avatar) while maintaining
- * breathing space from left/center navigation items.
+ * breathing space from left/center navigation items. When a narrow viewport leaves no gap in
+ * the header bar itself, drops cleanly below the header so it never overlaps the cart or nav.
  */
 export function computeTopBarDockPlacement(params: {
   viewportWidth: number;
@@ -1966,9 +1976,9 @@ export function computeTopBarDockPlacement(params: {
       return (
         Number.isFinite(o.left) &&
         Number.isFinite(o.right) &&
-        ow >= 14 &&
+        ow >= 12 &&
         ow <= vw * 0.52 &&
-        oh >= 14 &&
+        oh >= 12 &&
         oh <= 84 &&
         o.right > 0 &&
         o.left < vw
@@ -1977,29 +1987,38 @@ export function computeTopBarDockPlacement(params: {
     .map((o) => ({
       left: Math.max(0, o.left),
       right: Math.min(vw, o.right),
+      top: o.top,
+      bottom: o.bottom,
       centerY: (o.top + o.bottom) / 2,
     }));
 
   // Vertically center with actual top-bar buttons when available, else header box.
   let centerY = 28;
-  if (validObstacles.length > 0) {
-    const ys = validObstacles.map((o) => o.centerY).sort((a, b) => a - b);
-    centerY = ys[Math.floor(ys.length / 2)];
-  } else if (
+  let headerBottom = 64;
+  if (
     params.headerRect &&
     params.headerRect.bottom > params.headerRect.top &&
     params.headerRect.bottom - params.headerRect.top <= 104
   ) {
     centerY = (params.headerRect.top + params.headerRect.bottom) / 2;
+    headerBottom = Math.round(params.headerRect.bottom);
   }
-  const top = Math.max(4, Math.round(centerY - h / 2));
+  if (validObstacles.length > 0) {
+    const ys = validObstacles.map((o) => o.centerY).sort((a, b) => a - b);
+    centerY = ys[Math.floor(ys.length / 2)];
+    const maxObsBottom = Math.max(...validObstacles.map((o) => o.bottom));
+    headerBottom = Math.max(headerBottom, Math.round(maxObsBottom + 6));
+  }
+  let top = Math.max(4, Math.round(centerY - h / 2));
+  let belowHeader = false;
 
-  // Merge overlapping or tightly adjacent horizontal obstacle intervals into clusters.
+  // Merge overlapping or tightly grouped horizontal controls (flex gaps up to 24px keep
+  // Cart + Notifications + Wallet + Profile in one unified right-side utility cluster).
   const sorted = [...validObstacles].sort((a, b) => a.left - b.left);
   const clusters: Array<{ left: number; right: number }> = [];
   for (const o of sorted) {
     const prev = clusters[clusters.length - 1];
-    if (prev && o.left <= prev.right + 6) {
+    if (prev && o.left <= prev.right + 24) {
       prev.right = Math.max(prev.right, o.right);
     } else {
       clusters.push({ left: o.left, right: o.right });
@@ -2008,7 +2027,7 @@ export function computeTopBarDockPlacement(params: {
 
   let right: number;
   if (clusters.length === 0) {
-    // Fallback well clear of typical profile + wallet + bell + shopping cart width (~250px).
+    // Fallback well clear of typical profile + wallet + bell + shopping cart width (~260px).
     right = Math.min(Math.max(edgePad, vw - w - edgePad), 270);
   } else {
     // Build all free horizontal gaps between clusters within [edgePad, vw - edgePad].
@@ -2041,7 +2060,7 @@ export function computeTopBarDockPlacement(params: {
       const desiredRightEdge = idealGap.end - gap;
       right = Math.round(vw - desiredRightEdge);
     } else {
-      // Next best: any free gap (even with tighter 6px clearance) to the left of the right cluster, widest first.
+      // Next best: any free gap (with >= 4px clearance on both sides) to the left of the right cluster, widest first.
       const leftSideGaps = freeGaps
         .filter((g) => g.boundedRightByObstacle && g.end - g.start >= w + 8)
         .sort((a, b) => b.end - b.start - (a.end - a.start));
@@ -2050,10 +2069,11 @@ export function computeTopBarDockPlacement(params: {
         const pad = Math.min(gap, Math.floor((chosen.end - chosen.start - w) / 2));
         right = Math.round(vw - (chosen.end - pad));
       } else {
-        // Fallback: anchor cleanly to the left of the rightmost cluster (shopping cart / utility group).
-        const rightCluster = clusters[clusters.length - 1];
-        const desiredRightEdge = rightCluster.left - gap;
-        right = Math.round(vw - desiredRightEdge);
+        // Header is packed at this viewport width: drop cleanly just below the header bar
+        // so the launcher NEVER sits on top of the shopping cart or navigation buttons.
+        belowHeader = true;
+        top = Math.min(120, Math.max(headerBottom + 6, top + h + 8));
+        right = edgePad;
       }
     }
 
@@ -2063,7 +2083,7 @@ export function computeTopBarDockPlacement(params: {
 
   const popoverTop = top + h + 8;
   const popoverRight = Math.max(edgePad, Math.min(right, Math.max(edgePad, vw - 310)));
-  return { top, right, popoverTop, popoverRight };
+  return { top, right, popoverTop, popoverRight, belowHeader };
 }
 
 /**

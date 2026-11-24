@@ -68,6 +68,7 @@ describe("WrappedModal", () => {
     expect(html).toContain('closedby="any"');
     expect(html).toContain('aria-labelledby="wrapped-modal-title"');
     expect(html).toContain('<h1 id="wrapped-modal-title"');
+    expect(html).toContain("jam-wrapped-tab");
     expect(html).toContain("Sorare NBA Wrapped");
     expect(html).toContain("@pjampjam");
     expect(html).toContain("Reward Hit Rate");
@@ -75,5 +76,19 @@ describe("WrappedModal", () => {
     expect(html).toContain("Share 16:9 PNG");
     expect(html).toContain("54.2");
     expect(html).toContain("Denver Nuggets");
+  });
+
+  it("renders 0% width hit-rate meter when there are no tracked lineups", () => {
+    const html = renderToStaticMarkup(
+      <WrappedModal
+        open
+        onClose={() => {}}
+        username="pjampjam"
+        progressHistory={[]}
+        galleryCards={[makeCard()]}
+      />,
+    );
+    expect(html).toContain("0% (0/0)");
+    expect(html).toContain("width:0%");
   });
 });
