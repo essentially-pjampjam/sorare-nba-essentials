@@ -1582,10 +1582,23 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(computeOverlayPillFitScale(140, 0)).toBe(1);
   });
 
-  it("wraps hover overlay pills downward without shrinking scale and rejects non-card slugs when setting tags", () => {
+  it("wraps hover overlay pills downward with constant border-radius, rejects non-card slugs, and parses ?card= detail URLs", () => {
     expect(CARD_OVERLAY_STYLES_CSS).toContain("white-space: normal !important;");
     expect(CARD_OVERLAY_STYLES_CSS).toContain("transform: none !important;");
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("border-radius: 10px;");
+    expect(CARD_OVERLAY_STYLES_CSS).not.toContain("border-radius: 999px");
     expect(CARD_OVERLAY_STYLES_CSS).toContain("overflow-wrap: anywhere;");
+
+    expect(
+      extractCardSlugFromTextOrHref(
+        "https://sorare.com/nba/my-cards/cards/limited?card=brook-lopez-19880401-2025-limited-109",
+      ),
+    ).toBe("brook-lopez-19880401-2025-limited-109");
+    expect(
+      extractCardSlugFromTextOrHref(
+        "https://sorare.com/nba/cards/brook-lopez-19880401-2025-limited-109",
+      ),
+    ).toBe("brook-lopez-19880401-2025-limited-109");
 
     expect(isValidCardTagSlug("limited")).toBe(false);
     expect(isValidCardTagSlug("brook-lopez-2025-limited-109")).toBe(true);

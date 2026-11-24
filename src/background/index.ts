@@ -17,6 +17,7 @@ import {
 import {
   AUTO_PRICE_TOP_N,
   COOLDOWN_429_MS,
+  DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
   FAST_MODE_REQUESTS_PER_MINUTE,
   FAST_MODE_SPACING_MS,
@@ -494,11 +495,26 @@ async function loadSettings(): Promise<UserSettings> {
 
 let cloudAutoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
+function resolveCloudWorkerUrl(explicit?: string, stored?: string): string {
+  const pick = (raw?: string): string => {
+    const clean = typeof raw === "string" ? raw.trim().replace(/\/+$/, "") : "";
+    if (!clean) return "";
+    if (
+      /^https:\/\/sorare-nba-essentials-tags\.[^/]+\.workers\.dev$/i.test(clean) &&
+      clean.toLowerCase() !== DEFAULT_CLOUD_SYNC_WORKER_URL.toLowerCase()
+    ) {
+      return "";
+    }
+    return clean;
+  };
+  return pick(explicit) || pick(stored) || DEFAULT_CLOUD_SYNC_WORKER_URL;
+}
+
 async function syncCloudFullStateNow(
   workerUrlOverride?: string,
 ): Promise<import("../shared/types").CloudSyncStatePayload> {
   const settings = await loadSettings();
-  const workerUrl = workerUrlOverride?.trim() || settings.cloudSyncWorkerUrl?.trim() || "";
+  const workerUrl = resolveCloudWorkerUrl(workerUrlOverride, settings.cloudSyncWorkerUrl);
   if (!workerUrl) {
     throw new Error("Configure a valid HTTPS Cloudflare Worker URL first.");
   }
@@ -513,6 +529,7 @@ async function syncCloudFullStateNow(
   await chrome.storage.local.set({
     [SETTINGS_KEY]: {
       ...publicSettings,
+      cloudSyncWorkerUrl: workerUrl,
       cloudLastSyncedAtIso: res.updatedAtIso ?? new Date().toISOString(),
     },
   });
@@ -526,8 +543,9 @@ function scheduleAutoCloudSync(): void {
   cloudAutoSyncTimer = setTimeout(() => {
     cloudAutoSyncTimer = null;
     void loadSettings().then((s) => {
-      if (s.cloudSyncUsername && s.cloudSyncWorkerUrl) {
-        return syncCloudFullStateNow(s.cloudSyncWorkerUrl);
+      const workerUrl = resolveCloudWorkerUrl(undefined, s.cloudSyncWorkerUrl);
+      if (s.cloudSyncUsername && workerUrl) {
+        return syncCloudFullStateNow(workerUrl);
       }
       return undefined;
     }).catch(() => undefined);
@@ -541,7 +559,7 @@ async function pullAndMergeCloudState(
   restored: { tags: number; rosters: number; progress: number };
 }> {
   const current = await loadSettings();
-  const workerUrl = workerUrlOverride?.trim() || current.cloudSyncWorkerUrl?.trim() || "";
+  const workerUrl = resolveCloudWorkerUrl(workerUrlOverride, current.cloudSyncWorkerUrl);
   const pulled = await pullCloudSyncState(workerUrl);
 
   const mergedTags = { ...pulled.tags, ...(current.cardTags ?? {}) };
@@ -635,7 +653,7 @@ async function saveSettings(
   }
   applyNetworkMode(next);
   syncAlertTrackerAlarm(next);
-  if (!options?.skipCloudSync && next.cloudSyncUsername && next.cloudSyncWorkerUrl) {
+  if (!options?.skipCloudSync && next.cloudSyncUsername && resolveCloudWorkerUrl(undefined, next.cloudSyncWorkerUrl)) {
     const syncTriggers: Array<keyof UserSettings> = [
       "cardTags",
       "savedRosters",
@@ -2258,23 +2276,29 @@ async function handleMessage(
         return { ok: true, data: points };
       }
       case "CLOUD_START_AUTH": {
-        const challenge = await startCloudBioAuth(msg.workerUrl, msg.username);
+        const current = await loadSettings();
+        const url = resolveCloudWorkerUrl(msg.workerUrl, current.cloudSyncWorkerUrl);
+        const challenge = await startCloudBioAuth(url, msg.username);
         return { ok: true, data: challenge };
       }
       case "CLOUD_VERIFY_AUTH": {
+        const current = await loadSettings();
+        const url = resolveCloudWorkerUrl(msg.workerUrl, current.cloudSyncWorkerUrl);
         const verified = await verifyCloudBioAuth(
-          msg.workerUrl,
+          url,
           msg.username,
           msg.challengeCode,
         );
         await saveSettings({
-          cloudSyncWorkerUrl: msg.workerUrl.trim(),
+          cloudSyncWorkerUrl: url,
           cloudSyncUsername: verified.username,
         });
         return { ok: true, data: verified };
       }
       case "CLOUD_PUSH_TAGS": {
-        const res = await pushCloudCardTags(msg.workerUrl, msg.tags);
+        const current = await loadSettings();
+        const url = resolveCloudWorkerUrl(msg.workerUrl, current.cloudSyncWorkerUrl);
+        const res = await pushCloudCardTags(url, msg.tags);
         return { ok: true, data: res };
       }
       case "CLOUD_FETCH_PUBLIC_TAGS": {
@@ -2282,8 +2306,8 @@ async function handleMessage(
         // Content scripts must never override the configured worker URL (prevents SSRF).
         const url =
           sender && isExtensionPageSender(sender)
-            ? (msg.workerUrl ?? settings.cloudSyncWorkerUrl)
-            : settings.cloudSyncWorkerUrl;
+            ? resolveCloudWorkerUrl(msg.workerUrl, settings.cloudSyncWorkerUrl)
+            : resolveCloudWorkerUrl(undefined, settings.cloudSyncWorkerUrl);
         const res = await fetchPublicCloudTags(url, msg.username);
         return { ok: true, data: res };
       }
@@ -2297,7 +2321,7 @@ async function handleMessage(
       }
       case "CLOUD_OAUTH_LOGIN": {
         const current = await loadSettings();
-        const workerUrl = msg.workerUrl?.trim() || current.cloudSyncWorkerUrl?.trim() || "";
+        const workerUrl = resolveCloudWorkerUrl(msg.workerUrl, current.cloudSyncWorkerUrl);
         const loginRes = await loginWithSorareOAuth(workerUrl);
         await saveSettings(
           {
@@ -2327,8 +2351,9 @@ async function handleMessage(
         const current = await loadSettings();
         const nextTags = setCardTagInMap(current.cardTags ?? {}, cleanSlug, msg.tag ?? null);
         const updated = await saveSettings({ cardTags: nextTags });
-        if (updated.cloudSyncUsername && updated.cloudSyncWorkerUrl) {
-          void pushCloudCardTags(updated.cloudSyncWorkerUrl, updated.cardTags ?? nextTags).catch(() => undefined);
+        const workerUrl = resolveCloudWorkerUrl(undefined, updated.cloudSyncWorkerUrl);
+        if (updated.cloudSyncUsername && workerUrl) {
+          void pushCloudCardTags(workerUrl, updated.cardTags ?? nextTags).catch(() => undefined);
         }
         return { ok: true, data: updated.cardTags ?? nextTags };
       }

@@ -2,11 +2,13 @@ import { mergeApiAndDomLineups } from "../shared/domLineupMerge";
 import {
   AlertCircle,
   BookOpen,
+  Cloud,
   Zap,
   Heart,
   KeyRound,
   Layers,
   Loader2,
+  LogIn,
   Maximize2,
   MoreHorizontal,
   Pencil,
@@ -25,6 +27,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { analyzeCollections } from "../calculators/collectionEssenceMath";
 import { normalizeSavedRosters, setCardTagInMap } from "../calculators/cardTagsMath";
 import {
+  DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
   RARITIES,
   RARITY_META,
@@ -54,6 +57,7 @@ import {
   cancelScan,
   clearCache,
   clearWatchlistAlerts,
+  cloudOAuthLogin,
   connectProgressPort,
   dismissUpdate,
   fetchBargains,
@@ -253,6 +257,10 @@ export function App() {
   const [showCmdPalette, setShowCmdPalette] = useState<boolean>(false);
   const [focusApiKeyInSettings, setFocusApiKeyInSettings] =
     useState<boolean>(false);
+  const [isHeaderOAuthBusy, setIsHeaderOAuthBusy] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    "appearance" | "gameplay" | "account" | "data" | undefined
+  >(undefined);
   const scanResultRef = useRef<ScanResult | null>(null);
   scanResultRef.current = scanResult;
 
@@ -1169,29 +1177,83 @@ export function App() {
           {/* Row 1: username (left), Fast Mode bolt, Refresh, Guides, overflow menu */}
           <div className="flex items-center gap-1.5">
             {isDashboardMode && (
-              <span className="jam-logo-badge flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg">
+              <span className="jam-logo-badge flex h-7 w-7 shrink-0 items-center justify-center">
                 <img src="/logo.png" alt="pjampjam's Sorare NBA Essentials" className="h-full w-full object-contain" />
               </span>
             )}
 
-            <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1">
               {settings.username && !editingUsername ? (
-                <button
-                  type="button"
-                  onClick={() => setEditingUsername(true)}
-                  className="glass-pill inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-semibold text-slate-100 hover:border-sky-400/50"
-                  title="Change the Sorare manager"
-                >
-                  <span className="truncate">@{settings.username}</span>
-                  <Pencil className="h-2.5 w-2.5 shrink-0 text-slate-400" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setEditingUsername(true)}
+                    className="glass-pill inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-semibold text-slate-100 hover:border-sky-400/50"
+                    title="Change the Sorare manager"
+                  >
+                    <span className="truncate">@{settings.username}</span>
+                    <Pencil className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+                  </button>
+                  {settings.cloudSyncUsername ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsInitialTab("account");
+                        setShowSettings(true);
+                      }}
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10.5px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                      title={`Signed in via Sorare OAuth (@${settings.cloudSyncUsername}) - click for Cloud Sync settings`}
+                      aria-label="Cloud Sync connected, open Account settings"
+                    >
+                      <Cloud className="h-3 w-3 shrink-0 text-emerald-300" />
+                      <span className="hidden min-[380px]:inline">Synced</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isHeaderOAuthBusy}
+                      onClick={() => {
+                        if (isHeaderOAuthBusy) return;
+                        setIsHeaderOAuthBusy(true);
+                        setError(null);
+                        void cloudOAuthLogin(DEFAULT_CLOUD_SYNC_WORKER_URL)
+                          .then(async (res) => {
+                            const refreshed = await getSettings();
+                            setSettings(refreshed);
+                            if (!refreshed.username && res.username) {
+                              setUsernameDraft(res.username);
+                              void updateSettings({ username: res.username });
+                            }
+                          })
+                          .catch((err) => {
+                            setError(
+                              err instanceof Error ? err.message : "Sorare OAuth sign-in failed.",
+                            );
+                          })
+                          .finally(() => {
+                            setIsHeaderOAuthBusy(false);
+                          });
+                      }}
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/18 px-2 text-[10.5px] font-semibold text-sky-200 transition hover:bg-sky-500/28 disabled:opacity-50"
+                      title="1-click Sign in with Sorare OAuth for cross-device Cloud Sync"
+                      aria-label="Sign in with Sorare"
+                    >
+                      {isHeaderOAuthBusy ? (
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                      ) : (
+                        <LogIn className="h-3 w-3 shrink-0" />
+                      )}
+                      <span>{isHeaderOAuthBusy ? "..." : "Sign in"}</span>
+                    </button>
+                  )}
+                </>
               ) : (
                 <form
                   onSubmit={(e) => {
                     void handleSubmitUsername(e);
                     setEditingUsername(false);
                   }}
-                  className="flex items-center gap-1"
+                  className="flex w-full items-center gap-1"
                 >
                   <input
                     type="text"
@@ -2129,6 +2191,7 @@ export function App() {
             version={version}
             settings={settings}
             focusApiKey={focusApiKeyInSettings}
+            initialTab={settingsInitialTab}
             onUpdateSettings={(patch) => void updateSettings(patch)}
             onOpenTierEditor={() => setShowTierEditor(true)}
             onOpenWhatsNew={() => {
@@ -2145,6 +2208,7 @@ export function App() {
             onReloadExtension={() => void reloadExtension()}
             onClose={() => {
               setFocusApiKeyInSettings(false);
+              setSettingsInitialTab(undefined);
               setShowSettings(false);
             }}
           />

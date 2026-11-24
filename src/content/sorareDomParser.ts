@@ -2122,6 +2122,7 @@ export const CARD_OVERLAY_STYLES_CSS = `
         white-space: nowrap !important;
         overflow: hidden;
         text-overflow: ellipsis;
+        border-radius: 10px;
         max-width: var(--jam-safe-w, calc(100% - 62px));
         will-change: max-height, padding;
       }
@@ -2133,7 +2134,6 @@ export const CARD_OVERLAY_STYLES_CSS = `
         word-break: break-word;
         overflow-wrap: anywhere;
         line-height: 1.28 !important;
-        border-radius: 10px !important;
         padding: 3.5px 7.5px !important;
         max-width: var(--jam-safe-w, calc(100% - 62px)) !important;
         transform: none !important;
@@ -2197,7 +2197,6 @@ export const CARD_OVERLAY_STYLES_CSS = `
       @media (prefers-reduced-motion: no-preference) {
         .jamassist-card-overlay-pill {
           transition:
-            border-radius 160ms ease,
             padding 160ms ease,
             box-shadow 160ms ease;
         }

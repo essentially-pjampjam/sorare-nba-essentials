@@ -20,6 +20,23 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp11",
+    title: "v3.0.1-exp11: Top-Left Header Sorare Sign-In & Custom Worker Subdomain",
+    items: [
+      "Added a 1-click Sign in / Synced button right next to @username in the top-left of the Side Panel header so Sorare OAuth & Cloud Sync is always one click away.",
+      "Switched the hosted M5 sync endpoint cleanly to pps-essentials.workers.dev and auto-migrated any previously saved Worker URL.",
+    ],
+  },
+  {
+    version: "3.0.1-exp10",
+    title: "v3.0.1-exp10: Live 1-Click Sorare Login, ?card= Detail Tags & Hover Corner Polish",
+    items: [
+      "Deployed the hosted M5 Cloudflare Worker & D1 sync backend and baked it in as default: click Sign in with Sorare in Settings -> Account with zero URL setup.",
+      "Enabled the interactive card Tag button cleanly left of List my Card on both ?card= gallery drawers (/nba/my-cards/cards/limited?card=...) and standalone card pages (/nba/cards/...).",
+      "Kept smooth uniform 10px corners on card hover overlay pills, cleared stale overlays when navigating away from galleries, and removed corner clipping around the extension logo.",
+    ],
+  },
+  {
     version: "3.0.1-exp9",
     title: "v3.0.1-exp9: Restore On-Page Floating Dock & Card Overlays",
     items: [

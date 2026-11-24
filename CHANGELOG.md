@@ -2,6 +2,25 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp11 (2026-11-24)
+
+Added:
+- Top-Left Header Sorare Sign-In / Synced Button (`App.tsx`, `SettingsModal.tsx`): added a compact 1-click **Sign in** button immediately next to `@username` in the top-left of the Side Panel header that launches Sorare OAuth and flips to an emerald **Synced** pill opening **Settings -> Account** on click.
+
+Changed:
+- Anonymous Worker Subdomain (`constants.ts`, `background/index.ts`, `SettingsModal.tsx`): moved the hosted M5 Cloud Sync Worker endpoint to `https://sorare-nba-essentials-tags.pps-essentials.workers.dev` and automatically migrate any legacy `sorare-nba-essentials-tags.*.workers.dev` URLs stored locally.
+
+## 3.0.1-exp10 (2026-11-24)
+
+Added:
+- Live M5 Cloudflare Worker & Zero-Setup 1-Click Sorare Login (`wrangler.toml`, `constants.ts`, `background/index.ts`, `SettingsModal.tsx`): deployed `https://sorare-nba-essentials-tags.pps-essentials.workers.dev` backed by D1 `sorare-essentials-tags` and baked it in as the built-in default so clicking **Sign in with Sorare** works immediately without typing or pasting a URL (with custom Worker URL & bio fallback neatly inside `Advanced`).
+- `?card=` Drawer Detail Tagging (`sorareDetector.ts`): `injectCardDetailTagControl()` now resolves `?card=<slug>` drawer URLs (e.g. `/nba/my-cards/cards/limited?card=...`) as well as `/nba/cards/<slug>` and scopes `List my Card` detection to open card dialogs first.
+
+Fixed:
+- Smooth Hover Pill Corners (`sorareDomParser.ts`, `sorareDetector.ts`): kept a uniform `border-radius: 10px` at rest and on hover so card overlay corners never snap or look jagged when wrapping downward.
+- Stuck Top-Left Orphan Badge & Route Hygiene (`sorareDetector.ts`): clears stale card overlays on pathname changes and rejects oversized non-card containers when attaching grid wrappers.
+- Sharp Logo Edges (`App.tsx`, `SettingsModal.tsx`, `LoadingStage.tsx`, `sorareDetector.ts`): removed rounded corner clipping around the extension logo badge so every edge renders crisp.
+
 ## 3.0.1-exp9 (2026-11-24)
 
 Fixed:

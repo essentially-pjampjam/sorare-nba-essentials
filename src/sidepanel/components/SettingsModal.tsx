@@ -19,7 +19,11 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { normalizeCloudWorkerUrl } from "../../calculators/cardTagsMath";
-import { APP_THEMES, RARITIES } from "../../shared/constants";
+import {
+  APP_THEMES,
+  DEFAULT_CLOUD_SYNC_WORKER_URL,
+  RARITIES,
+} from "../../shared/constants";
 import type {
   CloudAuthChallenge,
   LauncherPosition,
@@ -62,6 +66,7 @@ interface SettingsModalProps {
   version: string;
   settings: UserSettings;
   focusApiKey?: boolean;
+  initialTab?: SettingsTabId;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onOpenTierEditor: () => void;
   onOpenWhatsNew?: () => void;
@@ -74,6 +79,7 @@ export function SettingsModal({
   version,
   settings,
   focusApiKey = false,
+  initialTab,
   onUpdateSettings,
   onOpenTierEditor,
   onOpenWhatsNew,
@@ -85,11 +91,19 @@ export function SettingsModal({
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
-    focusApiKey ? "account" : "appearance",
+    initialTab ?? (focusApiKey ? "account" : "appearance"),
   );
-  const [workerUrlDraft, setWorkerUrlDraft] = useState(
-    () => settings.cloudSyncWorkerUrl ?? "",
-  );
+  const [workerUrlDraft, setWorkerUrlDraft] = useState(() => {
+    const raw = (settings.cloudSyncWorkerUrl ?? "").trim().replace(/\/+$/, "");
+    if (
+      !raw ||
+      (/^https:\/\/sorare-nba-essentials-tags\.[^/]+\.workers\.dev$/i.test(raw) &&
+        raw.toLowerCase() !== DEFAULT_CLOUD_SYNC_WORKER_URL.toLowerCase())
+    ) {
+      return DEFAULT_CLOUD_SYNC_WORKER_URL;
+    }
+    return raw;
+  });
   const [cloudChallenge, setCloudChallenge] = useState<CloudAuthChallenge | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudMsg, setCloudMsg] = useState<string | null>(null);
@@ -313,7 +327,7 @@ export function SettingsModal({
           <img
             src="/logo.png"
             alt="pjampjam's Sorare NBA Essentials"
-            className="h-8 w-8 shrink-0 rounded-lg object-contain"
+            className="h-8 w-8 shrink-0 object-contain"
           />
           <div className="min-w-0">
             <h2
@@ -796,54 +810,21 @@ export function SettingsModal({
             stay strictly local.
           </p>
 
-          <div className="flex gap-1.5">
-            <input
-              type="url"
-              value={workerUrlDraft}
-              onChange={(e) => setWorkerUrlDraft(e.target.value)}
-              placeholder="https://sorare-tags.your-subdomain.workers.dev"
-              aria-label="Cloudflare Worker URL"
-              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const trimmed = workerUrlDraft.trim();
-                if (!trimmed) {
-                  onUpdateSettings({ cloudSyncWorkerUrl: "" });
-                  setCloudMsg("Cleared Worker URL.");
-                  return;
-                }
-                const normalized = normalizeCloudWorkerUrl(trimmed);
-                if (!normalized) {
-                  setCloudMsg("Enter a valid HTTPS Worker URL (or http://localhost for dev).");
-                  return;
-                }
-                setWorkerUrlDraft(normalized);
-                onUpdateSettings({ cloudSyncWorkerUrl: normalized });
-                setCloudMsg("Saved Worker URL.");
-              }}
-              className="rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-[10.5px] font-semibold text-slate-200 hover:border-sky-400/40"
-            >
-              Save
-            </button>
-          </div>
-
           {!settings.cloudSyncUsername ? (
             <div className="mt-2.5 space-y-2">
               <button
                 type="button"
-                disabled={cloudBusy || !workerUrlDraft.trim()}
+                disabled={cloudBusy}
                 onClick={async () => {
-                  const normalized = normalizeCloudWorkerUrl(workerUrlDraft);
-                  if (!normalized) {
-                    setCloudMsg("Save a valid HTTPS Worker URL first.");
-                    return;
-                  }
+                  const targetRaw =
+                    workerUrlDraft.trim() || DEFAULT_CLOUD_SYNC_WORKER_URL;
+                  const normalized =
+                    normalizeCloudWorkerUrl(targetRaw) ?? DEFAULT_CLOUD_SYNC_WORKER_URL;
                   setCloudBusy(true);
                   setCloudMsg(null);
                   try {
                     const res = await cloudOAuthLogin(normalized);
+                    setWorkerUrlDraft(normalized);
                     onUpdateSettings({
                       cloudSyncWorkerUrl: normalized,
                       cloudSyncUsername: res.username,
@@ -860,16 +841,49 @@ export function SettingsModal({
                     setCloudBusy(false);
                   }
                 }}
-                className="w-full rounded-lg border border-sky-400/50 bg-gradient-to-r from-sky-500/25 via-indigo-500/20 to-sky-500/25 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-40"
+                className="w-full cursor-pointer rounded-lg border border-sky-400/50 bg-gradient-to-r from-sky-500/25 via-indigo-500/20 to-sky-500/25 px-3 py-2 text-[11.5px] font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-40"
               >
                 {cloudBusy ? "Connecting to Sorare..." : "Sign in with Sorare"}
               </button>
 
               <details className="rounded-lg border border-white/8 bg-[#111726]/70 px-2.5 py-1.5 text-[10px] text-slate-400">
                 <summary className="cursor-pointer font-semibold text-slate-300 hover:text-white">
-                  Manual Profile Code Verification Fallback
+                  Advanced: Custom Worker URL &amp; Bio Verification Fallback
                 </summary>
                 <div className="mt-2 space-y-2">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="url"
+                      value={workerUrlDraft}
+                      onChange={(e) => setWorkerUrlDraft(e.target.value)}
+                      placeholder={DEFAULT_CLOUD_SYNC_WORKER_URL}
+                      aria-label="Cloudflare Worker URL"
+                      className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0b101b] px-2.5 py-1.5 text-[10.5px] text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = workerUrlDraft.trim();
+                        if (!trimmed) {
+                          setWorkerUrlDraft(DEFAULT_CLOUD_SYNC_WORKER_URL);
+                          onUpdateSettings({ cloudSyncWorkerUrl: DEFAULT_CLOUD_SYNC_WORKER_URL });
+                          setCloudMsg("Reset to default hosted Worker URL.");
+                          return;
+                        }
+                        const normalized = normalizeCloudWorkerUrl(trimmed);
+                        if (!normalized) {
+                          setCloudMsg("Enter a valid HTTPS Worker URL (or http://localhost for dev).");
+                          return;
+                        }
+                        setWorkerUrlDraft(normalized);
+                        onUpdateSettings({ cloudSyncWorkerUrl: normalized });
+                        setCloudMsg("Saved Worker URL.");
+                      }}
+                      className="rounded-lg border border-white/10 bg-[#0b101b] px-2.5 py-1 text-[10px] font-semibold text-slate-200 hover:border-sky-400/40"
+                    >
+                      Save
+                    </button>
+                  </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
@@ -955,13 +969,17 @@ export function SettingsModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={cloudBusy || !workerUrlDraft.trim()}
+                  disabled={cloudBusy}
                   onClick={async () => {
+                    const targetUrl =
+                      normalizeCloudWorkerUrl(workerUrlDraft.trim() || DEFAULT_CLOUD_SYNC_WORKER_URL) ??
+                      DEFAULT_CLOUD_SYNC_WORKER_URL;
                     setCloudBusy(true);
                     setCloudMsg(null);
                     try {
-                      const res = await cloudSyncNow(workerUrlDraft);
+                      const res = await cloudSyncNow(targetUrl);
                       onUpdateSettings({
+                        cloudSyncWorkerUrl: targetUrl,
                         cloudLastSyncedAtIso: res.updatedAtIso ?? new Date().toISOString(),
                       });
                       setCloudMsg(

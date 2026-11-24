@@ -109,6 +109,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   let publicGalleryTagsUser = "";
   let publicGalleryTagsMap: Record<string, string> = {};
   let lastHref = window.location.href;
+  let lastPathname = window.location.pathname;
   let observerTimer: number | null = null;
   let activeHighlightedTile: HTMLElement | null = null;
   let activeHighlightTimer: number | null = null;
@@ -1434,12 +1435,12 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         height: 26px;
         padding: 0;
         box-sizing: border-box;
-        border-radius: 7px;
+        border-radius: 0;
         display: flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        overflow: hidden;
+        overflow: visible;
         background: transparent;
         filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.5));
         transition: scale 180ms ease-out;
@@ -2478,8 +2479,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   }
 
   function injectCardDetailTagControl(): void {
-    const m = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
-    const rawSlug = m?.[1]?.toLowerCase() ?? "";
+    const rawSlug = extractCardSlugFromTextOrHref(window.location.href) ?? "";
     if (!rawSlug || !isValidContentCardSlug(rawSlug)) {
       document.querySelectorAll<HTMLElement>(".jamassist-detail-tag-wrap").forEach((el) => el.remove());
       return;
@@ -2493,10 +2493,13 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     if (existing) return;
 
     document.querySelectorAll<HTMLElement>(".jamassist-detail-tag-wrap").forEach((el) => el.remove());
-    const mainEl = document.querySelector("main") ?? document.body;
-    if (!mainEl) return;
+    const visibleDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find((d) =>
+      isElementVisible(d),
+    );
+    const searchRoot = visibleDialog ?? document.querySelector("main") ?? document.body;
+    if (!searchRoot) return;
 
-    const buttons = mainEl.querySelectorAll<HTMLElement>("button, a");
+    const buttons = searchRoot.querySelectorAll<HTMLElement>("button, a");
     let listBtn: HTMLElement | null = null;
     for (const el of buttons) {
       const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
@@ -2626,20 +2629,28 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 link;
               // Attach overlay to the non-scaled outer wrapper when safe so Chromium hover transitions never blur pills.
               const parentEl = container.parentElement;
+              const containerRect = container.getBoundingClientRect();
+              const parentRect = parentEl?.getBoundingClientRect() ?? containerRect;
+              const vw = window.innerWidth || 1280;
               const useOuterHost =
                 Boolean(parentEl) &&
                 parentEl !== document.body &&
-                !/^(BODY|MAIN|SECTION|UL)$/i.test(parentEl!.tagName) &&
+                !/^(BODY|MAIN|SECTION|UL|HEADER|NAV|ASIDE|FOOTER)$/i.test(parentEl!.tagName) &&
                 parentEl!.querySelectorAll(
                   'a[href*="/nba/cards/"], a[href*="/cards/"], a[href*="/nba/players/"], a[href*="card="], a[href*="player="]',
-                ).length === 1;
+                ).length === 1 &&
+                parentRect.width >= 56 &&
+                parentRect.height >= 56 &&
+                parentRect.width <= containerRect.width + 64 &&
+                parentRect.height <= containerRect.height + 110 &&
+                parentRect.width < vw * 0.55;
               const hostContainer = useOuterHost ? parentEl! : container;
               if (hostContainer.querySelector(".jamassist-card-overlay-pill")) continue;
-              const containerRect = container.getBoundingClientRect();
-              const rawHostRect = hostContainer.getBoundingClientRect();
               const rect =
-                rawHostRect.width >= 56 && rawHostRect.height >= 56 ? rawHostRect : containerRect;
-              if (rect.width < 56 || rect.height < 56) continue;
+                useOuterHost && parentRect.width >= 56 && parentRect.height >= 56
+                  ? parentRect
+                  : containerRect;
+              if (rect.width < 56 || rect.height < 56 || rect.width > 420 || rect.height > 620) continue;
 
               const routeRarity = detectRarityFromHrefOrRoute(null, hrefAttr);
               let slug = extractPlayerSlugFromHref(hrefAttr);
@@ -2718,7 +2729,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
                 pill.style.zIndex = "20";
                 pill.style.pointerEvents = "none";
                 pill.style.padding = compactTile ? "1.5px 5.5px" : "2.5px 7.5px";
-                pill.style.borderRadius = "999px";
+                pill.style.borderRadius = "10px";
                 pill.style.fontSize = compactTile ? "9px" : "10px";
                 pill.style.fontWeight = "700";
                 pill.style.letterSpacing = "0.01em";
@@ -2842,6 +2853,11 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   }
 
   const handleSpaNavigation = () => {
+    const pathnameChanged = window.location.pathname !== lastPathname;
+    if (pathnameChanged) {
+      lastPathname = window.location.pathname;
+      clearDecoratedCardOverlays();
+    }
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
       autoOpenedThisRoute = false;

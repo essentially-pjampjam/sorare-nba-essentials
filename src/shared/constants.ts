@@ -457,7 +457,8 @@ export const SORARE_OAUTH_CLIENT_ID =
   "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8";
 export const SORARE_OAUTH_AUTHORIZE_URL = "https://sorare.com/oauth/authorize";
 export const SORARE_OAUTH_CALLBACK_PATH = "sorare-callback";
-export const DEFAULT_CLOUD_SYNC_WORKER_URL = "";
+export const DEFAULT_CLOUD_SYNC_WORKER_URL =
+  "https://sorare-nba-essentials-tags.pps-essentials.workers.dev";
 
 export interface LeagueEssenceMissionDef {
   id: string;
