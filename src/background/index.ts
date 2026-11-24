@@ -1,4 +1,5 @@
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
+import { setCardTagInMap } from "../calculators/cardTagsMath";
 import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } from "../calculators/lineupOptimizerMath";
 import { selectOpenGameWeek } from "../calculators/countdownMath";
 import { selectDailyPickerWindow } from "../calculators/dailySlateMath";
@@ -38,6 +39,7 @@ import type {
   BargainListing,
   BargainMode,
   BargainsResult,
+  CardTag,
   CollectionRaw,
   CraftPoolResult,
   Currency,
@@ -119,6 +121,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_WALLET_FROM_CONTENT",
   "DETECTED_LINEUPS_FROM_CONTENT",
   "CLOUD_FETCH_PUBLIC_TAGS",
+  "SET_CARD_TAG_FROM_CONTENT",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -428,8 +431,30 @@ async function loadSettings(): Promise<UserSettings> {
           cashSymbol: stored.walletBalance?.cashSymbol ?? "€",
           ethAmount: stored.walletBalance?.ethAmount ?? null,
           cluesCount: stored.walletBalance?.cluesCount ?? null,
+          energyAmount: stored.walletBalance?.energyAmount ?? null,
           updatedAt: stored.walletBalance?.updatedAt ?? null,
         },
+        starDisplayMode:
+          stored.starDisplayMode === "vertical" ||
+          stored.starDisplayMode === "constellation" ||
+          stored.starDisplayMode === "number_star" ||
+          stored.starDisplayMode === "both" ||
+          stored.starDisplayMode === "number_only"
+            ? stored.starDisplayMode
+            : "vertical",
+        launcherPosition:
+          stored.launcherPosition === "bottom_center" ||
+          stored.launcherPosition === "bottom_right" ||
+          stored.launcherPosition === "bottom_left" ||
+          stored.launcherPosition === "top_center" ||
+          stored.launcherPosition === "middle_left" ||
+          stored.launcherPosition === "middle_right"
+            ? stored.launcherPosition
+            : "bottom_center",
+        showCardOverlays:
+          typeof stored.showCardOverlays === "boolean"
+            ? stored.showCardOverlays
+            : true,
         autoShowInPageWizards:
           typeof stored.autoShowInPageWizards === "boolean"
             ? stored.autoShowInPageWizards
@@ -480,8 +505,26 @@ async function saveSettings(
       autoOpenOnSorare: next.autoOpenOnSorare,
       autoShowInPageWizards: next.autoShowInPageWizards ?? true,
       trackDailyTasks: next.trackDailyTasks ?? true,
+      launcherPosition: next.launcherPosition ?? "bottom_center",
+      showCardOverlays: next.showCardOverlays ?? true,
     },
   });
+  if (patch.cardTags !== undefined || patch.username !== undefined) {
+    try {
+      const existingOverlay = await chrome.storage.local.get(OVERLAY_LOOKUP_KEY);
+      const prevOverlay = (existingOverlay[OVERLAY_LOOKUP_KEY] as Record<string, unknown> | undefined) ?? {};
+      await chrome.storage.local.set({
+        [OVERLAY_LOOKUP_KEY]: {
+          ...prevOverlay,
+          ownCardTags: next.cardTags ?? {},
+          ownUsername: next.username ?? "",
+          updatedAt: Date.now(),
+        },
+      });
+    } catch {
+      // Ignore overlay storage sync error
+    }
+  }
   if (workerUrlChanged) {
     await clearCloudSession();
   }
@@ -1025,7 +1068,7 @@ async function fetchGalleryForLineups(
   if (!forceRefresh) {
     const cached = await getCached<GalleryResult>(cacheKey);
     if (cached) {
-      void syncOverlayLookup(cached.value.cards);
+      void syncOverlayLookup(cached.value.cards, cached.value.commonCards ?? [], cached.value.username);
       const [domLineups, , pageLineups] = await Promise.all([
         readStoredDomLineups(),
         syncSealedStatesFromOpenTabs(),
@@ -1131,7 +1174,7 @@ async function fetchGalleryForLineups(
         injuriesByName: result.injuriesByName,
         gamesPerTeam: result.gamesPerTeam,
       });
-      await syncOverlayLookup(result.cards);
+      await syncOverlayLookup(result.cards, result.commonCards ?? [], result.username, true);
       await recordProProgress(
         [...currentLineups, ...pageLineupsForHistory(pageLineups?.lineups ?? [])],
         leaderboardBenchmarks ?? [],
@@ -1157,28 +1200,108 @@ async function fetchGalleryForLineups(
   return task;
 }
 
-async function syncOverlayLookup(cards: GalleryCard[]): Promise<void> {
+interface RarityOverlayBucket {
+  ownedPlayerSlugs: string[];
+  firstOwnerPlayerSlugs: string[];
+  hotByPlayerSlug: Record<string, string>;
+}
+
+function buildRarityOverlayBucket(cards: GalleryCard[]): RarityOverlayBucket {
+  const ownedPlayerSlugs = [...new Set(cards.map((c) => c.playerSlug))];
+  const firstOwnerPlayerSlugs = [
+    ...new Set(cards.filter((c) => c.isFirstOwner).map((c) => c.playerSlug)),
+  ];
+  const hotByPlayerSlug: Record<string, string> = {};
+  for (const c of cards) {
+    if (hotByPlayerSlug[c.playerSlug]) continue;
+    if (isInactiveThisSeason(c)) continue;
+    const shift = evaluateStarTierShift(c.l10, c.l5);
+    if (shift.direction === "value_lock" && shift.label) {
+      hotByPlayerSlug[c.playerSlug] = shift.label;
+    } else if (c.l5 !== null && c.l10 !== null && c.l5 - c.l10 >= 3.5) {
+      hotByPlayerSlug[c.playerSlug] = `+${(c.l5 - c.l10).toFixed(1)} 🔥`;
+    }
+  }
+  return { ownedPlayerSlugs, firstOwnerPlayerSlugs, hotByPlayerSlug };
+}
+
+async function syncOverlayLookup(
+  cards: GalleryCard[],
+  commonCards: GalleryCard[] = [],
+  scannedUsername?: string,
+  pruneStaleTags = false,
+): Promise<void> {
   try {
-    const ownedPlayerSlugs = [...new Set(cards.map((c) => c.playerSlug))];
-    const firstOwnerPlayerSlugs = [
-      ...new Set(cards.filter((c) => c.isFirstOwner).map((c) => c.playerSlug)),
-    ];
-    const hotByPlayerSlug: Record<string, string> = {};
-    for (const c of cards) {
-      if (hotByPlayerSlug[c.playerSlug]) continue;
-      if (isInactiveThisSeason(c)) continue;
-      const shift = evaluateStarTierShift(c.l10, c.l5);
-      if (shift.direction === "value_lock" && shift.label) {
-        hotByPlayerSlug[c.playerSlug] = shift.label;
-      } else if (c.l5 !== null && c.l10 !== null && c.l5 - c.l10 >= 3.5) {
-        hotByPlayerSlug[c.playerSlug] = `+${(c.l5 - c.l10).toFixed(1)} 🔥`;
+    const settings = await loadSettings();
+    let activeTags = settings.cardTags ?? {};
+    const cleanScannedUser = (scannedUsername ?? "").trim().toLowerCase();
+
+    // Reconcile local cardTags when a fresh full Pro gallery scan confirms cards were sold/burned.
+    if (
+      pruneStaleTags &&
+      cleanScannedUser &&
+      cleanScannedUser === settings.username &&
+      cards.length > 0 &&
+      Object.keys(activeTags).length > 0
+    ) {
+      const ownedProSlugs = new Set(cards.map((c) => c.slug.toLowerCase()));
+      const nextTags: Record<string, CardTag> = {};
+      let pruned = 0;
+      for (const [slug, tag] of Object.entries(activeTags)) {
+        if (ownedProSlugs.has(slug.toLowerCase())) {
+          nextTags[slug] = tag;
+        } else {
+          pruned += 1;
+        }
+      }
+      if (pruned > 0) {
+        const updated = await saveSettings({ cardTags: nextTags });
+        activeTags = updated.cardTags ?? nextTags;
+        if (updated.cloudSyncUsername && updated.cloudSyncWorkerUrl) {
+          void pushCloudCardTags(updated.cloudSyncWorkerUrl, activeTags).catch(() => undefined);
+        }
       }
     }
+
+    const combined = [...cards, ...commonCards];
+    const proBucket = buildRarityOverlayBucket(cards);
+    const byRarity: Record<string, RarityOverlayBucket> = {};
+    const grouped = new Map<string, GalleryCard[]>();
+    for (const c of combined) {
+      const list = grouped.get(c.rarity) ?? [];
+      list.push(c);
+      grouped.set(c.rarity, list);
+    }
+    for (const [r, list] of grouped.entries()) {
+      byRarity[r] = buildRarityOverlayBucket(list);
+    }
+
+    const byCardSlug: Record<string, { rarity: string; isFirstOwner: boolean; sealed: boolean; hotLabel?: string }> = {};
+    for (const c of combined) {
+      const shift = isInactiveThisSeason(c) ? null : evaluateStarTierShift(c.l10, c.l5);
+      const hotLabel =
+        shift?.direction === "value_lock" && shift.label
+          ? shift.label
+          : !isInactiveThisSeason(c) && c.l5 !== null && c.l10 !== null && c.l5 - c.l10 >= 3.5
+            ? `+${(c.l5 - c.l10).toFixed(1)} 🔥`
+            : undefined;
+      byCardSlug[c.slug.toLowerCase()] = {
+        rarity: c.rarity,
+        isFirstOwner: Boolean(c.isFirstOwner),
+        sealed: Boolean(c.sealed),
+        ...(hotLabel ? { hotLabel } : {}),
+      };
+    }
+
     await chrome.storage.local.set({
       [OVERLAY_LOOKUP_KEY]: {
-        ownedPlayerSlugs,
-        firstOwnerPlayerSlugs,
-        hotByPlayerSlug,
+        ownedPlayerSlugs: proBucket.ownedPlayerSlugs,
+        firstOwnerPlayerSlugs: proBucket.firstOwnerPlayerSlugs,
+        hotByPlayerSlug: proBucket.hotByPlayerSlug,
+        byRarity,
+        byCardSlug,
+        ownCardTags: activeTags,
+        ownUsername: settings.username ?? "",
         updatedAt: Date.now(),
       },
     });
@@ -2040,6 +2163,19 @@ async function handleMessage(
         await clearCloudSession();
         await saveSettings({ cloudSyncUsername: "" });
         return { ok: true, data: true };
+      }
+      case "SET_CARD_TAG_FROM_CONTENT": {
+        const cleanSlug = typeof msg.cardSlug === "string" ? msg.cardSlug.trim().toLowerCase() : "";
+        if (!cleanSlug || cleanSlug.length > 140 || !/^[a-z0-9][a-z0-9_-]*$/i.test(cleanSlug)) {
+          return { ok: false, error: "Invalid card slug" };
+        }
+        const current = await loadSettings();
+        const nextTags = setCardTagInMap(current.cardTags ?? {}, cleanSlug, msg.tag ?? null);
+        const updated = await saveSettings({ cardTags: nextTags });
+        if (updated.cloudSyncUsername && updated.cloudSyncWorkerUrl) {
+          void pushCloudCardTags(updated.cloudSyncWorkerUrl, updated.cardTags ?? nextTags).catch(() => undefined);
+        }
+        return { ok: true, data: updated.cardTags ?? nextTags };
       }
       default:
         return { ok: false, error: "Unknown request type" };

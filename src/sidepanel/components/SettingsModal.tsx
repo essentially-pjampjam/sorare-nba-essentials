@@ -2,9 +2,11 @@ import {
   Check,
   Cloud,
   Copy,
+  Database,
   Download,
   Eye,
   EyeOff,
+  Gamepad2,
   KeyRound,
   LogOut,
   Palette,
@@ -18,7 +20,14 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { normalizeCloudWorkerUrl } from "../../calculators/cardTagsMath";
 import { APP_THEMES, RARITIES } from "../../shared/constants";
-import type { CloudAuthChallenge, ProjectionSource, Rarity, UserSettings } from "../../shared/types";
+import type {
+  CloudAuthChallenge,
+  LauncherPosition,
+  ProjectionSource,
+  Rarity,
+  StarDisplayMode,
+  UserSettings,
+} from "../../shared/types";
 import {
   cloudLogout,
   pushCloudTags,
@@ -26,6 +35,26 @@ import {
   verifyCloudAuth,
 } from "../api";
 import { AlertSettingsSection } from "./AlertSettingsSection";
+import { StarRatingBadge } from "./StarRatingBadge";
+
+type SettingsTabId = "appearance" | "gameplay" | "account" | "data";
+
+const STAR_MODE_OPTIONS: Array<{ id: StarDisplayMode; label: string; hint: string }> = [
+  { id: "vertical", label: "Vertical Stars", hint: "Top-down vertical stack with half-star" },
+  { id: "constellation", label: "Constellation", hint: "Triangle (3★), Square (4★), Star cluster (5★)" },
+  { id: "number_star", label: "Number + ★", hint: "Classic compact badge (e.g. 3.5★)" },
+  { id: "both", label: "Stars + Num", hint: "Visual cluster alongside numeric value" },
+  { id: "number_only", label: "Number Only", hint: "Minimalist numeric rating" },
+];
+
+const LAUNCHER_POS_OPTIONS: Array<{ id: LauncherPosition; label: string; gridArea: string }> = [
+  { id: "top_center", label: "Top", gridArea: "col-start-2 row-start-1" },
+  { id: "middle_left", label: "Mid L", gridArea: "col-start-1 row-start-2" },
+  { id: "middle_right", label: "Mid R", gridArea: "col-start-3 row-start-2" },
+  { id: "bottom_left", label: "Bot L", gridArea: "col-start-1 row-start-3" },
+  { id: "bottom_center", label: "Bot Ctr", gridArea: "col-start-2 row-start-3" },
+  { id: "bottom_right", label: "Bot R", gridArea: "col-start-3 row-start-3" },
+];
 
 interface SettingsModalProps {
   version: string;
@@ -53,6 +82,9 @@ export function SettingsModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
+    focusApiKey ? "account" : "appearance",
+  );
   const [workerUrlDraft, setWorkerUrlDraft] = useState(
     () => settings.cloudSyncWorkerUrl ?? "",
   );
@@ -141,6 +173,9 @@ export function SettingsModal({
       autoShowInPageWizards: settings.autoShowInPageWizards ?? true,
       showEssenceMilestones: settings.showEssenceMilestones ?? false,
       trackDailyTasks: settings.trackDailyTasks ?? true,
+      starDisplayMode: settings.starDisplayMode ?? "vertical",
+      launcherPosition: settings.launcherPosition ?? "bottom_center",
+      showCardOverlays: settings.showCardOverlays ?? true,
       autoPriceTopN: settings.autoPriceTopN,
       projectionSource: settings.projectionSource,
       customProjectionsRaw: settings.customProjectionsRaw,
@@ -211,6 +246,21 @@ export function SettingsModal({
       }
       if (typeof parsed.trackDailyTasks === "boolean") {
         patch.trackDailyTasks = parsed.trackDailyTasks;
+      }
+      if (
+        parsed.starDisplayMode &&
+        STAR_MODE_OPTIONS.some((o) => o.id === parsed.starDisplayMode)
+      ) {
+        patch.starDisplayMode = parsed.starDisplayMode;
+      }
+      if (
+        parsed.launcherPosition &&
+        LAUNCHER_POS_OPTIONS.some((o) => o.id === parsed.launcherPosition)
+      ) {
+        patch.launcherPosition = parsed.launcherPosition;
+      }
+      if (typeof parsed.showCardOverlays === "boolean") {
+        patch.showCardOverlays = parsed.showCardOverlays;
       }
       if (typeof parsed.autoPriceTopN === "number" && Number.isFinite(parsed.autoPriceTopN)) {
         patch.autoPriceTopN = parsed.autoPriceTopN;
@@ -306,134 +356,237 @@ export function SettingsModal({
         </button>
       </div>
 
-      {/* Optional Sorare API Key (Fast Mode) */}
-      <div className="mb-3 rounded-xl border border-amber-400/25 bg-[#0b101b] p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-            <KeyRound className="h-3.5 w-3.5" />
-            Sorare API Key (Optional Fast Mode)
+      {/* 4-Tab Settings Navigation */}
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-[#0b101b] p-1 text-[10.5px]"
+      >
+        {(
+          [
+            { id: "appearance", label: "Appearance", Icon: Palette },
+            { id: "gameplay", label: "Gameplay", Icon: Gamepad2 },
+            { id: "account", label: "Account", Icon: KeyRound },
+            { id: "data", label: "Data", Icon: Database },
+          ] as const
+        ).map(({ id, label, Icon }) => {
+          const isActive = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`settings-tab-${id}`}
+              aria-controls={`settings-panel-${id}`}
+              aria-selected={isActive}
+              onClick={() => setActiveTab(id)}
+              className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 font-semibold transition ${
+                isActive
+                  ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/40"
+                  : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
+              }`}
+            >
+              <Icon className="h-3 w-3 shrink-0" />
+              <span className="truncate">{label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: Appearance */}
+      <div
+        role="tabpanel"
+        id="settings-panel-appearance"
+        aria-labelledby="settings-tab-appearance"
+        hidden={activeTab !== "appearance"}
+        className="space-y-3"
+      >
+        {/* Visual Theme Palette Cards */}
+        <div className="rounded-xl border border-white/10 bg-[#0b101b] p-3">
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs font-semibold text-slate-100">
+            <span className="inline-flex items-center gap-1.5">
+              <Palette className="h-3.5 w-3.5 text-amber-400" />
+              Theme &amp; Surface Palette
+            </span>
+            <div className="inline-flex rounded-lg border border-white/10 bg-[#141c2f] p-0.5 text-[10px]">
+              {(["cozy", "compact"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => onUpdateSettings({ density: d })}
+                  className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold capitalize transition ${
+                    (settings.density ?? "cozy") === d
+                      ? "bg-sky-500/25 text-sky-100"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
           </div>
-          {settings.sorareApiKey ? (
-            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-              Active
-            </span>
-          ) : (
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-              Public Mode
-            </span>
-          )}
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {APP_THEMES.map((t) => {
+              const active = settings.theme === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ theme: t.id })}
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] transition ${
+                    active
+                      ? "border-amber-400/65 bg-amber-400/12 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.12)]"
+                      : "border-white/8 bg-[#141c2f] text-slate-300 hover:border-white/25"
+                  }`}
+                >
+                  <span
+                    className="relative flex h-6 w-8 shrink-0 flex-col justify-between overflow-hidden rounded-md border border-white/25 p-1"
+                    style={{ backgroundColor: t.swatch }}
+                  >
+                    <span className="h-1 w-full rounded-full bg-white/20" />
+                    <span className="flex items-center gap-0.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                      <span className="h-1 w-3 rounded-full bg-sky-400/75" />
+                    </span>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 font-semibold">
+                      <span className="truncate">{t.label}</span>
+                      {active && <Check className="h-3 w-3 shrink-0 text-amber-300" />}
+                    </div>
+                    <div className="truncate text-[9.5px] text-slate-400">{t.description}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-          Stored <strong>locally on your device only</strong> (never sent
-          anywhere except <code className="text-slate-300">api.sorare.com</code>
-          ). Raises complexity limit 60× (500 → 30,000) for near-instant scans.
-          Find or request yours in Sorare{" "}
-          <span className="text-slate-300">
-            Settings → Account, Safety & Legal → API key
-          </span>
-          .
-        </p>
-        <div className="mt-2 flex items-center gap-1.5">
-          <div className="relative flex-1">
+
+        {/* Star Rating Visual Style Selector */}
+        <div className="rounded-xl border border-white/10 bg-[#0b101b] p-3 text-xs">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-100">Star Rating Display</span>
+            <div className="flex items-center gap-1.5">
+              <StarRatingBadge
+                stars={5}
+                mode={settings.starDisplayMode ?? "vertical"}
+                variant="card_corner"
+              />
+              <StarRatingBadge
+                stars={3.5}
+                mode={settings.starDisplayMode ?? "vertical"}
+                variant="card_corner"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {STAR_MODE_OPTIONS.map((opt) => {
+              const isSelected = (settings.starDisplayMode ?? "vertical") === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.hint}
+                  onClick={() => onUpdateSettings({ starDisplayMode: opt.id })}
+                  className={`cursor-pointer rounded-lg border px-2 py-1.5 text-left transition ${
+                    isSelected
+                      ? "border-amber-400/60 bg-amber-400/15 text-amber-200"
+                      : "border-white/8 bg-[#141c2f] text-slate-300 hover:border-white/25"
+                  }`}
+                >
+                  <div className="text-[10.5px] font-semibold">{opt.label}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Visual Mini-Screen Launcher Dock Anchor Picker */}
+        <div className="rounded-xl border border-white/10 bg-[#0b101b] p-3 text-xs">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-100">Sorare Floating Dock Anchor</span>
+            <span className="text-[10px] text-slate-400">
+              {LAUNCHER_POS_OPTIONS.find(
+                (o) => o.id === (settings.launcherPosition ?? "bottom_center"),
+              )?.label ?? "Bot Ctr"}
+            </span>
+          </div>
+          <div className="grid h-24 grid-cols-3 grid-rows-3 gap-1.5 rounded-xl border border-white/10 bg-[#141c2f] p-2">
+            {LAUNCHER_POS_OPTIONS.map((pos) => {
+              const selected = (settings.launcherPosition ?? "bottom_center") === pos.id;
+              return (
+                <button
+                  key={pos.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ launcherPosition: pos.id })}
+                  className={`${pos.gridArea} cursor-pointer rounded-md border text-[9.5px] font-semibold transition ${
+                    selected
+                      ? "border-sky-400 bg-sky-500/25 text-sky-100 shadow-[0_0_8px_rgba(56,189,248,0.3)]"
+                      : "border-white/10 bg-[#0b101b]/80 text-slate-400 hover:border-white/25 hover:text-slate-200"
+                  }`}
+                >
+                  {pos.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Visual Overlays & Tube Milstones */}
+        <div className="space-y-2 text-xs">
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0b101b] px-3 py-2.5">
+            <div>
+              <div className="font-medium text-slate-100">On-Page Card Overlays &amp; Tags</div>
+              <div className="text-[11px] text-slate-400">
+                Show OWNED / 1ST / Draft / Sealed badges and quick Tag pills on sorare.com card tiles.
+              </div>
+            </div>
             <input
-              ref={apiKeyInputRef}
-              type={showKey ? "text" : "password"}
-              value={apiKeyDraft}
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="Personal Sorare API key"
-              onChange={(e) => setApiKeyDraft(e.target.value)}
-              placeholder={
-                settings.sorareApiKey
-                  ? `Saved (${settings.sorareApiKey}) - paste new key to replace`
-                  : "Paste personal Sorare APIKEY..."
-              }
-              className="w-full rounded-lg border border-white/10 bg-[#141c2f] py-1.5 pl-2.5 pr-7 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+              type="checkbox"
+              checked={settings.showCardOverlays ?? true}
+              onChange={(e) => onUpdateSettings({ showCardOverlays: e.target.checked })}
+              className="h-4 w-4 accent-amber-400"
             />
-            <button
-              type="button"
-              onClick={() => setShowKey((prev) => !prev)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
-              aria-label={showKey ? "Hide API key" : "Show API key"}
-            >
-              {showKey ? (
-                <EyeOff className="h-3.5 w-3.5" />
-              ) : (
-                <Eye className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={handleSaveApiKey}
-            className="rounded-lg border border-sky-200/60 jam-btn-primary px-2.5 py-1.5 text-xs font-semibold text-slate-950"
-          >
-            {savedToast ? "Saved" : "Save"}
-          </button>
-          {settings.sorareApiKey && (
-            <button
-              type="button"
-              onClick={() => {
-                setApiKeyDraft("");
-                onUpdateSettings({ sorareApiKey: "" });
-              }}
-              className="rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1.5 text-[11px] text-slate-300 hover:text-rose-300"
-            >
-              Clear
-            </button>
-          )}
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0b101b] px-3 py-2.5">
+            <div>
+              <div className="font-medium text-slate-100">Essence Bar Milestone Lines</div>
+              <div className="text-[11px] text-slate-400">
+                Show subtle 25% / 50% / 75% etched tick lines on the liquid Essence progress tube.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.showEssenceMilestones ?? false}
+              onChange={(e) => onUpdateSettings({ showEssenceMilestones: e.target.checked })}
+              className="h-4 w-4 accent-amber-400"
+            />
+          </label>
         </div>
       </div>
 
-      {/* Theme / Appearance Selector */}
-      <div className="mb-3 rounded-xl border border-white/10 bg-[#0b101b] p-3">
-        <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-          <Palette className="h-3.5 w-3.5 text-amber-400" />
-          Theme &amp; Surface Palette
-        </div>
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-          {APP_THEMES.map((t) => {
-            const active = settings.theme === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onUpdateSettings({ theme: t.id })}
-                className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] transition ${
-                  active
-                    ? "border-amber-400/60 bg-amber-400/12 text-amber-200"
-                    : "border-white/8 bg-[#141c2f] text-slate-300 hover:border-white/25"
-                }`}
-              >
-                <span
-                  className="h-4 w-4 shrink-0 rounded-md border border-white/25"
-                  style={{ backgroundColor: t.swatch }}
-                />
-                <span className="min-w-0 truncate font-medium">{t.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Behavior Settings */}
-      <div className="space-y-2 text-xs">
+      {/* TAB 2: Gameplay & Alerts */}
+      <div
+        role="tabpanel"
+        id="settings-panel-gameplay"
+        aria-labelledby="settings-tab-gameplay"
+        hidden={activeTab !== "gameplay"}
+        className="space-y-2 text-xs"
+      >
         <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0b101b] px-3 py-2.5">
           <div>
             <div className="font-medium text-slate-100">
               Auto-open Craft Advisor on Craft pages
             </div>
             <div className="text-[11px] text-slate-400">
-              Opens directly to Craft Advisor on your first click on Sorare
-              /craft pages.
+              Opens directly to Craft Advisor on your first click on Sorare /craft pages.
             </div>
           </div>
           <input
             type="checkbox"
             checked={settings.autoOpenOnCraft}
-            onChange={(e) =>
-              onUpdateSettings({ autoOpenOnCraft: e.target.checked })
-            }
+            onChange={(e) => onUpdateSettings({ autoOpenOnCraft: e.target.checked })}
             className="h-4 w-4 accent-amber-400"
           />
         </label>
@@ -450,9 +603,7 @@ export function SettingsModal({
           <input
             type="checkbox"
             checked={settings.autoOpenOnSorare}
-            onChange={(e) =>
-              onUpdateSettings({ autoOpenOnSorare: e.target.checked })
-            }
+            onChange={(e) => onUpdateSettings({ autoOpenOnSorare: e.target.checked })}
             className="h-4 w-4 accent-amber-400"
           />
         </label>
@@ -463,16 +614,13 @@ export function SettingsModal({
               Contextual Sorare Wizards &amp; Full-View Launcher
             </div>
             <div className="text-[11px] text-slate-400">
-              Auto-detects Collect Quests, Lineup Builder, and Craft dialogs on
-              sorare.com and shows direct Helper + Full Dashboard actions.
+              Auto-detects Collect Quests, Lineup Builder, and Craft dialogs on sorare.com.
             </div>
           </div>
           <input
             type="checkbox"
             checked={settings.autoShowInPageWizards ?? true}
-            onChange={(e) =>
-              onUpdateSettings({ autoShowInPageWizards: e.target.checked })
-            }
+            onChange={(e) => onUpdateSettings({ autoShowInPageWizards: e.target.checked })}
             className="h-4 w-4 accent-amber-400"
           />
         </label>
@@ -483,46 +631,20 @@ export function SettingsModal({
               Track Daily Tasks (On-Page Dailies Bar)
             </div>
             <div className="text-[11px] text-slate-400">
-              Tracks Free Daily Pack, Daily Solo, Daily Pickers &amp; Daily
-              Missions in the bottom-right Sorare bar. Turn off to hide the
-              Dailies bar and pause daily sync.
+              Tracks Free Daily Pack, Daily Solo, Daily Pickers &amp; Daily Missions on sorare.com.
             </div>
           </div>
           <input
             type="checkbox"
             checked={settings.trackDailyTasks ?? true}
-            onChange={(e) =>
-              onUpdateSettings({ trackDailyTasks: e.target.checked })
-            }
-            className="h-4 w-4 accent-amber-400"
-          />
-        </label>
-
-        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0b101b] px-3 py-2.5">
-          <div>
-            <div className="font-medium text-slate-100">
-              Essence Bar Milestone Lines
-            </div>
-            <div className="text-[11px] text-slate-400">
-              Show subtle 25% / 50% / 75% etched tick lines on the liquid
-              Essence progress tube.
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={settings.showEssenceMilestones ?? false}
-            onChange={(e) =>
-              onUpdateSettings({ showEssenceMilestones: e.target.checked })
-            }
+            onChange={(e) => onUpdateSettings({ trackDailyTasks: e.target.checked })}
             className="h-4 w-4 accent-amber-400"
           />
         </label>
 
         <div className="flex items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0b101b] px-3 py-2.5">
           <div>
-            <div className="font-medium text-slate-100">
-              Auto-price closest collections
-            </div>
+            <div className="font-medium text-slate-100">Auto-price closest collections</div>
             <div className="text-[11px] text-slate-400">
               `0 (Click to price)` keeps Sorare API calls minimal.
             </div>
@@ -530,9 +652,7 @@ export function SettingsModal({
           <select
             value={settings.autoPriceTopN}
             aria-label="Auto-price closest collections count"
-            onChange={(e) =>
-              onUpdateSettings({ autoPriceTopN: Number(e.target.value) })
-            }
+            onChange={(e) => onUpdateSettings({ autoPriceTopN: Number(e.target.value) })}
             className="rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
           >
             <option value={0}>0 (Click to price)</option>
@@ -555,258 +675,355 @@ export function SettingsModal({
           </span>
           <span className="text-[11px] text-slate-400">Configure</span>
         </button>
+
+        <AlertSettingsSection settings={settings} onUpdateSettings={onUpdateSettings} />
       </div>
 
-      <AlertSettingsSection settings={settings} onUpdateSettings={onUpdateSettings} />
-
-      {/* Backup & Restore Setup JSON */}
-      <div className="mt-3 rounded-xl border border-white/8 bg-[#0b101b] p-2.5 text-[11px]">
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="font-semibold text-slate-200">
-            Backup &amp; Restore Setup (JSON)
-          </span>
-          <input
-            ref={backupInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(e) => {
-              void handleImportBackup(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleExportBackup}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-[10.5px] font-medium text-slate-200 hover:border-amber-400/40"
-          >
-            <Download className="h-3 w-3 text-amber-400" />
-            Export Setup JSON
-          </button>
-          <button
-            type="button"
-            onClick={() => backupInputRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-[10.5px] font-medium text-slate-200 hover:border-sky-400/40"
-          >
-            <Upload className="h-3 w-3 text-sky-400" />
-            Import Setup JSON
-          </button>
-        </div>
-        {backupStatus && (
-          <div className="mt-1 text-[10px] text-emerald-300">{backupStatus}</div>
-        )}
-      </div>
-
-      {/* Optional Cloud Sync & Public Card Tags (Cloudflare Worker + Profile Auth) */}
-      <div className="mt-3 rounded-xl border border-white/8 bg-[#0b101b] p-3 text-xs">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-            <Cloud className="h-3.5 w-3.5 text-sky-300" />
-            Cloud Card Tags Sync (Optional)
+      {/* TAB 3: Account & Sync */}
+      <div
+        role="tabpanel"
+        id="settings-panel-account"
+        aria-labelledby="settings-tab-account"
+        hidden={activeTab !== "account"}
+        className="space-y-3"
+      >
+        {/* Optional Sorare API Key (Fast Mode) */}
+        <div className="rounded-xl border border-amber-400/25 bg-[#0b101b] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+              <KeyRound className="h-3.5 w-3.5" />
+              Sorare API Key (Optional Fast Mode)
+            </div>
+            {settings.sorareApiKey ? (
+              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Active
+              </span>
+            ) : (
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                Public Mode
+              </span>
+            )}
           </div>
-          {settings.cloudSyncUsername && (
-            <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-px text-[10px] font-semibold text-emerald-200">
-              @{settings.cloudSyncUsername}
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+            Stored <strong>locally on your device only</strong> (never sent
+            anywhere except <code className="text-slate-300">api.sorare.com</code>
+            ). Raises complexity limit 60× (500 → 30,000) for near-instant scans.
+            Find or request yours in Sorare{" "}
+            <span className="text-slate-300">
+              Settings → Account, Safety &amp; Legal → API key
             </span>
-          )}
-        </div>
-        <p className="mb-2 text-[10.5px] text-slate-400">
-          Card tags (Keep / Sell / Core / Trade) always work 100% locally. Add your Cloudflare
-          Worker URL to verify via your Sorare profile (status, club name, or nickname) and share
-          public gallery tags.
-        </p>
-
-        <div className="flex gap-1.5">
-          <input
-            type="url"
-            value={workerUrlDraft}
-            onChange={(e) => setWorkerUrlDraft(e.target.value)}
-            placeholder="https://sorare-tags.your-subdomain.workers.dev"
-            aria-label="Cloudflare Worker URL"
-            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              const trimmed = workerUrlDraft.trim();
-              if (!trimmed) {
-                onUpdateSettings({ cloudSyncWorkerUrl: "" });
-                setCloudMsg("Cleared Worker URL.");
-                return;
-              }
-              const normalized = normalizeCloudWorkerUrl(trimmed);
-              if (!normalized) {
-                setCloudMsg("Enter a valid HTTPS Worker URL (or http://localhost for dev).");
-                return;
-              }
-              setWorkerUrlDraft(normalized);
-              onUpdateSettings({ cloudSyncWorkerUrl: normalized });
-              setCloudMsg("Saved Worker URL.");
-            }}
-            className="rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-[10.5px] font-semibold text-slate-200 hover:border-sky-400/40"
-          >
-            Save
-          </button>
-        </div>
-
-        {!settings.cloudSyncUsername ? (
-          <div className="mt-2 space-y-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+            .
+          </p>
+          <div className="mt-2 flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <input
+                ref={apiKeyInputRef}
+                type={showKey ? "text" : "password"}
+                value={apiKeyDraft}
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Personal Sorare API key"
+                onChange={(e) => setApiKeyDraft(e.target.value)}
+                placeholder={
+                  settings.sorareApiKey
+                    ? `Saved (${settings.sorareApiKey}) - paste new key to replace`
+                    : "Paste personal Sorare APIKEY..."
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#141c2f] py-1.5 pl-2.5 pr-7 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+              />
               <button
                 type="button"
-                disabled={cloudBusy || !workerUrlDraft.trim() || !settings.username.trim()}
-                onClick={async () => {
-                  setCloudBusy(true);
-                  setCloudMsg(null);
-                  try {
-                    const ch = await startCloudAuth(settings.username, workerUrlDraft);
-                    setCloudChallenge(ch);
-                    setCloudMsg(
-                      "Paste this code into your Sorare profile status, club name, or nickname, then click Verify Profile.",
-                    );
-                  } catch (err) {
-                    setCloudMsg(err instanceof Error ? err.message : "Challenge failed.");
-                  } finally {
-                    setCloudBusy(false);
-                  }
-                }}
-                className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                onClick={() => setShowKey((prev) => !prev)}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                aria-label={showKey ? "Hide API key" : "Show API key"}
               >
-                1. Generate Verify Code
+                {showKey ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
               </button>
-              {cloudChallenge && (
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveApiKey}
+              className="rounded-lg border border-sky-200/60 jam-btn-primary px-2.5 py-1.5 text-xs font-semibold text-slate-950"
+            >
+              {savedToast ? "Saved" : "Save"}
+            </button>
+            {settings.sorareApiKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  setApiKeyDraft("");
+                  onUpdateSettings({ sorareApiKey: "" });
+                }}
+                className="rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1.5 text-[11px] text-slate-300 hover:text-rose-300"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Optional Cloud Sync & Public Card Tags (Cloudflare Worker + Profile Auth) */}
+        <div className="rounded-xl border border-white/8 bg-[#0b101b] p-3 text-xs">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+              <Cloud className="h-3.5 w-3.5 text-sky-300" />
+              Cloud Card Tags Sync (Optional)
+            </div>
+            {settings.cloudSyncUsername && (
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-px text-[10px] font-semibold text-emerald-200">
+                @{settings.cloudSyncUsername}
+              </span>
+            )}
+          </div>
+          <p className="mb-2 text-[10.5px] text-slate-400">
+            Card tags (Keep / Sell / Core / Trade) always work 100% locally. Add your Cloudflare
+            Worker URL to verify via your Sorare profile (status, club name, or nickname) and share
+            public gallery tags.
+          </p>
+
+          <div className="flex gap-1.5">
+            <input
+              type="url"
+              value={workerUrlDraft}
+              onChange={(e) => setWorkerUrlDraft(e.target.value)}
+              placeholder="https://sorare-tags.your-subdomain.workers.dev"
+              aria-label="Cloudflare Worker URL"
+              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const trimmed = workerUrlDraft.trim();
+                if (!trimmed) {
+                  onUpdateSettings({ cloudSyncWorkerUrl: "" });
+                  setCloudMsg("Cleared Worker URL.");
+                  return;
+                }
+                const normalized = normalizeCloudWorkerUrl(trimmed);
+                if (!normalized) {
+                  setCloudMsg("Enter a valid HTTPS Worker URL (or http://localhost for dev).");
+                  return;
+                }
+                setWorkerUrlDraft(normalized);
+                onUpdateSettings({ cloudSyncWorkerUrl: normalized });
+                setCloudMsg("Saved Worker URL.");
+              }}
+              className="rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-[10.5px] font-semibold text-slate-200 hover:border-sky-400/40"
+            >
+              Save
+            </button>
+          </div>
+
+          {!settings.cloudSyncUsername ? (
+            <div className="mt-2 space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={cloudBusy}
+                  disabled={cloudBusy || !workerUrlDraft.trim() || !settings.username.trim()}
                   onClick={async () => {
                     setCloudBusy(true);
                     setCloudMsg(null);
                     try {
-                      const res = await verifyCloudAuth(
-                        cloudChallenge.username,
-                        cloudChallenge.challengeCode,
-                        workerUrlDraft,
-                      );
-                      onUpdateSettings({
-                        cloudSyncWorkerUrl:
-                          normalizeCloudWorkerUrl(workerUrlDraft) ?? workerUrlDraft.trim(),
-                        cloudSyncUsername: res.username,
-                      });
-                      setCloudChallenge(null);
+                      const ch = await startCloudAuth(settings.username, workerUrlDraft);
+                      setCloudChallenge(ch);
                       setCloudMsg(
-                        `Verified @${res.username}! You can now remove the code from your Sorare profile.`,
+                        "Paste this code into your Sorare profile status, club name, or nickname, then click Verify Profile.",
                       );
                     } catch (err) {
-                      setCloudMsg(err instanceof Error ? err.message : "Verification failed.");
+                      setCloudMsg(err instanceof Error ? err.message : "Challenge failed.");
                     } finally {
                       setCloudBusy(false);
                     }
                   }}
-                  className="rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40"
+                  className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
                 >
-                  2. Verify Profile
+                  1. Generate Verify Code
                 </button>
+                {cloudChallenge && (
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={async () => {
+                      setCloudBusy(true);
+                      setCloudMsg(null);
+                      try {
+                        const res = await verifyCloudAuth(
+                          cloudChallenge.username,
+                          cloudChallenge.challengeCode,
+                          workerUrlDraft,
+                        );
+                        onUpdateSettings({
+                          cloudSyncWorkerUrl:
+                            normalizeCloudWorkerUrl(workerUrlDraft) ?? workerUrlDraft.trim(),
+                          cloudSyncUsername: res.username,
+                        });
+                        setCloudChallenge(null);
+                        setCloudMsg(
+                          `Verified @${res.username}! You can now remove the code from your Sorare profile.`,
+                        );
+                      } catch (err) {
+                        setCloudMsg(err instanceof Error ? err.message : "Verification failed.");
+                      } finally {
+                        setCloudBusy(false);
+                      }
+                    }}
+                    className="rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40"
+                  >
+                    2. Verify Profile
+                  </button>
+                )}
+              </div>
+
+              {cloudChallenge && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-400/30 bg-[#111726] px-2.5 py-1.5">
+                  <code className="text-[11px] font-bold text-sky-200">
+                    {cloudChallenge.challengeCode}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(cloudChallenge.challengeCode);
+                      setCopiedCode(true);
+                      window.setTimeout(() => setCopiedCode(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-white/10"
+                  >
+                    {copiedCode ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
+                    {copiedCode ? "Copied" : "Copy"}
+                  </button>
+                </div>
               )}
             </div>
+          ) : (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={cloudBusy || !workerUrlDraft.trim()}
+                onClick={async () => {
+                  setCloudBusy(true);
+                  setCloudMsg(null);
+                  try {
+                    const res = await pushCloudTags(settings.cardTags ?? {}, workerUrlDraft);
+                    setCloudMsg(`Synced ${res.count} public tags to Cloudflare D1.`);
+                  } catch (err) {
+                    setCloudMsg(err instanceof Error ? err.message : "Sync failed.");
+                  } finally {
+                    setCloudBusy(false);
+                  }
+                }}
+                className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+              >
+                Push {Object.keys(settings.cardTags ?? {}).length} Tags to Cloud
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await cloudLogout();
+                  onUpdateSettings({ cloudSyncUsername: "" });
+                  setCloudMsg("Signed out of Cloud Tag Sync.");
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-[10.5px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
+              >
+                <LogOut className="h-3 w-3" />
+                Sign Out
+              </button>
+            </div>
+          )}
 
-            {cloudChallenge && (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-400/30 bg-[#111726] px-2.5 py-1.5">
-                <code className="text-[11px] font-bold text-sky-200">
-                  {cloudChallenge.challengeCode}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(cloudChallenge.challengeCode);
-                    setCopiedCode(true);
-                    window.setTimeout(() => setCopiedCode(false), 1800);
-                  }}
-                  className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-white/10"
-                >
-                  {copiedCode ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
-                  {copiedCode ? "Copied" : "Copy"}
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={cloudBusy || !workerUrlDraft.trim()}
-              onClick={async () => {
-                setCloudBusy(true);
-                setCloudMsg(null);
-                try {
-                  const res = await pushCloudTags(settings.cardTags ?? {}, workerUrlDraft);
-                  setCloudMsg(`Synced ${res.count} public tags to Cloudflare D1.`);
-                } catch (err) {
-                  setCloudMsg(err instanceof Error ? err.message : "Sync failed.");
-                } finally {
-                  setCloudBusy(false);
-                }
-              }}
-              className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
-            >
-              Push {Object.keys(settings.cardTags ?? {}).length} Tags to Cloud
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await cloudLogout();
-                onUpdateSettings({ cloudSyncUsername: "" });
-                setCloudMsg("Signed out of Cloud Tag Sync.");
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-[10.5px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
-            >
-              <LogOut className="h-3 w-3" />
-              Sign Out
-            </button>
-          </div>
-        )}
-
-        {cloudMsg && (
-          <div className="mt-1.5 text-[10px] text-sky-300">{cloudMsg}</div>
-        )}
-      </div>
-
-      {/* Disclaimers, Privacy & MIT License */}
-      <div className="mt-3 rounded-xl border border-white/8 bg-[#0b101b] p-2.5 text-[10px] leading-relaxed text-slate-400">
-        <div className="mb-1 flex items-center gap-1 font-semibold text-slate-300">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-          Use at Own Risk • Disclaimer, Privacy &amp; License
+          {cloudMsg && (
+            <div className="mt-1.5 text-[10px] text-sky-300">{cloudMsg}</div>
+          )}
         </div>
-        <p>
-          <strong>Use at your own risk.</strong> Independent open-source companion
-          by <strong>pjampjam</strong> -{" "}
-          <strong>not affiliated with, endorsed by, or sponsored by Sorare SAS, the NBA, or the NBPA.</strong>{" "}
-          All market prices, Craft EV, and lineup projections are informational
-          estimates only and do not constitute financial, investment, or betting
-          advice. All settings and optional personal API keys remain strictly
-          local in <code>chrome.storage.local</code> with zero telemetry or
-          external tracking. MIT License (© 2026 pjampjam).
-        </p>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-        <button
-          type="button"
-          onClick={onClearCache}
-          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
-        >
-          <Trash2 className="h-3.5 w-3.5 text-rose-400" />
-          Clear 10m Cache
-        </button>
-        <button
-          type="button"
-          onClick={onReloadExtension}
-          className="inline-flex items-center gap-1 rounded-lg jam-btn-primary px-3 py-1.5 text-[11px] font-semibold text-slate-950 shadow-sm"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Sync / Reload Extension
-        </button>
+      {/* TAB 4: Data & Advanced */}
+      <div
+        role="tabpanel"
+        id="settings-panel-data"
+        aria-labelledby="settings-tab-data"
+        hidden={activeTab !== "data"}
+        className="space-y-3"
+      >
+        {/* Backup & Restore Setup JSON */}
+        <div className="rounded-xl border border-white/8 bg-[#0b101b] p-2.5 text-[11px]">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-200">
+              Backup &amp; Restore Setup (JSON)
+            </span>
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                void handleImportBackup(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-[10.5px] font-medium text-slate-200 hover:border-amber-400/40"
+            >
+              <Download className="h-3 w-3 text-amber-400" />
+              Export Setup JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-[10.5px] font-medium text-slate-200 hover:border-sky-400/40"
+            >
+              <Upload className="h-3 w-3 text-sky-400" />
+              Import Setup JSON
+            </button>
+          </div>
+          {backupStatus && (
+            <div className="mt-1 text-[10px] text-emerald-300">{backupStatus}</div>
+          )}
+        </div>
+
+        {/* Disclaimers, Privacy & MIT License */}
+        <div className="rounded-xl border border-white/8 bg-[#0b101b] p-2.5 text-[10px] leading-relaxed text-slate-400">
+          <div className="mb-1 flex items-center gap-1 font-semibold text-slate-300">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            Use at Own Risk • Disclaimer, Privacy &amp; License
+          </div>
+          <p>
+            <strong>Use at your own risk.</strong> Independent open-source companion
+            by <strong>pjampjam</strong> -{" "}
+            <strong>not affiliated with, endorsed by, or sponsored by Sorare SAS, the NBA, or the NBPA.</strong>{" "}
+            All market prices, Craft EV, and lineup projections are informational
+            estimates only and do not constitute financial, investment, or betting
+            advice. All settings and optional personal API keys remain strictly
+            local in <code>chrome.storage.local</code> with zero telemetry or
+            external tracking. MIT License (© 2026 pjampjam).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+          <button
+            type="button"
+            onClick={onClearCache}
+            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+          >
+            <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+            Clear 10m Cache
+          </button>
+          <button
+            type="button"
+            onClick={onReloadExtension}
+            className="inline-flex items-center gap-1 rounded-lg jam-btn-primary px-3 py-1.5 text-[11px] font-semibold text-slate-950 shadow-sm"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Sync / Reload Extension
+          </button>
+        </div>
       </div>
     </dialog>
   );

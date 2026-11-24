@@ -23,6 +23,17 @@ describe("mergeUserSettingsPatch", () => {
       dismissedUpdateVersion: "v3.0.1",
       commonEssence: 450,
       energyBalance: 500,
+      starDisplayMode: "constellation",
+      launcherPosition: "middle_right",
+      showCardOverlays: false,
+      walletBalance: {
+        cashAmount: 12.5,
+        cashSymbol: "€",
+        ethAmount: 0.01,
+        cluesCount: 3,
+        energyAmount: 325,
+        updatedAt: 999,
+      },
     };
 
     const { next, workerUrlChanged } = mergeUserSettingsPatch(DEFAULT_SETTINGS, patch, "key123");
@@ -36,6 +47,10 @@ describe("mergeUserSettingsPatch", () => {
     expect(next.dismissedUpdateVersion).toBe("v3.0.1");
     expect(next.commonEssence).toBe(450);
     expect(next.energyBalance).toBe(500);
+    expect(next.starDisplayMode).toBe("constellation");
+    expect(next.launcherPosition).toBe("middle_right");
+    expect(next.showCardOverlays).toBe(false);
+    expect(next.walletBalance?.energyAmount).toBe(325);
 
     // Subsequent save without changing Worker URL preserves cloudSyncUsername & cardTags
     const second = mergeUserSettingsPatch(next, { cloudSyncUsername: "PJAMPJAM" }, "key123");

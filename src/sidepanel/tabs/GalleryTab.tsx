@@ -50,11 +50,13 @@ import type {
   GalleryResult,
   PortfolioPnlResult,
   Rarity,
+  StarDisplayMode,
   WalletBalanceInfo,
 } from "../../shared/types";
 import { openInActiveTab } from "../api";
 import { HeadToHeadCompareBox } from "../components/HeadToHeadCompareBox";
 import { PlayerCardRow } from "../components/PlayerCardRow";
+import { StarRatingBadge } from "../components/StarRatingBadge";
 import { formatMoney } from "../utils/format";
 import { JumpBar } from "../components/JumpBar";
 import { DuplicateAdvisorSection } from "../components/DuplicateAdvisorSection";
@@ -102,6 +104,7 @@ interface GalleryTabProps {
   onSetCardTag?: (cardSlug: string, tag: CardTag | null) => void;
   onPnlLoaded?: (pnl: PortfolioPnlResult) => void;
   onOpenWrapped?: () => void;
+  starDisplayMode?: StarDisplayMode;
 }
 
 function escapeCsvCell(val: string | number | null | undefined): string {
@@ -137,6 +140,7 @@ export function GalleryTab({
   onSetCardTag,
   onPnlLoaded,
   onOpenWrapped,
+  starDisplayMode = "vertical",
 }: GalleryTabProps) {
   const [localPoolMode, setPoolMode] = useState<"pro" | "common">("pro");
   const poolMode = pool ?? localPoolMode;
@@ -988,20 +992,18 @@ export function GalleryTab({
                   </span>
                 ) : undefined
               }
-              leftBadge={
-                <span
-                  className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200"
+              rightBadge={
+                <StarRatingBadge
+                  stars={c.starCost}
+                  mode={starDisplayMode}
+                  variant="row_badge"
+                  est={c.starSource !== "live"}
                   title={
                     c.starSource === "live"
-                      ? "Live star rating from Sorare"
-                      : "Estimated from L10 (Sorare rating not loaded)"
+                      ? `${c.starCost}★ live star rating from Sorare`
+                      : `${c.starCost}★ estimated from L10 (Sorare rating not loaded)`
                   }
-                >
-                  {c.starCost}★
-                  {c.starSource !== "live" && (
-                    <span className="ml-0.5 text-[8px] font-normal text-amber-200/60">est.</span>
-                  )}
-                </span>
+                />
               }
               statusBadge={
                 <div className="flex flex-wrap items-center gap-1">

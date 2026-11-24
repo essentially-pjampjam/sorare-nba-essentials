@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp5",
+    title: "v3.0.1-exp5: M3 Visual Refresh, Tiered Star Display, Energy Filter & 4-Tab Settings",
+    items: [
+      "Applied the new dark-mode logo4 icon set across the extension header, toolbar, and on-page launcher.",
+      "Moved card star ratings to top-right with 5 customizable styles (Vertical stack, Constellation shapes, Number + ★, Both, Number only) and progressive tier glow up to 5★ supercharged gold.",
+      "Fixed Energy auto-sync persistence from Sorare's sidebar and added Fits My Energy vs. Save For filters in the Energy Boost Advisor.",
+      "Fixed hover blur on sorare.com card overlays, isolated overlays by rarity, added 1-click interactive Pro Tag pills on your gallery cards, centered the floating dock (6 anchor presets in Settings), added a sparkling top-bar Wrapped button, and reorganized Settings into 4 clean tabs.",
+    ],
+  },
+  {
     version: "3.0.1-exp4",
     title: "v3.0.1-exp4: M2 Overview Swap Policy, Portrait Tags & Pinned OAuth ID",
     items: [

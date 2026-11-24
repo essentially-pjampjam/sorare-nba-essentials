@@ -69,6 +69,7 @@ export function EnergyBoostAdvisorCard({
 }: EnergyBoostAdvisorCardProps) {
   const [stepMode, setStepMode] = useState<EnergyBoostStepMode>("plus_1");
   const [lineupScope, setLineupScope] = useState<"all" | "open" | "generated">("all");
+  const [energyFilter, setEnergyFilter] = useState<"all" | "affordable" | "save_for">("all");
   const [showAllRows, setShowAllRows] = useState(false);
 
   const effectiveSavedEnergy =
@@ -153,9 +154,25 @@ export function EnergyBoostAdvisorCard({
     [activeContexts, parsedEnergyBudget, stepMode],
   );
 
+  const filteredRecommendations = useMemo(() => {
+    if (parsedEnergyBudget === null || energyFilter === "all") {
+      return analysis.recommendations;
+    }
+    if (energyFilter === "affordable") {
+      return analysis.recommendations.filter((r) => r.affordable);
+    }
+    return analysis.recommendations.filter((r) => !r.affordable);
+  }, [analysis.recommendations, energyFilter, parsedEnergyBudget]);
+
+  const affordableCount = useMemo(
+    () => analysis.recommendations.filter((r) => r.affordable).length,
+    [analysis.recommendations],
+  );
+  const saveForCount = analysis.recommendations.length - affordableCount;
+
   const visibleRows = showAllRows
-    ? analysis.recommendations
-    : analysis.recommendations.slice(0, 6);
+    ? filteredRecommendations
+    : filteredRecommendations.slice(0, 6);
 
   const renderRecommendationRow = (rec: EnergyBoostRecommendation) => {
     const powerBeforePct = Math.round((rec.currentPowerMultiplier - 1) * 1000) / 10;
@@ -205,7 +222,8 @@ export function EnergyBoostAdvisorCard({
                 </strong>
                 {!rec.affordable && parsedEnergyBudget !== null && (
                   <span className="ml-1 text-[9px] text-rose-300">
-                    (over budget{rec.maxAffordableLevels > 0 ? `, can afford +${rec.maxAffordableLevels} lvl` : ""})
+                    (need +{Math.max(1, rec.energyCost - parsedEnergyBudget)} E
+                    {rec.maxAffordableLevels > 0 ? `, can afford +${rec.maxAffordableLevels} lvl` : ""})
                   </span>
                 )}
               </span>
@@ -402,6 +420,14 @@ export function EnergyBoostAdvisorCard({
                 {preset} E
               </button>
             ))}
+            {typeof detectedEnergyAmount === "number" && detectedEnergyAmount >= 0 && (
+              <span
+                className="rounded-md border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-200"
+                title="Live Energy detected from your open Sorare tab"
+              >
+                Synced: {Math.floor(detectedEnergyAmount)} E
+              </span>
+            )}
             {typeof detectedEnergyAmount === "number" &&
               detectedEnergyAmount > 0 &&
               parsedEnergyBudget !== Math.floor(detectedEnergyAmount) && (
@@ -412,7 +438,7 @@ export function EnergyBoostAdvisorCard({
                   }
                   className="cursor-pointer rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-200"
                 >
-                  Synced ({Math.floor(detectedEnergyAmount)} E)
+                  Use Synced ({Math.floor(detectedEnergyAmount)} E)
                 </button>
               )}
           </div>
@@ -470,12 +496,49 @@ export function EnergyBoostAdvisorCard({
           </div>
         ) : (
           <div className="space-y-1.5">
+            {parsedEnergyBudget !== null && (
+              <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                <button
+                  type="button"
+                  onClick={() => setEnergyFilter("all")}
+                  className={`cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition ${
+                    energyFilter === "all"
+                      ? "border-white/25 bg-white/10 text-slate-100"
+                      : "border-white/8 bg-[#111726] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  All ({analysis.recommendations.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEnergyFilter("affordable")}
+                  className={`cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition ${
+                    energyFilter === "affordable"
+                      ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                      : "border-white/8 bg-[#111726] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Fits My Energy ({affordableCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEnergyFilter("save_for")}
+                  className={`cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition ${
+                    energyFilter === "save_for"
+                      ? "border-amber-400/50 bg-amber-400/20 text-amber-200"
+                      : "border-white/8 bg-[#111726] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Save For ({saveForCount})
+                </button>
+              </div>
+            )}
             <div className="flex items-center justify-between text-[10px] text-slate-400">
               <span className="inline-flex items-center gap-1 font-semibold text-slate-300">
                 <TrendingUp className="h-3 w-3 text-amber-400" />
-                Ranked by Cutoff Impact &amp; EV per 100 Energy ({analysis.recommendations.length} starters)
+                Ranked by Cutoff Impact &amp; EV per 100 Energy ({filteredRecommendations.length} starters)
               </span>
-              {analysis.recommendations.length > 6 && (
+              {filteredRecommendations.length > 6 && (
                 <button
                   type="button"
                   onClick={() => setShowAllRows((prev) => !prev)}
@@ -483,11 +546,19 @@ export function EnergyBoostAdvisorCard({
                 >
                   {showAllRows
                     ? "Show Top 6"
-                    : `Show All (${analysis.recommendations.length})`}
+                    : `Show All (${filteredRecommendations.length})`}
                 </button>
               )}
             </div>
-            {visibleRows.map(renderRecommendationRow)}
+            {visibleRows.length === 0 ? (
+              <div className="rounded-xl border border-white/6 bg-[#111726] p-2.5 text-center text-[10.5px] text-slate-400">
+                {energyFilter === "affordable"
+                  ? `No queued upgrades fit within ${parsedEnergyBudget} E yet. Switch to Save For or +1 Lvl.`
+                  : "All starter upgrades already fit within your current Energy budget."}
+              </div>
+            ) : (
+              visibleRows.map(renderRecommendationRow)
+            )}
           </div>
         )}
       </div>

@@ -86,6 +86,7 @@ import type {
   ProjectionSource,
   Rarity,
   SavedRosterPreset,
+  StarDisplayMode,
   WalletBalanceInfo,
   DailyPickerPool,
 } from "../../shared/types";
@@ -129,6 +130,7 @@ interface LineupsTabProps {
   onOpenWrapped?: () => void;
   energyBalance?: number | null;
   onUpdateEnergyBalance?: (next: number | null) => void;
+  starDisplayMode?: StarDisplayMode;
 }
 
 const FORMAT_OPTIONS: Array<{ id: LineupFormat; label: string; sub: string }> = [
@@ -239,6 +241,7 @@ export function LineupsTab({
   onOpenWrapped,
   energyBalance,
   onUpdateEnergyBalance,
+  starDisplayMode = "vertical",
 }: LineupsTabProps) {
   const [localArenaMode, setLocalArenaMode] = useState<"pro" | "set_common">(initialArenaMode);
   const arenaMode = mode ?? localArenaMode;
@@ -1368,6 +1371,7 @@ export function LineupsTab({
                     <div className="mt-2 space-y-1.5">
                       <LineupCardStrip
                         compact
+                        starDisplayMode={starDisplayMode}
                         cards={submittedCards.slice(0, 5).map((gc) => ({
                           key: gc.slug,
                           playerName: gc.playerName,
@@ -2113,6 +2117,7 @@ export function LineupsTab({
                       </div>
                       <LineupCardStrip
                         compact
+                        starDisplayMode={starDisplayMode}
                         cards={team.slots.map((s) => ({
                           key: s.evaluated.card.slug,
                           playerName: s.evaluated.card.playerName,
@@ -2771,6 +2776,7 @@ export function LineupsTab({
               {/* Visual 5-Card Artwork Preview Strip + p10-mean-p90 Range Bar */}
               <div className="mb-2.5 space-y-2">
                 <LineupCardStrip
+                  starDisplayMode={starDisplayMode}
                   cards={lineup.slots.map((slot) => ({
                     key: slot.evaluated.card.slug,
                     playerName: slot.evaluated.card.playerName,

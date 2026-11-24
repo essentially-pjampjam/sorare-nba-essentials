@@ -805,6 +805,12 @@ export interface UserSettings {
   trackDailyTasks?: boolean;
   /** Available Energy / XP balance for the Pro Lineups Energy & Level-Up Boost Advisor. */
   energyBalance?: number | null;
+  /** Star cost visual style across Lineup & Gallery cards (default "vertical"). */
+  starDisplayMode?: StarDisplayMode;
+  /** On-page floating launcher dock anchor on sorare.com (default "bottom_center"). */
+  launcherPosition?: LauncherPosition;
+  /** Render Sorare NBA Essentials overlay badges on sorare.com card tiles (default true). */
+  showCardOverlays?: boolean;
 }
 
 export type BackgroundRequest =
@@ -989,7 +995,12 @@ export type BackgroundRequest =
       username: string;
       workerUrl?: string;
     }
-  | { type: "CLOUD_LOGOUT" };
+  | { type: "CLOUD_LOGOUT" }
+  | {
+      type: "SET_CARD_TAG_FROM_CONTENT";
+      cardSlug: string;
+      tag: CardTag | null;
+    };
 
 export type BackgroundResponse<T = unknown> =
   | { ok: true; data: T }
@@ -1151,6 +1162,21 @@ export interface PortfolioPnlResult {
 export type WrappedMode = "regular_season" | "playoffs" | "year_end";
 
 export type CardTag = "keep" | "sell" | "core" | "trade";
+
+export type StarDisplayMode =
+  | "vertical"
+  | "constellation"
+  | "number_star"
+  | "both"
+  | "number_only";
+
+export type LauncherPosition =
+  | "bottom_center"
+  | "bottom_right"
+  | "bottom_left"
+  | "top_center"
+  | "middle_left"
+  | "middle_right";
 
 export interface SavedRosterPreset {
   id: string;

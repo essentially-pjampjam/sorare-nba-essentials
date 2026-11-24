@@ -650,7 +650,34 @@ export function App() {
       }
     })();
 
-    return disconnect;
+    const onStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName !== "local") return;
+      const updatedTags = (
+        changes.jamassist_overlay_lookup_v1?.newValue as
+          | { ownCardTags?: Record<string, CardTag> }
+          | undefined
+      )?.ownCardTags;
+      if (updatedTags && typeof updatedTags === "object") {
+        setSettings((prev) => ({ ...prev, cardTags: updatedTags }));
+      }
+    };
+    try {
+      chrome.storage?.onChanged?.addListener(onStorageChange);
+    } catch {
+      // Ignore in SSR / test environments
+    }
+
+    return () => {
+      disconnect();
+      try {
+        chrome.storage?.onChanged?.removeListener(onStorageChange);
+      } catch {
+        // Ignore
+      }
+    };
   }, [runScan]);
 
   useEffect(() => {
@@ -1568,11 +1595,27 @@ export function App() {
               </button>
             </div>
 
-            {scanResult && activeTab === "collections" && (
-              <span className="shrink-0 pr-1 text-[10px] text-slate-400">
-                {formatRelativeAge(scanResult.fetchedAt)}
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5 pr-1">
+              {scanResult && activeTab === "collections" && (
+                <span className="text-[10px] text-slate-400">
+                  {formatRelativeAge(scanResult.fetchedAt)}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void getProProgressHistory()
+                    .then(setWrappedHistory)
+                    .catch(() => {});
+                  setShowWrapped(true);
+                }}
+                className="jam-wrapped-sparkle inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-amber-100 transition hover:brightness-110"
+                title="Open your seasonal Sorare NBA Wrapped recap"
+              >
+                <Sparkles className="h-2.5 w-2.5 text-amber-300" />
+                Wrapped
+              </button>
+            </div>
           </div>
         </header>
       </div>
@@ -1933,6 +1976,7 @@ export function App() {
               onUpdateEnergyBalance={(next) =>
                 void updateSettings({ energyBalance: next })
               }
+              starDisplayMode={settings.starDisplayMode ?? "vertical"}
             />
           </div>
         )}
@@ -2025,6 +2069,7 @@ export function App() {
                   .catch(() => {});
                 setShowWrapped(true);
               }}
+              starDisplayMode={settings.starDisplayMode ?? "vertical"}
             />
           </div>
         )}

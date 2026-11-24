@@ -9,6 +9,7 @@ interface PlayerCardRowProps {
   rarity: CardRarity;
   pictureUrl?: string | null;
   leftBadge?: ReactNode;
+  rightBadge?: ReactNode;
   portraitBadge?: ReactNode;
   statusBadge?: ReactNode;
   subline: ReactNode;
@@ -50,6 +51,7 @@ export function PlayerCardRow({
   rarity,
   pictureUrl,
   leftBadge,
+  rightBadge,
   portraitBadge,
   statusBadge,
   subline,
@@ -126,6 +128,7 @@ export function PlayerCardRow({
             )}
           </div>
           {actionRight}
+          {rightBadge && <div className="shrink-0 self-start">{rightBadge}</div>}
         </div>
       </div>
 

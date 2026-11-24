@@ -55,9 +55,34 @@ const MODE_META: Record<WrappedMode, { title: string; subtitle: string }> = {
   },
   year_end: {
     title: "Year-End Wrapped",
-    subtitle: "November recap of your full Sorare NBA journey",
+    subtitle: "Full-year recap of your Sorare NBA journey",
   },
 };
+
+/**
+ * Selects the context-appropriate Wrapped mode and seasonal badge from the calendar date:
+ * - April: Regular Season
+ * - May-June: NBA Playoffs
+ * - Nov 15-Dec 31: Year-End Recap
+ * - Other months: Regular Season pool with Season-to-Date Recap badge
+ */
+export function detectDefaultWrappedMode(now: Date = new Date()): {
+  mode: WrappedMode;
+  seasonBadge: string;
+} {
+  const month = now.getMonth(); // 0-indexed (3 = Apr, 4 = May, 5 = Jun, 10 = Nov, 11 = Dec)
+  const day = now.getDate();
+  if (month === 3) {
+    return { mode: "regular_season", seasonBadge: "Regular Season" };
+  }
+  if (month === 4 || month === 5) {
+    return { mode: "playoffs", seasonBadge: "NBA Playoffs" };
+  }
+  if ((month === 10 && day >= 15) || month === 11) {
+    return { mode: "year_end", seasonBadge: "Year-End Recap" };
+  }
+  return { mode: "regular_season", seasonBadge: "Season-to-Date Recap" };
+}
 
 export function buildWrappedFilename(mode: WrappedMode, username?: string | null): string {
   const userPart = (username ?? "manager")

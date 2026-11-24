@@ -2,6 +2,19 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp5 (2026-11-24)
+
+Added:
+- Tiered Star Rating Visuals (`StarRatingBadge.tsx`, `LineupCardStrip.tsx`, `PlayerCardRow.tsx`, `SettingsModal.tsx`): locked star display at top-right of cards with `Vertical Stars` (default top-down column), `Constellation` (triangle / 2x2 / star cluster), `Number + ★`, `Stars + Num`, and `Number Only` styles plus progressive tier glow up to supercharged `5★` gold.
+- Energy Auto-Detect & Filter (`EnergyBoostAdvisorCard.tsx`, `sorareDetector.ts`, `background/index.ts`): fixed `loadSettings()` dropping synced `walletBalance.energyAmount`, broadened sidebar Energy detection, and added `All | Fits My Energy | Save For` filter tabs with `Need +X E` notes.
+- 6-Anchor Floating Dock & Card Overlay Controls (`sorareDetector.ts`, `SettingsModal.tsx`): added `launcherPosition` (defaults to centered bottom dock with auto-flipping Dailies popover) and `showCardOverlays` toggle, plus an interactive Pro `Tag` cycle button on your own Sorare gallery tiles.
+- 4-Tab Settings Facelift (`SettingsModal.tsx`): reorganized Settings into `Appearance`, `Gameplay`, `Account`, and `Data` tabs with visual theme palette cards and live Star/Dock previews.
+- Top-Bar `Wrapped` Button & Seasonal Auto-Mode (`App.tsx`, `WrappedModal.tsx`, `wrappedMath.ts`): added a subtle shimmering `Wrapped` button to the right of the tab bar with automatic seasonal mode selection (`detectDefaultWrappedMode`).
+
+Changed & Fixed:
+- Updated all extension icons (`public/logo.png`, `public/icons/icon16..128.png`) to the new `logo4.png` emblem.
+- Fixed card overlay hover blur on Sorare by attaching overlays to non-scaled outer grid wrappers, separated `OVERLAY_LOOKUP_KEY` by rarity & `byCardSlug`, and auto-pruned stale `cardTags` after full Pro gallery scans.
+
 ## 3.0.1-exp4 (2026-11-24)
 
 Added:

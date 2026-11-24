@@ -271,7 +271,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     let energyAmount: number | null = null;
 
     const buttons = document.querySelectorAll<HTMLElement>(
-      "nav button, aside button",
+      "nav button, aside button, nav a, aside a",
     );
     for (const btn of buttons) {
       const text = (btn.textContent || "").replace(/[\u00a0\u202f]/g, " ").trim();
@@ -284,11 +284,19 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         }
       }
 
+      const hrefAttr = btn.getAttribute("href") || "";
+      const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`;
+      const hasEnergySvg = Boolean(
+        btn.querySelector(
+          'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[stroke*="#22c55e" i], svg[class*="energy" i]',
+        ),
+      );
       if (
-        btn.querySelector('linearGradient[id*="energy" i], linearGradient[id*="lightning" i]') ||
-        /energy/i.test(btn.getAttribute("aria-label") || btn.getAttribute("title") || "")
+        hasEnergySvg ||
+        /\/energy\b/i.test(hrefAttr) ||
+        /energy/i.test(ariaTitle)
       ) {
-        const energyMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})$/);
+        const energyMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*E)?$/i);
         if (energyMatch) {
           const val = Number(energyMatch[1]);
           if (Number.isFinite(val) && val >= 0 && val <= 250000) {
@@ -310,11 +318,11 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
     if (energyAmount === null) {
       const energyNodes = document.querySelectorAll<HTMLElement>(
-        '[aria-label*="energy" i], [data-testid*="energy" i], [title*="energy" i]',
+        'a[href*="/energy" i], [aria-label*="energy" i], [data-testid*="energy" i], [title*="energy" i]',
       );
       for (const el of energyNodes) {
         const raw = (el.textContent || "").replace(/[\s,\u00a0]+/g, "");
-        const m = raw.match(/^(\d{1,6})(?:energy)?$/i);
+        const m = raw.match(/^(\d{1,6})(?:e|energy)?$/i);
         if (m) {
           const val = Number(m[1]);
           if (Number.isFinite(val) && val >= 0 && val <= 250000) {
@@ -467,29 +475,84 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     }
   }
 
+  type DockPos =
+    | "bottom_center"
+    | "bottom_right"
+    | "bottom_left"
+    | "top_center"
+    | "middle_left"
+    | "middle_right";
+
   let autoOpenFlags: {
     autoOpenOnCraft: boolean;
     autoOpenOnSorare: boolean;
     autoShowInPageWizards: boolean;
     trackDailyTasks: boolean;
+    launcherPosition: DockPos;
+    showCardOverlays: boolean;
   } = {
     autoOpenOnCraft: true,
     autoOpenOnSorare: false,
     autoShowInPageWizards: true,
     trackDailyTasks: true,
+    launcherPosition: "bottom_center",
+    showCardOverlays: true,
   };
+
+  interface RarityOverlaySet {
+    ownedSet: Set<string>;
+    firstOwnerSet: Set<string>;
+    hotMap: Record<string, string>;
+  }
+
+  interface CardSlugOverlayMeta {
+    rarity: string;
+    isFirstOwner: boolean;
+    sealed: boolean;
+    hotLabel?: string;
+  }
 
   interface OverlayLookup {
     ownedSet: Set<string>;
     firstOwnerSet: Set<string>;
     hotMap: Record<string, string>;
+    byRarity: Record<string, RarityOverlaySet>;
+    byCardSlug: Record<string, CardSlugOverlayMeta>;
+    ownCardTags: Record<string, string>;
+    ownUsername: string;
   }
 
   let overlayLookup: OverlayLookup = {
     ownedSet: new Set<string>(),
     firstOwnerSet: new Set<string>(),
     hotMap: {},
+    byRarity: {},
+    byCardSlug: {},
+    ownCardTags: {},
+    ownUsername: "",
   };
+
+  let launcherWrapEl: HTMLDivElement | null = null;
+
+  function applyLauncherPositionStyles(): void {
+    const pos = autoOpenFlags.launcherPosition || "bottom_center";
+    const posClasses = [
+      "pos-bottom_center",
+      "pos-bottom_right",
+      "pos-bottom_left",
+      "pos-top_center",
+      "pos-middle_left",
+      "pos-middle_right",
+    ];
+    if (launcherWrapEl) {
+      launcherWrapEl.classList.remove(...posClasses);
+      launcherWrapEl.classList.add(`pos-${pos}`);
+    }
+    if (dailyPopoverEl) {
+      dailyPopoverEl.classList.remove(...posClasses);
+      dailyPopoverEl.classList.add(`pos-${pos}`);
+    }
+  }
 
   let storedPickerMissions: PickerMissionsByMode = {};
   let storedShopStatus: SetShopStatus | null = null;
@@ -533,31 +596,119 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     "yaxel-lendeborg-20020930",
   ]);
 
+  function parseRarityOverlayBucket(rawBucket: unknown): RarityOverlaySet {
+    if (!rawBucket || typeof rawBucket !== "object") {
+      return { ownedSet: new Set(), firstOwnerSet: new Set(), hotMap: {} };
+    }
+    const b = rawBucket as {
+      ownedPlayerSlugs?: unknown;
+      firstOwnerPlayerSlugs?: unknown;
+      hotByPlayerSlug?: unknown;
+    };
+    return {
+      ownedSet: new Set(
+        Array.isArray(b.ownedPlayerSlugs)
+          ? b.ownedPlayerSlugs.filter((s): s is string => typeof s === "string")
+          : [],
+      ),
+      firstOwnerSet: new Set(
+        Array.isArray(b.firstOwnerPlayerSlugs)
+          ? b.firstOwnerPlayerSlugs.filter((s): s is string => typeof s === "string")
+          : [],
+      ),
+      hotMap:
+        b.hotByPlayerSlug && typeof b.hotByPlayerSlug === "object"
+          ? (b.hotByPlayerSlug as Record<string, string>)
+          : {},
+    };
+  }
+
   function applyRawOverlayLookup(rawObj: unknown): void {
     if (!rawObj || typeof rawObj !== "object") return;
     const rec = rawObj as {
       ownedPlayerSlugs?: unknown;
       firstOwnerPlayerSlugs?: unknown;
       hotByPlayerSlug?: unknown;
+      byRarity?: Record<string, unknown>;
+      byCardSlug?: Record<string, unknown>;
+      ownCardTags?: Record<string, unknown>;
+      ownUsername?: unknown;
     };
+    const top = parseRarityOverlayBucket(rec);
+    const byRarity: Record<string, RarityOverlaySet> = {};
+    if (rec.byRarity && typeof rec.byRarity === "object") {
+      for (const [rarityKey, val] of Object.entries(rec.byRarity)) {
+        byRarity[rarityKey] = parseRarityOverlayBucket(val);
+      }
+    }
+    const byCardSlug: Record<string, CardSlugOverlayMeta> = {};
+    if (rec.byCardSlug && typeof rec.byCardSlug === "object") {
+      for (const [slugKey, rawMeta] of Object.entries(rec.byCardSlug)) {
+        if (!rawMeta || typeof rawMeta !== "object") continue;
+        const m = rawMeta as Partial<CardSlugOverlayMeta>;
+        if (typeof m.rarity === "string") {
+          byCardSlug[slugKey.toLowerCase()] = {
+            rarity: m.rarity,
+            isFirstOwner: Boolean(m.isFirstOwner),
+            sealed: Boolean(m.sealed),
+            ...(typeof m.hotLabel === "string" ? { hotLabel: m.hotLabel } : {}),
+          };
+        }
+      }
+    }
+    const ownCardTags: Record<string, string> = {};
+    if (rec.ownCardTags && typeof rec.ownCardTags === "object") {
+      for (const [k, v] of Object.entries(rec.ownCardTags)) {
+        if (typeof v === "string" && v) ownCardTags[k.toLowerCase()] = v;
+      }
+    }
     overlayLookup = {
-      ownedSet: new Set(
-        Array.isArray(rec.ownedPlayerSlugs)
-          ? rec.ownedPlayerSlugs.filter((s): s is string => typeof s === "string")
-          : [],
-      ),
-      firstOwnerSet: new Set(
-        Array.isArray(rec.firstOwnerPlayerSlugs)
-          ? rec.firstOwnerPlayerSlugs.filter(
-              (s): s is string => typeof s === "string",
-            )
-          : [],
-      ),
-      hotMap:
-        rec.hotByPlayerSlug && typeof rec.hotByPlayerSlug === "object"
-          ? (rec.hotByPlayerSlug as Record<string, string>)
-          : {},
+      ...top,
+      byRarity,
+      byCardSlug,
+      ownCardTags,
+      ownUsername: typeof rec.ownUsername === "string" ? rec.ownUsername.trim().toLowerCase() : "",
     };
+  }
+
+  function parseFlagsFromStorage(rawFlags: unknown): void {
+    if (!rawFlags || typeof rawFlags !== "object") return;
+    const f = rawFlags as {
+      autoOpenOnCraft?: boolean;
+      autoOpenOnSorare?: boolean;
+      autoShowInPageWizards?: boolean;
+      trackDailyTasks?: boolean;
+      launcherPosition?: unknown;
+      showCardOverlays?: boolean;
+    };
+    const validPositions = new Set<DockPos>([
+      "bottom_center",
+      "bottom_right",
+      "bottom_left",
+      "top_center",
+      "middle_left",
+      "middle_right",
+    ]);
+    autoOpenFlags = {
+      autoOpenOnCraft: f.autoOpenOnCraft ?? true,
+      autoOpenOnSorare: f.autoOpenOnSorare ?? false,
+      autoShowInPageWizards: f.autoShowInPageWizards ?? true,
+      trackDailyTasks: f.trackDailyTasks ?? true,
+      launcherPosition:
+        typeof f.launcherPosition === "string" && validPositions.has(f.launcherPosition as DockPos)
+          ? (f.launcherPosition as DockPos)
+          : "bottom_center",
+      showCardOverlays: f.showCardOverlays ?? true,
+    };
+  }
+
+  function clearDecoratedCardOverlays(): void {
+    document
+      .querySelectorAll<HTMLElement>(".jamassist-card-overlay-pill, .jamassist-card-tag-btn")
+      .forEach((el) => el.remove());
+    document
+      .querySelectorAll<HTMLElement>("[data-jamassist-decorated]")
+      .forEach((el) => delete el.dataset.jamassistDecorated);
   }
 
   try {
@@ -571,22 +722,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         DAILY_MANUAL_STORAGE_KEY,
       ],
       (raw) => {
-        const f = raw?.jamassist_content_flags_v1 as
-          | {
-              autoOpenOnCraft?: boolean;
-              autoOpenOnSorare?: boolean;
-              autoShowInPageWizards?: boolean;
-              trackDailyTasks?: boolean;
-            }
-          | undefined;
-        if (f) {
-          autoOpenFlags = {
-            autoOpenOnCraft: f.autoOpenOnCraft ?? true,
-            autoOpenOnSorare: f.autoOpenOnSorare ?? false,
-            autoShowInPageWizards: f.autoShowInPageWizards ?? true,
-            trackDailyTasks: f.trackDailyTasks ?? true,
-          };
-        }
+        parseFlagsFromStorage(raw?.jamassist_content_flags_v1);
         applyRawOverlayLookup(raw?.jamassist_overlay_lookup_v1);
         if (raw?.picker_missions_v1 && typeof raw.picker_missions_v1 === "object") {
           storedPickerMissions = raw.picker_missions_v1 as PickerMissionsByMode;
@@ -597,11 +733,10 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         if (raw?.[DAILY_MANUAL_STORAGE_KEY] && typeof raw[DAILY_MANUAL_STORAGE_KEY] === "object") {
           storedManualDailyState = raw[DAILY_MANUAL_STORAGE_KEY] as DailyManualCompletionState;
         }
+        applyLauncherPositionStyles();
         renderDailyChecklistOverlay();
         window.setTimeout(() => {
-          document
-            .querySelectorAll<HTMLElement>("[data-jamassist-decorated]")
-            .forEach((el) => delete el.dataset.jamassistDecorated);
+          clearDecoratedCardOverlays();
           void decorateSorareCardTiles();
         }, 50);
       },
@@ -609,19 +744,11 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       if (changes.jamassist_content_flags_v1?.newValue) {
-        const f = changes.jamassist_content_flags_v1.newValue as {
-          autoOpenOnCraft?: boolean;
-          autoOpenOnSorare?: boolean;
-          autoShowInPageWizards?: boolean;
-          trackDailyTasks?: boolean;
-        };
-        autoOpenFlags = {
-          autoOpenOnCraft: f.autoOpenOnCraft ?? true,
-          autoOpenOnSorare: f.autoOpenOnSorare ?? false,
-          autoShowInPageWizards: f.autoShowInPageWizards ?? true,
-          trackDailyTasks: f.trackDailyTasks ?? true,
-        };
+        parseFlagsFromStorage(changes.jamassist_content_flags_v1.newValue);
+        applyLauncherPositionStyles();
         renderDailyChecklistOverlay();
+        clearDecoratedCardOverlays();
+        void decorateSorareCardTiles();
       }
       if (changes.picker_missions_v1?.newValue) {
         storedPickerMissions = changes.picker_missions_v1.newValue as PickerMissionsByMode;
@@ -637,12 +764,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
       if (changes.jamassist_overlay_lookup_v1?.newValue) {
         applyRawOverlayLookup(changes.jamassist_overlay_lookup_v1.newValue);
-        document
-          .querySelectorAll<HTMLElement>("[data-jamassist-decorated]")
-          .forEach((el) => delete el.dataset.jamassistDecorated);
-        document
-          .querySelectorAll<HTMLElement>(".jamassist-card-overlay-pill")
-          .forEach((el) => el.remove());
+        clearDecoratedCardOverlays();
         void decorateSorareCardTiles();
       }
     });
@@ -672,6 +794,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     if (existing) existing.remove();
     pillEl = null;
     badgeSubEl = null;
+    launcherWrapEl = null;
     dailyPillBtnEl = null;
     dailyPopoverEl = null;
     dailyPanelOpen = false;
@@ -681,13 +804,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       clearActiveTileHighlight();
       hud.remove();
     }
-    const pills = document.querySelectorAll<HTMLElement>(".jamassist-card-overlay-pill");
-    if (pills.length > 0) {
-      pills.forEach((el) => el.remove());
-      document
-        .querySelectorAll<HTMLElement>("[data-jamassist-decorated]")
-        .forEach((el) => delete el.dataset.jamassistDecorated);
-    }
+    clearDecoratedCardOverlays();
   }
 
   function renderDailyChecklistOverlay(): void {
@@ -950,8 +1067,6 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
       .wrap {
         position: fixed;
-        right: 18px;
-        bottom: 18px;
         z-index: 2147483647;
         display: flex;
         align-items: center;
@@ -967,6 +1082,12 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         -webkit-backdrop-filter: blur(16px) saturate(150%);
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
       }
+      .wrap.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 16px; }
+      .wrap.pos-bottom_right { right: 18px; bottom: 18px; }
+      .wrap.pos-bottom_left { left: 18px; bottom: 18px; }
+      .wrap.pos-top_center { left: 50%; transform: translateX(-50%); top: 14px; }
+      .wrap.pos-middle_left { left: 14px; top: 50%; transform: translateY(-50%); }
+      .wrap.pos-middle_right { right: 14px; top: 50%; transform: translateY(-50%); }
       .pill {
         display: inline-flex;
         align-items: center;
@@ -1114,8 +1235,6 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       }
       .daily-popover {
         position: fixed;
-        right: 18px;
-        bottom: 66px;
         width: 296px;
         z-index: 2147483647;
         border-radius: 16px;
@@ -1130,6 +1249,12 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
         color: #f1f5f9;
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
       }
+      .daily-popover.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 64px; }
+      .daily-popover.pos-bottom_right { right: 18px; bottom: 66px; }
+      .daily-popover.pos-bottom_left { left: 18px; bottom: 66px; }
+      .daily-popover.pos-top_center { left: 50%; transform: translateX(-50%); top: 62px; }
+      .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 34px); }
+      .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 34px); }
       .daily-hdr {
         display: flex;
         align-items: center;
@@ -1547,6 +1672,8 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     wrap.append(pill, dailyBtn, dashBtn, minBtn);
     shadow.append(style, dailyPop, wrap);
     document.body.appendChild(host);
+    launcherWrapEl = wrap;
+    applyLauncherPositionStyles();
     updateOverlayUI();
     renderDailyChecklistOverlay();
   }
@@ -1707,8 +1834,78 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     }
   }
 
+  function detectRarityFromHrefOrRoute(cardSlug: string | null, href: string): string | null {
+    const slugMatch = (cardSlug ?? href).match(
+      /-\d{4}-(common|limited|rare|super_rare|unique)(?:-|$)/i,
+    );
+    if (slugMatch?.[1]) return slugMatch[1].toLowerCase();
+    const urlText = `${href} ${window.location.href}`.toLowerCase();
+    if (/\/super[_-]rare\b|rarity=super_rare/.test(urlText)) return "super_rare";
+    if (/\/limited\b|rarity=limited/.test(urlText)) return "limited";
+    if (/\/rare\b|rarity=rare/.test(urlText)) return "rare";
+    if (/\/unique\b|rarity=unique/.test(urlText)) return "unique";
+    if (/\/common\b|\/series\//.test(urlText)) return "common";
+    return null;
+  }
+
+  function isOwnProGalleryRoute(): boolean {
+    const p = window.location.pathname.toLowerCase();
+    if (p.includes("/nba/series/")) return false;
+    if (p.includes("/nba/my-cards")) return true;
+    const visitedUser = extractVisitedClubUsername(window.location.href);
+    return Boolean(visitedUser && overlayLookup.ownUsername && visitedUser === overlayLookup.ownUsername);
+  }
+
+  function applyCardTagButtonStyle(btn: HTMLButtonElement, tag: string | null): void {
+    const label = tag ? tag.toUpperCase() : "+ Tag";
+    btn.textContent = label;
+    btn.style.position = "absolute";
+    btn.style.bottom = "6px";
+    btn.style.left = "6px";
+    btn.style.zIndex = "25";
+    btn.style.pointerEvents = "auto";
+    btn.style.padding = "2px 6px";
+    btn.style.borderRadius = "999px";
+    btn.style.fontSize = "9px";
+    btn.style.fontWeight = "800";
+    btn.style.letterSpacing = "0.04em";
+    btn.style.cursor = "pointer";
+    btn.style.fontFamily =
+      '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif';
+    btn.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.65)";
+    if (tag === "keep") {
+      btn.style.background = "rgba(6, 78, 59, 0.94)";
+      btn.style.border = "1px solid rgba(52, 211, 153, 0.78)";
+      btn.style.color = "#a7f3d0";
+    } else if (tag === "sell") {
+      btn.style.background = "rgba(136, 19, 55, 0.94)";
+      btn.style.border = "1px solid rgba(251, 113, 133, 0.78)";
+      btn.style.color = "#fecdd3";
+    } else if (tag === "core") {
+      btn.style.background = "rgba(12, 74, 110, 0.94)";
+      btn.style.border = "1px solid rgba(56, 189, 248, 0.78)";
+      btn.style.color = "#bae6fd";
+    } else if (tag === "trade") {
+      btn.style.background = "rgba(120, 53, 15, 0.94)";
+      btn.style.border = "1px solid rgba(251, 191, 36, 0.78)";
+      btn.style.color = "#fde68a";
+    } else {
+      btn.style.background = "rgba(15, 23, 42, 0.88)";
+      btn.style.border = "1px solid rgba(255, 255, 255, 0.24)";
+      btn.style.color = "#cbd5e1";
+    }
+  }
+
   async function decorateSorareCardTiles(): Promise<void> {
-    if (decoratingBusy || !autoOpenFlags.autoShowInPageWizards || !isNbaSorareUrl(window.location.href)) return;
+    if (decoratingBusy) return;
+    if (
+      !autoOpenFlags.autoShowInPageWizards ||
+      !autoOpenFlags.showCardOverlays ||
+      !isNbaSorareUrl(window.location.href)
+    ) {
+      clearDecoratedCardOverlays();
+      return;
+    }
     decoratingBusy = true;
     try {
       await ensurePublicGalleryTagsForRoute();
@@ -1721,6 +1918,8 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       if (anchors.length === 0) return;
       const targets = anchors.slice(0, 60);
       const BATCH = 20;
+      const canTagProCards = isOwnProGalleryRoute();
+      const TAG_CYCLE: Array<string | null> = ["keep", "sell", "core", "trade", null];
 
       for (let i = 0; i < targets.length; i += BATCH) {
         const chunk = targets.slice(i, i + BATCH);
@@ -1728,88 +1927,154 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
           requestAnimationFrame(() => {
             for (const link of chunk) {
               link.dataset.jamassistDecorated = "1";
-              const slug = extractPlayerSlugFromHref(link.getAttribute("href") ?? "");
+              const hrefAttr = link.getAttribute("href") ?? "";
+              const slug = extractPlayerSlugFromHref(hrefAttr);
               if (!slug) continue;
 
               const container =
                 (link.closest("article, [data-testid*='card' i], li") as HTMLElement | null) ??
                 link;
-              if (container.querySelector(".jamassist-card-overlay-pill")) continue;
+              // Attach overlay to the non-scaled outer wrapper when safe so Chromium hover transitions never blur pills.
+              const parentEl = container.parentElement;
+              const useOuterHost =
+                Boolean(parentEl) &&
+                parentEl !== document.body &&
+                !/^(BODY|MAIN|SECTION|UL)$/i.test(parentEl!.tagName) &&
+                parentEl!.querySelectorAll(
+                  'a[href*="/nba/cards/"], a[href*="/nba/players/"]',
+                ).length === 1;
+              const hostContainer = useOuterHost ? parentEl! : container;
+              if (hostContainer.querySelector(".jamassist-card-overlay-pill")) continue;
               const rect = container.getBoundingClientRect();
               if (rect.width < 56 || rect.height < 56) continue;
 
+              const cardSlug = extractCardSlugFromHref(hrefAttr);
+              const cardMeta = cardSlug ? overlayLookup.byCardSlug[cardSlug] : undefined;
+              const rarity =
+                cardMeta?.rarity ?? detectRarityFromHrefOrRoute(cardSlug, hrefAttr);
+              const bucket = rarity ? overlayLookup.byRarity[rarity] : undefined;
+              const isCommonCard = rarity === "common";
+              const activeBucket =
+                bucket ??
+                (isCommonCard
+                  ? { ownedSet: new Set<string>(), firstOwnerSet: new Set<string>(), hotMap: {} }
+                  : overlayLookup);
+
               const tags: string[] = [];
-              const cardSlug = extractCardSlugFromHref(link.getAttribute("href") ?? "");
               const publicTag = cardSlug ? publicGalleryTagsMap[cardSlug] : undefined;
+              const ownTag =
+                cardSlug && !isCommonCard ? overlayLookup.ownCardTags[cardSlug] : undefined;
               if (publicTag) {
                 tags.push(`TAG: ${publicTag.toUpperCase()}`);
               }
-              if (overlayLookup.firstOwnerSet.has(slug)) {
+              if (cardMeta?.sealed) {
+                tags.push("🔒 SEALED");
+              }
+              if (cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug)) {
                 tags.push("✅ 1ST");
-              } else if (overlayLookup.ownedSet.has(slug)) {
+              } else if (cardMeta || activeBucket.ownedSet.has(slug)) {
                 tags.push("✅ OWNED");
               }
               if (
+                !isCommonCard &&
                 DRAFT_26_SLUGS.has(slug) &&
-                !overlayLookup.firstOwnerSet.has(slug)
+                !(cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug))
               ) {
                 tags.push("🏆 Draft 26'");
               }
-              const hotLabel = overlayLookup.hotMap[slug];
+              const hotLabel = cardMeta?.hotLabel ?? activeBucket.hotMap[slug];
               if (hotLabel) {
                 tags.push(`🔥 ${hotLabel}`);
               }
 
-              if (tags.length === 0) continue;
-
-              const cs = window.getComputedStyle(container);
+              const cs = window.getComputedStyle(hostContainer);
               if (cs.position === "static") {
-                container.style.position = "relative";
+                hostContainer.style.position = "relative";
               }
 
-              const compactTile = rect.width < 115;
-              const pill = document.createElement("div");
-              pill.className = "jamassist-card-overlay-pill";
-              pill.textContent = compactTile ? tags[0] : tags.slice(0, 2).join(" • ");
-              pill.style.position = "absolute";
-              pill.style.top = compactTile ? "5px" : "7px";
-              pill.style.left = compactTile ? "5px" : "7px";
-              pill.style.maxWidth = "calc(100% - 14px)";
-              pill.style.overflow = "hidden";
-              pill.style.textOverflow = "ellipsis";
-              pill.style.whiteSpace = "nowrap";
-              pill.style.zIndex = "20";
-              pill.style.pointerEvents = "none";
-              pill.style.padding = compactTile ? "1.5px 5.5px" : "2.5px 7.5px";
-              pill.style.borderRadius = "999px";
-              pill.style.fontSize = compactTile ? "9px" : "10px";
-              pill.style.fontWeight = "700";
-              pill.style.letterSpacing = "0.01em";
-              pill.style.fontFamily =
-                '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif';
-              pill.style.background =
-                "linear-gradient(180deg, rgba(20, 24, 34, 0.90) 0%, rgba(10, 12, 18, 0.95) 100%)";
-              pill.style.backdropFilter = "blur(8px) saturate(140%)";
-              const isDraft = tags[0].includes("Draft");
-              const isFirst = tags[0].includes("1ST");
-              const isHot = tags[0].includes("🔥");
-              pill.style.color = isDraft
-                ? "#fde68a"
-                : isFirst
-                  ? "#6ee7b7"
-                  : isHot
-                    ? "#7dd3fc"
-                    : "#e2e8f0";
-              pill.style.border = isDraft
-                ? "1px solid rgba(251, 191, 36, 0.55)"
-                : isFirst
-                  ? "1px solid rgba(52, 211, 153, 0.52)"
-                  : isHot
-                    ? "1px solid rgba(56, 189, 248, 0.48)"
-                    : "1px solid rgba(255, 255, 255, 0.22)";
-              pill.style.boxShadow =
-                "inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 4px 12px rgba(0, 0, 0, 0.55)";
-              container.appendChild(pill);
+              if (tags.length > 0) {
+                const compactTile = rect.width < 115;
+                const pill = document.createElement("div");
+                pill.className = "jamassist-card-overlay-pill";
+                pill.textContent = compactTile ? tags[0] : tags.slice(0, 2).join(" • ");
+                pill.style.position = "absolute";
+                pill.style.top = compactTile ? "5px" : "7px";
+                pill.style.left = compactTile ? "5px" : "7px";
+                pill.style.maxWidth = "calc(100% - 48px)";
+                pill.style.overflow = "hidden";
+                pill.style.textOverflow = "ellipsis";
+                pill.style.whiteSpace = "nowrap";
+                pill.style.zIndex = "20";
+                pill.style.pointerEvents = "none";
+                pill.style.padding = compactTile ? "1.5px 5.5px" : "2.5px 7.5px";
+                pill.style.borderRadius = "999px";
+                pill.style.fontSize = compactTile ? "9px" : "10px";
+                pill.style.fontWeight = "700";
+                pill.style.letterSpacing = "0.01em";
+                pill.style.fontFamily =
+                  '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif';
+                pill.style.background = "rgba(11, 16, 27, 0.94)";
+                const isDraft = tags[0].includes("Draft");
+                const isFirst = tags[0].includes("1ST");
+                const isHot = tags[0].includes("🔥");
+                const isSealed = tags[0].includes("SEALED");
+                pill.style.color = isSealed
+                  ? "#ddd6fe"
+                  : isDraft
+                    ? "#fde68a"
+                    : isFirst
+                      ? "#6ee7b7"
+                      : isHot
+                        ? "#7dd3fc"
+                        : "#e2e8f0";
+                pill.style.border = isSealed
+                  ? "1px solid rgba(167, 139, 250, 0.55)"
+                  : isDraft
+                    ? "1px solid rgba(251, 191, 36, 0.55)"
+                    : isFirst
+                      ? "1px solid rgba(52, 211, 153, 0.52)"
+                      : isHot
+                        ? "1px solid rgba(56, 189, 248, 0.48)"
+                        : "1px solid rgba(255, 255, 255, 0.22)";
+                pill.style.boxShadow =
+                  "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 10px rgba(0, 0, 0, 0.55)";
+                hostContainer.appendChild(pill);
+              }
+
+              // On the manager's own Pro gallery, provide a 1-click Tag pill (non-Common cards only).
+              if (
+                canTagProCards &&
+                cardSlug &&
+                !isCommonCard &&
+                rect.width >= 96 &&
+                !hostContainer.querySelector(".jamassist-card-tag-btn")
+              ) {
+                const tagBtn = document.createElement("button");
+                tagBtn.type = "button";
+                tagBtn.className = "jamassist-card-tag-btn";
+                applyCardTagButtonStyle(tagBtn, ownTag ?? null);
+                tagBtn.title = "Click to cycle Sorare NBA Essentials tag: Keep -> Sell -> Core -> Trade -> Clear";
+                tagBtn.addEventListener("click", (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const cur = overlayLookup.ownCardTags[cardSlug] ?? null;
+                  const idx = cur ? TAG_CYCLE.indexOf(cur) : -1;
+                  const next = TAG_CYCLE[(idx + 1) % TAG_CYCLE.length];
+                  if (next) overlayLookup.ownCardTags[cardSlug] = next;
+                  else delete overlayLookup.ownCardTags[cardSlug];
+                  applyCardTagButtonStyle(tagBtn, next);
+                  try {
+                    chrome.runtime.sendMessage({
+                      type: "SET_CARD_TAG_FROM_CONTENT",
+                      cardSlug,
+                      tag: next,
+                    });
+                  } catch {
+                    // Ignore
+                  }
+                });
+                hostContainer.appendChild(tagBtn);
+              }
             }
             resolve();
           });

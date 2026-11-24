@@ -1074,3 +1074,48 @@ main .text-slate-500 { color: #94a3b8; }
 
 /* Pro-only tabs while Set mode is on. */
 [data-pro-only="true"] { opacity: 0.45; }
+
+/* Supercharged 5-star badge pulse & top-bar Wrapped button shimmer */
+@keyframes jamStarPulse {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(251, 191, 36, 0.45), inset 0 1px 0 rgba(254, 243, 199, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 14px rgba(251, 191, 36, 0.8), inset 0 1px 0 rgba(254, 243, 199, 0.6);
+  }
+}
+
+.jam-star-supercharged {
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.45), inset 0 1px 0 rgba(254, 243, 199, 0.35);
+}
+
+@keyframes jamWrappedSweep {
+  0% { transform: translateX(-130%) skewX(-18deg); }
+  55%, 100% { transform: translateX(230%) skewX(-18deg); }
+}
+
+.jam-wrapped-sparkle {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(196, 181, 253, 0.48);
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.24) 0%, rgba(251, 191, 36, 0.2) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 10px -4px rgba(167, 139, 250, 0.45);
+}
+
+.jam-wrapped-sparkle::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(254, 243, 199, 0.4), transparent);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jam-star-supercharged {
+    animation: jamStarPulse 2.4s ease-in-out infinite;
+  }
+  .jam-wrapped-sparkle::after {
+    animation: jamWrappedSweep 4.2s ease-in-out infinite;
+  }
+}

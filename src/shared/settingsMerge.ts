@@ -1,6 +1,27 @@
-import type { CardTag, SavedRosterPreset, UserSettings } from "./types";
+import type {
+  CardTag,
+  LauncherPosition,
+  SavedRosterPreset,
+  StarDisplayMode,
+  UserSettings,
+} from "./types";
 
 const VALID_CARD_TAGS = new Set<CardTag>(["keep", "sell", "core", "trade"]);
+const VALID_STAR_DISPLAY_MODES = new Set<StarDisplayMode>([
+  "vertical",
+  "constellation",
+  "number_star",
+  "both",
+  "number_only",
+]);
+const VALID_LAUNCHER_POSITIONS = new Set<LauncherPosition>([
+  "bottom_center",
+  "bottom_right",
+  "bottom_left",
+  "top_center",
+  "middle_left",
+  "middle_right",
+]);
 
 function sanitizeCardTags(raw: unknown): Record<string, CardTag> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
@@ -199,6 +220,18 @@ export function mergeUserSettingsPatch(
         ? patch.dismissedUpdateVersion.trim()
         : current.dismissedUpdateVersion,
     energyBalance: nextEnergyBalance,
+    starDisplayMode:
+      patch.starDisplayMode && VALID_STAR_DISPLAY_MODES.has(patch.starDisplayMode)
+        ? patch.starDisplayMode
+        : current.starDisplayMode ?? "vertical",
+    launcherPosition:
+      patch.launcherPosition && VALID_LAUNCHER_POSITIONS.has(patch.launcherPosition)
+        ? patch.launcherPosition
+        : current.launcherPosition ?? "bottom_center",
+    showCardOverlays:
+      typeof patch.showCardOverlays === "boolean"
+        ? patch.showCardOverlays
+        : current.showCardOverlays ?? true,
   };
 
   return { next, workerUrlChanged };

@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Download, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildWrappedSummary } from "../../calculators/wrappedMath";
+import { buildWrappedSummary, detectDefaultWrappedMode } from "../../calculators/wrappedMath";
 import { getActiveNbaSeasonYear } from "../../shared/constants";
 import type {
   CardOwnershipRecord,
@@ -66,7 +66,8 @@ export function WrappedModal({
   currency = "EUR",
 }: WrappedModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [mode, setMode] = useState<WrappedMode>("regular_season");
+  const seasonalDefault = useMemo(() => detectDefaultWrappedMode(), []);
+  const [mode, setMode] = useState<WrappedMode>(seasonalDefault.mode);
   const [slideIdx, setSlideIdx] = useState(0);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -136,6 +137,9 @@ export function WrappedModal({
           <div className="flex items-center gap-1.5">
             <Sparkles className="h-4 w-4 text-violet-300" />
             <h2 className="text-sm font-bold text-slate-100">Sorare NBA Wrapped</h2>
+            <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-violet-200">
+              {seasonalDefault.seasonBadge}
+            </span>
           </div>
           <button
             type="button"
@@ -153,7 +157,7 @@ export function WrappedModal({
             [
               { id: "regular_season", label: "Regular Season" },
               { id: "playoffs", label: "Playoffs" },
-              { id: "year_end", label: "Year-End (Nov)" },
+              { id: "year_end", label: "Year-End" },
             ] as const
           ).map((m) => (
             <button
