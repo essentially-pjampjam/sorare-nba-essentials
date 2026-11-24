@@ -800,7 +800,25 @@ export function App() {
 
   const handleToggleCurrency = async () => {
     setHasLoadedQuestDeals(false);
-    const nextCurrency: Currency = settings.currency === "USD" ? "EUR" : "USD";
+    const prevCurrency: Currency = settings.currency;
+    const nextCurrency: Currency = prevCurrency === "USD" ? "EUR" : "USD";
+    setGalleryResult((prev) => {
+      if (!prev) return prev;
+      const defaultCur = prev.floorsCurrency ?? prevCurrency;
+      return {
+        ...prev,
+        floorsCurrency: defaultCur,
+        cards: prev.cards.map((c) => ({
+          ...c,
+          lowestAskCurrency:
+            c.lowestAskCurrency ??
+            (typeof c.lowestAskCents === "number" ? defaultCur : undefined),
+          auctionBidCurrency:
+            c.auctionBidCurrency ??
+            (typeof c.auctionBidCents === "number" ? defaultCur : undefined),
+        })),
+      };
+    });
     await updateSettings({ currency: nextCurrency });
     const targetUser = (settings.username || usernameDraft).trim();
     if (activeTab === "collections" && targetUser) {

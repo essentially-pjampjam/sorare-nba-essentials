@@ -5,6 +5,7 @@ import {
   buildScrapHelperPlan,
   editionLabel,
 } from "../../calculators/duplicateAdvisorMath";
+import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
 import { buildSetScrapUrl } from "../../shared/routes";
 import type { Currency, GalleryResult } from "../../shared/types";
 import { getScrapEssenceCache, startSetScrapHelper } from "../api";
@@ -66,7 +67,18 @@ export function DuplicateAdvisorSection({
 
   const groups = useMemo(() => {
     if (!gallery) return [];
-    const cards = pool === "pro" ? gallery.cards : gallery.commonCards;
+    const fx = gallery.fxEurToUsd ?? DEFAULT_EUR_TO_USD;
+    const cards =
+      pool === "pro"
+        ? gallery.cards.map((c) => {
+            const src = c.lowestAskCurrency ?? gallery.floorsCurrency;
+            if (!src || src === currency || typeof c.lowestAskCents !== "number") return c;
+            return {
+              ...c,
+              lowestAskCents: convertCardPriceCents(c.lowestAskCents, src, currency, fx),
+            };
+          })
+        : gallery.commonCards;
     const best = new Set(
       [...cards]
         .sort((a, b) => projection(b) - projection(a))
@@ -86,6 +98,7 @@ export function DuplicateAdvisorSection({
     });
   }, [
     gallery,
+    currency,
     keepN,
     pool,
     exactScrapBySlug,

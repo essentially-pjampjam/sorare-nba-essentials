@@ -24,6 +24,7 @@ import {
   CARD_TAG_VALUES,
   countCardTags,
 } from "../../calculators/cardTagsMath";
+import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
 import { useEffect, useMemo, useState } from "react";
 import {
   evaluateStarTierShift,
@@ -185,11 +186,35 @@ export function GalleryTab({
 
   const rarityMeta = RARITY_META[rarity];
 
+  const convertedCards = useMemo(() => {
+    if (!gallery) return [];
+    const fx = gallery.fxEurToUsd ?? DEFAULT_EUR_TO_USD;
+    return gallery.cards.map((c) => {
+      const askSource = c.lowestAskCurrency ?? gallery.floorsCurrency;
+      const bidSource = c.auctionBidCurrency ?? gallery.floorsCurrency;
+      if (
+        (!askSource || askSource === currency) &&
+        (!bidSource || bidSource === currency)
+      ) {
+        return c;
+      }
+      return {
+        ...c,
+        lowestAskCents: convertCardPriceCents(c.lowestAskCents, askSource, currency, fx),
+        lowestAskCurrency:
+          typeof c.lowestAskCents === "number" ? currency : c.lowestAskCurrency,
+        auctionBidCents: convertCardPriceCents(c.auctionBidCents, bidSource, currency, fx),
+        auctionBidCurrency:
+          typeof c.auctionBidCents === "number" ? currency : c.auctionBidCurrency,
+      };
+    });
+  }, [gallery, currency]);
+
   const sourceCards = useMemo(() => {
     if (!gallery) return [];
     if (poolMode === "common") return gallery.commonCards;
-    return gallery.cards.filter((c) => c.rarity === rarity);
-  }, [gallery, poolMode, rarity]);
+    return convertedCards.filter((c) => c.rarity === rarity);
+  }, [gallery, convertedCards, poolMode, rarity]);
 
   // Cards in synced (page-captured) lineups and spare duplicates drive the Vault advice.
   const vaultContextBySlug = useMemo(() => {
@@ -610,6 +635,8 @@ export function GalleryTab({
             rarity={rarity}
             currency={currency}
             cards={gallery.cards}
+            floorsCurrency={gallery.floorsCurrency}
+            fxEurToUsd={gallery.fxEurToUsd}
             selectedPricePlayer={selectedPricePlayer}
             onPnlLoaded={onPnlLoaded}
           />

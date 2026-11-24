@@ -9,11 +9,14 @@ import {
   findMutualCrossLineupSwaps,
   generateTopLineups,
   getFormatStarCap,
+  getSorareNbaLobbyRarityRule,
+  isCardRarityEligible,
   optimizeMultiCompetitionPortfolio,
   parseCustomProjections,
   recommendBestFormat,
   recommendLineupMarketBuys,
   recommendTwoCardComboSwaps,
+  resolveEligibleLineupRarities,
   explainLineupSwaps,
   type EvaluatedLineupCard,
   resolveSyncedLineupCardSlugs,
@@ -1200,5 +1203,66 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     const heavyB2 = { ...b2, starCost: 3.5 };
     const blocked = findMutualCrossLineupSwaps([capSwapA, a2, a3, a4, a5, b1, heavyB2, b3, b4, b5], lineups, opts);
     expect(blocked.some((m) => m.cardFromB.card.slug === heavyB2.slug)).toBe(false);
+  });
+
+  it("enforces Sorare NBA cross-rarity lobby rules (Super Rare allows Unique; Limited/Rare stay exclusive)", () => {
+    expect(getSorareNbaLobbyRarityRule("limited")).toMatchObject({
+      allowedRarities: ["limited"],
+      allowsCrossRarity: false,
+    });
+    expect(getSorareNbaLobbyRarityRule("rare")).toMatchObject({
+      allowedRarities: ["rare"],
+      allowsCrossRarity: false,
+    });
+    expect(getSorareNbaLobbyRarityRule("super_rare")).toMatchObject({
+      allowedRarities: ["super_rare", "unique"],
+      allowsCrossRarity: true,
+    });
+    expect(getSorareNbaLobbyRarityRule("unique")).toMatchObject({
+      allowedRarities: ["unique"],
+      allowsCrossRarity: false,
+    });
+
+    expect(isCardRarityEligible("unique", "super_rare", resolveEligibleLineupRarities("super_rare", "lobby_rules"))).toBe(true);
+    expect(isCardRarityEligible("unique", "super_rare", resolveEligibleLineupRarities("super_rare", "exclusive"))).toBe(false);
+    expect(isCardRarityEligible("rare", "limited", resolveEligibleLineupRarities("limited", "lobby_rules"))).toBe(false);
+
+    const srPool = [
+      makeCard("sr1", "SR Guard", 30, 32, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_guard"], teamSlug: "charlotte-hornets" }),
+      makeCard("sr2", "SR Forward", 28, 30, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_forward"], teamSlug: "boston-celtics" }),
+      makeCard("sr3", "SR Center", 27, 29, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_center"], teamSlug: "denver-nuggets" }),
+      makeCard("sr4", "SR Wing", 26, 28, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_forward"], teamSlug: "new-york-knicks" }),
+      makeCard("sr5", "SR Bench", 18, 20, { rarity: "super_rare", starCost: 2.0, positions: ["basketball_guard"], teamSlug: "oklahoma-city-thunder" }),
+      makeCard("uniq1", "Unique Anchor", 48, 52, { rarity: "unique", starCost: 4.5, positions: ["basketball_guard"], teamSlug: "los-angeles-lakers" }),
+    ];
+
+    const baseBuild = {
+      format: "champion_16" as const,
+      rarityFilter: "super_rare" as const,
+      projectionSource: "sorare_projected" as const,
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: false,
+      minInSeasonCards: 0,
+      disjointAcrossLineups: false,
+      maxLineups: 1,
+    };
+
+    const lobbyBuilt = generateTopLineups(srPool, {
+      ...baseBuild,
+      allowedRarities: resolveEligibleLineupRarities("super_rare", "lobby_rules"),
+    });
+    expect(lobbyBuilt.lineups).toHaveLength(1);
+    expect(lobbyBuilt.lineups[0].slots.some((s) => s.evaluated.card.rarity === "unique")).toBe(true);
+
+    const exclusiveBuilt = generateTopLineups(srPool, {
+      ...baseBuild,
+      allowedRarities: resolveEligibleLineupRarities("super_rare", "exclusive"),
+    });
+    expect(exclusiveBuilt.lineups).toHaveLength(1);
+    expect(exclusiveBuilt.lineups[0].slots.some((s) => s.evaluated.card.rarity === "unique")).toBe(false);
   });
 });

@@ -21,6 +21,7 @@ import type {
   LineupAgeFilter,
   LineupFormat,
   ProjectionSource,
+  Rarity,
   TeamSlateSchedule,
 } from "../shared/types";
 
@@ -135,6 +136,88 @@ export interface SuggestedLineup {
 
 export type LineupBuildStrategy = "proj" | "floor" | "ceiling";
 
+export type LineupRarityEligibilityMode = "lobby_rules" | "exclusive" | "all_pro";
+
+export interface LobbyRarityRule {
+  lobbyRarity: Rarity;
+  allowedRarities: Rarity[];
+  allowsCrossRarity: boolean;
+  summaryLabel: string;
+  shortBadge: string;
+}
+
+/**
+ * Returns Sorare NBA's official competition rarity eligibility rule for a given Pro lobby.
+ * Verified live on Sorare GraphQL: Super Rare lobbies allow mixing Super Rare and Unique
+ * cards (`0-5` each), while Limited, Rare, and Unique lobbies are strict `5/5` exclusive.
+ */
+export function getSorareNbaLobbyRarityRule(lobbyRarity: Rarity): LobbyRarityRule {
+  switch (lobbyRarity) {
+    case "super_rare":
+      return {
+        lobbyRarity: "super_rare",
+        allowedRarities: ["super_rare", "unique"],
+        allowsCrossRarity: true,
+        summaryLabel: "Super Rare lobby: Super Rare + Unique allowed (0-5 each)",
+        shortBadge: "SR + Uniq",
+      };
+    case "rare":
+      return {
+        lobbyRarity: "rare",
+        allowedRarities: ["rare"],
+        allowsCrossRarity: false,
+        summaryLabel: "Rare lobby: 5/5 Rare only",
+        shortBadge: "5/5 Rare",
+      };
+    case "unique":
+      return {
+        lobbyRarity: "unique",
+        allowedRarities: ["unique"],
+        allowsCrossRarity: false,
+        summaryLabel: "Unique lobby: 5/5 Unique only",
+        shortBadge: "5/5 Uniq",
+      };
+    case "limited":
+    default:
+      return {
+        lobbyRarity: "limited",
+        allowedRarities: ["limited"],
+        allowsCrossRarity: false,
+        summaryLabel: "Limited lobby: 5/5 Limited only",
+        shortBadge: "5/5 Lim",
+      };
+  }
+}
+
+/** Resolves eligible card rarities for Lineups builders from the lobby + eligibility mode. */
+export function resolveEligibleLineupRarities(
+  lobbyRarity: Rarity | "ALL",
+  mode: LineupRarityEligibilityMode = "lobby_rules",
+): Rarity[] | "ALL" {
+  if (mode === "all_pro" || lobbyRarity === "ALL") {
+    return "ALL";
+  }
+  if (mode === "exclusive") {
+    return [lobbyRarity];
+  }
+  return getSorareNbaLobbyRarityRule(lobbyRarity).allowedRarities;
+}
+
+/** Checks whether a card/listing rarity satisfies `rarityFilter` and optional `allowedRarities`. */
+export function isCardRarityEligible(
+  cardRarity: CardRarity,
+  rarityFilter: CardRarity | "ALL",
+  allowedRarities?: readonly CardRarity[] | "ALL",
+): boolean {
+  if (allowedRarities === "ALL") {
+    return rarityFilter === "common" ? cardRarity === "common" : cardRarity !== "common";
+  }
+  if (Array.isArray(allowedRarities) && allowedRarities.length > 0) {
+    return allowedRarities.includes(cardRarity);
+  }
+  return rarityFilter === "ALL" || cardRarity === rarityFilter;
+}
+
 /** Sorare NBA competition rule: at most 4 players from the same NBA team in a 5-card lineup. */
 export const DEFAULT_MAX_PER_TEAM = 4;
 
@@ -165,6 +248,8 @@ export interface AutoBuildOptions {
   maxPerTeam?: number | null;
   format: LineupFormat;
   rarityFilter: CardRarity | "ALL";
+  /** Optional explicit set of eligible rarities (e.g. `["super_rare", "unique"]` for Super Rare lobby). */
+  allowedRarities?: CardRarity[] | "ALL";
   projectionSource: ProjectionSource;
   customProjectionsRaw: string;
   injuriesByName: Record<string, InjuryReportEntry>;
@@ -881,7 +966,7 @@ export function generateTopLineups(
     .filter((card) => {
       // Sealed (Vault) cards cannot be played on Sorare.
       if (card.sealed) return false;
-      if (options.rarityFilter !== "ALL" && card.rarity !== options.rarityFilter) {
+      if (!isCardRarityEligible(card.rarity, options.rarityFilter, options.allowedRarities)) {
         return false;
       }
       if (options.inSeasonOnly && !card.inSeasonEligible) {
@@ -2316,6 +2401,8 @@ export interface BudgetLineupPick extends SuggestedLineup {
 export interface BudgetBuildOptions {
   format: LineupFormat;
   rarityFilter: CardRarity | "ALL";
+  /** Optional explicit set of eligible rarities (e.g. `["super_rare", "unique"]` for Super Rare lobby). */
+  allowedRarities?: CardRarity[] | "ALL";
   projectionSource: ProjectionSource;
   customProjectionsRaw: string;
   injuriesByName: Record<string, InjuryReportEntry>;
@@ -2349,7 +2436,7 @@ export function buildBudgetLineups(
 
   if (options.includeOwned) {
     for (const c of ownedCards) {
-      if (options.rarityFilter !== "ALL" && c.rarity !== options.rarityFilter) {
+      if (!isCardRarityEligible(c.rarity, options.rarityFilter, options.allowedRarities)) {
         continue;
       }
       if (minInSeason >= 5 && !c.inSeasonEligible) continue;
@@ -2372,7 +2459,7 @@ export function buildBudgetLineups(
       if (m.priceCents === null || m.priceCents > options.budgetCents) {
         return false;
       }
-      if (options.rarityFilter !== "ALL" && m.rarity !== options.rarityFilter) {
+      if (!isCardRarityEligible(m.rarity, options.rarityFilter, options.allowedRarities)) {
         return false;
       }
       if (minInSeason >= 5 && !m.inSeasonEligible) return false;
@@ -2838,6 +2925,7 @@ export interface DualLineupBuyRecommendations {
 export interface RecommendLineupBuysOptions {
   format: LineupFormat;
   rarityFilter: CardRarity | "ALL";
+  allowedRarities?: CardRarity[] | "ALL";
   seasonRule: LineupSeasonRule;
   rankMode: BuyAdvisorRankMode;
   maxPriceCents?: number | null;
@@ -2886,7 +2974,7 @@ export function recommendLineupMarketBuys(
     ) {
       continue;
     }
-    if (options.rarityFilter !== "ALL" && m.rarity !== options.rarityFilter) {
+    if (!isCardRarityEligible(m.rarity, options.rarityFilter, options.allowedRarities)) {
       continue;
     }
     if (options.seasonRule === "5_in_season" && !m.inSeasonEligible) {
@@ -3114,7 +3202,7 @@ export function recommendTwoCardComboSwaps(
   for (const c of ownedCards) {
     if (baseCardSlugs.has(c.slug) || basePlayerSlugs.has(c.playerSlug)) continue;
     if (c.sealed) continue;
-    if (options.rarityFilter !== "ALL" && c.rarity !== options.rarityFilter) continue;
+    if (!isCardRarityEligible(c.rarity, options.rarityFilter, options.allowedRarities)) continue;
     if (options.seasonRule === "5_in_season" && !c.inSeasonEligible) continue;
     const ev = evaluateCardForLineup(
       c,
@@ -3153,7 +3241,7 @@ export function recommendTwoCardComboSwaps(
     ) {
       continue;
     }
-    if (options.rarityFilter !== "ALL" && m.rarity !== options.rarityFilter) continue;
+    if (!isCardRarityEligible(m.rarity, options.rarityFilter, options.allowedRarities)) continue;
     if (options.seasonRule === "5_in_season" && !m.inSeasonEligible) continue;
     if (basePlayerSlugs.has(m.playerSlug)) continue;
     const prev = byPlayerSlug.get(m.playerSlug);
@@ -3565,7 +3653,7 @@ export function analyzeFocusStrength(
   const eligibleListings = marketListings.filter(
     (l) =>
       !ownedPlayers.has(l.playerSlug) &&
-      (options.rarityFilter === "ALL" || l.rarity === options.rarityFilter) &&
+      isCardRarityEligible(l.rarity, options.rarityFilter, options.allowedRarities) &&
       (!options.inSeasonOnly || l.inSeasonEligible) &&
       (starCap === null || l.starCost <= starCap),
   );
@@ -3655,6 +3743,7 @@ export function analyzeFocusStrength(
   const dream = buildBudgetLineups(dreamCards, dreamListings, {
     format,
     rarityFilter: options.rarityFilter,
+    allowedRarities: options.allowedRarities,
     projectionSource: options.projectionSource,
     customProjectionsRaw: options.customProjectionsRaw,
     injuriesByName: options.injuriesByName,

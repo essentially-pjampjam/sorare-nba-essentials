@@ -1,6 +1,7 @@
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { isValidCardTagSlug, sanitizeCardTagsMap, setCardTagInMap } from "../calculators/cardTagsMath";
 import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } from "../calculators/lineupOptimizerMath";
+import { convertCardPriceCents, convertCurrencyCents } from "../calculators/portfolioMath";
 import { selectOpenGameWeek } from "../calculators/countdownMath";
 import { selectDailyPickerWindow } from "../calculators/dailySlateMath";
 import { mergeProProgressHistory } from "../calculators/proProgressMath";
@@ -75,7 +76,7 @@ import {
   RateLimitQueue,
   ScanCancelledError,
 } from "./rateLimitQueue";
-import { SorareClient } from "./sorareClient";
+import { getLiveEurToUsdRate, SorareClient } from "./sorareClient";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
@@ -2013,6 +2014,7 @@ async function handleMessage(
           controller.signal,
         );
 
+        const fxRate = getLiveEurToUsdRate();
         const updatedCards = gallery.cards.map((card) => {
           if (card.rarity !== msg.rarity) return card;
           const exactKey = buildMarketPriceKey(
@@ -2023,18 +2025,24 @@ async function handleMessage(
           const anyKey = buildMarketPriceKey(card.playerSlug, msg.rarity, null);
           const mp = priceMap[exactKey] ?? priceMap[anyKey];
           if (!mp) return card;
+          const hasAsk = mp.instantBuyCents !== null && mp.instantBuyCents !== undefined;
+          const hasBid = mp.auctionBidCents !== null && mp.auctionBidCents !== undefined;
           return {
             ...card,
-            lowestAskCents: mp.instantBuyCents ?? card.lowestAskCents ?? null,
+            lowestAskCents: hasAsk ? mp.instantBuyCents : card.lowestAskCents ?? null,
+            lowestAskCurrency: hasAsk ? msg.currency : card.lowestAskCurrency,
             lowestAskCardSlug:
               mp.instantBuyCardSlug ?? card.lowestAskCardSlug ?? null,
-            auctionBidCents: mp.auctionBidCents ?? card.auctionBidCents ?? null,
+            auctionBidCents: hasBid ? mp.auctionBidCents : card.auctionBidCents ?? null,
+            auctionBidCurrency: hasBid ? msg.currency : card.auctionBidCurrency,
           };
         });
 
         const updatedGallery: GalleryResult = {
           ...gallery,
           cards: updatedCards,
+          floorsCurrency: msg.currency,
+          fxEurToUsd: fxRate,
           fetchedAt: Date.now(),
           fromCache: false,
         };
@@ -2326,10 +2334,17 @@ async function handleMessage(
         const mergedBySlug = new Map(
           nextLedger.acquisitions.map((a) => [a.cardSlug, a] as const),
         );
+        const fxRate = getLiveEurToUsdRate();
         const floorBySlug = new Map<string, number>();
         for (const c of targetCards) {
-          if (typeof c.lowestAskCents === "number" && c.lowestAskCents > 0) {
-            floorBySlug.set(c.slug, c.lowestAskCents);
+          const convertedFloor = convertCardPriceCents(
+            c.lowestAskCents,
+            c.lowestAskCurrency ?? gallery.floorsCurrency,
+            msg.currency,
+            fxRate,
+          );
+          if (convertedFloor !== null && convertedFloor > 0) {
+            floorBySlug.set(c.slug, convertedFloor);
           }
         }
         const scopedRecords = targetCards
@@ -2337,12 +2352,34 @@ async function handleMessage(
           .filter((r): r is NonNullable<typeof r> => Boolean(r))
           .map((r) => {
             const liveFloor = floorBySlug.get(r.cardSlug);
-            return liveFloor !== undefined ? { ...r, currentFloorCents: liveFloor } : r;
+            const acquiredPriceCents = convertCardPriceCents(
+              r.acquiredPriceCents,
+              r.currency,
+              msg.currency,
+              fxRate,
+            );
+            const fallbackFloor = convertCardPriceCents(
+              r.currentFloorCents,
+              r.currency,
+              msg.currency,
+              fxRate,
+            );
+            return {
+              ...r,
+              acquiredPriceCents,
+              currentFloorCents: liveFloor !== undefined ? liveFloor : fallbackFloor,
+              currency: msg.currency,
+            };
           });
-        const scopedSales =
+        const scopedSales = (
           msg.rarity === "all"
             ? salesList.filter((s) => s.rarity !== "common")
-            : salesList.filter((s) => s.rarity === msg.rarity);
+            : salesList.filter((s) => s.rarity === msg.rarity)
+        ).map((s) => ({
+          ...s,
+          priceCents: convertCurrencyCents(s.priceCents, s.currency, msg.currency, fxRate),
+          currency: msg.currency,
+        }));
         const result = {
           username: cleanUser,
           rarity: msg.rarity,
@@ -2352,6 +2389,7 @@ async function handleMessage(
           totalGalleryCardsInScope: targetCards.length,
           accountCreatedAtMs,
           sales: scopedSales,
+          fxEurToUsd: fxRate,
           fetchedAtMs: Date.now(),
         };
         await setCached(cacheKey, result);

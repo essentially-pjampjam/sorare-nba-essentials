@@ -4,20 +4,31 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Download,
   Info,
   Layers,
   LineChart,
   RefreshCw,
+  Shield,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  bucketChartPoints,
   buildHistoricalCostTimeline,
+  buildPortfolioHoldingsCsv,
+  computePortfolioHealth,
   computePortfolioPnl,
   computeRarityBreakdown,
+  convertCardPriceCents,
+  convertCurrencyCents,
+  DEFAULT_EUR_TO_USD,
   filterPriceHistoryByRange,
+  resolvePortfolioBucket,
   summarizePortfolioSeries,
+  type BucketedChartPoint,
+  type ResolvedPortfolioBucket,
 } from "../../calculators/portfolioMath";
 import { getActiveNbaSeasonYear } from "../../shared/constants";
 import type {
@@ -25,6 +36,7 @@ import type {
   Currency,
   GalleryCard,
   PlayerPricePoint,
+  PortfolioBucketGranularity,
   PortfolioPnlResult,
   PortfolioRarityScope,
   PortfolioSnapshot,
@@ -44,35 +56,41 @@ interface PortfolioTrackerSectionProps {
   rarity: Rarity;
   currency: Currency;
   cards: GalleryCard[];
+  floorsCurrency?: Currency;
+  fxEurToUsd?: number;
   selectedPricePlayer?: { playerSlug: string; playerName: string } | null;
   onPnlLoaded?: (pnl: PortfolioPnlResult) => void;
 }
 
 const RARITY_STYLES: Record<
   Rarity,
-  { short: string; bar: string; text: string; pill: string }
+  { short: string; bar: string; dot: string; text: string; pill: string }
 > = {
   limited: {
     short: "Lim",
     bar: "bg-amber-400",
+    dot: "bg-amber-400",
     text: "text-amber-300",
     pill: "border-amber-400/35 bg-amber-500/15 text-amber-200",
   },
   rare: {
     short: "Rare",
     bar: "bg-rose-400",
+    dot: "bg-rose-400",
     text: "text-rose-300",
     pill: "border-rose-400/35 bg-rose-500/15 text-rose-200",
   },
   super_rare: {
     short: "SR",
     bar: "bg-sky-400",
+    dot: "bg-sky-400",
     text: "text-sky-300",
     pill: "border-sky-400/35 bg-sky-500/15 text-sky-200",
   },
   unique: {
     short: "Uniq",
     bar: "bg-violet-400",
+    dot: "bg-violet-400",
     text: "text-violet-300",
     pill: "border-violet-400/35 bg-violet-500/15 text-violet-200",
   },
@@ -87,6 +105,14 @@ const ACQ_LABELS: Record<CardAcquisitionType, string> = {
   unknown: "Unknown",
 };
 
+const BUCKET_LABELS: Record<ResolvedPortfolioBucket, string> = {
+  hour: "Hourly",
+  day: "Daily",
+  week: "Weekly",
+  month: "Monthly",
+  year: "Yearly",
+};
+
 function formatShortDate(ms: number): string {
   try {
     return new Date(ms).toLocaleDateString(undefined, {
@@ -98,17 +124,15 @@ function formatShortDate(ms: number): string {
   }
 }
 
-function SvgAreaSparkChart({
-  values,
-  labels,
+function SvgTimeSeriesChart({
+  points,
   currency,
   strokeColor = "#34d399",
   gradientTopColor = "rgba(52, 211, 153, 0.34)",
   gradientBottomColor = "rgba(52, 211, 153, 0.02)",
   ariaLabel = "Portfolio value chart",
 }: {
-  values: number[];
-  labels: string[];
+  points: BucketedChartPoint[];
   currency: Currency;
   strokeColor?: string;
   gradientTopColor?: string;
@@ -116,9 +140,10 @@ function SvgAreaSparkChart({
   ariaLabel?: string;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const gradId = useId().replace(/:/g, "_");
 
-  if (values.length === 0) {
+  if (points.length === 0) {
     return (
       <div className="flex h-24 items-center justify-center rounded-xl border border-white/6 bg-[#090d16] text-[10.5px] text-slate-500">
         No chart points recorded yet.
@@ -127,20 +152,28 @@ function SvgAreaSparkChart({
   }
 
   const w = 320;
-  const h = 98;
-  const padX = 10;
+  const h = 100;
+  const padX = 12;
   const padY = 12;
+  const values = points.map((p) => p.valueCents);
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
-  const span = Math.max(1, maxVal - minVal);
+  const valSpan = Math.max(1, maxVal - minVal);
 
-  const pts = values.map((v, i) => {
-    const x =
-      values.length === 1
-        ? w / 2
-        : padX + (i / (values.length - 1)) * (w - padX * 2);
-    const y = h - padY - ((v - minVal) / span) * (h - padY * 2);
-    return { x, y, v, label: labels[i] ?? "" };
+  const minTs = points[0].timestampMs;
+  const maxTs = points[points.length - 1].timestampMs;
+  const tsSpan = Math.max(0, maxTs - minTs);
+
+  const pts = points.map((p, i) => {
+    const xRatio =
+      points.length === 1
+        ? 0.5
+        : tsSpan > 0
+          ? (p.timestampMs - minTs) / tsSpan
+          : i / (points.length - 1);
+    const x = padX + xRatio * (w - padX * 2);
+    const y = h - padY - ((p.valueCents - minVal) / valSpan) * (h - padY * 2);
+    return { ...p, x, y };
   });
 
   const linePath = pts
@@ -153,20 +186,59 @@ function SvgAreaSparkChart({
   const activePt = pts[activeIdx];
   const midY = padY + (h - padY * 2) / 2;
 
+  // Build up to 4 non-overlapping X-axis tick labels.
+  const xTicks: Array<{ idx: number; label: string }> = [];
+  if (pts.length === 1) {
+    xTicks.push({ idx: 0, label: pts[0].tickLabel });
+  } else if (pts.length <= 4) {
+    pts.forEach((p, idx) => xTicks.push({ idx, label: p.tickLabel }));
+  } else {
+    const step = (pts.length - 1) / 3;
+    const picks = [0, Math.round(step), Math.round(step * 2), pts.length - 1];
+    const seen = new Set<number>();
+    for (const idx of picks) {
+      if (!seen.has(idx)) {
+        seen.add(idx);
+        xTicks.push({ idx, label: pts[idx].tickLabel });
+      }
+    }
+  }
+
+  const handleSvgMouseMove = (ev: React.MouseEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg || pts.length <= 1) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const svgX = ((ev.clientX - rect.left) / rect.width) * w;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < pts.length; i += 1) {
+      const d = Math.abs(pts[i].x - svgX);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    setHoverIdx(bestIdx);
+  };
+
   return (
     <div className="rounded-xl border border-white/8 bg-[#090d16] p-2.5">
       <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
-        <span className="truncate text-slate-400">{activePt?.label}</span>
+        <span className="truncate text-slate-400">{activePt?.tooltipLabel}</span>
         <span className="shrink-0 font-semibold tabular-nums text-slate-100">
-          {activePt ? formatMoney(activePt.v, currency) : "--"}
+          {activePt ? formatMoney(activePt.valueCents, currency) : "--"}
         </span>
       </div>
       <div className="relative">
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${w} ${h}`}
-          className="h-24 w-full overflow-visible"
+          className="h-24 w-full cursor-crosshair overflow-visible"
           role="img"
           aria-label={ariaLabel}
+          onMouseMove={handleSvgMouseMove}
+          onMouseLeave={() => setHoverIdx(null)}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -204,7 +276,7 @@ function SvgAreaSparkChart({
               y1={padY}
               x2={activePt.x}
               y2={h - padY}
-              stroke="rgba(226,232,240,0.22)"
+              stroke="rgba(226,232,240,0.24)"
               strokeDasharray="2 2"
             />
           )}
@@ -218,7 +290,7 @@ function SvgAreaSparkChart({
             strokeLinejoin="round"
           />
           {pts.map((p, idx) => (
-            <g key={`${p.label}-${idx}`}>
+            <g key={`${p.bucketKey}-${idx}`}>
               {activeIdx === idx && (
                 <circle
                   cx={p.x}
@@ -233,17 +305,25 @@ function SvgAreaSparkChart({
               <circle
                 cx={p.x}
                 cy={p.y}
-                r={hoverIdx === idx ? 4 : pts.length <= 14 ? 2.8 : 1.9}
+                r={hoverIdx === idx ? 4 : pts.length <= 16 ? 2.8 : 2}
                 fill={hoverIdx === idx ? "#f8fafc" : strokeColor}
-                className="cursor-pointer transition-all"
-                onMouseEnter={() => setHoverIdx(idx)}
-                onMouseLeave={() => setHoverIdx(null)}
+                className="pointer-events-none transition-all"
               />
             </g>
           ))}
         </svg>
+        <div className="mt-1 flex items-center justify-between gap-1 text-[8.5px] tabular-nums text-slate-500">
+          {xTicks.map((t) => (
+            <span key={`${t.idx}-${t.label}`} className="truncate">
+              {t.label}
+            </span>
+          ))}
+        </div>
         <div className="mt-0.5 flex items-center justify-between text-[9px] tabular-nums text-slate-500">
           <span>Low {formatMoney(minVal, currency)}</span>
+          <span>
+            {points.length} dot{points.length === 1 ? "" : "s"}
+          </span>
           <span>High {formatMoney(maxVal, currency)}</span>
         </div>
       </div>
@@ -256,16 +336,63 @@ export function PortfolioTrackerSection({
   rarity,
   currency,
   cards,
+  floorsCurrency,
+  fxEurToUsd,
   selectedPricePlayer,
   onPnlLoaded,
 }: PortfolioTrackerSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [chartMode, setChartMode] = useState<"live" | "history">("live");
   const [range, setRange] = useState<PortfolioTimeRange>("week");
+  const [bucketGranularity, setBucketGranularity] =
+    useState<PortfolioBucketGranularity>("auto");
   const [snapshots, setSnapshots] = useState<PortfolioSnapshot[]>([]);
   const [snapshotting, setSnapshotting] = useState(false);
 
-  const rarityBreakdown = useMemo(() => computeRarityBreakdown(cards), [cards]);
+  const [pnlResult, setPnlResult] = useState<PortfolioPnlResult | null>(null);
+  const [pnlLoading, setPnlLoading] = useState(false);
+  const [pnlError, setPnlError] = useState<string | null>(null);
+  const [excludeCurrentSeason, setExcludeCurrentSeason] = useState(false);
+
+  const effectiveFx = pnlResult?.fxEurToUsd ?? fxEurToUsd ?? DEFAULT_EUR_TO_USD;
+  const convertedCards = useMemo(
+    () =>
+      cards.map((c) => {
+        const askSourceCurrency = c.lowestAskCurrency ?? floorsCurrency;
+        const bidSourceCurrency = c.auctionBidCurrency ?? floorsCurrency;
+        if (
+          (!askSourceCurrency || askSourceCurrency === currency) &&
+          (!bidSourceCurrency || bidSourceCurrency === currency)
+        ) {
+          return c;
+        }
+        return {
+          ...c,
+          lowestAskCents: convertCardPriceCents(
+            c.lowestAskCents,
+            askSourceCurrency,
+            currency,
+            effectiveFx,
+          ),
+          lowestAskCurrency:
+            typeof c.lowestAskCents === "number" ? currency : c.lowestAskCurrency,
+          auctionBidCents: convertCardPriceCents(
+            c.auctionBidCents,
+            bidSourceCurrency,
+            currency,
+            effectiveFx,
+          ),
+          auctionBidCurrency:
+            typeof c.auctionBidCents === "number" ? currency : c.auctionBidCurrency,
+        };
+      }),
+    [cards, floorsCurrency, currency, effectiveFx],
+  );
+
+  const rarityBreakdown = useMemo(
+    () => computeRarityBreakdown(convertedCards),
+    [convertedCards],
+  );
   const [scope, setScope] = useState<PortfolioRarityScope>(() =>
     rarityBreakdown.activeRarityCount > 1 ? "all" : rarity,
   );
@@ -277,10 +404,8 @@ export function PortfolioTrackerSection({
     }
   }, [rarity, rarityBreakdown.activeRarityCount, scopeTouched]);
 
-  const [pnlResult, setPnlResult] = useState<PortfolioPnlResult | null>(null);
-  const [pnlLoading, setPnlLoading] = useState(false);
-  const [pnlError, setPnlError] = useState<string | null>(null);
-  const [excludeCurrentSeason, setExcludeCurrentSeason] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledgerSort, setLedgerSort] = useState<"pnl" | "roi" | "floor" | "cost">("pnl");
 
   const [priceRange, setPriceRange] = useState<PortfolioTimeRange>("month");
   const [activePlayer, setActivePlayer] = useState<{
@@ -295,9 +420,9 @@ export function PortfolioTrackerSection({
   const matchingCards = useMemo(
     () =>
       scope === "all"
-        ? cards.filter((c) => c.rarity !== "common")
-        : cards.filter((c) => c.rarity === scope),
-    [cards, scope],
+        ? convertedCards.filter((c) => c.rarity !== "common")
+        : convertedCards.filter((c) => c.rarity === scope),
+    [convertedCards, scope],
   );
 
   const liveFloorStats = useMemo(() => {
@@ -312,6 +437,11 @@ export function PortfolioTrackerSection({
     }
     return { totalFloorCents, pricedCardCount, cardCount: matchingCards.length };
   }, [matchingCards]);
+
+  const healthSummary = useMemo(
+    () => computePortfolioHealth(matchingCards, 5),
+    [matchingCards],
+  );
 
   useEffect(() => {
     getPortfolioSnapshots()
@@ -338,8 +468,8 @@ export function PortfolioTrackerSection({
   }, [activePlayer, scope, rarity, currency]);
 
   const series = useMemo(
-    () => summarizePortfolioSeries(snapshots, scope, currency, range),
-    [snapshots, scope, currency, range],
+    () => summarizePortfolioSeries(snapshots, scope, currency, range, undefined, effectiveFx),
+    [snapshots, scope, currency, range, effectiveFx],
   );
 
   const scopedPnlRecords = useMemo(() => {
@@ -354,24 +484,46 @@ export function PortfolioTrackerSection({
     const relevant =
       pnlResult.rarity === scope
         ? pnlResult.records
-        : pnlResult.records.filter(
-            (r) =>
-              scope === "all"
-                ? r.rarity !== "common"
-                : r.rarity === scope && (matchingSlugs.size === 0 || matchingSlugs.has(r.cardSlug)),
+        : pnlResult.records.filter((r) =>
+            scope === "all"
+              ? r.rarity !== "common"
+              : r.rarity === scope && (matchingSlugs.size === 0 || matchingSlugs.has(r.cardSlug)),
           );
     return relevant.map((r) => {
       const liveFloor = liveFloorBySlug.get(r.cardSlug);
-      return liveFloor !== undefined ? { ...r, currentFloorCents: liveFloor } : r;
+      const convertedAcquired = convertCardPriceCents(
+        r.acquiredPriceCents,
+        r.currency,
+        currency,
+        effectiveFx,
+      );
+      const convertedFloor = convertCardPriceCents(
+        r.currentFloorCents,
+        r.currency,
+        currency,
+        effectiveFx,
+      );
+      return {
+        ...r,
+        acquiredPriceCents: convertedAcquired,
+        currentFloorCents: liveFloor !== undefined ? liveFloor : convertedFloor,
+        currency,
+      };
     });
-  }, [pnlResult, matchingCards, scope]);
+  }, [pnlResult, matchingCards, scope, currency, effectiveFx]);
 
   const scopedSales = useMemo(() => {
     const allSales = pnlResult?.sales ?? [];
-    return scope === "all"
-      ? allSales.filter((s) => s.rarity !== "common")
-      : allSales.filter((s) => s.rarity === scope);
-  }, [pnlResult?.sales, scope]);
+    const inScope =
+      scope === "all"
+        ? allSales.filter((s) => s.rarity !== "common")
+        : allSales.filter((s) => s.rarity === scope);
+    return inScope.map((s) => ({
+      ...s,
+      priceCents: convertCurrencyCents(s.priceCents, s.currency, currency, effectiveFx),
+      currency,
+    }));
+  }, [pnlResult?.sales, scope, currency, effectiveFx]);
 
   const pnlSummary = useMemo(
     () =>
@@ -398,10 +550,96 @@ export function PortfolioTrackerSection({
     [scopedPnlRecords, scopedSales, liveFloorStats.totalFloorCents, pnlResult?.accountCreatedAtMs],
   );
 
+  const resolvedBucket = useMemo(() => {
+    if (chartMode === "history") {
+      const span =
+        historicalTimeline.length >= 2
+          ? historicalTimeline[historicalTimeline.length - 1].timestampMs -
+            historicalTimeline[0].timestampMs
+          : 0;
+      const effectiveRange: PortfolioTimeRange =
+        bucketGranularity === "auto" ? "all" : range;
+      return resolvePortfolioBucket(effectiveRange, bucketGranularity, span);
+    }
+    const span =
+      series.points.length >= 2
+        ? series.points[series.points.length - 1].capturedAtMs - series.points[0].capturedAtMs
+        : 0;
+    return resolvePortfolioBucket(range, bucketGranularity, span);
+  }, [chartMode, historicalTimeline, series.points, range, bucketGranularity]);
+
+  const bucketedLivePoints = useMemo(() => {
+    const raw = series.points.map((p) => ({
+      timestampMs: p.capturedAtMs,
+      valueCents: p.totalFloorCents,
+      cardCount: p.cardCount,
+      pricedCardCount: p.pricedCardCount,
+    }));
+    return bucketChartPoints(raw, resolvedBucket, (item) => ({
+      cardCount: item.cardCount,
+      pricedCardCount: item.pricedCardCount,
+      suffix: `${item.pricedCardCount}/${item.cardCount} priced`,
+    }));
+  }, [series.points, resolvedBucket]);
+
+  const bucketedHistoryPoints = useMemo(() => {
+    const raw = historicalTimeline.map((p) => ({
+      timestampMs: p.timestampMs,
+      valueCents: p.cumulativeCostCents,
+      cardCount: p.cardCount,
+      label: p.label,
+      isLiveAnchor: Boolean(p.liveAnchorCents),
+    }));
+    return bucketChartPoints(raw, resolvedBucket, (item) => ({
+      cardCount: item.cardCount,
+      suffix: item.isLiveAnchor ? "Live Floor" : `${item.cardCount} cards cost`,
+      isLiveAnchor: item.isLiveAnchor,
+    }));
+  }, [historicalTimeline, resolvedBucket]);
+
   const filteredPricePoints = useMemo(
     () => filterPriceHistoryByRange(pricePoints, priceRange),
     [pricePoints, priceRange],
   );
+
+  const bucketedPricePoints = useMemo(() => {
+    const span =
+      filteredPricePoints.length >= 2
+        ? filteredPricePoints[filteredPricePoints.length - 1].timestampMs -
+          filteredPricePoints[0].timestampMs
+        : 0;
+    const playerBucket = resolvePortfolioBucket(priceRange, "auto", span);
+    return bucketChartPoints(
+      filteredPricePoints.map((p) => ({
+        timestampMs: p.timestampMs,
+        valueCents: p.priceCents,
+        source: p.source,
+      })),
+      playerBucket,
+      (item) => ({ suffix: item.source }),
+    );
+  }, [filteredPricePoints, priceRange]);
+
+  const sortedLedgerRows = useMemo(() => {
+    if (!pnlSummary) return [];
+    const rows = [...pnlSummary.allHighlights];
+    rows.sort((a, b) => {
+      if (ledgerSort === "roi") {
+        return (b.pnlPct ?? -1e9) - (a.pnlPct ?? -1e9);
+      }
+      if (ledgerSort === "floor") {
+        return (b.currentFloorCents ?? -1) - (a.currentFloorCents ?? -1);
+      }
+      if (ledgerSort === "cost") {
+        return b.acquiredPriceCents - a.acquiredPriceCents;
+      }
+      return (
+        (b.pnlCents ?? -1e12) - (a.pnlCents ?? -1e12) ||
+        (b.currentFloorCents ?? 0) - (a.currentFloorCents ?? 0)
+      );
+    });
+    return rows;
+  }, [pnlSummary, ledgerSort]);
 
   const handleSnapshotNow = async () => {
     if (liveFloorStats.pricedCardCount === 0) return;
@@ -435,12 +673,36 @@ export function PortfolioTrackerSection({
     }
   };
 
+  const handleExportCsv = () => {
+    if (!scopedPnlRecords || scopedPnlRecords.length === 0) return;
+    const csv = buildPortfolioHoldingsCsv(scopedPnlRecords, currency, 5);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `sorare-portfolio-${username || "manager"}-${scope}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const rangeButtons: Array<{ id: PortfolioTimeRange; label: string }> = [
+    { id: "24h", label: "24H" },
     { id: "day", label: "7D" },
     { id: "week", label: "30D" },
     { id: "month", label: "6M" },
     { id: "year", label: "1Y" },
-    { id: "all", label: "All" },
+    { id: "all", label: "ALL" },
+  ];
+
+  const bucketButtons: Array<{ id: PortfolioBucketGranularity; label: string }> = [
+    { id: "auto", label: "Auto" },
+    { id: "hour", label: "1H" },
+    { id: "day", label: "1D" },
+    { id: "week", label: "1W" },
+    { id: "month", label: "1M" },
+    { id: "year", label: "1Y" },
   ];
 
   const memberSinceLabel = pnlResult?.accountCreatedAtMs
@@ -452,7 +714,7 @@ export function PortfolioTrackerSection({
 
   return (
     <section className="rounded-2xl border border-white/8 bg-[#111726] p-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -475,11 +737,22 @@ export function PortfolioTrackerSection({
         </button>
 
         <div className="flex items-center gap-1">
+          {scopedPnlRecords && scopedPnlRecords.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              title="Export scanned holdings & P&L to CSV"
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-emerald-400/40"
+            >
+              <Download className="h-3 w-3 text-emerald-300" />
+              CSV
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleSnapshotNow()}
             disabled={snapshotting || liveFloorStats.pricedCardCount === 0}
-            title="Save today's portfolio floor snapshot locally"
+            title="Save an intraday portfolio floor dot locally"
             className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-emerald-400/40 disabled:opacity-40"
           >
             <Camera className="h-3 w-3 text-emerald-300" />
@@ -596,9 +869,9 @@ export function PortfolioTrackerSection({
               </div>
             )}
 
-          {/* Chart Mode & Range Controls */}
-          <div>
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          {/* Chart Mode, Timeframe & Dot Granularity Controls */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5 text-[10.5px]">
                 <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-[#0b101b] p-0.5">
                   <button
@@ -652,7 +925,7 @@ export function PortfolioTrackerSection({
                       key={b.id}
                       type="button"
                       onClick={() => setRange(b.id)}
-                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
                         range === b.id
                           ? "bg-emerald-500/20 text-emerald-200"
                           : "text-slate-400 hover:text-slate-200"
@@ -665,26 +938,61 @@ export function PortfolioTrackerSection({
               )}
             </div>
 
+            {/* CS2-Style Dot Interval Selector (Auto / 1H / 1D / 1W / 1M / 1Y) */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[9.5px]">
+              <div className="flex items-center gap-1">
+                <span className="text-slate-500">Dots:</span>
+                <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-[#0b101b] p-0.5">
+                  {bucketButtons.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBucketGranularity(b.id)}
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                        bucketGranularity === b.id
+                          ? chartMode === "live"
+                            ? "bg-emerald-500/20 text-emerald-200"
+                            : "bg-sky-500/20 text-sky-200"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="text-slate-500">
+                Bucket: <span className="font-semibold text-slate-300">{BUCKET_LABELS[resolvedBucket]}</span>
+                {chartMode === "live" &&
+                  series.highValueCents > 0 &&
+                  series.drawdownFromHighPct !== null && (
+                    <span className="ml-1.5 tabular-nums">
+                      | Peak {formatMoney(series.highValueCents, currency)} (
+                      {series.drawdownFromHighPct === 0
+                        ? "ATH"
+                        : `${series.drawdownFromHighPct}%`}
+                      )
+                    </span>
+                  )}
+              </span>
+            </div>
+
             {chartMode === "live" ? (
               <>
-                <SvgAreaSparkChart
-                  values={series.points.map((p) => p.totalFloorCents)}
-                  labels={series.points.map(
-                    (p) => `${p.date} (${p.pricedCardCount} priced)`,
-                  )}
+                <SvgTimeSeriesChart
+                  points={bucketedLivePoints}
                   currency={currency}
                 />
                 {series.points.length === 0 && (
                   <p className="mt-1 text-[10px] text-slate-500">
-                    Click &quot;Load Live Floors&quot; then &quot;Snap&quot; (or let the daily alarm record automatically) to build your value curve.
+                    Click &quot;Load Live Floors&quot; then &quot;Snap&quot; (or let the hourly background tracker record from cache) to build your 1H/1D/1W/1M/1Y curve.
                   </p>
                 )}
               </>
             ) : (
               <>
-                <SvgAreaSparkChart
-                  values={historicalTimeline.map((p) => p.cumulativeCostCents)}
-                  labels={historicalTimeline.map((p) => p.label)}
+                <SvgTimeSeriesChart
+                  points={bucketedHistoryPoints}
                   currency={currency}
                   strokeColor="#38bdf8"
                   gradientTopColor="rgba(56, 189, 248, 0.34)"
@@ -699,6 +1007,57 @@ export function PortfolioTrackerSection({
               </>
             )}
           </div>
+
+          {/* CS2-Style Portfolio Health: Net Cash After 5% Fee, Vault, Lineups & Stagnation */}
+          {matchingCards.length > 0 && (
+            <div className="rounded-xl border border-white/6 bg-[#0b101b] p-2">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-300">
+                  <Shield className="h-3 w-3 text-sky-300" />
+                  Liquidity &amp; Health
+                </span>
+                <span className="tabular-nums text-slate-300">
+                  Net Cash (-5% fee):{" "}
+                  <span className="font-semibold text-emerald-300">
+                    {healthSummary.totalFloorCents > 0
+                      ? formatMoney(healthSummary.netLiquidationCents, currency)
+                      : "--"}
+                  </span>
+                  {healthSummary.top3ConcentrationPct !== null && (
+                    <span className="ml-1.5 text-slate-400">
+                      | Top 3: {healthSummary.top3ConcentrationPct}%
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[9.5px] sm:grid-cols-4">
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-slate-500">Tradable</div>
+                  <div className="font-semibold tabular-nums text-slate-100">
+                    {healthSummary.liquidCount}c ({formatMoney(healthSummary.liquidFloorCents, currency)})
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-violet-300">Vault (Sealed)</div>
+                  <div className="font-semibold tabular-nums text-slate-100">
+                    {healthSummary.vaultCount}c ({formatMoney(healthSummary.vaultFloorCents, currency)})
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-sky-300">In Lineups</div>
+                  <div className="font-semibold tabular-nums text-slate-100">
+                    {healthSummary.inLineupCount}c ({formatMoney(healthSummary.inLineupFloorCents, currency)})
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-amber-300">0G Stagnant</div>
+                  <div className="font-semibold tabular-nums text-slate-100">
+                    {healthSummary.stagnantCount}c ({formatMoney(healthSummary.stagnantFloorCents, currency)})
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* P&L Cockpit & Highlights */}
           <div className="rounded-xl border border-white/6 bg-[#0b101b] p-2.5">
@@ -910,6 +1269,116 @@ export function PortfolioTrackerSection({
                     })}
                 </div>
 
+                {/* Expandable Item-Level Holdings Ledger */}
+                {sortedLedgerRows.length > 0 && (
+                  <div className="rounded-lg border border-white/6 bg-[#111726] p-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setLedgerOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-200 hover:text-white"
+                      >
+                        {ledgerOpen ? (
+                          <ChevronUp className="h-3 w-3 text-slate-400" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3 text-slate-400" />
+                        )}
+                        Holdings Ledger ({sortedLedgerRows.length} cards)
+                      </button>
+
+                      {ledgerOpen && (
+                        <div className="flex items-center gap-0.5 rounded-md border border-white/8 bg-[#0b101b] p-0.5">
+                          {(
+                            [
+                              { id: "pnl", label: "P&L" },
+                              { id: "roi", label: "ROI%" },
+                              { id: "floor", label: "Floor" },
+                              { id: "cost", label: "Cost" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setLedgerSort(opt.id)}
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                ledgerSort === opt.id
+                                  ? "bg-sky-500/20 text-sky-200"
+                                  : "text-slate-400 hover:text-slate-200"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {ledgerOpen && (
+                      <div className="mt-2 max-h-52 space-y-1 overflow-y-auto pr-1">
+                        {sortedLedgerRows.slice(0, 50).map((row) => {
+                          const dotClass =
+                            row.rarity !== "common"
+                              ? RARITY_STYLES[row.rarity].dot
+                              : "bg-slate-400";
+                          return (
+                            <button
+                              key={row.cardSlug}
+                              type="button"
+                              onClick={() =>
+                                setActivePlayer({
+                                  playerSlug: row.playerSlug,
+                                  playerName: row.playerName,
+                                  rarity: row.rarity === "common" ? "limited" : row.rarity,
+                                })
+                              }
+                              className="flex w-full items-center justify-between gap-2 rounded-md border border-white/5 bg-[#0b101b] px-2 py-1 text-left text-[10px] hover:border-sky-400/35"
+                            >
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                                />
+                                <span className="truncate font-medium text-slate-200">
+                                  {row.playerName}
+                                </span>
+                                <span className="shrink-0 rounded bg-white/5 px-1 text-[8.5px] text-slate-400">
+                                  {ACQ_LABELS[row.acquisitionType]}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                                <span className="text-slate-400">
+                                  {row.acquiredPriceCents > 0
+                                    ? formatMoney(row.acquiredPriceCents, currency)
+                                    : "$0"}
+                                  {" -> "}
+                                  {row.currentFloorCents !== null
+                                    ? formatMoney(row.currentFloorCents, currency)
+                                    : "--"}
+                                </span>
+                                <span
+                                  className={`font-semibold ${
+                                    row.pnlCents === null
+                                      ? "text-slate-500"
+                                      : row.pnlCents >= 0
+                                        ? "text-emerald-300"
+                                        : "text-rose-300"
+                                  }`}
+                                >
+                                  {row.pnlCents === null
+                                    ? "--"
+                                    : `${row.pnlCents >= 0 ? "+" : ""}${formatMoney(row.pnlCents, currency)}`}
+                                  {row.pnlPct !== null
+                                    ? ` (${row.pnlPct >= 0 ? "+" : ""}${row.pnlPct}%)`
+                                    : ""}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {excludeCurrentSeason && pnlSummary.excludedCurrentSeasonCards > 0 && (
                   <div className="text-[9.5px] text-slate-500">
                     Excluded {pnlSummary.excludedCurrentSeasonCards} current-season cards for prior-year comparison.
@@ -933,7 +1402,7 @@ export function PortfolioTrackerSection({
             <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-400/20 bg-amber-500/5 px-2 py-1.5 text-[9.5px] leading-snug text-slate-400">
               <Info className="mt-0.5 h-3 w-3 shrink-0 text-amber-300" />
               <span>
-                Historical P&amp;L notice: reconstructed from Sorare ownership transfers &amp; single-card cash sales. Multi-card bundles, card-for-card trades, legacy ETH/SOL rate swings, marketplace fees, crafts/rewards (0 direct cost), and unpriced cards can make historical totals approximate. Live floor uses lowest Instant Buy asks, not guaranteed liquidation.
+                Historical P&amp;L notice: reconstructed from Sorare ownership transfers &amp; single-card cash sales. Multi-card bundles, card-for-card trades, legacy ETH/SOL rate swings, marketplace fees, crafts/rewards (0 direct cost), and unpriced cards can make historical totals approximate. Live floor uses lowest Instant Buy asks, and Net Cash applies a 5% secondary sale fee estimate.
               </span>
             </div>
           </div>
@@ -956,7 +1425,7 @@ export function PortfolioTrackerSection({
                         key={b.id}
                         type="button"
                         onClick={() => setPriceRange(b.id)}
-                        className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
                           priceRange === b.id
                             ? "bg-sky-500/20 text-sky-200"
                             : "text-slate-400 hover:text-slate-200"
@@ -981,11 +1450,8 @@ export function PortfolioTrackerSection({
                   Loading Sorare recent sales...
                 </div>
               ) : (
-                <SvgAreaSparkChart
-                  values={filteredPricePoints.map((p) => p.priceCents)}
-                  labels={filteredPricePoints.map(
-                    (p) => `${p.date.slice(0, 10)}${p.source ? ` • ${p.source}` : ""}`,
-                  )}
+                <SvgTimeSeriesChart
+                  points={bucketedPricePoints}
                   currency={currency}
                   strokeColor="#38bdf8"
                   gradientTopColor="rgba(56, 189, 248, 0.32)"

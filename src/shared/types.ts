@@ -281,8 +281,10 @@ export interface GalleryCard {
   cardEditionName?: string | null;
   acquisitionType?: string | null;
   lowestAskCents?: number | null;
+  lowestAskCurrency?: Currency;
   lowestAskCardSlug?: string | null;
   auctionBidCents?: number | null;
+  auctionBidCurrency?: Currency;
   powerBreakdown?: {
     xp: number;
     season: number;
@@ -670,6 +672,8 @@ export interface GalleryResult {
   injuriesByName: Record<string, InjuryReportEntry>;
   gamesPerTeam: Record<string, number>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
+  floorsCurrency?: Currency;
+  fxEurToUsd?: number;
   fetchedAt: number;
   fromCache: boolean;
 }
@@ -1190,11 +1194,14 @@ export interface UpdateCheckState {
 }
 
 export type PortfolioRarityScope = Rarity | "all";
-export type PortfolioTimeRange = "day" | "week" | "month" | "year" | "all";
+export type PortfolioTimeRange = "24h" | "day" | "week" | "month" | "year" | "all";
+export type PortfolioBucketGranularity = "auto" | "hour" | "day" | "week" | "month" | "year";
 
 export interface PortfolioSnapshot {
   /** YYYY-MM-DD (UTC) */
   date: string;
+  /** Optional intraday or period bucket key (e.g. YYYY-MM-DDTHH for hourly retention). */
+  bucketKey?: string;
   totalFloorCents: number;
   cardCount: number;
   pricedCardCount: number;
@@ -1242,6 +1249,7 @@ export interface PortfolioPnlResult {
   totalGalleryCardsInScope?: number;
   accountCreatedAtMs?: number | null;
   sales?: WrappedSaleRecord[];
+  fxEurToUsd?: number;
   fetchedAtMs: number;
 }
 

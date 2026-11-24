@@ -63,14 +63,17 @@ import {
   generateTopLineups,
   analyzeFocusStrength,
   getCompetitionEntryLimit,
+  getSorareNbaLobbyRarityRule,
   normalizePlayerName,
   optimizeMultiCompetitionPortfolio,
   recommendBestFormat,
+  resolveEligibleLineupRarities,
   resolveSyncedLineupCardSlugs,
   recommendLineupMarketBuys,
   recommendTwoCardComboSwaps,
   type BuyAdvisorRankMode,
   type LineupBuyRecommendation,
+  type LineupRarityEligibilityMode,
   type LineupSeasonRule,
   type LineupSlotPick,
 } from "../../calculators/lineupOptimizerMath";
@@ -83,6 +86,7 @@ import {
   BOOSTING_GUIDE_RULES,
   NBA_COMPETITION_DIRECTORY,
   NBA_POSITION_LABELS,
+  RARITY_META,
 } from "../../shared/constants";
 import { buildArenaLineupsUrl, buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
 import type {
@@ -259,6 +263,21 @@ export function LineupsTab({
   const [format, setFormat] = useState<LineupFormat>(initialFormat);
   const [ageFilter, setAgeFilter] = useState<LineupAgeFilter>("all");
   const [rarityScope, setRarityScope] = useState<Rarity | "ALL">(activeRarity);
+  const [rarityEligibilityMode, setRarityEligibilityMode] =
+    useState<LineupRarityEligibilityMode>("lobby_rules");
+  useEffect(() => {
+    setRarityScope(activeRarity);
+    setRarityEligibilityMode((prev) => (prev === "all_pro" ? "lobby_rules" : prev));
+  }, [activeRarity]);
+  const effectiveLobbyRarity: Rarity =
+    rarityScope === "ALL" ? activeRarity : rarityScope;
+  const lobbyRarityRule = getSorareNbaLobbyRarityRule(effectiveLobbyRarity);
+  const resolvedAllowedRarities = useMemo(
+    () => resolveEligibleLineupRarities(rarityScope, rarityEligibilityMode),
+    [rarityScope, rarityEligibilityMode],
+  );
+  const effectiveRarityFilter: Rarity | "ALL" =
+    rarityEligibilityMode === "all_pro" ? "ALL" : rarityScope;
   const [excludeOut, setExcludeOut] = useState(true);
   const [excludeQuestionable, setExcludeQuestionable] = useState(false);
   const [seasonRule, setSeasonRule] =
@@ -326,7 +345,7 @@ export function LineupsTab({
   // Live entry caps: Arena / In-Season up to 5, Classic 3 (Limited) per competition.
   const entryLimit = getCompetitionEntryLimit({
     format,
-    rarity: rarityScope === "ALL" ? "limited" : rarityScope,
+    rarity: effectiveLobbyRarity,
     seasonScope: format.startsWith("arena")
       ? "arena"
       : seasonRule === "any_season"
@@ -414,7 +433,8 @@ export function LineupsTab({
   const formatRec = useMemo(() => {
     if (!gallery) return null;
     return recommendBestFormat(gallery.cards, {
-      rarityFilter: rarityScope,
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
@@ -440,7 +460,8 @@ export function LineupsTab({
     gallery,
     minInSeasonCards,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     strictInSeasonOnly,
   ]);
 
@@ -454,7 +475,8 @@ export function LineupsTab({
     if (nonEmpty.length === 0) return [];
     // Highest potential first: best current projection on top (ties: bigger possible gain first).
     return compareCurrentVsOptimalLineups(nonEmpty, gallery.cards, {
-      rarityFilter: rarityScope,
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
@@ -482,7 +504,8 @@ export function LineupsTab({
     gallery,
     minInSeasonCards,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
   ]);
@@ -494,7 +517,8 @@ export function LineupsTab({
     );
     if (nonEmpty.length < 2) return [];
     return findMutualCrossLineupSwaps(gallery.cards, nonEmpty, {
-      rarityFilter: rarityScope,
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
@@ -517,7 +541,8 @@ export function LineupsTab({
     gallery,
     minInSeasonCards,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
   ]);
@@ -658,7 +683,8 @@ export function LineupsTab({
     return generateTopLineups(gallery.cards, {
       format,
       strategy: lineupStrategy,
-      rarityFilter: rarityScope,
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
@@ -695,7 +721,8 @@ export function LineupsTab({
     lockedCardSlugs,
     minInSeasonCards,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     strictInSeasonOnly,
   ]);
 
@@ -746,7 +773,8 @@ export function LineupsTab({
       gallery.cards,
       {
         format,
-        rarityFilter: rarityScope,
+        rarityFilter: effectiveRarityFilter,
+        allowedRarities: resolvedAllowedRarities,
         projectionSource,
         customProjectionsRaw,
         injuriesByName: gallery.injuriesByName,
@@ -781,7 +809,8 @@ export function LineupsTab({
     gallery,
     minInSeasonCards,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     strictInSeasonOnly,
   ]);
 
@@ -789,7 +818,8 @@ export function LineupsTab({
     if (!gallery || effectiveMarketListings.length === 0) return [];
     return buildBudgetLineups(gallery.cards, effectiveMarketListings, {
       format,
-      rarityFilter: rarityScope,
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
@@ -810,7 +840,8 @@ export function LineupsTab({
     includeOwnedInBudget,
     minInSeasonCards,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     strictInSeasonOnly,
   ]);
 
@@ -818,7 +849,8 @@ export function LineupsTab({
     if (!gallery || arenaMode !== "pro") return null;
     void buildSeed;
     return optimizeMultiCompetitionPortfolio(gallery.cards, {
-      rarityFilter: rarityScope,
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
@@ -846,7 +878,8 @@ export function LineupsTab({
     gallery,
     minInSeasonCards,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     strictInSeasonOnly,
   ]);
 
@@ -876,7 +909,8 @@ export function LineupsTab({
       effectiveMarketListings,
       {
         format,
-        rarityFilter: rarityScope,
+        rarityFilter: effectiveRarityFilter,
+        allowedRarities: resolvedAllowedRarities,
         seasonRule,
         rankMode: buyRankMode,
         maxPriceCents,
@@ -902,7 +936,8 @@ export function LineupsTab({
     format,
     gallery,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     seasonRule,
   ]);
 
@@ -922,7 +957,8 @@ export function LineupsTab({
       effectiveMarketListings,
       {
         format,
-        rarityFilter: rarityScope,
+        rarityFilter: effectiveRarityFilter,
+        allowedRarities: resolvedAllowedRarities,
         seasonRule,
         rankMode: buyRankMode,
         maxPriceCents,
@@ -947,7 +983,8 @@ export function LineupsTab({
     format,
     gallery,
     projectionSource,
-    rarityScope,
+    effectiveRarityFilter,
+    resolvedAllowedRarities,
     seasonRule,
   ]);
 
@@ -2862,9 +2899,15 @@ export function LineupsTab({
           <div className="col-span-4">
             <select
               value={rarityScope}
-              onChange={(e) =>
-                setRarityScope(e.target.value as Rarity | "ALL")
-              }
+              onChange={(e) => {
+                const next = e.target.value as Rarity | "ALL";
+                setRarityScope(next);
+                if (next === "ALL") {
+                  setRarityEligibilityMode("all_pro");
+                } else if (rarityEligibilityMode === "all_pro") {
+                  setRarityEligibilityMode("lobby_rules");
+                }
+              }}
               className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2 py-1.5 text-[11px] font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
               aria-label="Gallery rarity scope"
             >
@@ -2876,6 +2919,67 @@ export function LineupsTab({
             </select>
           </div>
         </div>
+
+        {/* Rarity Eligibility Mode: Sorare Lobby Rules vs Exclusive Only vs All Pro Mix */}
+        {(() => {
+          const ownedUniqueCount =
+            gallery?.cards.filter((c) => !c.sealed && c.rarity === "unique").length ?? 0;
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-[#0b101b] px-2 py-1 text-[10px]">
+              <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-[#111726] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (rarityScope === "ALL") setRarityScope(activeRarity);
+                    setRarityEligibilityMode("lobby_rules");
+                  }}
+                  title="Use Sorare's live lobby rarity rules (e.g. Super Rare allows Unique cards; Limited/Rare/Unique stay 5/5 exclusive)"
+                  className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                    rarityEligibilityMode === "lobby_rules"
+                      ? "bg-sky-500/20 text-sky-200"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Lobby Rules ({lobbyRarityRule.shortBadge})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (rarityScope === "ALL") setRarityScope(activeRarity);
+                    setRarityEligibilityMode("exclusive");
+                  }}
+                  title="Strictly use cards matching only the selected rarity"
+                  className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                    rarityEligibilityMode === "exclusive"
+                      ? "bg-amber-500/20 text-amber-200"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Exclusive Only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRarityEligibilityMode("all_pro")}
+                  title="Sandbox planning across all owned Pro rarities combined"
+                  className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                    rarityEligibilityMode === "all_pro"
+                      ? "bg-violet-500/20 text-violet-200"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  All Pro Mix
+                </button>
+              </div>
+              <span className="truncate text-[9.5px] text-slate-400">
+                {rarityEligibilityMode === "all_pro" || rarityScope === "ALL"
+                  ? "Sandbox mix: all Pro rarities combined"
+                  : rarityEligibilityMode === "exclusive"
+                    ? `${RARITY_META[effectiveLobbyRarity].label} exclusive: 5/5 ${RARITY_META[effectiveLobbyRarity].shortLabel} only`
+                    : `${lobbyRarityRule.summaryLabel}${effectiveLobbyRarity === "super_rare" && ownedUniqueCount > 0 ? ` • +${ownedUniqueCount} Unique owned` : ""}`}
+              </span>
+            </div>
+          );
+        })()}
 
         <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-[#0b101b] p-0.5 text-[10px]">
           <button
@@ -3257,7 +3361,7 @@ export function LineupsTab({
                         title: fmtLabel,
                         subtitle: `${lineup.inSeasonCount}/5 In-Season`,
                         username: gallery?.username ?? null,
-                        rarity: rarityScope === "ALL" ? activeRarity : rarityScope,
+                        rarity: effectiveLobbyRarity,
                         projectedTotal: lineup.totalScore,
                         rangeLabel:
                           p10 !== null && p90 !== null
@@ -3561,6 +3665,23 @@ export function LineupsTab({
                       }
                       statusBadge={
                         <div className="flex flex-wrap items-center gap-1">
+                          {(effectiveRarityFilter === "ALL" || c.rarity !== effectiveLobbyRarity) &&
+                            c.rarity !== "common" && (
+                              <span
+                                className={`shrink-0 rounded border px-1 text-[8.5px] font-bold uppercase ${
+                                  c.rarity === "unique"
+                                    ? "border-violet-400/45 bg-violet-500/20 text-violet-200"
+                                    : c.rarity === "super_rare"
+                                      ? "border-sky-400/45 bg-sky-500/20 text-sky-200"
+                                      : c.rarity === "rare"
+                                        ? "border-rose-400/45 bg-rose-500/20 text-rose-200"
+                                        : "border-amber-400/45 bg-amber-500/20 text-amber-200"
+                                }`}
+                                title={`Cross-rarity card: ${RARITY_META[c.rarity].label}`}
+                              >
+                                {RARITY_META[c.rarity].shortLabel}
+                              </span>
+                            )}
                           {isLockedCard && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-400/45 bg-sky-500/20 px-1 text-[9px] font-semibold text-sky-200">
                               <Lock className="h-2 w-2" />

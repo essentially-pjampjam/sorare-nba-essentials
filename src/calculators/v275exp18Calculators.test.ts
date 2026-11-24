@@ -11,12 +11,20 @@ import {
   setCardTagInMap,
 } from "./cardTagsMath";
 import {
+  bucketChartPoints,
   buildHistoricalCostTimeline,
+  buildPortfolioHoldingsCsv,
+  computePortfolioHealth,
   computePortfolioPnl,
   computeRarityBreakdown,
+  convertCardPriceCents,
+  convertCurrencyCents,
+  DEFAULT_EUR_TO_USD,
   filterPriceHistoryByRange,
+  resolvePortfolioBucket,
   summarizePortfolioSeries,
   toUtcDateKey,
+  toUtcHourKey,
   upsertPortfolioSnapshot,
 } from "./portfolioMath";
 import { buildGameWeekRecapData, buildGameWeekRecapFilename } from "./recapShareMath";
@@ -467,6 +475,164 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     );
     expect(timeline[0].label).toContain("Joined Sorare");
     expect(timeline[timeline.length - 1].liveAnchorCents).toBe(9900);
+  });
+
+  it("retains 72h hourly dots, compacts older days, buckets by 1H/1D/1W/1M/1Y, computes health & CSV", () => {
+    const now = Date.UTC(2026, 10, 24, 18, 0, 0);
+    const oldDay = now - 5 * 24 * 3600_000;
+    const h1 = now - 3 * 3600_000;
+    const h2 = now - 1 * 3600_000;
+
+    let snaps: PortfolioSnapshot[] = [];
+    // Old intraday dots (>72h before latest) should compact to 1 closing daily dot
+    snaps = upsertPortfolioSnapshot(snaps, {
+      date: toUtcDateKey(oldDay),
+      bucketKey: toUtcHourKey(oldDay),
+      totalFloorCents: 10_000,
+      cardCount: 5,
+      pricedCardCount: 5,
+      rarity: "all",
+      currency: "EUR",
+      capturedAtMs: oldDay,
+    });
+    snaps = upsertPortfolioSnapshot(snaps, {
+      date: toUtcDateKey(oldDay + 2 * 3600_000),
+      bucketKey: toUtcHourKey(oldDay + 2 * 3600_000),
+      totalFloorCents: 10_500,
+      cardCount: 5,
+      pricedCardCount: 5,
+      rarity: "all",
+      currency: "EUR",
+      capturedAtMs: oldDay + 2 * 3600_000,
+    });
+    // Recent <72h hourly dots keep distinct bucketKey entries
+    snaps = upsertPortfolioSnapshot(snaps, {
+      date: toUtcDateKey(h1),
+      bucketKey: toUtcHourKey(h1),
+      totalFloorCents: 12_000,
+      cardCount: 5,
+      pricedCardCount: 5,
+      rarity: "all",
+      currency: "EUR",
+      capturedAtMs: h1,
+    });
+    snaps = upsertPortfolioSnapshot(snaps, {
+      date: toUtcDateKey(h2),
+      bucketKey: toUtcHourKey(h2),
+      totalFloorCents: 11_400,
+      cardCount: 5,
+      pricedCardCount: 5,
+      rarity: "all",
+      currency: "EUR",
+      capturedAtMs: h2,
+    });
+    expect(snaps).toHaveLength(3);
+
+    const day24h = summarizePortfolioSeries(snaps, "all", "EUR", "24h", now);
+    expect(day24h.points).toHaveLength(2);
+    expect(day24h.highValueCents).toBe(12_000);
+    expect(day24h.lowValueCents).toBe(11_400);
+    expect(day24h.drawdownFromHighPct).toBe(-5);
+
+    expect(resolvePortfolioBucket("24h", "auto")).toBe("hour");
+    expect(resolvePortfolioBucket("week", "auto")).toBe("day");
+    expect(resolvePortfolioBucket("month", "auto")).toBe("week");
+    expect(resolvePortfolioBucket("year", "auto")).toBe("month");
+    expect(resolvePortfolioBucket("all", "auto", 900 * 86400_000)).toBe("year");
+
+    const rawPts = [
+      { timestampMs: Date.UTC(2025, 0, 10, 12), valueCents: 1000 },
+      { timestampMs: Date.UTC(2025, 0, 10, 18), valueCents: 1100 },
+      { timestampMs: Date.UTC(2025, 1, 5, 12), valueCents: 1400 },
+      { timestampMs: Date.UTC(2026, 2, 1, 12), valueCents: 2000 },
+    ];
+    expect(bucketChartPoints(rawPts, "day")).toHaveLength(3);
+    expect(bucketChartPoints(rawPts, "month")).toHaveLength(3);
+    expect(bucketChartPoints(rawPts, "year")).toHaveLength(2);
+
+    const health = computePortfolioHealth(
+      [
+        makeCard({ slug: "a", lowestAskCents: 6000, sealed: true }),
+        makeCard({ slug: "b", lowestAskCents: 2000, openedLineupIds: ["L1"], seasonGamesPlayed: 0 }),
+        makeCard({ slug: "c", lowestAskCents: 1000 }),
+        makeCard({ slug: "d", lowestAskCents: 1000 }),
+      ],
+      5,
+    );
+    expect(health.totalFloorCents).toBe(10_000);
+    expect(health.netLiquidationCents).toBe(9_500);
+    expect(health.vaultCount).toBe(1);
+    expect(health.inLineupCount).toBe(1);
+    expect(health.stagnantCount).toBe(1);
+    expect(health.liquidCount).toBe(2);
+    expect(health.top3ConcentrationPct).toBe(90);
+
+    const csv = buildPortfolioHoldingsCsv(
+      [
+        {
+          cardSlug: "c1",
+          playerSlug: "p1",
+          playerName: 'O\'Neal, Shaquille',
+          teamSlug: "lal",
+          rarity: "limited",
+          seasonYear: 2025,
+          acquiredAtMs: Date.UTC(2025, 10, 1),
+          acquiredPriceCents: 1000,
+          acquisitionType: "auction",
+          currentFloorCents: 2000,
+          currency: "USD",
+        },
+      ],
+      "USD",
+    );
+    expect(csv).toContain("cardSlug,playerName,rarity");
+    expect(csv).toContain('"O\'Neal, Shaquille",limited,2025,2025-11-01,auction,10.00,20.00,19.00,10.00,100.0,USD');
+  });
+
+  it("converts USD/EUR cents accurately and keeps portfolio chart intact when toggling currency", () => {
+    expect(convertCurrencyCents(10_000, "EUR", "EUR")).toBe(10_000);
+    expect(convertCurrencyCents(10_000, "EUR", "USD")).toBe(Math.round(10_000 * DEFAULT_EUR_TO_USD));
+    expect(convertCurrencyCents(10_800, "USD", "EUR")).toBe(10_000);
+    expect(convertCurrencyCents(10_000, "EUR", "USD", 1.12)).toBe(11_200);
+    expect(convertCardPriceCents(null, "EUR", "USD")).toBeNull();
+
+    const t1 = Date.UTC(2026, 10, 20, 12, 0);
+    const t2 = Date.UTC(2026, 10, 21, 12, 0);
+    const mixedSnapshots: PortfolioSnapshot[] = [
+      {
+        date: toUtcDateKey(t1),
+        totalFloorCents: 10_000,
+        cardCount: 4,
+        pricedCardCount: 4,
+        rarity: "limited",
+        currency: "EUR",
+        capturedAtMs: t1,
+      },
+      // Slot 2 has both EUR and native USD saved -> native USD must win when viewing USD
+      {
+        date: toUtcDateKey(t2),
+        totalFloorCents: 12_000,
+        cardCount: 4,
+        pricedCardCount: 4,
+        rarity: "limited",
+        currency: "EUR",
+        capturedAtMs: t2,
+      },
+      {
+        date: toUtcDateKey(t2),
+        totalFloorCents: 13_100,
+        cardCount: 4,
+        pricedCardCount: 4,
+        rarity: "limited",
+        currency: "USD",
+        capturedAtMs: t2,
+      },
+    ];
+
+    const usdSeries = summarizePortfolioSeries(mixedSnapshots, "limited", "USD", "week", t2, 1.1);
+    expect(usdSeries.points).toHaveLength(2);
+    expect(usdSeries.points[0].totalFloorCents).toBe(11_000); // 10_000 EUR converted at 1.10
+    expect(usdSeries.points[1].totalFloorCents).toBe(13_100); // native USD preferred over converted 12_000 EUR
   });
 });
 

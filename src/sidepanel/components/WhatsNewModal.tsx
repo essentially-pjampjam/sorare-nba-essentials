@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp19",
+    title: "v3.0.1-exp19: CS2-Standard Portfolio Charts, Live USD/EUR Toggle & Cross-Rarity Lineup Rules",
+    items: [
+      "Upgraded Portfolio charts to CS2-inventory tracking standards: real time-scaled X-axis, 24H-to-ALL ranges with selectable 1H / 1D / 1W / 1M / 1Y dot buckets, 72h hourly intraday snapshots, ATH Peak & drawdown %, Net Cash after 5% Sorare fee, Liquidity & Health breakdown (Tradable / Vault / In-Lineups / 0G Stagnant / Top-3 concentration), sortable Holdings Ledger, and CSV export.",
+      "Fixed USD <-> EUR toggle across Gallery floors, Portfolio charts, Duplicate sell values, Cost Basis, Unrealized P&L & Realized Sales using Sorare's live EUR/USD FX ratio so toggling currency updates every number immediately without blanking the chart.",
+      "Added live Sorare NBA Cross-Rarity Lobby Rules in Lineups: Super Rare lobbies can include eligible Unique cards under Lobby Rules (0-5 each) or stay strict 5/5 with Exclusive Only (Limited/Rare/Unique stay strict 5/5), plus All Pro Mix sandbox mode and automatic top-bar rarity sync.",
+    ],
+  },
+  {
     version: "3.0.1-exp18",
     title: "v3.0.1-exp18: All-Rarity Portfolio Cockpit & Hide Unselected Fix",
     items: [

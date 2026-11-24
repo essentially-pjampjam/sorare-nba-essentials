@@ -2,6 +2,19 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp19 (2026-11-24)
+
+Added & Changed:
+- CS2-Standard Portfolio Charts, Time Buckets & Liquidity Cockpit (`portfolioMath.ts`, `portfolioStore.ts`, `PortfolioTrackerSection.tsx`, `types.ts`):
+  - Replaced index-spaced curves with true time-scaled SVG charts (`SvgTimeSeriesChart`) featuring full-area mouse scrubbing, timestamp X-axis ticks, Period Peak / Low labels, ATH drawdown %, and explicit dot granularity controls (`Auto | 1H | 1D | 1W | 1M | 1Y`) across `24H | 7D | 30D | 6M | 1Y | ALL`.
+  - Upgraded `portfolioStore.ts` to hourly intraday background snapshot capture (`PORTFOLIO_SNAPSHOT_ALARM_NAME` every 60m) with automatic 72-hour hourly retention and >72h daily closing compaction (`bucketKey`).
+  - Added **Liquidity & Health** (`computePortfolioHealth`: Net Cash after 5% Sorare secondary fee, Tradable / Vault Sealed / In-Lineups / 0G Stagnant splits, Top-3 concentration %), expandable sortable **Holdings Ledger** (`P&L | ROI% | Floor | Cost`), and 1-click **CSV Export** (`buildPortfolioHoldingsCsv`).
+- Live `USD <-> EUR` Currency Conversion (`portfolioMath.ts`, `sorareClient.ts`, `background/index.ts`, `PortfolioTrackerSection.tsx`, `GalleryTab.tsx`, `DuplicateAdvisorSection.tsx`, `App.tsx`, `types.ts`):
+  - Fixed switching `USD <-> EUR` leaving Portfolio, Gallery floor asks, Duplicate sell estimates, and P&L values stuck in the previous currency or blanking out single-currency snapshot curves. Captures Sorare's live `usdCents / eurCents` FX ratio automatically (`getLiveEurToUsdRate()`), stamps `lowestAskCurrency` / `floorsCurrency`, and converts Gallery cards, P&L records, sales, and cross-currency portfolio snapshots seamlessly when toggling currency.
+- Sorare NBA Cross-Rarity Lineups Lobby Rules & Toggle (`lineupOptimizerMath.ts`, `LineupsTab.tsx`):
+  - Verified live from Sorare NBA GraphQL (`rarityLimits`): added `getSorareNbaLobbyRarityRule()`, `resolveEligibleLineupRarities()`, and `isCardRarityEligible()` across Auto-Build, Recommended Entry, Compare Swaps, Mutual Swaps, Buy Advisor, Combo Swaps, Focus Grade, Budget Lineups, and Multi-Competition Portfolio.
+  - **Super Rare** lobbies allow mixing `Super Rare + Unique` (`0-5` each) under **`Lobby Rules`**, while **Limited**, **Rare**, and **Unique** remain strict `5/5` exclusive; added a 3-mode selector (`Lobby Rules | Exclusive Only | All Pro Mix`), automatic syncing with the top-bar rarity selector, and cross-rarity card pills in suggested lineups.
+
 ## 3.0.1-exp18 (2026-11-24)
 
 Fixed:

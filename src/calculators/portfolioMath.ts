@@ -3,6 +3,7 @@ import type {
   Currency,
   GalleryCard,
   PlayerPricePoint,
+  PortfolioBucketGranularity,
   PortfolioRarityScope,
   PortfolioSnapshot,
   PortfolioTimeRange,
@@ -10,14 +11,65 @@ import type {
   WrappedSaleRecord,
 } from "../shared/types";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const HOURLY_RETENTION_MS = 72 * HOUR_MS;
+export const DEFAULT_EUR_TO_USD = 1.08;
 const PRO_RARITIES: readonly Rarity[] = ["limited", "rare", "super_rare", "unique"];
+
+/**
+ * Converts currency cents between EUR and USD using either a live FX ratio
+ * observed from Sorare or `DEFAULT_EUR_TO_USD`.
+ */
+export function convertCurrencyCents(
+  cents: number,
+  from: Currency,
+  to: Currency,
+  eurToUsd: number = DEFAULT_EUR_TO_USD,
+): number {
+  if (from === to || !Number.isFinite(cents)) return cents;
+  const rate =
+    Number.isFinite(eurToUsd) && eurToUsd >= 0.5 && eurToUsd <= 2.5
+      ? eurToUsd
+      : DEFAULT_EUR_TO_USD;
+  return from === "EUR" ? Math.round(cents * rate) : Math.round(cents / rate);
+}
+
+/**
+ * Converts a nullable card floor/bid cent value from its stored currency into `to`.
+ * When `from` is omitted, assumes the value is already expressed in `to`.
+ */
+export function convertCardPriceCents(
+  cents: number | null | undefined,
+  from: Currency | undefined,
+  to: Currency,
+  eurToUsd: number = DEFAULT_EUR_TO_USD,
+): number | null {
+  if (typeof cents !== "number" || !Number.isFinite(cents)) return null;
+  return convertCurrencyCents(cents, from ?? to, to, eurToUsd);
+}
 const RARITY_LABELS: Record<Rarity, string> = {
   limited: "Limited",
   rare: "Rare",
   super_rare: "Super Rare",
   unique: "Unique",
 };
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+export type ResolvedPortfolioBucket = Exclude<PortfolioBucketGranularity, "auto">;
 
 /** Formats a UTC timestamp into YYYY-MM-DD for daily portfolio snapshots. */
 export function toUtcDateKey(ms: number): string {
@@ -28,20 +80,62 @@ export function toUtcDateKey(ms: number): string {
   return `${y}-${m}-${day}`;
 }
 
-/** Upserts a daily portfolio snapshot (deduping by date + rarity + currency) and caps storage. */
+/** Formats a UTC timestamp into YYYY-MM-DDTHH for hourly intraday snapshots. */
+export function toUtcHourKey(ms: number): string {
+  const d = new Date(ms);
+  return `${toUtcDateKey(ms)}T${String(d.getUTCHours()).padStart(2, "0")}`;
+}
+
+/** Formats a UTC timestamp into YYYY-MM-DD of the Monday starting its UTC ISO week. */
+function toUtcWeekMondayKey(ms: number): string {
+  const d = new Date(ms);
+  const dow = d.getUTCDay(); // 0=Sun..6=Sat
+  const diffToMonday = dow === 0 ? -6 : 1 - dow;
+  const monday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diffToMonday));
+  return toUtcDateKey(monday.getTime());
+}
+
+/** Computes ISO week number (1..53) in UTC for compact week tick labels (`W47`). */
+function getUtcIsoWeekNumber(ms: number): number {
+  const d = new Date(Date.UTC(new Date(ms).getUTCFullYear(), new Date(ms).getUTCMonth(), new Date(ms).getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / DAY_MS + 1) / 7);
+}
+
+/**
+ * Upserts a portfolio snapshot (retaining hourly `bucketKey` resolution for recent 72h,
+ * and compacting snapshots older than 72h down to 1 daily closing snapshot per date+rarity+currency).
+ */
 export function upsertPortfolioSnapshot(
   existing: PortfolioSnapshot[],
   next: PortfolioSnapshot,
-  maxRecords = 730,
+  maxRecords = 900,
 ): PortfolioSnapshot[] {
-  const keyOf = (s: PortfolioSnapshot) => `${s.date}|${s.rarity}|${s.currency}`;
-  const map = new Map<string, PortfolioSnapshot>();
+  const allRaw = [...existing, next];
+  let maxTs = next.capturedAtMs;
   for (const item of existing) {
-    map.set(keyOf(item), item);
+    if (item.capturedAtMs > maxTs) maxTs = item.capturedAtMs;
   }
-  map.set(keyOf(next), next);
+  const hourlyCutoffMs = maxTs - HOURLY_RETENTION_MS;
+
+  const map = new Map<string, PortfolioSnapshot>();
+  for (const rawItem of allRaw) {
+    const keepHourly = Boolean(rawItem.bucketKey) && rawItem.capturedAtMs >= hourlyCutoffMs;
+    const item: PortfolioSnapshot = keepHourly
+      ? rawItem
+      : rawItem.bucketKey
+        ? { ...rawItem, bucketKey: undefined }
+        : rawItem;
+    const key = `${item.bucketKey ?? item.date}|${item.rarity}|${item.currency}`;
+    const prev = map.get(key);
+    if (!prev || item.capturedAtMs >= prev.capturedAtMs) {
+      map.set(key, item);
+    }
+  }
   return Array.from(map.values())
-    .sort((a, b) => a.date.localeCompare(b.date) || a.capturedAtMs - b.capturedAtMs)
+    .sort((a, b) => a.capturedAtMs - b.capturedAtMs || a.date.localeCompare(b.date))
     .slice(-maxRecords);
 }
 
@@ -49,22 +143,77 @@ export interface PortfolioSeriesResult {
   points: PortfolioSnapshot[];
   latestValueCents: number;
   startValueCents: number;
+  highValueCents: number;
+  lowValueCents: number;
   deltaCents: number;
   deltaPct: number | null;
+  drawdownFromHighPct: number | null;
 }
 
-function resolveWindowDays(range: PortfolioTimeRange): number {
-  if (range === "day") return 7;
-  if (range === "week") return 30;
-  if (range === "month") return 180;
-  if (range === "year") return 365;
+function resolveWindowMs(range: PortfolioTimeRange): number {
+  if (range === "24h") return DAY_MS;
+  if (range === "day") return 7 * DAY_MS;
+  if (range === "week") return 30 * DAY_MS;
+  if (range === "month") return 180 * DAY_MS;
+  if (range === "year") return 365 * DAY_MS;
   return Infinity;
+}
+
+function normalizeSnapshotCurrency(
+  snapshot: PortfolioSnapshot,
+  targetCurrency: Currency,
+  eurToUsd: number,
+): PortfolioSnapshot {
+  if (snapshot.currency === targetCurrency) return snapshot;
+  return {
+    ...snapshot,
+    totalFloorCents: convertCurrencyCents(
+      snapshot.totalFloorCents,
+      snapshot.currency,
+      targetCurrency,
+      eurToUsd,
+    ),
+    currency: targetCurrency,
+  };
+}
+
+/**
+ * Selects one preferred snapshot per `(bucketKey ?? date, rarity)` slot: prefers snapshots
+ * already captured in `currency`, and converts opposite-currency snapshots when no native
+ * snapshot exists so toggling `USD <-> EUR` preserves chart continuity.
+ */
+function resolveSnapshotsForCurrency(
+  snapshots: PortfolioSnapshot[],
+  currency: Currency,
+  eurToUsd: number,
+): PortfolioSnapshot[] {
+  const bestBySlotAndRarity = new Map<string, PortfolioSnapshot>();
+  for (const s of snapshots) {
+    const slotKey = s.bucketKey ?? s.date;
+    const key = `${slotKey}|${s.rarity}`;
+    const prev = bestBySlotAndRarity.get(key);
+    if (!prev) {
+      bestBySlotAndRarity.set(key, s);
+      continue;
+    }
+    const prevNative = prev.currency === currency;
+    const nextNative = s.currency === currency;
+    if (nextNative && !prevNative) {
+      bestBySlotAndRarity.set(key, s);
+    } else if (nextNative === prevNative && s.capturedAtMs >= prev.capturedAtMs) {
+      bestBySlotAndRarity.set(key, s);
+    }
+  }
+  return Array.from(bestBySlotAndRarity.values()).map((s) =>
+    normalizeSnapshotCurrency(s, currency, eurToUsd),
+  );
 }
 
 /**
  * Filters snapshots for a single rarity OR `"all"` Pro rarities combined, for a currency and range.
- * When `rarity === "all"`, prefers explicit `"all"` snapshots per date and otherwise sums distinct
- * per-rarity snapshots recorded on that date.
+ * When `rarity === "all"`, groups by `bucketKey ?? date` so intraday hourly snapshots stay hourly
+ * in `24H` while daily history aggregates across distinct Pro rarities. Converts cross-currency
+ * snapshots using `eurToUsd` whenever a native snapshot in `currency` is not present.
  */
 export function summarizePortfolioSeries(
   snapshots: PortfolioSnapshot[],
@@ -72,21 +221,23 @@ export function summarizePortfolioSeries(
   currency: Currency,
   range: PortfolioTimeRange,
   nowMs: number = Date.now(),
+  eurToUsd: number = DEFAULT_EUR_TO_USD,
 ): PortfolioSeriesResult {
-  const windowDays = resolveWindowDays(range);
-  const cutoffMs = Number.isFinite(windowDays) ? nowMs - windowDays * DAY_MS : -Infinity;
+  const windowMs = resolveWindowMs(range);
+  const cutoffMs = Number.isFinite(windowMs) ? nowMs - windowMs : -Infinity;
+  const currencySnapshots = resolveSnapshotsForCurrency(snapshots, currency, eurToUsd);
 
   let matching: PortfolioSnapshot[];
   if (rarity === "all") {
-    const byDate = new Map<string, PortfolioSnapshot[]>();
-    for (const s of snapshots) {
-      if (s.currency !== currency) continue;
-      const list = byDate.get(s.date);
+    const bySlot = new Map<string, PortfolioSnapshot[]>();
+    for (const s of currencySnapshots) {
+      const slotKey = s.bucketKey ?? s.date;
+      const list = bySlot.get(slotKey);
       if (list) list.push(s);
-      else byDate.set(s.date, [s]);
+      else bySlot.set(slotKey, [s]);
     }
     const combined: PortfolioSnapshot[] = [];
-    for (const [date, items] of byDate.entries()) {
+    for (const [, items] of bySlot.entries()) {
       const explicitAll = items.find((item) => item.rarity === "all");
       if (explicitAll) {
         combined.push(explicitAll);
@@ -103,14 +254,21 @@ export function summarizePortfolioSeries(
       let cardCount = 0;
       let pricedCardCount = 0;
       let capturedAtMs = 0;
+      let date = items[0].date;
+      let bucketKey = items[0].bucketKey;
       for (const item of perRarity.values()) {
         totalFloorCents += item.totalFloorCents;
         cardCount += item.cardCount;
         pricedCardCount += item.pricedCardCount;
-        capturedAtMs = Math.max(capturedAtMs, item.capturedAtMs);
+        if (item.capturedAtMs >= capturedAtMs) {
+          capturedAtMs = item.capturedAtMs;
+          date = item.date;
+          bucketKey = item.bucketKey;
+        }
       }
       combined.push({
         date,
+        ...(bucketKey ? { bucketKey } : {}),
         totalFloorCents,
         cardCount,
         pricedCardCount,
@@ -119,41 +277,213 @@ export function summarizePortfolioSeries(
         capturedAtMs,
       });
     }
-    matching = combined.sort((a, b) => a.date.localeCompare(b.date));
+    matching = combined.sort((a, b) => a.capturedAtMs - b.capturedAtMs || a.date.localeCompare(b.date));
   } else {
-    matching = snapshots
-      .filter((s) => s.rarity === rarity && s.currency === currency)
-      .sort((a, b) => a.date.localeCompare(b.date));
+    matching = currencySnapshots
+      .filter((s) => s.rarity === rarity)
+      .sort((a, b) => a.capturedAtMs - b.capturedAtMs || a.date.localeCompare(b.date));
   }
 
   const inWindow = Number.isFinite(cutoffMs)
     ? matching.filter((s) => s.capturedAtMs >= cutoffMs)
     : matching;
-  const points = range === "all" ? matching : inWindow.length > 0 ? inWindow : matching.slice(-14);
+  const points =
+    range === "all"
+      ? matching
+      : inWindow.length > 0
+        ? inWindow
+        : range === "24h"
+          ? matching.slice(-6)
+          : matching.slice(-14);
 
   if (points.length === 0) {
     return {
       points: [],
       latestValueCents: 0,
       startValueCents: 0,
+      highValueCents: 0,
+      lowValueCents: 0,
       deltaCents: 0,
       deltaPct: null,
+      drawdownFromHighPct: null,
     };
   }
 
   const startValueCents = points[0].totalFloorCents;
   const latestValueCents = points[points.length - 1].totalFloorCents;
+  let highValueCents = points[0].totalFloorCents;
+  let lowValueCents = points[0].totalFloorCents;
+  for (const p of points) {
+    if (p.totalFloorCents > highValueCents) highValueCents = p.totalFloorCents;
+    if (p.totalFloorCents < lowValueCents) lowValueCents = p.totalFloorCents;
+  }
   const deltaCents = latestValueCents - startValueCents;
   const deltaPct =
     startValueCents > 0 ? Math.round((deltaCents / startValueCents) * 1000) / 10 : null;
+  const drawdownFromHighPct =
+    highValueCents > 0
+      ? Math.round(((latestValueCents - highValueCents) / highValueCents) * 1000) / 10
+      : null;
 
   return {
     points,
     latestValueCents,
     startValueCents,
+    highValueCents,
+    lowValueCents,
     deltaCents,
     deltaPct,
+    drawdownFromHighPct,
   };
+}
+
+export interface BucketedChartPoint {
+  bucketKey: string;
+  timestampMs: number;
+  valueCents: number;
+  tickLabel: string;
+  tooltipLabel: string;
+  cardCount?: number;
+  pricedCardCount?: number;
+  isLiveAnchor?: boolean;
+}
+
+/** Chooses the active dot granularity (`hour` / `day` / `week` / `month` / `year`) for a range or override. */
+export function resolvePortfolioBucket(
+  range: PortfolioTimeRange,
+  requested: PortfolioBucketGranularity,
+  spanMs: number = 0,
+): ResolvedPortfolioBucket {
+  if (requested !== "auto") return requested;
+  if (range === "24h") return "hour";
+  if (range === "day" || range === "week") return "day";
+  if (range === "month") return "week";
+  if (range === "year") return "month";
+  return spanMs > 540 * DAY_MS ? "year" : "month";
+}
+
+/** Formats concise X-axis tick labels matching CS2 portfolio chart standards. */
+export function formatBucketTickLabel(
+  tsMs: number,
+  bucket: ResolvedPortfolioBucket,
+): string {
+  const d = new Date(tsMs);
+  if (bucket === "hour") {
+    return `${String(d.getUTCHours()).padStart(2, "0")}:00`;
+  }
+  if (bucket === "day") {
+    return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  }
+  if (bucket === "week") {
+    return `W${getUtcIsoWeekNumber(tsMs)}`;
+  }
+  if (bucket === "month") {
+    return `${SHORT_MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(-2)}`;
+  }
+  return String(d.getUTCFullYear());
+}
+
+function resolveTimeBucketKey(tsMs: number, bucket: ResolvedPortfolioBucket): string {
+  const d = new Date(tsMs);
+  if (bucket === "hour") return toUtcHourKey(tsMs);
+  if (bucket === "day") return toUtcDateKey(tsMs);
+  if (bucket === "week") return toUtcWeekMondayKey(tsMs);
+  if (bucket === "month") {
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  }
+  return String(d.getUTCFullYear());
+}
+
+/**
+ * Downsamples time-series observations into closing dots per Hour / Day / Week / Month / Year bucket,
+ * preserving any explicit live anchor point as the final dot when distinct.
+ */
+export function bucketChartPoints<T extends { timestampMs: number; valueCents: number }>(
+  points: T[],
+  bucket: ResolvedPortfolioBucket,
+  getMeta?: (item: T) => {
+    cardCount?: number;
+    pricedCardCount?: number;
+    suffix?: string;
+    isLiveAnchor?: boolean;
+  },
+): BucketedChartPoint[] {
+  if (points.length === 0) return [];
+  const sorted = [...points].sort((a, b) => a.timestampMs - b.timestampMs);
+  const byBucket = new Map<
+    string,
+    {
+      item: T;
+      meta?: {
+        cardCount?: number;
+        pricedCardCount?: number;
+        suffix?: string;
+        isLiveAnchor?: boolean;
+      };
+    }
+  >();
+  let liveAnchorEntry: {
+    item: T;
+    meta?: {
+      cardCount?: number;
+      pricedCardCount?: number;
+      suffix?: string;
+      isLiveAnchor?: boolean;
+    };
+  } | null = null;
+
+  for (const item of sorted) {
+    const meta = getMeta?.(item);
+    if (meta?.isLiveAnchor) {
+      liveAnchorEntry = { item, meta };
+      continue;
+    }
+    const key = resolveTimeBucketKey(item.timestampMs, bucket);
+    const prev = byBucket.get(key);
+    if (!prev || item.timestampMs >= prev.item.timestampMs) {
+      byBucket.set(key, { item, meta });
+    }
+  }
+
+  const out: BucketedChartPoint[] = [];
+  for (const [key, entry] of Array.from(byBucket.entries()).sort(
+    (a, b) => a[1].item.timestampMs - b[1].item.timestampMs,
+  )) {
+    const tick = formatBucketTickLabel(entry.item.timestampMs, bucket);
+    const baseLabel =
+      bucket === "hour"
+        ? `${toUtcDateKey(entry.item.timestampMs)} ${tick} UTC`
+        : bucket === "week"
+          ? `Week of ${key} (${tick})`
+          : key;
+    const suffix = entry.meta?.suffix ? ` • ${entry.meta.suffix}` : "";
+    out.push({
+      bucketKey: key,
+      timestampMs: entry.item.timestampMs,
+      valueCents: entry.item.valueCents,
+      tickLabel: tick,
+      tooltipLabel: `${baseLabel}${suffix}`,
+      cardCount: entry.meta?.cardCount,
+      pricedCardCount: entry.meta?.pricedCardCount,
+      isLiveAnchor: false,
+    });
+  }
+
+  if (liveAnchorEntry) {
+    const ts = liveAnchorEntry.item.timestampMs;
+    out.push({
+      bucketKey: `live_${ts}`,
+      timestampMs: ts,
+      valueCents: liveAnchorEntry.item.valueCents,
+      tickLabel: "Today",
+      tooltipLabel: `${toUtcDateKey(ts)} (${liveAnchorEntry.meta?.suffix ?? "Live Floor"})`,
+      cardCount: liveAnchorEntry.meta?.cardCount,
+      pricedCardCount: liveAnchorEntry.meta?.pricedCardCount,
+      isLiveAnchor: true,
+    });
+  }
+
+  return out;
 }
 
 export interface RarityAllocationItem {
@@ -222,6 +552,90 @@ export function computeRarityBreakdown(cards: GalleryCard[]): RarityAllocationBr
     totalPricedCards,
     totalProFloorCents,
     activeRarityCount,
+  };
+}
+
+export interface PortfolioHealthSummary {
+  totalFloorCents: number;
+  netLiquidationCents: number;
+  feePct: number;
+  liquidFloorCents: number;
+  liquidCount: number;
+  vaultFloorCents: number;
+  vaultCount: number;
+  inLineupFloorCents: number;
+  inLineupCount: number;
+  stagnantFloorCents: number;
+  stagnantCount: number;
+  top3ConcentrationPct: number | null;
+}
+
+/**
+ * CS2-style liquidity, storage ("Vault"), lineup-lock, dead-money stagnation,
+ * top-3 concentration, and net-after-fee cash liquidation metrics.
+ */
+export function computePortfolioHealth(
+  cards: GalleryCard[],
+  feePct = 5,
+): PortfolioHealthSummary {
+  let totalFloorCents = 0;
+  let liquidFloorCents = 0;
+  let liquidCount = 0;
+  let vaultFloorCents = 0;
+  let vaultCount = 0;
+  let inLineupFloorCents = 0;
+  let inLineupCount = 0;
+  let stagnantFloorCents = 0;
+  let stagnantCount = 0;
+  const pricedFloors: number[] = [];
+
+  for (const card of cards) {
+    if (card.rarity === "common") continue;
+    const ask =
+      typeof card.lowestAskCents === "number" &&
+      Number.isFinite(card.lowestAskCents) &&
+      card.lowestAskCents > 0
+        ? Math.round(card.lowestAskCents)
+        : 0;
+    if (ask > 0) {
+      totalFloorCents += ask;
+      pricedFloors.push(ask);
+    }
+    if (card.sealed) {
+      vaultCount += 1;
+      vaultFloorCents += ask;
+    } else if ((card.openedLineupIds?.length ?? 0) > 0) {
+      inLineupCount += 1;
+      inLineupFloorCents += ask;
+    } else {
+      liquidCount += 1;
+      liquidFloorCents += ask;
+    }
+    if (card.seasonGamesPlayed === 0) {
+      stagnantCount += 1;
+      stagnantFloorCents += ask;
+    }
+  }
+
+  pricedFloors.sort((a, b) => b - a);
+  const top3Sum = pricedFloors.slice(0, 3).reduce((s, v) => s + v, 0);
+  const top3ConcentrationPct =
+    totalFloorCents > 0 ? Math.round((top3Sum / totalFloorCents) * 1000) / 10 : null;
+  const netLiquidationCents = Math.max(0, Math.round(totalFloorCents * (1 - feePct / 100)));
+
+  return {
+    totalFloorCents,
+    netLiquidationCents,
+    feePct,
+    liquidFloorCents,
+    liquidCount,
+    vaultFloorCents,
+    vaultCount,
+    inLineupFloorCents,
+    inLineupCount,
+    stagnantFloorCents,
+    stagnantCount,
+    top3ConcentrationPct,
   };
 }
 
@@ -342,6 +756,7 @@ export interface CardPnlHighlight {
   rarity: CardOwnershipRecord["rarity"];
   seasonYear: number;
   acquisitionType: CardOwnershipRecord["acquisitionType"];
+  acquiredAtMs: number | null;
   acquiredPriceCents: number;
   currentFloorCents: number | null;
   pnlCents: number | null;
@@ -363,6 +778,7 @@ export interface PortfolioPnlSummary {
   topLoser: CardPnlHighlight | null;
   topGainers: CardPnlHighlight[];
   topLosers: CardPnlHighlight[];
+  allHighlights: CardPnlHighlight[];
   acquisitionMix: Record<CardOwnershipRecord["acquisitionType"], { count: number; costCents: number }>;
   earliestAcquiredAtMs: number | null;
   unpricedCostCount: number;
@@ -385,6 +801,7 @@ function toHighlight(r: CardOwnershipRecord): CardPnlHighlight | null {
     rarity: r.rarity,
     seasonYear: r.seasonYear,
     acquisitionType: r.acquisitionType,
+    acquiredAtMs: r.acquiredAtMs ?? null,
     acquiredPriceCents: r.acquiredPriceCents,
     currentFloorCents: r.currentFloorCents,
     pnlCents,
@@ -394,7 +811,7 @@ function toHighlight(r: CardOwnershipRecord): CardPnlHighlight | null {
 
 /**
  * Portfolio P&L calculator across cost basis, live floor valuation, realized sales,
- * acquisition mix, gainers/drops, and paired-only unrealized ROI.
+ * acquisition mix, item ledger highlights, gainers/drops, and paired-only unrealized ROI.
  */
 export function computePortfolioPnl(
   records: CardOwnershipRecord[],
@@ -437,6 +854,7 @@ export function computePortfolioPnl(
     unknown: { count: 0, costCents: 0 },
   };
   const highlights: CardPnlHighlight[] = [];
+  const ledgerRows: CardPnlHighlight[] = [];
 
   for (const r of filtered) {
     const hasCost = r.acquiredPriceCents !== null && r.acquiredPriceCents >= 0;
@@ -472,7 +890,24 @@ export function computePortfolioPnl(
       }
     }
     const h = toHighlight(r);
-    if (h) highlights.push(h);
+    if (h) {
+      highlights.push(h);
+      ledgerRows.push(h);
+    } else {
+      ledgerRows.push({
+        cardSlug: r.cardSlug,
+        playerSlug: r.playerSlug,
+        playerName: r.playerName,
+        rarity: r.rarity,
+        seasonYear: r.seasonYear,
+        acquisitionType: r.acquisitionType,
+        acquiredAtMs: r.acquiredAtMs ?? null,
+        acquiredPriceCents: 0,
+        currentFloorCents: r.currentFloorCents,
+        pnlCents: null,
+        pnlPct: null,
+      });
+    }
   }
 
   const unrealizedPnlCents = pairedCurrentValueCents - pairedCostBasisCents;
@@ -511,6 +946,12 @@ export function computePortfolioPnl(
     [...pricedHighlights].sort((a, b) => (b.pnlCents ?? -1e12) - (a.pnlCents ?? -1e12))[0] ?? null;
   const topLoser = topLosers[0] ?? null;
 
+  const allHighlights = [...ledgerRows].sort(
+    (a, b) =>
+      (b.pnlCents ?? -1e12) - (a.pnlCents ?? -1e12) ||
+      (b.currentFloorCents ?? 0) - (a.currentFloorCents ?? 0),
+  );
+
   let realizedSalesCount = 0;
   let realizedRevenueCents = 0;
   for (const s of sales) {
@@ -535,12 +976,72 @@ export function computePortfolioPnl(
     topLoser,
     topGainers,
     topLosers,
+    allHighlights,
     acquisitionMix,
     earliestAcquiredAtMs,
     unpricedCostCount,
     realizedSalesCount,
     realizedRevenueCents,
   };
+}
+
+function escapeCsvCell(val: string | number | null | undefined): string {
+  const s = val === null || val === undefined ? "" : String(val);
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+/** Exports scanned portfolio holdings & P&L rows to an RFC-4180 CSV spreadsheet string. */
+export function buildPortfolioHoldingsCsv(
+  records: CardOwnershipRecord[],
+  currency: Currency,
+  feePct = 5,
+): string {
+  const header = [
+    "cardSlug",
+    "playerName",
+    "rarity",
+    "seasonYear",
+    "acquiredDate",
+    "acquisitionType",
+    "costBasis",
+    "liveFloor",
+    "netAfter5PctFee",
+    "unrealizedPnl",
+    "roiPct",
+    "currency",
+  ].join(",");
+
+  const fmtAmt = (cents: number | null | undefined): string =>
+    typeof cents === "number" && Number.isFinite(cents) ? (cents / 100).toFixed(2) : "";
+
+  const rows = records.map((r) => {
+    const floor = typeof r.currentFloorCents === "number" && r.currentFloorCents >= 0 ? r.currentFloorCents : null;
+    const cost = typeof r.acquiredPriceCents === "number" && r.acquiredPriceCents >= 0 ? r.acquiredPriceCents : null;
+    const netFloor = floor !== null ? Math.round(floor * (1 - feePct / 100)) : null;
+    const pnl = floor !== null && cost !== null ? floor - cost : null;
+    const roiPct = pnl !== null && cost !== null && cost > 0 ? ((pnl / cost) * 100).toFixed(1) : "";
+    const acquiredDate =
+      typeof r.acquiredAtMs === "number" && r.acquiredAtMs > 0 ? toUtcDateKey(r.acquiredAtMs) : "";
+    return [
+      escapeCsvCell(r.cardSlug),
+      escapeCsvCell(r.playerName),
+      escapeCsvCell(r.rarity),
+      escapeCsvCell(r.seasonYear),
+      escapeCsvCell(acquiredDate),
+      escapeCsvCell(r.acquisitionType),
+      escapeCsvCell(fmtAmt(cost)),
+      escapeCsvCell(fmtAmt(floor)),
+      escapeCsvCell(fmtAmt(netFloor)),
+      escapeCsvCell(fmtAmt(pnl)),
+      escapeCsvCell(roiPct),
+      escapeCsvCell(currency),
+    ].join(",");
+  });
+
+  return [header, ...rows].join("\n");
 }
 
 /** Filters per-player/per-card tokenPrices history by range. */
@@ -552,8 +1053,17 @@ export function filterPriceHistoryByRange(
   const sorted = [...points].sort((a, b) => a.timestampMs - b.timestampMs);
   if (sorted.length === 0) return [];
   if (range === "all") return sorted;
-  const windowDays = range === "day" ? 3 : range === "week" ? 14 : range === "month" ? 90 : 365;
-  const cutoffMs = nowMs - windowDays * DAY_MS;
+  const windowMs =
+    range === "24h"
+      ? DAY_MS
+      : range === "day"
+        ? 3 * DAY_MS
+        : range === "week"
+          ? 14 * DAY_MS
+          : range === "month"
+            ? 90 * DAY_MS
+            : 365 * DAY_MS;
+  const cutoffMs = nowMs - windowMs;
   const inWindow = sorted.filter((p) => p.timestampMs >= cutoffMs);
   return inWindow.length >= 2 ? inWindow : sorted.slice(-Math.min(sorted.length, 10));
 }

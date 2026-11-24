@@ -1,5 +1,6 @@
 import { scoreBargainListing } from "../calculators/bargainHunterMath";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
+import { DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
 import { summarizeRewardTiers, type RawRankReward } from "../calculators/rewardTiersMath";
 import { buildTierStarMap, resolveStarRating } from "../calculators/starRatings";
 import {
@@ -53,8 +54,12 @@ function combineWithTimeout(signal: AbortSignal | undefined, timeoutMs = 20_000)
   return signal;
 }
 
-const EUR_TO_USD = 1.08;
-const USD_TO_EUR = 1 / EUR_TO_USD;
+let liveEurToUsdRate = DEFAULT_EUR_TO_USD;
+
+/** Returns the latest live EUR->USD ratio observed from Sorare GraphQL monetary amounts. */
+export function getLiveEurToUsdRate(): number {
+  return liveEurToUsdRate;
+}
 
 interface GraphQLResponse<T> {
   data?: T;
@@ -124,12 +129,23 @@ export function convertAmountsToCurrencyCents(
   targetCurrency: Currency,
 ): number | null {
   if (!amounts) return null;
+  if (
+    typeof amounts.eurCents === "number" &&
+    amounts.eurCents >= 100 &&
+    typeof amounts.usdCents === "number" &&
+    amounts.usdCents >= 100
+  ) {
+    const ratio = amounts.usdCents / amounts.eurCents;
+    if (ratio >= 0.8 && ratio <= 1.5) {
+      liveEurToUsdRate = Math.round(ratio * 10000) / 10000;
+    }
+  }
   if (targetCurrency === "USD") {
     if (typeof amounts.usdCents === "number" && amounts.usdCents > 0) {
       return amounts.usdCents;
     }
     if (typeof amounts.eurCents === "number" && amounts.eurCents > 0) {
-      return Math.round(amounts.eurCents * EUR_TO_USD);
+      return Math.round(amounts.eurCents * liveEurToUsdRate);
     }
     return null;
   }
@@ -138,7 +154,7 @@ export function convertAmountsToCurrencyCents(
     return amounts.eurCents;
   }
   if (typeof amounts.usdCents === "number" && amounts.usdCents > 0) {
-    return Math.round(amounts.usdCents * USD_TO_EUR);
+    return Math.round(amounts.usdCents / liveEurToUsdRate);
   }
   return null;
 }
@@ -174,8 +190,8 @@ function parseAuctionPriceCents(
         const cents = Math.round(num * 100);
         if (auction.currency === targetCurrency) return cents;
         return auction.currency === "EUR"
-          ? Math.round(cents * EUR_TO_USD)
-          : Math.round(cents * USD_TO_EUR);
+          ? Math.round(cents * liveEurToUsdRate)
+          : Math.round(cents / liveEurToUsdRate);
       }
       if (auction.currency === "WEI") {
         const eth = num / 1e18;

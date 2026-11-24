@@ -1,4 +1,9 @@
-import { toUtcDateKey, upsertPortfolioSnapshot } from "../calculators/portfolioMath";
+import {
+  convertCardPriceCents,
+  toUtcDateKey,
+  toUtcHourKey,
+  upsertPortfolioSnapshot,
+} from "../calculators/portfolioMath";
 import type {
   Currency,
   GalleryCard,
@@ -15,7 +20,8 @@ const PRO_RARITIES: readonly Rarity[] = ["limited", "rare", "super_rare", "uniqu
 export function ensurePortfolioSnapshotAlarm(): void {
   if (!chrome.alarms) return;
   try {
-    chrome.alarms.create(PORTFOLIO_SNAPSHOT_ALARM_NAME, { periodInMinutes: 60 * 24 });
+    // Hourly check records intraday 1H dots from the cached gallery with zero extra Sorare API calls.
+    chrome.alarms.create(PORTFOLIO_SNAPSHOT_ALARM_NAME, { periodInMinutes: 60 });
   } catch {
     // Ignore if alarms unavailable
   }
@@ -43,6 +49,7 @@ export async function recordPortfolioSnapshot(params: {
   const existing = await getPortfolioSnapshots();
   const next: PortfolioSnapshot = {
     date: toUtcDateKey(nowMs),
+    bucketKey: toUtcHourKey(nowMs),
     totalFloorCents: Math.max(0, Math.round(params.totalFloorCents)),
     cardCount: Math.max(0, Math.round(params.cardCount)),
     pricedCardCount: Math.max(0, Math.round(params.pricedCardCount)),
@@ -50,7 +57,7 @@ export async function recordPortfolioSnapshot(params: {
     currency: params.currency,
     capturedAtMs: nowMs,
   };
-  const updated = upsertPortfolioSnapshot(existing, next, 730);
+  const updated = upsertPortfolioSnapshot(existing, next, 900);
   try {
     await chrome.storage.local.set({ [SNAPSHOTS_STORAGE_KEY]: updated });
   } catch {
@@ -60,8 +67,8 @@ export async function recordPortfolioSnapshot(params: {
 }
 
 /**
- * Records daily snapshots for every Pro rarity with priced cards AND the combined `"all"`
- * Pro portfolio snapshot atomically in a single storage write.
+ * Records intraday hourly + daily closing snapshots for every Pro rarity with priced cards
+ * AND the combined `"all"` Pro portfolio snapshot atomically in a single storage write.
  */
 export async function recordGalleryPortfolioSnapshots(
   cards: GalleryCard[],
@@ -70,6 +77,7 @@ export async function recordGalleryPortfolioSnapshots(
 ): Promise<PortfolioSnapshot[]> {
   const ts = nowMs ?? Date.now();
   const date = toUtcDateKey(ts);
+  const bucketKey = toUtcHourKey(ts);
   let updated = await getPortfolioSnapshots();
 
   let allTotalFloorCents = 0;
@@ -82,7 +90,10 @@ export async function recordGalleryPortfolioSnapshots(
     let totalFloorCents = 0;
     let pricedCardCount = 0;
     for (const c of matching) {
-      const val = c.lowestAskCents ?? null;
+      const val =
+        c.lowestAskCurrency && c.lowestAskCurrency !== currency
+          ? convertCardPriceCents(c.lowestAskCents, c.lowestAskCurrency, currency)
+          : c.lowestAskCents ?? null;
       if (val !== null && val > 0) {
         totalFloorCents += val;
         pricedCardCount += 1;
@@ -97,6 +108,7 @@ export async function recordGalleryPortfolioSnapshots(
         updated,
         {
           date,
+          bucketKey,
           totalFloorCents: Math.round(totalFloorCents),
           cardCount: matching.length,
           pricedCardCount,
@@ -104,7 +116,7 @@ export async function recordGalleryPortfolioSnapshots(
           currency,
           capturedAtMs: ts,
         },
-        730,
+        900,
       );
     }
   }
@@ -114,6 +126,7 @@ export async function recordGalleryPortfolioSnapshots(
       updated,
       {
         date,
+        bucketKey,
         totalFloorCents: Math.round(allTotalFloorCents),
         cardCount: allCardCount,
         pricedCardCount: allPricedCount,
@@ -121,7 +134,7 @@ export async function recordGalleryPortfolioSnapshots(
         currency,
         capturedAtMs: ts,
       },
-      730,
+      900,
     );
   }
 
