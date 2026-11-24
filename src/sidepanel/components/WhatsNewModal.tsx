@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp13",
+    title: "v3.0.1-exp13: OAuth Mode, Set Scrap Fix, Multi-Theme Pickers, Set Lineups Rework & Wrapped",
+    items: [
+      "OAuth 429 retry + automatic OAuth Mode (3x speed / 5,000 complexity / 50-card gallery pages & Set pack odds when signed in without an API key; optional personal API key remains 60x Fast Mode).",
+      "Set Scrap Helper gallery fix: stays in the Set gallery, reveals & clicks ONLY verified per-card Select to scrap / multi-select checkboxes, never opens card detail views or clicks wrong/Holo/final Scrap buttons.",
+      "Multi-theme Daily Play Pickers: detects Sharpshooter 3+ 3PM and 13+ stat/threshold themes from Sorare Apollo fields & live ESPN season averages.",
+      "Reworked Common / Set Lineups tab (mode-aware header strip, daily slate bar, Set collection filter pills, visual card strips with edition & TODAY/TMRW badges, stage target 150-290, Lock/Exclude, Set presets), calibrated MC 2k Ref, and Sorare NBA Wrapped overhaul (Nov 15 - Jan 5 Year-End + Sneak Peek, YoY Regular Season recap, Post-Finals Champion & Rivalry slide, Manager Personas, 2026 Vice City Pink palette).",
+    ],
+  },
+  {
     version: "3.0.1-exp12",
     title: "v3.0.1-exp12: Fixed Sorare OAuth Sync, M4 Set Scrap Helper, Auto-Fill & Monte Carlo Odds",
     items: [

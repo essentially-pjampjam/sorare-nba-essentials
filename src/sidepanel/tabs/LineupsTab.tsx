@@ -578,6 +578,10 @@ export function LineupsTab({
   const [setExcludedSlugs, setSetExcludedSlugs] = useState<string[]>([]);
 
   const availableSets = useMemo(() => listAvailableSetSlugs(commonPool), [commonPool]);
+  const effectiveSetSlugFilter =
+    setSlugFilter === "all" || availableSets.some((s) => s.slug === setSlugFilter)
+      ? setSlugFilter
+      : "all";
 
   const toggleSetLock = (slug: string) => {
     setSetLockedSlugs((prev) =>
@@ -613,7 +617,7 @@ export function LineupsTab({
       disjointAcrossTeams: disjointLineups,
       lockedCardSlugs: setLockedSlugs,
       excludedCardSlugs: setExcludedSlugs,
-      setSlugFilter: setSlugFilter === "all" ? null : setSlugFilter,
+      setSlugFilter: effectiveSetSlugFilter === "all" ? null : effectiveSetSlugFilter,
       soloTiming,
       todayTeamSlugs: dailyPool?.window.teamSlugs ?? [],
       laterTeamSlugs: dailyPool?.laterTeamSlugs ?? [],
@@ -629,7 +633,7 @@ export function LineupsTab({
     setSkipGtd,
     setLockedSlugs,
     setExcludedSlugs,
-    setSlugFilter,
+    effectiveSetSlugFilter,
     setStrategy,
     gallery,
     projectionSource,
@@ -1105,18 +1109,18 @@ export function LineupsTab({
             <ProProgressCard gallery={gallery} onOpenWrapped={onOpenWrapped} />
           </div>
 
-          {savedRosters.length > 0 && (
+          {savedRosters.some((p) => !/^Set\s/i.test(p.formatLabel)) && (
             <div className="rounded-2xl border border-white/8 bg-[#111726] p-3">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Bookmark className="h-3.5 w-3.5 text-amber-300" />
                   <span className="text-xs font-semibold text-slate-100">
-                    Saved Roster Presets ({savedRosters.length})
+                    Saved Roster Presets ({savedRosters.filter((p) => !/^Set\s/i.test(p.formatLabel)).length})
                   </span>
                 </div>
               </div>
               <div className="space-y-1.5">
-                {savedRosters.map((preset) => (
+                {savedRosters.filter((p) => !/^Set\s/i.test(p.formatLabel)).map((preset) => (
                   <div
                     key={preset.id}
                     className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2.5 py-1.5 text-[10.5px]"
@@ -1948,7 +1952,7 @@ export function LineupsTab({
                   type="button"
                   onClick={() => setSetSlugFilter("all")}
                   className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
-                    setSlugFilter === "all"
+                    effectiveSetSlugFilter === "all"
                       ? "border-set-400/50 bg-set-500/20 text-set-100"
                       : "border-white/10 text-slate-400 hover:text-slate-200"
                   }`}
@@ -1961,7 +1965,7 @@ export function LineupsTab({
                     type="button"
                     onClick={() => setSetSlugFilter(s.slug)}
                     className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
-                      setSlugFilter === s.slug
+                      effectiveSetSlugFilter === s.slug
                         ? "border-set-400/50 bg-set-500/20 text-set-100"
                         : "border-white/10 text-slate-400 hover:text-slate-200"
                     }`}
@@ -2684,11 +2688,17 @@ export function LineupsTab({
                                     {boostPct > 0 && (
                                       <span className="text-[9px] font-semibold text-sky-300">+{boostPct}%</span>
                                     )}
+                                    {s.evaluated.staleZeroProjActiveForm && (
+                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[8.5px] font-semibold text-amber-200">
+                                        RW 0 · Active L5?
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[9.5px] text-slate-400">
                                     Proj {s.slotScore.toFixed(1)} • L10 {s.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
                                     {s.evaluated.card.l5?.toFixed(1) ?? "-"}
                                     {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
+                                    {s.evaluated.injuryStatus !== "ACTIVE" ? ` • ${s.evaluated.injuryStatus}` : ""}
                                   </div>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">

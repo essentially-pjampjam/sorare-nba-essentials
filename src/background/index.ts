@@ -64,7 +64,12 @@ import type {
   LeaderboardBenchmark,
 } from "../shared/types";
 import { clearAllCache, getCached, setCached } from "./cache";
-import { fetchDailySlateGames, fetchExternalNbaContext, fetchPlayerSeasonStats } from "./externalDataClient";
+import {
+  fetchDailySlateGames,
+  fetchExternalNbaContext,
+  fetchNbaFinalsResult,
+  fetchPlayerSeasonStats,
+} from "./externalDataClient";
 import {
   RateLimitedError,
   RateLimitQueue,
@@ -2197,6 +2202,9 @@ async function handleMessage(
       }
       case "GET_PRO_PROGRESS_HISTORY": {
         return { ok: true, data: await loadProProgressHistory() };
+      }
+      case "GET_NBA_FINALS_RESULT": {
+        return { ok: true, data: await fetchNbaFinalsResult(msg.seasonEndYear) };
       }
       case "GET_SQUAD_SNAPSHOT": {
         return { ok: true, data: await getSavedSquadSnapshot() };

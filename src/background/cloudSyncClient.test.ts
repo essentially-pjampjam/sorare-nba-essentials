@@ -28,6 +28,7 @@ import {
   pullCloudSyncState,
   pushCloudSyncState,
   saveCloudJwt,
+  saveSorareOAuthTokens,
 } from "./cloudSyncClient";
 import { RateLimitQueue } from "./rateLimitQueue";
 import { SorareClient } from "./sorareClient";
@@ -255,5 +256,49 @@ describe("cloudSyncClient encrypted JWT & OAuth flow", () => {
     expect(seenHeaders[1].Authorization).toBeUndefined();
     expect(invalidated).toBe(true);
     expect(client.getAuthTier()).toBe("public");
+  });
+
+  it("loadSorareOAuthAccessToken keeps a still-valid token when proactive refresh transiently fails", async () => {
+    await saveCloudJwt("cloud-jwt");
+    await saveSorareOAuthTokens({
+      accessToken: "still-valid-token",
+      refreshToken: "refresh-abc",
+      expiresAtMs: Date.now() + 60_000, // Within 2m proactive window, not yet expired
+    });
+    globalThis.fetch = vi.fn(async () => new Response("rate limited", { status: 429 })) as unknown as typeof fetch;
+
+    const tok = await loadSorareOAuthAccessToken("https://sorare-nba-essentials-tags.pps-essentials.workers.dev");
+    expect(tok).toBe("still-valid-token");
+  });
+
+  it("SorareClient refreshes OAuth Bearer when GraphQL returns HTTP 200 Unauthorized error", async () => {
+    const queue = new RateLimitQueue({ maxPerMinute: 100, minSpacingMs: 0 });
+    const client = new SorareClient(queue);
+    const seenHeaders: Array<Record<string, string>> = [];
+    let call = 0;
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      call += 1;
+      seenHeaders.push((init?.headers as Record<string, string>) ?? {});
+      if (call === 1) {
+        return new Response(JSON.stringify({ errors: [{ message: "Unauthorized: invalid token" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ data: { ok: true } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    client.setOAuthToken("expired-bearer", {
+      onRefresh: async () => "fresh-bearer",
+    });
+
+    const data = await client.postGraphQL<{ ok: boolean }>("query { ok }", {});
+    expect(data.ok).toBe(true);
+    expect(seenHeaders[0].Authorization).toBe("Bearer expired-bearer");
+    expect(seenHeaders[1].Authorization).toBe("Bearer fresh-bearer");
+    expect(client.getAuthTier()).toBe("oauth");
   });
 });

@@ -291,7 +291,7 @@ export function getWrappedPaletteForYear(year: number): WrappedAnnualPalette {
   return { ...WRAPPED_ANNUAL_PALETTES[idx], year: safeYear };
 }
 
-/** Known NBA Finals champions keyed by the calendar year the Finals finished (e.g. 2025 = 2024-25 season). */
+/** Known NBA Finals champions keyed by the calendar year the Finals finished (e.g. 2026 = 2025-26 season). */
 export const NBA_FINALS_HISTORY: Record<number, NbaFinalsRecord> = {
   2024: {
     seasonEndYear: 2024,
@@ -311,7 +311,121 @@ export const NBA_FINALS_HISTORY: Record<number, NbaFinalsRecord> = {
     runnerUpName: "Indiana Pacers",
     seriesScore: "4-3",
   },
+  2026: {
+    seasonEndYear: 2026,
+    seasonLabel: "2025-26",
+    championSlug: "new-york-knicks",
+    championName: "New York Knicks",
+    runnerUpSlug: "san-antonio-spurs",
+    runnerUpName: "San Antonio Spurs",
+    seriesScore: "4-1",
+  },
 };
+
+const ESPN_ABBR_TO_NBA_SLUG: Record<string, string> = {
+  ATL: "atlanta-hawks",
+  BOS: "boston-celtics",
+  BKN: "brooklyn-nets",
+  CHA: "charlotte-hornets",
+  CHI: "chicago-bulls",
+  CLE: "cleveland-cavaliers",
+  DAL: "dallas-mavericks",
+  DEN: "denver-nuggets",
+  DET: "detroit-pistons",
+  GS: "golden-state-warriors",
+  GSW: "golden-state-warriors",
+  HOU: "houston-rockets",
+  IND: "indiana-pacers",
+  LAC: "los-angeles-clippers",
+  LAL: "los-angeles-lakers",
+  MEM: "memphis-grizzlies",
+  MIA: "miami-heat",
+  MIL: "milwaukee-bucks",
+  MIN: "minnesota-timberwolves",
+  NO: "new-orleans-pelicans",
+  NOP: "new-orleans-pelicans",
+  NY: "new-york-knicks",
+  NYK: "new-york-knicks",
+  OKC: "oklahoma-city-thunder",
+  ORL: "orlando-magic",
+  PHI: "philadelphia-76ers",
+  PHX: "phoenix-suns",
+  POR: "portland-trail-blazers",
+  SA: "san-antonio-spurs",
+  SAC: "sacramento-kings",
+  SAS: "san-antonio-spurs",
+  TOR: "toronto-raptors",
+  UTA: "utah-jazz",
+  UTAH: "utah-jazz",
+  WAS: "washington-wizards",
+  WSH: "washington-wizards",
+};
+
+function resolveEspnTeamSlug(displayName?: string, abbr?: string): string | null {
+  const byAbbr = abbr ? ESPN_ABBR_TO_NBA_SLUG[abbr.trim().toUpperCase()] : undefined;
+  if (byAbbr) return byAbbr;
+  if (!displayName) return null;
+  const slug = displayName
+    .trim()
+    .toLowerCase()
+    .replace(/^la clippers$/, "los-angeles-clippers")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return NBA_TEAM_RIVALRIES[slug] ? slug : null;
+}
+
+/**
+ * Pure parser for ESPN's June NBA scoreboard response (`scoreboard?dates=YYYY06`).
+ * Detects a completed NBA Finals series automatically for any past or future season.
+ */
+export function parseEspnFinalsScoreboard(
+  payload: unknown,
+  seasonEndYear: number,
+): NbaFinalsRecord | null {
+  if (!payload || typeof payload !== "object") return null;
+  const events = (payload as { events?: unknown[] }).events;
+  if (!Array.isArray(events) || events.length === 0) return null;
+
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i] as {
+      status?: { type?: { completed?: boolean } };
+      competitions?: Array<{
+        notes?: Array<{ headline?: string }>;
+        series?: { completed?: boolean; summary?: string };
+        competitors?: Array<{
+          winner?: boolean;
+          team?: { displayName?: string; abbreviation?: string };
+        }>;
+      }>;
+    };
+    const comp = ev?.competitions?.[0];
+    if (!comp) continue;
+    const isFinals = (comp.notes ?? []).some((n) => /\bnba finals\b/i.test(n.headline ?? ""));
+    if (!isFinals) continue;
+    if (!ev.status?.type?.completed || !comp.series?.completed) continue;
+
+    const competitors = comp.competitors ?? [];
+    const winner = competitors.find((c) => c.winner === true);
+    const loser = competitors.find((c) => c.winner === false);
+    if (!winner?.team || !loser?.team) continue;
+
+    const championSlug = resolveEspnTeamSlug(winner.team.displayName, winner.team.abbreviation);
+    const runnerUpSlug = resolveEspnTeamSlug(loser.team.displayName, loser.team.abbreviation);
+    if (!championSlug || !runnerUpSlug) continue;
+
+    const scoreMatch = comp.series.summary?.match(/(\d-\d)/);
+    return {
+      seasonEndYear,
+      seasonLabel: formatSeasonLabel(seasonEndYear - 1),
+      championSlug,
+      championName: winner.team.displayName?.trim() || formatTeamSlugLabel(championSlug),
+      runnerUpSlug,
+      runnerUpName: loser.team.displayName?.trim() || formatTeamSlugLabel(runnerUpSlug),
+      ...(scoreMatch ? { seriesScore: scoreMatch[1] } : {}),
+    };
+  }
+  return null;
+}
 
 /** Curated NBA franchise rivalry lookup covering all 30 teams. */
 export const NBA_TEAM_RIVALRIES: Record<string, readonly string[]> = {
@@ -559,7 +673,7 @@ function computeManagerPersona(args: {
       id: "superstar_scout",
       archetype: "THE SUPERSTAR SCOUT",
       era: "Showtime Era",
-      slogan: "You build around 4.5★–5★ franchise engines and let them cook.",
+      slogan: "You build around 4.5★-5★ franchise engines and let them cook.",
       signatureMove: `${mvpCardL10?.toFixed(1)} L10 cornerstone`,
     };
   }
@@ -980,7 +1094,7 @@ export function buildWrappedSummary(params: {
           : "Scan Gallery floors & P&L history to unlock your best auction steal.",
       accent: "violet",
     },
-    ...(mode === "playoffs"
+    ...(mode === "playoffs" || (mode === "regular_season" && finalsVerdict.outcome !== "finals_pending")
       ? [
           {
             id: "finals",

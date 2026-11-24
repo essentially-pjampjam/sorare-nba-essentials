@@ -5,6 +5,11 @@ import {
   isInGameWeekRange,
   type TeamGameOdds,
 } from "../calculators/vegasMath";
+import {
+  NBA_FINALS_HISTORY,
+  parseEspnFinalsScoreboard,
+  type NbaFinalsRecord,
+} from "../calculators/wrappedMath";
 import type {
   DailySlateGame,
   PlayerSeasonStats,
@@ -477,4 +482,35 @@ export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSea
   }
   await setCached(cacheKey, out);
   return out;
+}
+
+/**
+ * Fetches the completed NBA Finals result for `seasonEndYear` (e.g. 2026 = 2025-26 Finals)
+ * via ESPN's single-call monthly scoreboard (`?dates=YYYY06`), falling back to `NBA_FINALS_HISTORY`.
+ */
+export async function fetchNbaFinalsResult(seasonEndYear: number): Promise<NbaFinalsRecord | null> {
+  const safeYear = Math.floor(seasonEndYear);
+  if (!Number.isFinite(safeYear) || safeYear < 2020 || safeYear > 2050) return null;
+  if (NBA_FINALS_HISTORY[safeYear]) {
+    return NBA_FINALS_HISTORY[safeYear];
+  }
+  const cacheKey = `espn_nba_finals_v1_${safeYear}`;
+  const cached = await getCached<NbaFinalsRecord | null>(cacheKey);
+  if (cached) return cached.value;
+
+  try {
+    const res = await fetch(`${ESPN_SCOREBOARD_URL}?dates=${safeYear}06`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as unknown;
+    const parsed = parseEspnFinalsScoreboard(payload, safeYear);
+    if (parsed) {
+      await setCached(cacheKey, parsed);
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }

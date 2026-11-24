@@ -10,7 +10,13 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildWrappedSummary, detectDefaultWrappedMode } from "../../calculators/wrappedMath";
+import {
+  buildWrappedSummary,
+  detectDefaultWrappedMode,
+  NBA_TEAM_RIVALRIES,
+  pluralize,
+  type NbaFinalsRecord,
+} from "../../calculators/wrappedMath";
 import { getActiveNbaSeasonYear, NBA_TEAM_META } from "../../shared/constants";
 import type {
   CardOwnershipRecord,
@@ -20,6 +26,7 @@ import type {
   ProProgressRecord,
   WrappedMode,
 } from "../../shared/types";
+import { getNbaFinalsResult } from "../api";
 import { shareWrappedCard } from "../utils/wrappedShareCard";
 
 interface WrappedModalProps {
@@ -32,6 +39,8 @@ interface WrappedModalProps {
   essenceByRarity?: EssenceBalances;
   commonEssence?: number;
   currency?: Currency;
+  favoriteTeamSlug?: string | null;
+  onChangeFavoriteTeam?: (slug: string) => void;
 }
 
 interface SlideTheme {
@@ -97,6 +106,16 @@ function getInitials(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
+const ALL_NBA_TEAM_OPTIONS = Object.keys(NBA_TEAM_RIVALRIES)
+  .sort()
+  .map((slug) => ({
+    slug,
+    label: slug
+      .split("-")
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+      .join(" "),
+  }));
+
 export function WrappedModal({
   open,
   onClose,
@@ -107,6 +126,8 @@ export function WrappedModal({
   essenceByRarity,
   commonEssence = 0,
   currency = "EUR",
+  favoriteTeamSlug = null,
+  onChangeFavoriteTeam,
 }: WrappedModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const seasonalDefault = useMemo(() => detectDefaultWrappedMode(), []);
@@ -114,6 +135,11 @@ export function WrappedModal({
   const [slideIdx, setSlideIdx] = useState(0);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [liveFinalsRecord, setLiveFinalsRecord] = useState<NbaFinalsRecord | null | undefined>(
+    undefined,
+  );
+  const activeSeasonYear = getActiveNbaSeasonYear();
+  const targetFinalsEndYear = mode === "year_end" ? activeSeasonYear : activeSeasonYear + 1;
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -129,12 +155,28 @@ export function WrappedModal({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    let cancelled = false;
+    setLiveFinalsRecord(undefined);
+    void getNbaFinalsResult(targetFinalsEndYear)
+      .then((rec) => {
+        if (!cancelled && rec) setLiveFinalsRecord(rec);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, targetFinalsEndYear]);
+
   const summary = useMemo(
     () =>
       buildWrappedSummary({
         mode,
         username,
-        seasonYear: getActiveNbaSeasonYear(),
+        seasonYear: activeSeasonYear,
+        favoriteTeamSlug: favoriteTeamSlug || null,
+        ...(liveFinalsRecord ? { finalsRecordOverride: liveFinalsRecord } : {}),
         progressHistory,
         galleryCards,
         ownershipRecords,
@@ -145,6 +187,9 @@ export function WrappedModal({
     [
       mode,
       username,
+      activeSeasonYear,
+      favoriteTeamSlug,
+      liveFinalsRecord,
       progressHistory,
       galleryCards,
       ownershipRecords,
@@ -167,28 +212,7 @@ export function WrappedModal({
 
   const mvpCard = topRosterCards[0] ?? null;
   const currencySymbol = currency === "USD" ? "$" : "€";
-  const slides = useMemo(() => {
-    const base = [...summary.slides];
-    // In Regular Season mode, once that season's NBA Finals have concluded, surface the Finals Verdict page right before the summary card.
-    if (
-      mode === "regular_season" &&
-      summary.finalsVerdict.outcome !== "finals_pending" &&
-      !base.some((s) => s.id === "finals")
-    ) {
-      const finalsSlide = {
-        id: "finals",
-        eyebrow: summary.finalsVerdict.badge,
-        headline: summary.finalsVerdict.headline,
-        metric: summary.finalsVerdict.seriesScore
-          ? `${summary.finalsVerdict.seriesScore} FINALS`
-          : "NBA CHAMPS",
-        subtext: summary.finalsVerdict.quote,
-        accent: "amber" as const,
-      };
-      base.splice(Math.max(0, base.length - 1), 0, finalsSlide);
-    }
-    return base;
-  }, [mode, summary.finalsVerdict, summary.slides]);
+  const slides = summary.slides;
   const clampedIdx = Math.min(slideIdx, slides.length - 1);
   const activeSlide = slides[clampedIdx];
   const palette = summary.annualPalette;
@@ -268,8 +292,7 @@ export function WrappedModal({
       <div
         className="relative p-4"
         style={{
-          backgroundImage:
-            "radial-gradient(90% 180px at 50% -20px, rgba(192, 38, 211, 0.2), transparent 72%)",
+          backgroundImage: `radial-gradient(90% 180px at 50% -20px, ${palette.canvasGlowA}, transparent 72%)`,
         }}
       >
         {/* Top bar */}
@@ -288,7 +311,7 @@ export function WrappedModal({
                 </span>
               </div>
               <p className="truncate text-[10.5px] text-slate-400">
-                {displayHandle} • {summary.seasonLabel} • {seasonalDefault.seasonBadge}
+                {displayHandle} • {summary.seasonLabel} • {summary.title}
               </p>
             </div>
           </div>
@@ -560,7 +583,7 @@ export function WrappedModal({
                     <div className="mt-1 text-[11px] font-bold tabular-nums text-white">
                       {summary.totalFloorCents > 0
                         ? `${currencySymbol}${(summary.totalFloorCents / 100).toFixed(2)}`
-                        : `${proCardCount} Pro cards`}
+                        : pluralize(proCardCount, "Pro card")}
                     </div>
                   </div>
                 </div>
@@ -582,11 +605,27 @@ export function WrappedModal({
                         ? `Champion: ${summary.finalsVerdict.championName}${summary.finalsVerdict.seriesScore ? ` (${summary.finalsVerdict.seriesScore})` : ""}`
                         : "Champion: TBD (June Finals)"}
                     </span>
-                    {summary.finalsVerdict.favoriteTeamName && (
+                    {onChangeFavoriteTeam ? (
+                      <select
+                        aria-label="Favorite NBA team"
+                        value={favoriteTeamSlug ?? ""}
+                        onChange={(e) => onChangeFavoriteTeam(e.target.value)}
+                        className="max-w-[160px] cursor-pointer rounded-md border border-white/15 bg-[#121422] px-1.5 py-0.5 text-[10px] font-semibold text-slate-100 focus:border-amber-400 focus:outline-none"
+                      >
+                        <option value="">
+                          Auto ({summary.finalsVerdict.favoriteTeamName ?? "Most Collected"})
+                        </option>
+                        {ALL_NBA_TEAM_OPTIONS.map((t) => (
+                          <option key={t.slug} value={t.slug}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : summary.finalsVerdict.favoriteTeamName ? (
                       <span className="rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 font-semibold text-slate-200">
                         Your Team: {summary.finalsVerdict.favoriteTeamName}
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <p className="mt-1.5 text-[11px] font-medium leading-relaxed text-white">
                     &ldquo;{summary.finalsVerdict.quote}&rdquo;
@@ -600,14 +639,14 @@ export function WrappedModal({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="truncate text-lg font-black text-white">{displayHandle}</div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-pink-200/90">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-200/90">
                       <span>{summary.persona.era}</span>
                       <span>•</span>
                       <span>{summary.persona.signatureMove}</span>
                     </div>
                   </div>
                   {mvpCard?.pictureUrl && (
-                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-pink-300/45 bg-zinc-900 shadow-md">
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-white/25 bg-zinc-900 shadow-md">
                       <img
                         src={mvpCard.pictureUrl}
                         alt={mvpCard.playerName}
@@ -642,6 +681,14 @@ export function WrappedModal({
                     </div>
                   </div>
                 </div>
+                {mode === "year_end" && summary.finalsVerdict.championName && (
+                  <div className="mt-2 rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-[10px]">
+                    <span className="font-bold text-amber-200">
+                      {summary.finalsVerdict.seasonLabel} Finals: {summary.finalsVerdict.headline}
+                    </span>
+                    <div className="mt-0.5 text-slate-300">&ldquo;{summary.finalsVerdict.quote}&rdquo;</div>
+                  </div>
+                )}
               </div>
             )}
 

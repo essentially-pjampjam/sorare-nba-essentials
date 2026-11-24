@@ -267,10 +267,11 @@ export async function loadSorareOAuthAccessToken(
 ): Promise<string | null> {
   const stored = await loadSorareOAuthTokens();
   if (!stored) return null;
-  // Refresh proactively if within 2 minutes of expiry.
+  // Refresh proactively if within 2 minutes of expiry; keep still-valid token if refresh transiently fails.
   if (stored.expiresAtMs && stored.expiresAtMs - Date.now() < 120_000) {
     if (stored.refreshToken && workerUrlRaw) {
-      return refreshSorareOAuthAccessToken(workerUrlRaw);
+      const refreshed = await refreshSorareOAuthAccessToken(workerUrlRaw);
+      if (refreshed) return refreshed;
     }
     if (stored.expiresAtMs <= Date.now()) {
       return null;

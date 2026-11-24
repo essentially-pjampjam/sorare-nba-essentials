@@ -1,3 +1,4 @@
+import type { NbaFinalsRecord } from "../calculators/wrappedMath";
 import type {
   BackgroundRequest,
   BackgroundResponse,
@@ -405,6 +406,10 @@ export function scanPickerMissions(): Promise<PickerMissionsByMode> {
 
 export function getProProgressHistory(): Promise<ProProgressRecord[]> {
   return sendBackground<ProProgressRecord[]>({ type: "GET_PRO_PROGRESS_HISTORY" });
+}
+
+export function getNbaFinalsResult(seasonEndYear: number): Promise<NbaFinalsRecord | null> {
+  return sendBackground<NbaFinalsRecord | null>({ type: "GET_NBA_FINALS_RESULT", seasonEndYear });
 }
 
 /** Re-reads the manager's lineups from open sorare.com tabs (no network request). */

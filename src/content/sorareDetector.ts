@@ -3809,9 +3809,35 @@ import type {
     return hinted ?? inputs[0] ?? null;
   }
 
+  function countDistinctCardsInContainer(container: HTMLElement): number {
+    const anchors = Array.from(
+      container.querySelectorAll('a[href*="/nba/cards/"], a[href*="?card="]'),
+    );
+    if (anchors.length > 0) {
+      const distinctHrefs = new Set(
+        anchors.map((a) => (a.getAttribute("href") ?? "").trim().toLowerCase()).filter(Boolean),
+      );
+      if (distinctHrefs.size > 1) return distinctHrefs.size;
+    }
+    const imgs = Array.from(container.querySelectorAll('img[src*="assets.sorare.com"]'));
+    let largeCardImgs = 0;
+    const distinctLargeSrcs = new Set<string>();
+    for (const img of imgs) {
+      const r = img.getBoundingClientRect();
+      // Ignore tiny team crests / badges / icons inside the same card cell; count only card-sized artwork.
+      const isCardSized = (r.width === 0 && r.height === 0) || (r.width >= 60 && r.height >= 80);
+      if (isCardSized) {
+        const src = (img.getAttribute("src") ?? "").trim().toLowerCase();
+        if (src) distinctLargeSrcs.add(src);
+        largeCardImgs += 1;
+      }
+    }
+    return Math.max(distinctLargeSrcs.size, largeCardImgs > 1 && anchors.length === 0 ? largeCardImgs : 0);
+  }
+
   /**
    * Walks up from a matched card image/link to the bounded single-card grid cell
-   * (containing exactly one card image/slug) so sibling hover controls like
+   * (containing at most one distinct card) so sibling hover controls like
    * "Select to scrap" or checkboxes next to the <a> tag are inside the cell.
    */
   function findScrapCardCell(el: Element): HTMLElement | null {
@@ -3823,10 +3849,9 @@ import type {
       const parent: HTMLElement = cur.parentElement;
       if (parent.closest("#jamassist-scrap-hud, #jamassist-lineup-hud")) break;
       const rect = parent.getBoundingClientRect();
-      if (rect.width > 420 || rect.height > 540 || rect.width < 40 || rect.height < 40) break;
-      // Stop as soon as the parent holds more than 1 distinct Sorare card artwork.
-      const cardImgs = parent.querySelectorAll('img[src*="assets.sorare.com"]');
-      if (cardImgs.length > 1) break;
+      if (rect.width > 460 || rect.height > 660 || rect.width < 40 || rect.height < 40) break;
+      // Stop as soon as the parent holds more than 1 distinct Sorare card.
+      if (countDistinctCardsInContainer(parent) > 1) break;
       best = parent;
       cur = parent;
       if (
@@ -3837,6 +3862,24 @@ import type {
       }
     }
     return best;
+  }
+
+  /** True when a button lives inside a single gallery card cell (never a page toolbar). */
+  function isInsideGalleryCardCell(el: HTMLElement): boolean {
+    if (el.closest('article, li, [role="listitem"], [data-testid*="card" i], a[href*="/nba/cards/"], a[href*="?card="]')) {
+      return true;
+    }
+    let cur: HTMLElement | null = el.parentElement;
+    for (let depth = 0; depth < 5 && cur && cur !== document.body; depth += 1) {
+      const rect = cur.getBoundingClientRect();
+      const bounded = (rect.width === 0 && rect.height === 0) || (rect.width <= 460 && rect.height <= 660);
+      if (!bounded) break;
+      if (cur.querySelector('img[src*="assets.sorare.com"], a[href*="/nba/cards/"], a[href*="?card="]')) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
   }
 
   function isScrapSelectionModeActive(): boolean {
@@ -4089,8 +4132,9 @@ import type {
       (b): b is HTMLElement =>
         b instanceof HTMLElement &&
         isElementVisible(b) &&
-        !b.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud, article, li, [data-testid*="card" i]') &&
-        !b.classList.contains("jamassist-card-tag-btn"),
+        !b.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud') &&
+        !b.classList.contains("jamassist-card-tag-btn") &&
+        !isInsideGalleryCardCell(b),
     );
     const modeBtn = buttons.find((b) => isScrapModeEntryButtonText(b.textContent ?? ""));
     if (modeBtn) {

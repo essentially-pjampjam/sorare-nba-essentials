@@ -49,6 +49,8 @@ export interface PickerMissionSpec {
   target?: number;
   /** Highest star rating allowed (e.g. 1.5), when the mission has one. */
   maxStars?: number | null;
+  /** Custom L10 overperformance margin (default 7 for standard Daily Picker). */
+  overperformBy?: number | null;
   /** True when a DECISIVE picker's rule didn't match a known stat and fell back to score ranking. */
   unrecognizedTheme?: boolean;
   source: "preset" | "detected";
@@ -274,7 +276,7 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
     kind = "triple_double";
   } else if (/double[- ]double/.test(text)) {
     kind = "double_double";
-  } else if (/outperform|\bl10\b|overperformance/.test(text) || raw.mode.toUpperCase() === "SCORE") {
+  } else if (/outperform|\bl10\b|overperformance/.test(text)) {
     kind = "score";
   } else if (/(?:fantasy|sorare)\s+points?/.test(text)) {
     const fNum =
@@ -288,13 +290,16 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
     }
   } else {
     stat = STAT_WORDS.find(([, re]) => re.test(text))?.[0];
+    if (!stat && raw.mode.toUpperCase() === "SCORE") {
+      kind = "score";
+    }
   }
 
   let unrecognizedTheme = false;
   if (kind === "stat") {
     const numMatch =
       text.match(
-        /(\d+)\s*\+?\s*(?:or more\s+)?(?:three[- ]?pointers?|3[- ]?pointers?|3pm|3pt|threes|free[- ]?throws?|ftm|field[- ]?goals?|fgm|rebounds?|boards?|assists?|dimes?|steals?|blocks?|stocks?|pra|points?)/,
+        /(\d+)\s*\+?\s*(?:or more\s+)?(?:three[- ]?pointers?|3[- ]?pointers?|3pm|3-?pt|threes|free[- ]?throws?|ftm|field[- ]?goals?|fgm|rebounds?|boards?|assists?|dimes?|steals?|blocks?|stocks?|pra|points?)/,
       ) ??
       text.match(/(?:at least|minimum of|makes?|scores?|grabs?|records?|gets?)\s+(\d+)\+?/);
     target =
@@ -306,6 +311,16 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
       unrecognizedTheme = true;
     }
   }
+
+  const overperformMatch = text.match(/(?:outperforms?|beats?)\s+(?:his\s+)?l10\s+by\s+(\d+)/);
+  const overperformBy =
+    kind === "score"
+      ? (typeof raw.overperformBy === "number" && raw.overperformBy > 0
+          ? raw.overperformBy
+          : overperformMatch
+            ? Number(overperformMatch[1])
+            : null)
+      : null;
 
   const starMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:★|stars?)\s*(?:or less|or below|max)/) ?? text.match(/rated\s+(\d+(?:\.\d+)?)/);
   const maxStars = starMatch ? Number(starMatch[1]) : parseNamedTierMaxStars(text);
@@ -328,6 +343,7 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
     stat,
     target,
     maxStars,
+    ...(overperformBy !== null ? { overperformBy } : {}),
     ...(unrecognizedTheme ? { unrecognizedTheme: true } : {}),
     source: "detected",
   };
@@ -453,7 +469,10 @@ const STAT_LABEL: Record<PickerStat, string> = {
 
 export function formatPickerRuleBadge(spec: PickerMissionSpec): string {
   if (spec.unrecognizedTheme || spec.kind === "unsupported") return "Custom rule";
-  if (spec.kind === "score") return "L10+7 & 20+";
+  if (spec.kind === "score") {
+    const delta = typeof spec.overperformBy === "number" && spec.overperformBy > 0 ? spec.overperformBy : 7;
+    return `L10+${delta} & 20+`;
+  }
   if (spec.kind === "double_double") return "Double-Double";
   if (spec.kind === "triple_double") return "Triple-Double";
   if (spec.kind === "fantasy_threshold" && spec.target) return `${spec.target}+ FPTS`;
@@ -587,7 +606,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
         reason,
       });
     }
-  } else if (info.kind === "fantasy_threshold" || info.kind === "unsupported") {
+  } else if (info.kind === "fantasy_threshold" || info.kind === "unsupported" || info.unrecognizedTheme) {
     const seen = new Set<string>();
     const gamesMap = slate ? Object.fromEntries(Array.from(slate).map((t) => [t, 1])) : {};
     for (const card of [...owned, ...args.extraPlayers]) {
@@ -624,12 +643,18 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
       });
     }
   } else {
+    const scoreOwned =
+      info.maxStars != null ? owned.filter((c) => c.starCost <= info.maxStars!) : owned;
+    const scoreExtra =
+      info.maxStars != null
+        ? args.extraPlayers.filter((c) => c.starCost <= info.maxStars!)
+        : args.extraPlayers;
     const ranked = rankDailyPickerCandidates(
-      owned,
+      scoreOwned,
       args.injuriesByName,
       {},
       200,
-      slate ? { allowedTeamSlugs: Array.from(slate), extraPlayers: args.extraPlayers } : {},
+      slate ? { allowedTeamSlugs: Array.from(slate), extraPlayers: scoreExtra } : { extraPlayers: scoreExtra },
     );
     for (const c of ranked) {
       const key = normalizePlayerName(c.card.playerName);

@@ -2237,17 +2237,18 @@ export function isSafeScrapTileMetadata(meta: {
 }
 
 /**
- * Strictly identifies a Set gallery "enter scrap selection mode" button label.
- * NEVER matches confirmation buttons (e.g. "Confirm", "Scrap 5 cards", "Scrap for 250 Essence", "Yes").
+ * Strictly identifies a Set gallery toolbar "enter scrap selection mode" button label.
+ * NEVER matches per-card "Select to scrap" buttons (which select a specific card!)
+ * or confirmation buttons (e.g. "Confirm", "Scrap 5 cards", "Scrap for 250 Essence", "Yes").
  */
 export function isScrapModeEntryButtonText(rawText: string): boolean {
   const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
   if (!clean || clean.length > 26) return false;
   if (/\d/.test(clean)) return false;
-  if (/\b(?:confirm|yes|submit|proceed|continue|essence|delete|burn|selected|ok)\b/.test(clean)) {
+  if (/\b(?:confirm|yes|submit|proceed|continue|essence|delete|burn|selected|ok|select)\b/.test(clean)) {
     return false;
   }
-  return /^(?:scrap|scrap cards|scrap duplicates|select to scrap)$/.test(clean);
+  return /^(?:scrap|scrap cards|scrap duplicates)$/.test(clean);
 }
 
 /**

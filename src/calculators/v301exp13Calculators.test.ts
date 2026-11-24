@@ -20,11 +20,14 @@ import {
   detectDefaultWrappedMode,
   getWrappedPaletteForYear,
   getWrappedYearForDate,
+  NBA_FINALS_HISTORY,
+  parseEspnFinalsScoreboard,
   pluralize,
 } from "./wrappedMath";
 import {
   isCardDetailLocation,
   isPerCardScrapSelectButtonText,
+  isScrapModeEntryButtonText,
   isScrapSelectionBarText,
 } from "../content/sorareDomParser";
 
@@ -464,5 +467,138 @@ describe("v3.0.1-exp13 Wrapped Overhaul (Palettes, Jan 1-5 Window, Finals/Rivalr
       galleryCards: cards,
     });
     expect(playoffs.slides.some((s) => s.id === "finals")).toBe(true);
+    expect(playoffs.finalsVerdict.championSlug).toBe("new-york-knicks");
+
+    // Regular Season Wrapped for a finished season also authoritatively includes the Finals slide
+    const regSeasonFinished = buildWrappedSummary({
+      mode: "regular_season",
+      username: "pjampjam",
+      seasonYear: 2025,
+      wrappedYear: 2026,
+      progressHistory: history,
+      galleryCards: cards,
+    });
+    expect(regSeasonFinished.slides.some((s) => s.id === "finals")).toBe(true);
+    expect(NBA_FINALS_HISTORY[2026]?.championName).toBe("New York Knicks");
+  });
+
+  it("parses ESPN June scoreboard payloads into NbaFinalsRecord and ignores incomplete series", () => {
+    const completedPayload = {
+      events: [
+        {
+          status: { type: { completed: true } },
+          competitions: [
+            {
+              notes: [{ headline: "NBA Finals - Game 4" }],
+              series: { completed: false, summary: "NY leads series 3-1" },
+              competitors: [
+                { winner: false, team: { displayName: "San Antonio Spurs", abbreviation: "SA" } },
+                { winner: true, team: { displayName: "New York Knicks", abbreviation: "NY" } },
+              ],
+            },
+          ],
+        },
+        {
+          status: { type: { completed: true } },
+          competitions: [
+            {
+              notes: [{ headline: "NBA Finals - Game 5" }],
+              series: { completed: true, summary: "NY wins series 4-1" },
+              competitors: [
+                { winner: false, team: { displayName: "San Antonio Spurs", abbreviation: "SA" } },
+                { winner: true, team: { displayName: "New York Knicks", abbreviation: "NY" } },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const rec = parseEspnFinalsScoreboard(completedPayload, 2026);
+    expect(rec).toEqual({
+      seasonEndYear: 2026,
+      seasonLabel: "2025-26",
+      championSlug: "new-york-knicks",
+      championName: "New York Knicks",
+      runnerUpSlug: "san-antonio-spurs",
+      runnerUpName: "San Antonio Spurs",
+      seriesScore: "4-1",
+    });
+
+    const inProgress = {
+      events: [completedPayload.events[0]],
+    };
+    expect(parseEspnFinalsScoreboard(inProgress, 2027)).toBeNull();
+  });
+
+  it("never lets toolbar Scrap mode matcher click per-card 'Select to scrap' buttons", () => {
+    expect(isScrapModeEntryButtonText("Select to scrap")).toBe(false);
+    expect(isScrapModeEntryButtonText("Scrap")).toBe(true);
+    expect(isScrapModeEntryButtonText("Scrap duplicates")).toBe(true);
+  });
+
+  it("handles Sharpshooter even with mode=SCORE, unknown themes as unsupported, and maxStars/overperformBy on score pickers", () => {
+    const statEvenWithScoreMode = parsePickerMission(
+      {
+        title: "Sharpshooter Picker",
+        description: "Pick a player who makes 3+ three-pointers today.",
+        mode: "SCORE",
+        slug: "sharpshooter-score-mode",
+        picks: 3,
+      },
+      "limited",
+    );
+    expect(statEvenWithScoreMode).toMatchObject({ kind: "stat", stat: "three_pointers", target: 3 });
+
+    const unknownTheme = parsePickerMission(
+      {
+        title: "Dunk Contest Picker",
+        description: "Pick a player who throws down 2+ dunks today.",
+        mode: "DECISIVE",
+        slug: "nba-dunk-contest",
+        picks: 3,
+      },
+      "limited",
+    );
+    expect(unknownTheme.kind).toBe("score");
+    expect(unknownTheme.unrecognizedTheme).toBe(true);
+    const unknownIdeas = buildDailyPickIdeas({
+      mission: unknownTheme,
+      strategy: "best",
+      ownership: "owned",
+      ownedCards: [makeCard({ slug: "c1", l10: 24, sorareDailyProjected: 29 })],
+      extraPlayers: [],
+      injuriesByName: {},
+      slateTeamSlugs: ["golden-state-warriors"],
+      statsByName: {},
+    });
+    expect(unknownIdeas[0]?.targetLabel).toBe("custom rule");
+    expect(unknownIdeas[0]?.reason).toContain("Custom picker theme");
+
+    const cappedScore = parsePickerMission(
+      {
+        title: "Role Player Daily Picker",
+        description: "Pick a player rated 1.5 stars or less who outperforms his L10 by 5 points.",
+        mode: "SCORE",
+        slug: "role-daily-picker",
+        picks: 3,
+        overperformBy: 5,
+      },
+      "limited",
+    );
+    expect(formatPickerRuleBadge(cappedScore)).toBe("L10+5 & 20+");
+    const cappedIdeas = buildDailyPickIdeas({
+      mission: cappedScore,
+      strategy: "best",
+      ownership: "owned",
+      ownedCards: [
+        makeCard({ slug: "star-1", playerSlug: "star", playerName: "Big Star", starCost: 4.5, l10: 30, sorareDailyProjected: 42 }),
+        makeCard({ slug: "role-1", playerSlug: "role", playerName: "Bench Spark", starCost: 1.5, l10: 14, sorareDailyProjected: 25 }),
+      ],
+      extraPlayers: [],
+      injuriesByName: {},
+      slateTeamSlugs: ["golden-state-warriors"],
+      statsByName: {},
+    });
+    expect(cappedIdeas.map((i) => i.card.playerName)).toEqual(["Bench Spark"]);
   });
 });

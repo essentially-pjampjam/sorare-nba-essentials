@@ -1,4 +1,4 @@
-import { buildWrappedFilename, type WrappedSummaryData } from "../../calculators/wrappedMath";
+import { buildWrappedFilename, pluralize, type WrappedSummaryData } from "../../calculators/wrappedMath";
 
 const CANVAS_W = 1200;
 const CANVAS_H = 675;
@@ -141,7 +141,7 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
       sub:
         data.totalFloorCents > 0
           ? `Est. Pro Floor: ${data.currency === "USD" ? "$" : "€"}${(data.totalFloorCents / 100).toFixed(2)}`
-          : `${data.totalCardsOwned} cards in gallery`,
+          : `${pluralize(data.totalCardsOwned, "card")} in gallery`,
       color: "#f9a8d4",
     },
     {
@@ -155,7 +155,7 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
       value: data.favoriteTeamName ?? "--",
       sub:
         data.favoriteTeamCount > 0
-          ? `${data.favoriteTeamCount} cards owned`
+          ? `${pluralize(data.favoriteTeamCount, "card")} owned`
           : "Most collected NBA franchise",
       color: "#67e8f9",
     },

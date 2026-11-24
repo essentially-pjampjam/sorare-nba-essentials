@@ -1279,20 +1279,36 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
+              onClick={() => {
+                setSettingsInitialTab("account");
+                setShowSettings(true);
+              }}
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition ${
                 settings.sorareApiKey
                   ? "border-sky-400/45 bg-sky-500/18 text-sky-300 hover:border-sky-300/70 hover:bg-sky-500/28"
-                  : "border-white/10 bg-white/[0.04] text-slate-400 hover:border-white/20 hover:text-slate-200"
+                  : settings.cloudSyncUsername
+                    ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:border-emerald-300/70 hover:bg-emerald-500/25"
+                    : "border-white/10 bg-white/[0.04] text-slate-400 hover:border-white/20 hover:text-slate-200"
               }`}
               title={
                 settings.sorareApiKey
-                  ? "Fast Mode: your Sorare API key is active (click for Settings)"
-                  : "Public mode, no API key: click to add one in Settings for faster, fuller data"
+                  ? "Fast Mode: your Sorare API key is active (60x limit, click for Settings)"
+                  : settings.cloudSyncUsername
+                    ? "OAuth Mode active (3x speed / 5,000 complexity via Sorare Sign-In; add optional API key in Settings for 60x Fast Mode)"
+                    : "Public mode (500 complexity): sign in with Sorare for 3x OAuth Mode or add an API key for 60x Fast Mode"
               }
-              aria-label={settings.sorareApiKey ? "Fast Mode active, open Settings" : "No API key, open Settings to add one"}
+              aria-label={
+                settings.sorareApiKey
+                  ? "Fast Mode active, open Account settings"
+                  : settings.cloudSyncUsername
+                    ? "OAuth Mode active, open Account settings"
+                    : "Public mode, open Account settings"
+              }
             >
-              <Zap className="h-3.5 w-3.5" fill={settings.sorareApiKey ? "currentColor" : "none"} />
+              <Zap
+                className="h-3.5 w-3.5"
+                fill={settings.sorareApiKey || settings.cloudSyncUsername ? "currentColor" : "none"}
+              />
             </button>
 
             <button
@@ -2166,6 +2182,10 @@ export function App() {
             essenceByRarity={settings.essenceByRarity}
             commonEssence={settings.commonEssence}
             currency={settings.currency}
+            favoriteTeamSlug={settings.favoriteNbaTeamSlug ?? null}
+            onChangeFavoriteTeam={(slug) => {
+              void updateSettings({ favoriteNbaTeamSlug: slug });
+            }}
           />
         )}
 

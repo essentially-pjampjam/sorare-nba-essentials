@@ -836,6 +836,8 @@ export interface UserSettings {
   launcherPosition?: LauncherPosition;
   /** Render Sorare NBA Essentials overlay badges on sorare.com card tiles (default true). */
   showCardOverlays?: boolean;
+  /** Optional profile favorite NBA team slug (e.g. "new-york-knicks") used in Wrapped Finals/rivalry verdicts. */
+  favoriteNbaTeamSlug?: string;
 }
 
 export type BackgroundRequest =
@@ -958,6 +960,7 @@ export type BackgroundRequest =
   | { type: "GET_SEAL_DEALS"; rarity: Rarity }
   | { type: "SCAN_PICKER_MISSIONS" }
   | { type: "GET_PRO_PROGRESS_HISTORY" }
+  | { type: "GET_NBA_FINALS_RESULT"; seasonEndYear: number }
   | { type: "GET_SET_PACK_ADVISOR"; refresh?: boolean }
   | { type: "SCAN_SET_SHOP_STATUS" }
   | { type: "GET_SQUAD_SNAPSHOT" }

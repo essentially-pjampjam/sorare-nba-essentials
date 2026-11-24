@@ -273,23 +273,29 @@ export class SorareClient {
   ): Promise<T> {
     return this.queue.enqueue(
       async () => {
-        const usingBearer = !this.apiKey && this.oauthToken.length > 0;
+        let usingBearer = !this.apiKey && this.oauthToken.length > 0;
         let response = await this.executeGraphQLFetch(query, variables, usingBearer, signal);
 
-        // If an OAuth Bearer token expired/revoked (HTTP 401), try refreshing once then gracefully fall back.
-        if (response.status === 401 && usingBearer) {
+        const recoverFromBearerAuthFailure = async (): Promise<Response> => {
           const refreshed = this.onRefreshOAuth
             ? await this.onRefreshOAuth().catch(() => null)
             : null;
           if (refreshed) {
             this.oauthToken = refreshed;
-            response = await this.executeGraphQLFetch(query, variables, true, signal);
+            const retryAuth = await this.executeGraphQLFetch(query, variables, true, signal);
+            if (retryAuth.status !== 401) {
+              return retryAuth;
+            }
           }
-          if (response.status === 401) {
-            this.oauthToken = "";
-            this.onOAuthInvalidated?.();
-            response = await this.executeGraphQLFetch(query, variables, false, signal);
-          }
+          this.oauthToken = "";
+          usingBearer = false;
+          this.onOAuthInvalidated?.();
+          return this.executeGraphQLFetch(query, variables, false, signal);
+        };
+
+        // If an OAuth Bearer token expired/revoked (HTTP 401), try refreshing once then gracefully fall back.
+        if (response.status === 401 && usingBearer) {
+          response = await recoverFromBearerAuthFailure();
         }
 
         if (response.status === 429) {
@@ -306,7 +312,23 @@ export class SorareClient {
           throw new Error(`Sorare API HTTP ${response.status}`);
         }
 
-        const json = (await response.json()) as GraphQLResponse<T>;
+        let json = (await response.json()) as GraphQLResponse<T>;
+        // Sorare GraphQL can also return HTTP 200 with a GraphQL-level auth error for expired Bearer tokens.
+        if (
+          usingBearer &&
+          json.errors &&
+          json.errors.length > 0 &&
+          !json.data &&
+          json.errors.some((e) =>
+            /unauthorized|invalid.*token|expired.*token|not authenticated/i.test(e.message),
+          )
+        ) {
+          response = await recoverFromBearerAuthFailure();
+          if (response.ok) {
+            json = (await response.json()) as GraphQLResponse<T>;
+          }
+        }
+
         if (json.errors && json.errors.length > 0 && !json.data) {
           throw new Error(json.errors.map((e) => e.message).join("; "));
         }
