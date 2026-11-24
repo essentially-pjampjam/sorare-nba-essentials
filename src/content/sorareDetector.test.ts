@@ -16,9 +16,11 @@ import {
   isPerCardScrapSelectButtonText,
   isSafeScrapTileMetadata,
   isScrapConfirmationButtonText,
+  isScrapFooterEssenceButtonText,
   isScrapModeEntryButtonText,
   isScrapSelectionBarText,
   isValidContentCardSlug,
+  shouldTreatAncestorAsScrapConfirmBar,
   type DomDocumentLike,
   type DomElementLike,
   type DomNodeLike,
@@ -1648,5 +1650,64 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(
       isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_standard_base" }),
     ).toBe(true);
+  });
+
+  it("never misclassifies Card #2+ footer buttons or 1-card search grids sharing DIV.fGUrEP with the sticky Scrap bar", () => {
+    // Card cell itself (1 card with artwork) -> continue walking, not confirm bar
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: true,
+        distinctCardsCount: 1,
+        position: "static",
+        hasIconXAndScrapSubmit: false,
+        childElementCount: 2,
+        text: "OUT 5",
+      }),
+    ).toBe("continue");
+
+    // Multi-card gallery grid DIV.cyrl1eqor -> stop immediately BEFORE reaching parent DIV.fGUrEP
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: true,
+        distinctCardsCount: 2,
+        position: "static",
+        hasIconXAndScrapSubmit: false,
+        childElementCount: 20,
+        text: "OUT 5 OUT 250",
+      }),
+    ).toBe("stop_grid");
+
+    // Shared 1-card filtered result column DIV.fGUrEP containing both the card artwork AND sibling sticky confirm bar
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: true,
+        distinctCardsCount: 1,
+        position: "static",
+        hasIconXAndScrapSubmit: true,
+        childElementCount: 4,
+        text: "OUT 250 1 554 (+630) Scrap",
+      }),
+    ).toBe("continue");
+
+    // Genuine bottom-middle sticky bar (no card artwork inside) -> confirm_bar!
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: false,
+        distinctCardsCount: 0,
+        position: "sticky",
+        hasIconXAndScrapSubmit: true,
+        childElementCount: 2,
+        text: "1 554 (+630) Scrap",
+      }),
+    ).toBe("confirm_bar");
+
+    expect(isScrapFooterEssenceButtonText("5")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("250")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("790")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("1,200")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("Scrap")).toBe(false);
+    expect(isScrapFooterEssenceButtonText("Undo (630)")).toBe(false);
+    expect(isScrapFooterEssenceButtonText("")).toBe(false);
+    expect(isScrapFooterEssenceButtonText("0")).toBe(false);
   });
 });

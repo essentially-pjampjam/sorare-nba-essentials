@@ -2330,6 +2330,49 @@ export function isScrapSelectionBarText(rawText: string): boolean {
 }
 
 /**
+ * Matches Sorare's live Set selection-mode per-card footer button label: a purely numeric
+ * Essence integer up to 5 digits (e.g. "5", "250", "790", "1,200") mapped to 1..20000.
+ */
+export function isScrapFooterEssenceButtonText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim();
+  if (!/^[\d,\s]+$/.test(clean)) return false;
+  const digits = clean.replace(/[\s,]+/g, "");
+  if (!digits || digits.length > 5) return false;
+  const n = Number(digits);
+  return Number.isFinite(n) && n >= 1 && n <= 20_000;
+}
+
+/**
+ * Classifies an ancestor container visited while checking whether a button sits inside
+ * Sorare's floating bottom-middle Scrap confirmation bar:
+ * - `"stop_grid"`: we exited the single card cell into a multi-card gallery/column wrapper.
+ * - `"continue"`: this ancestor still wraps gallery card artwork (or isn't the sticky bar).
+ * - `"confirm_bar"`: genuine sticky/fixed bar or iconX+Scrap bar with zero gallery cards inside.
+ */
+export function shouldTreatAncestorAsScrapConfirmBar(info: {
+  hasCardArtwork: boolean;
+  distinctCardsCount: number;
+  position: string;
+  hasIconXAndScrapSubmit: boolean;
+  childElementCount: number;
+  text: string;
+}): "confirm_bar" | "stop_grid" | "continue" {
+  if (info.distinctCardsCount > 1) return "stop_grid";
+  if (info.hasCardArtwork) return "continue";
+  if (info.position === "fixed" || info.position === "sticky") return "confirm_bar";
+  if (info.hasIconXAndScrapSubmit) return "confirm_bar";
+  if (
+    info.childElementCount <= 8 &&
+    info.text.length >= 6 &&
+    info.text.length <= 90 &&
+    isScrapSelectionBarText(info.text)
+  ) {
+    return "confirm_bar";
+  }
+  return "continue";
+}
+
+/**
  * True when the current Sorare URL is viewing an individual card detail page or `?card=` drawer,
  * where gallery-level "Select to scrap" controls do not exist.
  */

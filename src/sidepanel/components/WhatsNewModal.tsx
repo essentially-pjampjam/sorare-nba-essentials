@@ -20,6 +20,13 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp16",
+    title: "v3.0.1-exp16: Set Scrap Cards #2+ Selection Fix",
+    items: [
+      "Fixed Set Scrap skipping Card #2+ after Card #1 entered selection mode: stopped ancestor confirm-bar checks from flagging Sorare's shared gallery column beside the bottom sticky Scrap bar, kept stamped card cells scoped to 1 card, prioritized __reactFiber$ + deeper Shiny foil stamping, and verified per-card numeric footer clicks cleanly.",
+    ],
+  },
+  {
     version: "3.0.1-exp15",
     title: "v3.0.1-exp15: Live-DOM Set Scrap Safety Fix & Calm Editorial Wrapped Polish",
     items: [

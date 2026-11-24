@@ -21,10 +21,12 @@ import {
   isPerCardScrapSelectButtonText,
   isSafeScrapTileMetadata,
   isScrapConfirmationButtonText,
+  isScrapFooterEssenceButtonText,
   isScrapSelectionBarText,
   isValidContentCardSlug,
   normalizeNameForMatch,
   parseWalletButtonText,
+  shouldTreatAncestorAsScrapConfirmBar,
   type DomDetectedLineup,
   type RectBoxLike,
 } from "./sorareDomParser";
@@ -2093,10 +2095,21 @@ import type {
           );
           for (const b of footerBtns) {
             const rawTxt = (b.textContent ?? "").replace(/\s+/g, " ").trim();
-            const m = rawTxt.match(/^(?:undo\s*\(\s*)?(\d{1,5})\)?$/i);
-            if (m && (b.querySelector('svg[viewBox="0 0 27 36"], svg[data-icon="iconRotateLeft"]') || b.classList.contains("fullWidth"))) {
-              const parsed = Number(m[1]);
-              if (Number.isFinite(parsed) && parsed > 0 && parsed <= 10_000) {
+            const undoMatch = rawTxt.match(/^undo\s*\(\s*([\d,\s]+)\s*\)$/i);
+            const digitsOnly = undoMatch
+              ? undoMatch[1].replace(/[\s,]+/g, "")
+              : isScrapFooterEssenceButtonText(rawTxt)
+                ? rawTxt.replace(/[\s,]+/g, "")
+                : "";
+            const hasFooterIcon =
+              Array.from(b.querySelectorAll("svg")).some(
+                (s) =>
+                  s.getAttribute("viewBox") === "0 0 27 36" ||
+                  s.getAttribute("data-icon") === "iconRotateLeft",
+              ) || b.classList.contains("fullWidth");
+            if (digitsOnly && hasFooterIcon) {
+              const parsed = Number(digitsOnly);
+              if (Number.isFinite(parsed) && parsed > 0 && parsed <= 20_000) {
                 ess = parsed;
                 break;
               }
@@ -3830,29 +3843,45 @@ import type {
   }
 
   function countDistinctCardsInContainer(container: HTMLElement): number {
+    const stampedSlugs = Array.from(container.querySelectorAll("[data-jamassist-card-slug]"))
+      .map((el) => (el.getAttribute("data-jamassist-card-slug") ?? "").trim().toLowerCase())
+      .filter(Boolean);
+    const stampedCount = new Set(stampedSlugs).size;
+
     const anchors = Array.from(
       container.querySelectorAll('a[href*="/nba/cards/"], a[href*="?card="]'),
     );
+    let anchorCount = 0;
     if (anchors.length > 0) {
       const distinctHrefs = new Set(
         anchors.map((a) => (a.getAttribute("href") ?? "").trim().toLowerCase()).filter(Boolean),
       );
-      if (distinctHrefs.size > 1) return distinctHrefs.size;
+      anchorCount = distinctHrefs.size;
     }
-    const imgs = Array.from(container.querySelectorAll('img[src*="assets.sorare.com"]'));
-    let largeCardImgs = 0;
+
+    const mediaNodes = Array.from(
+      container.querySelectorAll('img[src*="assets.sorare.com"], video[poster]'),
+    );
+    let largeCardMedia = 0;
     const distinctLargeSrcs = new Set<string>();
-    for (const img of imgs) {
-      const r = img.getBoundingClientRect();
+    for (const media of mediaNodes) {
+      const r = media.getBoundingClientRect();
       // Ignore tiny team crests / badges / icons inside the same card cell; count only card-sized artwork.
       const isCardSized = (r.width === 0 && r.height === 0) || (r.width >= 60 && r.height >= 80);
       if (isCardSized) {
-        const src = (img.getAttribute("src") ?? "").trim().toLowerCase();
+        const src = (media.getAttribute("src") ?? media.getAttribute("poster") ?? "")
+          .trim()
+          .toLowerCase();
         if (src) distinctLargeSrcs.add(src);
-        largeCardImgs += 1;
+        largeCardMedia += 1;
       }
     }
-    return Math.max(distinctLargeSrcs.size, largeCardImgs > 1 && anchors.length === 0 ? largeCardImgs : 0);
+    return Math.max(
+      stampedCount,
+      anchorCount,
+      distinctLargeSrcs.size,
+      largeCardMedia > 1 && anchors.length === 0 ? largeCardMedia : 0,
+    );
   }
 
   /**
@@ -3861,8 +3890,15 @@ import type {
    * per-card "Select to scrap" buttons rendered BELOW the card artwork live inside `cell`.
    */
   function findScrapCardCell(el: Element): HTMLElement | null {
-    const start = pickClickableContainer(el) ?? (el instanceof HTMLElement ? el : el.parentElement);
+    let start: HTMLElement | null =
+      el instanceof HTMLElement && el.hasAttribute("data-jamassist-card-slug")
+        ? el
+        : pickClickableContainer(el) ?? (el instanceof HTMLElement ? el : el.parentElement);
     if (!start) return null;
+    if (start.getBoundingClientRect().width > 500 || countDistinctCardsInContainer(start) > 1) {
+      start = el instanceof HTMLElement ? el : el.parentElement;
+      if (!start) return null;
+    }
     let best: HTMLElement = start;
     let cur: HTMLElement | null = start;
     for (let depth = 0; depth < 8 && cur && cur.parentElement && cur.parentElement !== document.body; depth += 1) {
@@ -3916,27 +3952,33 @@ import type {
     }
     let cur: HTMLElement | null = el;
     for (let depth = 0; depth < 7 && cur && cur !== document.body; depth += 1) {
+      const distinctCardsCount = countDistinctCardsInContainer(cur);
+      const hasCardArtwork = Boolean(
+        cur.querySelector(
+          'img[src*="cardsamplepicture"], img[src*="assets.sorare.com"], video[poster], a[href*="/nba/cards/"], a[href*="?card="]',
+        ),
+      );
+      let pos = "";
       try {
-        const pos = window.getComputedStyle(cur).position;
-        if (pos === "fixed" || pos === "sticky") {
-          return true;
-        }
+        pos = window.getComputedStyle(cur).position;
       } catch {
         // Ignore computed style failure
       }
-      if (cur.querySelector('svg[data-icon="iconX"]') && cur.querySelector("button")) {
-        // Bottom sticky confirmation pill pairs the "Scrap" submit button with the red X cancel button.
-        const hasScrapSubmit = Array.from(cur.querySelectorAll("button")).some((b) =>
+      const hasIconXAndScrapSubmit =
+        Boolean(cur.querySelector('svg[data-icon="iconX"]')) &&
+        Array.from(cur.querySelectorAll("button")).some((b) =>
           isScrapConfirmationButtonText(getScrapControlLabel(b as HTMLElement)),
         );
-        if (hasScrapSubmit) return true;
-      }
-      if (cur.childElementCount <= 8) {
-        const txt = (cur.textContent ?? "").replace(/\s+/g, " ").trim();
-        if (txt.length >= 6 && txt.length <= 90 && isScrapSelectionBarText(txt)) {
-          return true;
-        }
-      }
+      const verdict = shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork,
+        distinctCardsCount,
+        position: pos,
+        hasIconXAndScrapSubmit,
+        childElementCount: cur.childElementCount,
+        text: (cur.textContent ?? "").replace(/\s+/g, " ").trim(),
+      });
+      if (verdict === "confirm_bar") return true;
+      if (verdict === "stop_grid") return false;
       cur = cur.parentElement;
     }
     return false;
@@ -4024,9 +4066,12 @@ import type {
       if (b.closest("#jamassist-scrap-hud, #jamassist-lineup-hud, .jamassist-card-tag-btn, .jamassist-card-overlay-pill")) continue;
       if (!isElementVisible(b) || isInsideScrapConfirmBar(b)) continue;
       const lbl = (b.textContent ?? "").replace(/\s+/g, " ").trim();
+      const hasEssenceSvg = Array.from(b.querySelectorAll("svg")).some(
+        (s) => s.getAttribute("viewBox") === "0 0 27 36",
+      );
       if (
-        /^\d{1,5}$/.test(lbl) &&
-        (Boolean(b.querySelector('svg[viewBox="0 0 27 36"]')) || b.classList.contains("fullWidth")) &&
+        isScrapFooterEssenceButtonText(lbl) &&
+        (hasEssenceSvg || b.classList.contains("fullWidth")) &&
         isInsideGalleryCardCell(b)
       ) {
         numericEssenceButtons += 1;
@@ -4085,7 +4130,7 @@ import type {
       if (!(b instanceof HTMLElement) || b.closest(".jamassist-card-tag-btn, .jamassist-card-overlay-pill")) continue;
       const lbl = `${b.textContent ?? ""} ${b.getAttribute("aria-label") ?? ""}`.trim().toLowerCase();
       if (
-        /^undo\s*\(\s*\d+\s*\)$/i.test((b.textContent ?? "").trim()) ||
+        /^undo\s*\(\s*[\d,\s]+\s*\)$/i.test((b.textContent ?? "").trim()) ||
         /\b(?:selected|deselect|unselect|remove from scrap|cancel scrap)\b/.test(lbl) ||
         /^(?:remove|added|picked)$/.test(lbl)
       ) {
@@ -4196,10 +4241,11 @@ import type {
       const numericFooterBtn = sortedButtons.find((btn) => {
         if (!isElementVisible(btn)) return false;
         const txt = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
-        if (!/^\d{1,5}$/.test(txt)) return false;
-        return Boolean(
-          btn.querySelector('svg[viewBox="0 0 27 36"]') || btn.classList.contains("fullWidth"),
+        if (!isScrapFooterEssenceButtonText(txt)) return false;
+        const hasEssenceSvg = Array.from(btn.querySelectorAll("svg")).some(
+          (s) => s.getAttribute("viewBox") === "0 0 27 36",
         );
+        return hasEssenceSvg || btn.classList.contains("fullWidth");
       });
       if (numericFooterBtn) return numericFooterBtn;
     } else {
@@ -4209,7 +4255,9 @@ import type {
         if (btn.tagName.toLowerCase() !== "button") return false;
         if (btn.querySelector("a, img, video")) return false;
         if ((btn.textContent ?? "").replace(/\s+/g, "").trim() !== "") return false;
-        return Boolean(btn.querySelector('svg[viewBox="0 0 17 16"]'));
+        return Array.from(btn.querySelectorAll("svg")).some(
+          (s) => s.getAttribute("viewBox") === "0 0 17 16",
+        );
       });
       if (hoverScrapBtn) return hoverScrapBtn;
     }
@@ -4361,6 +4409,14 @@ import type {
       const stampedEdition = (cell.getAttribute("data-jamassist-card-edition") ?? "").toLowerCase();
       // Holo/animated chase cards render as <video>; reject unless fiber explicitly proves Standard/allowed.
       if (cell.querySelector("video") && !stampedEdition) continue;
+      // Backup Shiny guard: Shiny cards render foil via inline --mask-foil / front_foil without alt/src text.
+      if (
+        !target.allowExcessShiny &&
+        !stampedEdition &&
+        cell.querySelector('[style*="mask-foil"], [style*="front_foil"]')
+      ) {
+        continue;
+      }
 
       const anchor = cell.querySelector('a[href*="/nba/cards/"], a[href*="?card="]');
       const img = cell.querySelector('img[src*="assets.sorare.com"], img[alt]');
@@ -4835,6 +4891,8 @@ import type {
       }
 
       let attempts = 0;
+      let clickFailures = 0;
+      let pollInFlight = false;
       let missingControlCell: HTMLElement | null = null;
 
       const clickScrapControlOnCell = (
@@ -4845,7 +4903,7 @@ import type {
         const inMulti = isScrapSelectionModeActive();
         revealCardScrapControls(cell);
 
-        const verifySelectionAfterClick = () => {
+        const verifySelectionAfterClick = (clickedBtn?: HTMLElement | null, clickedInMulti?: boolean) => {
           if (isCardDetailLocation(window.location.pathname, window.location.search)) {
             tryCloseOpenCardDetailDrawer();
             done(false, true);
@@ -4857,6 +4915,18 @@ import type {
             done(false, false);
             return;
           }
+          // On Cards #2+, verify Sorare actually swapped/selected the footer control so we never report a false positive.
+          if (
+            !wasFirstSelection &&
+            clickedInMulti &&
+            clickedBtn &&
+            isScrapFooterEssenceButtonText((clickedBtn.textContent ?? "").replace(/\s+/g, " ").trim())
+          ) {
+            if (!isTileSelectedBySorareDom(cell) && document.contains(clickedBtn)) {
+              done(false, false);
+              return;
+            }
+          }
           cell.setAttribute("data-jamassist-scrap-picked", "1");
           done(true, false);
         };
@@ -4866,12 +4936,18 @@ import type {
             done(false, false);
             return;
           }
-          const directControl = findPerCardScrapControl(cell, inMulti || isScrapSelectionModeActive());
+          const activeMulti = inMulti || isScrapSelectionModeActive();
+          const directControl = findPerCardScrapControl(cell, activeMulti);
           if (directControl && !isForbiddenScrapClickTarget(directControl, cell)) {
             highlightTile(cell);
             directControl.click();
             // Verify after a short tick that Sorare stayed in the gallery and activated selection.
-            timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 260 : 160));
+            timers.push(
+              window.setTimeout(
+                () => verifySelectionAfterClick(directControl, activeMulti),
+                wasFirstSelection ? 260 : 200,
+              ),
+            );
             return;
           }
 
@@ -4889,7 +4965,12 @@ import type {
                 if (menuItem && !isInsideScrapConfirmBar(menuItem) && !isScrapConfirmationButtonText(getScrapControlLabel(menuItem))) {
                   highlightTile(cell);
                   menuItem.click();
-                  timers.push(window.setTimeout(verifySelectionAfterClick, wasFirstSelection ? 260 : 160));
+                  timers.push(
+                    window.setTimeout(
+                      () => verifySelectionAfterClick(menuItem, inMulti || isScrapSelectionModeActive()),
+                      wasFirstSelection ? 260 : 200,
+                    ),
+                  );
                 } else {
                   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
                   done(false, false);
@@ -4906,8 +4987,18 @@ import type {
         timers.push(window.setTimeout(tryDirectOrMenu, 110));
       };
 
-      const pollSelect = () => {
-        if (aborted) return;
+      const hasVisibleUnstampedCells = (): boolean => {
+        const imgs = document.querySelectorAll('main img[src*="assets.sorare.com"], main video[poster]');
+        for (const node of Array.from(imgs)) {
+          if (!isElementVisible(node)) continue;
+          const c = findScrapCardCell(node);
+          if (c && !c.getAttribute("data-jamassist-card-slug")) return true;
+        }
+        return false;
+      };
+
+      const pollSelect = async () => {
+        if (aborted || pollInFlight) return;
         if (isCardDetailLocation(window.location.pathname, window.location.search)) {
           running = false;
           statusEl.textContent =
@@ -4915,75 +5006,83 @@ import type {
           syncUi();
           return;
         }
-        attempts += 1;
-        stampVisibleCardSlugsFromLinks();
-        if (attempts === 1 || attempts === 3) {
-          void requestMainWorldScrapStamp();
-        }
-        scanVisibleScrapEssence();
-        const cells = findEligibleScrapTilesForTarget(target);
-        const remaining = target.count - pickedCounts[idx];
-        if (cells.length > 0 && remaining > 0) {
-          const nextCell = cells[0];
-          const wasFirstSelection = totalPicked === 0 && !isScrapSelectionModeActive();
-          clickScrapControlOnCell(nextCell, wasFirstSelection, (picked, openedDetail) => {
+        pollInFlight = true;
+        try {
+          attempts += 1;
+          stampVisibleCardSlugsFromLinks();
+          if (attempts === 1 || (isScrapSelectionModeActive() && hasVisibleUnstampedCells())) {
+            await requestMainWorldScrapStamp();
             if (aborted) return;
-            if (openedDetail) {
-              running = false;
-              statusEl.textContent =
-                `Stopped to avoid opening card details for ${target.playerName}. Hover & click "Select to scrap" on one card first, then Resume.`;
-              syncUi();
-              return;
-            }
-            if (picked) {
-              missingControlCell = null;
-              pickedCounts[idx] += 1;
-              totalPicked += 1;
-              syncUi();
-              if (pickedCounts[idx] >= target.count) {
-                statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName}.`;
-                currentIndex = idx + 1;
+          }
+          scanVisibleScrapEssence();
+          const cells = findEligibleScrapTilesForTarget(target);
+          const remaining = target.count - pickedCounts[idx];
+          if (cells.length > 0 && remaining > 0) {
+            const nextCell = cells[0];
+            const wasFirstSelection = totalPicked === 0 && !isScrapSelectionModeActive();
+            clickScrapControlOnCell(nextCell, wasFirstSelection, (picked, openedDetail) => {
+              if (aborted) return;
+              if (openedDetail) {
+                running = false;
+                statusEl.textContent =
+                  `Stopped to avoid opening card details for ${target.playerName}. Hover & click "Select to scrap" on one card first, then Resume.`;
                 syncUi();
-                // After the 1st pick, wait slightly longer so Sorare activates big per-card buttons on all other cards.
-                timers.push(window.setTimeout(onComplete, wasFirstSelection ? 460 : 180));
                 return;
               }
-              // Still need more copies of this same player: wait for Sorare's multi-select UI to settle before next pick.
-              timers.push(window.setTimeout(pollSelect, wasFirstSelection ? 460 : 220));
-              return;
-            }
-
-            // Card was found in gallery, but its hover "Select to scrap" button wasn't exposed via synthetic hover.
-            missingControlCell = nextCell;
-            if (attempts < 3) {
-              timers.push(window.setTimeout(pollSelect, 240));
-            } else {
-              highlightTile(nextCell);
-              nextCell.scrollIntoView({ behavior: "smooth", block: "center" });
-              if (!isScrapSelectionModeActive()) {
-                startFirstCardUnlockWatcher(nextCell, idx, target.playerName, fromAutoLoop);
-              } else {
-                statusEl.textContent = `Skipped ${target.playerName} (${pickedCounts[idx]}/${target.count} selectable).`;
-                currentIndex = idx + 1;
+              if (picked) {
+                missingControlCell = null;
+                clickFailures = 0;
+                pickedCounts[idx] += 1;
+                totalPicked += 1;
                 syncUi();
-                onComplete();
+                if (pickedCounts[idx] >= target.count) {
+                  statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName}.`;
+                  currentIndex = idx + 1;
+                  syncUi();
+                  // After the 1st pick, wait slightly longer so Sorare activates big per-card buttons on all other cards.
+                  timers.push(window.setTimeout(onComplete, wasFirstSelection ? 460 : 180));
+                  return;
+                }
+                // Still need more copies of this same player: wait for Sorare's multi-select UI to settle before next pick.
+                timers.push(window.setTimeout(pollSelect, wasFirstSelection ? 460 : 220));
+                return;
               }
-            }
-          });
-          return;
-        }
-        if (attempts < 10) {
-          timers.push(window.setTimeout(pollSelect, 260));
-        } else {
-          if (missingControlCell && !isScrapSelectionModeActive()) {
-            highlightTile(missingControlCell);
-            startFirstCardUnlockWatcher(missingControlCell, idx, target.playerName, fromAutoLoop);
+
+              // Card was found in gallery, but its hover/footer control didn't register a pick.
+              missingControlCell = nextCell;
+              clickFailures += 1;
+              if (clickFailures < 3) {
+                timers.push(window.setTimeout(pollSelect, 240));
+              } else {
+                highlightTile(nextCell);
+                nextCell.scrollIntoView({ behavior: "smooth", block: "center" });
+                if (!isScrapSelectionModeActive()) {
+                  startFirstCardUnlockWatcher(nextCell, idx, target.playerName, fromAutoLoop);
+                } else {
+                  statusEl.textContent = `Skipped ${target.playerName} (${pickedCounts[idx]}/${target.count} selectable).`;
+                  currentIndex = idx + 1;
+                  syncUi();
+                  onComplete();
+                }
+              }
+            });
             return;
           }
-          statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName} (moving on).`;
-          currentIndex = idx + 1;
-          syncUi();
-          onComplete();
+          if (attempts < 10) {
+            timers.push(window.setTimeout(pollSelect, 260));
+          } else {
+            if (missingControlCell && !isScrapSelectionModeActive()) {
+              highlightTile(missingControlCell);
+              startFirstCardUnlockWatcher(missingControlCell, idx, target.playerName, fromAutoLoop);
+              return;
+            }
+            statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName} (moving on).`;
+            currentIndex = idx + 1;
+            syncUi();
+            onComplete();
+          }
+        } finally {
+          pollInFlight = false;
         }
       };
 

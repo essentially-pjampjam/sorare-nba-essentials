@@ -2,6 +2,11 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp16 (2026-11-24)
+
+Fixed:
+- Set Scrap Cards #2+ Selection Skipping (`sorareDomParser.ts`, `sorareDetector.ts`, `background/index.ts`): fixed `isInsideScrapConfirmBar()` walking out of Card #2+'s cell into Sorare's shared column wrapper (`DIV.fGUrEP`) containing the sibling bottom sticky bar (`iconX` + `"Scrap"`), which falsely marked every remaining card's numeric footer button as forbidden. Added `shouldTreatAncestorAsScrapConfirmBar()` (stops at multi-card grids and never flags card-containing wrappers) and `isScrapFooterEssenceButtonText()`, fixed `findScrapCardCell()` jumping to the full grid row when starting from stamped `[data-jamassist-card-slug]` cells, awaited `STAMP_SCRAP_GALLERY_CELLS` in `pollSelect()` with `__reactFiber$` priority + 14-hop walk + `--mask-foil` Shiny backup guard, separated `clickFailures` from search polling attempts, and verified post-click selection state on Cards #2+.
+
 ## 3.0.1-exp15 (2026-11-24)
 
 Fixed:

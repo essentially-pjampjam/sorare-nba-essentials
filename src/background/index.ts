@@ -2523,9 +2523,10 @@ async function handleMessage(
                 el: Element,
               ): { slug: string; edition: string; sealed: boolean } | null => {
                 const keys = Object.keys(el);
-                const fiberKey = keys.find(
-                  (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactProps$"),
-                );
+                const fiberKey =
+                  keys.find((k) => k.startsWith("__reactFiber$")) ??
+                  keys.find((k) => k.startsWith("__reactInternalInstance$")) ??
+                  keys.find((k) => k.startsWith("__reactProps$"));
                 if (!fiberKey) return null;
                 let cur: Record<string, unknown> | null = (
                   el as unknown as Record<string, Record<string, unknown> | null>
@@ -2580,7 +2581,7 @@ async function handleMessage(
                 let cell: HTMLElement | null =
                   node instanceof HTMLElement ? node : node.parentElement;
                 let bestCell: HTMLElement | null = null;
-                for (let d = 0; d < 8 && cell && cell !== document.body; d += 1) {
+                for (let d = 0; d < 14 && cell && cell !== document.body; d += 1) {
                   const tag = cell.tagName.toLowerCase();
                   if (tag === "main" || tag === "body" || tag === "html") break;
                   const r = cell.getBoundingClientRect();
@@ -2597,8 +2598,14 @@ async function handleMessage(
                 if (!bestCell || seenCells.has(bestCell)) continue;
                 let info = findCardPropsInFiber(node) ?? findCardPropsInFiber(bestCell);
                 if (!info) {
-                  const btn = bestCell.querySelector("button");
-                  if (btn) info = findCardPropsInFiber(btn);
+                  const artBtn = bestCell.querySelector("button.c50jwwu8b");
+                  if (artBtn) info = findCardPropsInFiber(artBtn);
+                }
+                if (!info) {
+                  for (const btn of Array.from(bestCell.querySelectorAll("button"))) {
+                    info = findCardPropsInFiber(btn);
+                    if (info) break;
+                  }
                 }
                 if (!info) continue;
                 seenCells.add(bestCell);
