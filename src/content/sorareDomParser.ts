@@ -2208,3 +2208,76 @@ export const CARD_OVERLAY_STYLES_CSS = `
         }
       }
     `;
+
+/**
+ * Pure safety gate for Set Semi-Auto Scrap selection:
+ * Rejects Holo, Legendary, Mythic, Sealed, Vault, In-Lineup, and Locked tiles.
+ * Rejects Shiny tiles unless `allowExcessShiny` is explicitly true.
+ */
+export function isSafeScrapTileMetadata(meta: {
+  text: string;
+  alt?: string;
+  ariaLabel?: string;
+  src?: string;
+  href?: string;
+  allowExcessShiny?: boolean;
+}): boolean {
+  const combined = `${meta.text} ${meta.alt ?? ""} ${meta.ariaLabel ?? ""} ${meta.src ?? ""} ${meta.href ?? ""}`.toLowerCase();
+  if (
+    /\b(?:holo|holographic|legendary|mythic|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)\b/.test(
+      combined,
+    )
+  ) {
+    return false;
+  }
+  if (!meta.allowExcessShiny && /\bshiny\b|_shiny_/.test(combined)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Strictly identifies a Set gallery "enter scrap selection mode" button label.
+ * NEVER matches confirmation buttons (e.g. "Confirm", "Scrap 5 cards", "Scrap for 250 Essence", "Yes").
+ */
+export function isScrapModeEntryButtonText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 26) return false;
+  if (/\d/.test(clean)) return false;
+  if (/\b(?:confirm|yes|submit|proceed|continue|essence|delete|burn|selected|ok)\b/.test(clean)) {
+    return false;
+  }
+  return /^(?:scrap|scrap cards|scrap duplicates|select to scrap)$/.test(clean);
+}
+
+/**
+ * Extracts a positive per-card Set Scrap Essence value from a card tile's text
+ * (e.g. "+45 Essence", "70 Essence", "+110 E", "45E"). Returns null when none found.
+ */
+export function extractScrapEssenceFromTileText(text: string): number | null {
+  if (!text) return null;
+  const match =
+    text.match(/\+?\s*(\d{1,4})\s*(?:set\s+)?essence\b/i) ??
+    text.match(/\+\s*(\d{1,4})\s*e\b/i);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n >= 5 && n <= 5000 ? Math.round(n) : null;
+}
+
+/**
+ * Extracts the highest positive percentage boost badge on a card tile (e.g. "+15%", "+12.5%")
+ * so Lineup Auto-Apply prefers the highest-boost owned copy when multiple copies match.
+ */
+export function extractBoostBonusPctFromText(text: string): number {
+  if (!text) return 0;
+  let best = 0;
+  const re = /\+\s*(\d{1,2}(?:\.\d)?)\s*%/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const val = Number(m[1]);
+    if (Number.isFinite(val) && val > best && val <= 60) {
+      best = val;
+    }
+  }
+  return best;
+}

@@ -5,7 +5,7 @@
 <h1 align="center">pjampjam's Sorare NBA Essentials</h1>
 
 <p align="center">
-  <strong>v2.7.5</strong> - Unofficial Chrome Side Panel & Dashboard for Sorare NBA
+  <strong>v3.1.0</strong> - Unofficial Chrome Side Panel &amp; Dashboard for Sorare NBA
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Hey - welcome! I originally put this Chrome extension together for myself becaus
 
 ## Install in 1 Minute (no coding)
 
-1. Download `pjampjams-sorare-nba-essentials-v2.7.5.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
+1. Download `pjampjams-sorare-nba-essentials-v3.1.0.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
 3. Click **Load unpacked** and pick the unzipped folder.
 4. Open `sorare.com/nba`, click the extension icon, type your Sorare username and press **Scan**.
@@ -65,19 +65,20 @@ Tip: the **Set | Limited | Rare | Super Rare | Unique** bar at the top switches 
 - **Pro Lineup Optimizer (`Lineups`):**
   - Covers **Champion (`16★` Cap)**, **Contender (`11★` Cap)**, Arena rooms and **Uncapped**, with `4 In-Season + 1 Classic`, `5/5 In-Season`, and `Any Season` rules (enforcing max 4 players per NBA team).
   - **Real rewards** read live from Sorare: Reward, Cash $ and Podium odds per contest, live Dollar ($) & Essence EV, visual Reward Preview chips, plus a recommended entry.
-  - Lineup strategies (Max projection, Safe floor, High ceiling) optimized directly in the solver, with 5-card Sorare artwork preview strips, micro-SVG `p10-mean-p90` range bars, and manual **Lock (Must-Start)** / **Skip Card** controls.
-  - **Current Pro Progress**: your live and upcoming lineups (read from your logged-in Sorare tab) with rank, points, projected rank and reward status, plus a Game Week history.
-  - Live ESPN injuries (with a Position-Aware **Who Steps Up** beneficiary panel), per-game Vegas & back-to-back peak order statistics, Game Week and Daily Reset countdowns, Pre-Lock Lineup Health Check reminders, and a side-by-side lineup helper on `sorare.com`.
-- **Daily Play guide:** synced with Sorare's live daily pickers (Daily Picker, Playmaker Picker, Double Double, Rebounds and more) on today's slate, with Negative Binomial count-stat odds, Best odds / Safe / Risk-upside picks, and a Mine / Not owned / All filter.
+  - Lineup strategies (Max projection, Safe floor, High ceiling) optimized directly in the solver, plus a 2,000-sample Peak-Game Monte Carlo simulator (`p10/p50/p90/p95` and Reward/Cash odds), 5-card Sorare artwork preview strips, micro-SVG `p10-mean-p90` range bars, and manual **Lock (Must-Start)** / **Skip Card** controls.
+  - **Current Pro Progress**: your live and upcoming lineups (read from your logged-in Sorare tab) with rank, points, projected rank and reward status, legal 1-for-1 and 2-step cap-reallocation swaps, mutual cross-lineup swaps, plus a Game Week history.
+  - Live ESPN injuries (with a Position-Aware **Who Steps Up** beneficiary panel), per-game Vegas & back-to-back peak order statistics, Game Week and Daily Reset countdowns, Pre-Lock Lineup Health Check reminders, live XP Reserve & boost cooldown tracking, and an assisted on-page `Auto-Fill All` / `Stop` lineup stepper on `sorare.com` (never auto-submitting).
+- **Daily Play guide:** synced with Sorare's live daily pickers (Daily Picker, Playmaker Picker, Double Double, Rebounds and more) on today's slate, with Negative Binomial count-stat odds, Best odds / Safe / Risk-upside picks, On-Page Dailies checklist, and a Mine / Not owned / All filter.
 - **Set (Common) tools** (Set button in the top bar):
   - **Solo** builder: full 5-card teams under the `16★` cap with Holo (`+20%`) / Shiny (`+10%`) bonuses and stage odds; *Prioritize today* aims to finish a stage the same day.
   - **Squad Activity**: who has a team in the live stage, the best 3 teams that count, and the points still needed.
   - **Pack & Mission Advisor**: Set Essence glass tube meter targeting your next pack, free Daily Pack, Bronze+ progress, Live Today and special packs (found automatically on your Shop tab) and each pack's chance of a 3★+ card.
-- **Deals Sniper, Gallery & Guides (`Deals`, `Gallery`, `Guides`):**
+- **Deals Sniper, Gallery, Wrapped & Cloud Sync (`Deals`, `Gallery`, `Wrapped`, `Guides`):**
   - Scans unique instant-buy deals, `1ST` Primary Offers, and realistic auctions ending within 1 hour, plus optional 10-minute watchlist alerts (`chrome.alarms`).
   - **Sealing Deal Finder** (Deals): cheapest market cards ranked by Sorare's live Sealing Points per euro, with an exact 0/1 Knapsack budget planner.
-  - Gallery tracks `On Fire` / `Cold` L5-vs-L10 form trends, Star Tier Shift candidates, Vault vs. Sell comparisons, and a **Vault Unseal & Reseal Profit Detector** (respecting the 14-day cooldown); sealed cards are hidden by default.
-  - **Duplicate Sell Advisor**: which extra copies to sell (Pro) or scrap (Set), keeping Shiny / Holo, in-lineup cards and young or injured players worth holding.
+  - Gallery tracks `On Fire` / `Cold` L5-vs-L10 form trends, customizable tiered gold star displays, Portfolio & P&L charts, **Sorare Wrapped** seasonal recaps, Star Tier Shift candidates, Vault vs. Sell comparisons, and a **Vault Unseal & Reseal Profit Detector** (respecting the 14-day cooldown); sealed cards are hidden by default.
+  - **Duplicate Sell & Set Scrap Advisor**: which extra copies to sell (Pro) or scrap (Set) with edition-aware protection (never scrapping Holo or Legendary copies), live scrap Essence previews, and an optional safe semi-auto `Auto-Select` HUD on `sorare.com` (never clicks final Scrap confirmation).
+  - **Opt-In Cloud Sync & Sign in with Sorare**: 1-click OAuth2 sign-in via the top-left header button to sync Pro card tags (`Keep` / `Sell` / `Core` / `Trade`), UI preferences, saved rosters, and Wrapped history across devices (personal API keys never leave your machine).
   - **Guides & Strategy Hub**: interactive Sorare NBA Box-Score Calculator, 2026-27 caps & stars guide, Vault playbook, Set F2P roadmap, persistent Pre-Lock GW Checklist, and Math & Privacy FAQ.
 
 ## Install From Source (developers)
@@ -109,7 +110,7 @@ npm run zip         # Build dist/ and package zip
 
 ## Privacy & Support
 
-- **Local only:** Settings, watchlist alerts, optional personal Sorare API key, and short-lived cache stay exclusively in `chrome.storage.local` on your machine. There is no backend server or tracking. See [PRIVACY.md](PRIVACY.md) and [DISCLAIMER.md](DISCLAIMER.md).
+- **Local-first by default:** Settings, watchlist alerts, optional personal Sorare API key (WebCrypto AES-GCM encrypted), and short-lived cache stay in `chrome.storage.local` on your machine, with zero analytics or tracking. Only if you click **Sign in with Sorare** do non-secret card tags, preferences, saved rosters, and Wrapped history sync to the hosted `pps-essentials.workers.dev` Cloudflare Worker / D1 backend. See [PRIVACY.md](PRIVACY.md) and [DISCLAIMER.md](DISCLAIMER.md).
 - **Say hello or support:** Ideas and bug reports go straight to [GitHub Issues](https://github.com/essentially-pjampjam/sorare-nba-essentials/issues/new). Optional trades/tips: my Sorare club is [sorare.com/nba/my-club/pjampjam](https://sorare.com/nba/my-club/pjampjam) (also in the in-app **Support** dialog).
 
 Best of luck with your lineups and crafts!

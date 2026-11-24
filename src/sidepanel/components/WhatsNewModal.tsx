@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp12",
+    title: "v3.0.1-exp12: Fixed Sorare OAuth Sync, M4 Set Scrap Helper, Auto-Fill & Monte Carlo Odds",
+    items: [
+      "Fixed the post-OAuth 'Not authenticated' error caused by loadCloudJwt rejecting encrypted JWT storage objects, and added clean 401 session recovery.",
+      "M4 Set Duplicate Scrap Advisor & Safe Semi-Auto Helper: edition-aware keep rules (never scrap Holo/Legendary), live cached vs est. scrap Essence previews, and floating Auto-Select HUD with Stop (Esc) and Hide Unselected (never clicks final Scrap).",
+      "Lineups Auto-Fill All + Stop stepper on sorare.com lineup drawers (never auto-submits) and 2,000-sample Peak-Game Monte Carlo odds (p10/p50/p90/p95 + Reward/Cash %) on built Pro lineups.",
+    ],
+  },
+  {
     version: "3.0.1-exp11",
     title: "v3.0.1-exp11: Top-Left Header Sorare Sign-In & Custom Worker Subdomain",
     items: [

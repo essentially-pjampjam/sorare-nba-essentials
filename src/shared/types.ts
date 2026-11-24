@@ -1029,7 +1029,30 @@ export type BackgroundRequest =
       cardSlug: string;
       cooldownLabel: string;
       expiresAtMs: number;
+    }
+  | {
+      type: "START_SET_SCRAP_HELPER";
+      targets: ScrapTargetPlayer[];
+      totalCards: number;
+      totalEssence: number;
+      hasEstimates: boolean;
+      targetUrl: string;
+    }
+  | { type: "GET_SCRAP_ESSENCE_CACHE" }
+  | {
+      type: "DETECTED_SCRAP_ESSENCE_FROM_CONTENT";
+      entries: Record<string, number>;
     };
+
+export interface ScrapTargetPlayer {
+  playerSlug: string;
+  playerName: string;
+  count: number;
+  allowExcessShiny: boolean;
+  cardSlugs: string[];
+  estimatedEssence: number;
+  hasEstimates: boolean;
+}
 
 export type BackgroundResponse<T = unknown> =
   | { ok: true; data: T }

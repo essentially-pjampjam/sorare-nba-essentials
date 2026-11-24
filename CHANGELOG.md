@@ -2,6 +2,20 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp12 (2026-11-24)
+
+Fixed:
+- OAuth Encrypted JWT Load Bug (`cloudSyncClient.ts`, `background/index.ts`, `SettingsModal.tsx`): `saveCloudJwt()` stores the session JWT as a WebCrypto AES-GCM `EncryptedSecret` object (`{ v, iv, ct }`), while `loadCloudJwt()` previously aborted on `if (typeof raw !== "string")` before calling `isEncryptedSecret(raw)`, immediately throwing `"Not authenticated. Sign in with Sorare first."` right after OAuth login completed. Reordered `loadCloudJwt()`, pulled/merged cloud state before saving `cloudSyncUsername`, switched `syncCloudFullStateNow()` onto `saveSettings(..., { skipCloudSync: true })`, added 401 session cleanup & clear Settings error reset, and added `cloudSyncClient.test.ts`.
+
+Added:
+- M4 Set Duplicate Scrap Advisor & Safe Semi-Auto Selector (`duplicateAdvisorMath.ts`, `DuplicateAdvisorSection.tsx`, `sorareDomParser.ts`, `sorareDetector.ts`, `background/index.ts`, `routes.ts`):
+  - Edition-aware protective caps that never suggest scrapping Holo or Legendary copies, keep protective Shiny thresholds, and toggle `"Cap good cards at 2"` vs bench keep `1`.
+  - Live per-card scrap Essence reader on Sorare's Set scrap page (`jamassist_scrap_essence_cache_v1`) with clearly labeled `est.` fallback when uncached.
+  - Safe semi-auto **Auto-Select to Scrap** HUD (`#jamassist-scrap-hud`) with **Auto-Select All**, **Select Next**, **Stop (Esc)**, `"Hide unselected on screen"`, and verified Standard-only filtering (skips Shiny/Holo/Legendary, `IN LINEUP`, `SEALED`, and `<= 20E` injured traps) while **never** clicking Sorare's final `Scrap` confirmation button.
+- Lineups Auto-Apply Helper (`sorareDetector.ts`): upgraded `#jamassist-lineup-hud` with **Auto-Fill All** + **Stop** stepper to search and highlight/pick each planned card sequentially without ever clicking final submit confirmation.
+- 2,000-Sample Peak-Game Monte Carlo Simulator (`monteCarloMath.ts`, `LineupsTab.tsx`): deterministic seeded simulator modeling `max(G_1..G_k)` multi-game peak rules, log-normal variance, teammate correlation, and GTD/OUT DNP risk to display `p10/p50/p90/p95` plus Reward & Cash odds on Pro lineups.
+- Release Prep (`PRIVACY.md`, `CHROMEWEBSTORE.md`, `README.md`, `scripts/verify.mjs`): updated permissions (`identity`), OAuth/Worker disclosures, and `v3.1.0` store listing checklist.
+
 ## 3.0.1-exp11 (2026-11-24)
 
 Added:

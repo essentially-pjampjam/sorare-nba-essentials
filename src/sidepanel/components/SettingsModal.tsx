@@ -986,7 +986,14 @@ export function SettingsModal({
                         `Synced ${Object.keys(res.tags).length} tags, ${res.savedRosters.length} rosters & ${res.proProgressHistory.length} GW records.`,
                       );
                     } catch (err) {
-                      setCloudMsg(err instanceof Error ? err.message : "Sync failed.");
+                      const msg = err instanceof Error ? err.message : "Sync failed.";
+                      setCloudMsg(msg);
+                      if (/not authenticated|session expired/i.test(msg)) {
+                        onUpdateSettings({
+                          cloudSyncUsername: "",
+                          cloudSyncUserId: "",
+                        });
+                      }
                     } finally {
                       setCloudBusy(false);
                     }

@@ -9,12 +9,16 @@ import {
   CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
   computeTopBarDockPlacement,
+  extractBoostBonusPctFromText,
   extractCardSlugFromTextOrHref,
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
+  extractScrapEssenceFromTileText,
   isCraftRoute as isCraftRouteUrl,
   isNbaSorareUrl,
   isPartialLineupPage,
+  isSafeScrapTileMetadata,
+  isScrapModeEntryButtonText,
   isValidContentCardSlug,
   normalizeNameForMatch,
   parseWalletButtonText,
@@ -27,7 +31,11 @@ import {
   toggleManualCompletion,
   type DailyManualCompletionState,
 } from "../calculators/dailyChecklistMath";
-import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
+import type {
+  PickerMissionsByMode,
+  ScrapTargetPlayer,
+  SetShopStatus,
+} from "../shared/types";
 
 (() => {
   const RESERVED_SEGMENTS = new Set([
@@ -2025,10 +2033,82 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     }
   }
 
+  function checkPendingScrapHud(): void {
+    try {
+      chrome.storage.local.get("jamassist_pending_scrap_hud", (raw) => {
+        const pending = raw?.jamassist_pending_scrap_hud as
+          | {
+              targets?: ScrapTargetPlayer[];
+              totalCards?: number;
+              totalEssence?: number;
+              hasEstimates?: boolean;
+              createdAt?: number;
+            }
+          | undefined;
+        if (
+          pending &&
+          Array.isArray(pending.targets) &&
+          pending.targets.length > 0 &&
+          typeof pending.createdAt === "number" &&
+          Date.now() - pending.createdAt < 120_000
+        ) {
+          void chrome.storage.local.remove("jamassist_pending_scrap_hud");
+          showScrapHelperHud(
+            pending.targets,
+            pending.totalCards ?? pending.targets.reduce((s, t) => s + t.count, 0),
+            pending.totalEssence ?? 0,
+            Boolean(pending.hasEstimates),
+          );
+        }
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  let lastScrapEssenceScanMs = 0;
+  function scanVisibleScrapEssence(): void {
+    if (!/\/nba\/series\/my-cards\/cards\/common/i.test(window.location.href)) return;
+    const now = Date.now();
+    if (now - lastScrapEssenceScanMs < 2500) return;
+    lastScrapEssenceScanMs = now;
+    try {
+      const found: Record<string, number> = {};
+      const nodes = document.querySelectorAll(
+        'a[href*="/nba/cards/"], [data-card-slug], img[src*="assets.sorare.com"]',
+      );
+      for (const node of Array.from(nodes)) {
+        if (!isElementVisible(node)) continue;
+        const container = pickClickableContainer(node) ?? node.parentElement;
+        if (!container) continue;
+        const ess = extractScrapEssenceFromTileText(container.textContent ?? "");
+        if (!ess) continue;
+        const slug = extractCardSlugFromTextOrHref(
+          node.getAttribute("data-card-slug") ??
+            node.getAttribute("href") ??
+            node.getAttribute("src") ??
+            "",
+        );
+        if (slug && isValidContentCardSlug(slug)) {
+          found[slug] = ess;
+        }
+      }
+      if (Object.keys(found).length > 0 && isContextValid()) {
+        chrome.runtime
+          .sendMessage({ type: "DETECTED_SCRAP_ESSENCE_FROM_CONTENT", entries: found })
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore DOM scan failures
+    }
+  }
+
   reportContext();
   syncBottomLauncherVisibility();
   if (isNbaSorareUrl(window.location.href)) {
     checkPendingLineupHud();
+    checkPendingScrapHud();
+    window.setTimeout(() => scanVisibleScrapEssence(), 1800);
     void decorateSorareCardTiles();
   }
 
@@ -3066,6 +3146,8 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     }
 
     if (playerSlug || normName) {
+      const matchedTiles: HTMLElement[] = [];
+      const seenTiles = new Set<HTMLElement>();
       for (const root of searchRoots) {
         const mediaOrLinks = root.querySelectorAll(
           "img[src], img[alt], a[href], [data-card-slug], [aria-label]",
@@ -3086,9 +3168,20 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
           );
           if (matchesPlayerSlug || matchesAltOrAria) {
             const tile = pickClickableContainer(node);
-            if (tile) return tile;
+            if (tile && !seenTiles.has(tile)) {
+              seenTiles.add(tile);
+              matchedTiles.push(tile);
+            }
           }
         }
+      }
+      if (matchedTiles.length > 0) {
+        matchedTiles.sort(
+          (a, b) =>
+            extractBoostBonusPctFromText(b.textContent ?? "") -
+            extractBoostBonusPctFromText(a.textContent ?? ""),
+        );
+        return matchedTiles[0];
       }
     }
 
@@ -3233,16 +3326,29 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       .find-btn:disabled { opacity: 0.45; cursor: default; }
       .footer {
         margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        display: flex; flex-direction: column; gap: 6px;
       }
-      .status { font-size: 9.5px; color: #a1a1aa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+      .footer-actions {
+        display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+      }
+      .status { font-size: 9.5px; color: #a1a1aa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .fill-btn {
         background: linear-gradient(180deg, #34d399, #10b981); color: #052e16;
-        border: none; border-radius: 8px; font-size: 10.5px; font-weight: 700;
-        padding: 5px 9px; cursor: pointer; flex-shrink: 0;
+        border: none; border-radius: 8px; font-size: 10px; font-weight: 700;
+        padding: 5px 8px; cursor: pointer; flex-shrink: 0;
       }
       .fill-btn:hover:not(:disabled) { filter: brightness(1.08); }
       .fill-btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+      .auto-btn {
+        background: linear-gradient(180deg, #38bdf8, #0284c7); color: #f8fafc;
+        border: none; border-radius: 8px; font-size: 10px; font-weight: 700;
+        padding: 5px 8px; cursor: pointer; flex-shrink: 0;
+      }
+      .auto-btn.stop {
+        background: linear-gradient(180deg, #fb7185, #e11d48); color: #fff1f2;
+      }
+      .auto-btn:hover:not(:disabled) { filter: brightness(1.08); }
+      .auto-btn:disabled { opacity: 0.45; cursor: default; filter: none; }
     `;
 
     const hud = document.createElement("div");
@@ -3256,10 +3362,11 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     t.textContent = `Lineup Helper • ${formatLabel}`;
     const m = document.createElement("div");
     m.className = "meta";
-    m.textContent = `Proj: ${projectedTotal.toFixed(1)} pts • Assisted Stepper`;
+    m.textContent = `Proj: ${projectedTotal.toFixed(1)} pts • Auto-Apply & Stepper`;
     left.append(t, m);
 
     let stepBusy = false;
+    let autoFillActive = false;
     let activeTimers: number[] = [];
     function clearStepTimers(): void {
       for (const timer of activeTimers) {
@@ -3268,13 +3375,30 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       activeTimers = [];
     }
 
+    function stopAutoFill(reason?: string): void {
+      autoFillActive = false;
+      stepBusy = false;
+      clearStepTimers();
+      if (reason) statusEl.textContent = reason;
+      syncActiveRow();
+    }
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && (autoFillActive || stepBusy)) {
+        stopAutoFill("Stopped (Esc). Review & Confirm manually on Sorare.");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "close";
     closeBtn.textContent = "×";
     closeBtn.addEventListener("click", () => {
+      autoFillActive = false;
       clearStepTimers();
       clearActiveTileHighlight();
+      window.removeEventListener("keydown", onKeyDown);
       host.remove();
     });
     hdr.append(left, closeBtn);
@@ -3283,12 +3407,17 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     list.className = "list";
     const statusEl = document.createElement("div");
     statusEl.className = "status";
-    statusEl.textContent = "Open a Sorare slot drawer, then Find or Fill Next.";
+    statusEl.textContent = "Open a Sorare slot drawer, then Fill Next or Auto-Fill All (never submits).";
 
     const fillNextBtn = document.createElement("button");
     fillNextBtn.type = "button";
     fillNextBtn.className = "fill-btn";
     fillNextBtn.textContent = "Fill Next";
+
+    const autoFillBtn = document.createElement("button");
+    autoFillBtn.type = "button";
+    autoFillBtn.className = "auto-btn";
+    autoFillBtn.textContent = "Auto-Fill All";
 
     const checkboxes: HTMLInputElement[] = [];
     const rows: HTMLDivElement[] = [];
@@ -3298,18 +3427,31 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
       rows.forEach((r, i) => r.classList.toggle("active", i === nextIdx));
       findButtons.forEach((fb) => {
-        fb.disabled = stepBusy;
+        fb.disabled = stepBusy || autoFillActive;
       });
+      if (autoFillActive) {
+        autoFillBtn.disabled = false;
+        autoFillBtn.classList.add("stop");
+        autoFillBtn.textContent = "Stop (Esc)";
+        fillNextBtn.disabled = true;
+        return;
+      }
+      autoFillBtn.classList.remove("stop");
       if (nextIdx === -1) {
         fillNextBtn.disabled = true;
         fillNextBtn.textContent = "All Picked";
-        statusEl.textContent = "All slots checked. Review & Confirm on Sorare.";
+        autoFillBtn.disabled = true;
+        autoFillBtn.textContent = "Done";
+        statusEl.textContent = "All slots filled! Review & Confirm manually on Sorare.";
       } else if (stepBusy) {
         fillNextBtn.disabled = true;
+        autoFillBtn.disabled = true;
       } else {
         fillNextBtn.disabled = false;
         const target = resolvedSlots[nextIdx];
         fillNextBtn.textContent = `Fill Next (${target.slotLabel})`;
+        autoFillBtn.disabled = false;
+        autoFillBtn.textContent = "Auto-Fill All";
       }
     }
 
@@ -3365,7 +3507,12 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
      * Searches and polls for the target card tile up to ~3.2s while Sorare's drawer loads cards
      * after the previous placement.
      */
-    function locateSlot(slot: LineupHighlightSlot, andClick: boolean, onSuccess?: () => void): void {
+    function locateSlot(
+      slot: LineupHighlightSlot,
+      andClick: boolean,
+      onSuccess?: () => void,
+      onFail?: (msg: string) => void,
+    ): void {
       if (stepBusy) return;
       clearStepTimers();
 
@@ -3450,10 +3597,12 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
           activeTimers.push(tId);
         } else {
           stepBusy = false;
-          syncActiveRow();
-          statusEl.textContent = typedInSearch
+          const failMsg = typedInSearch
             ? `Card "${slot.playerName}" not found in this drawer.`
             : `Open a Sorare slot drawer for ${slot.playerName} first.`;
+          statusEl.textContent = failMsg;
+          onFail?.(failMsg);
+          syncActiveRow();
         }
       };
 
@@ -3544,7 +3693,51 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       findButtons.push(findBtn);
     });
 
+    function runAutoFillStep(): void {
+      if (!autoFillActive) return;
+      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
+      if (nextIdx === -1) {
+        autoFillActive = false;
+        syncActiveRow();
+        statusEl.textContent = "All slots filled! Review & Confirm manually on Sorare.";
+        return;
+      }
+      const slot = resolvedSlots[nextIdx];
+      const cb = checkboxes[nextIdx];
+      const row = rows[nextIdx];
+      statusEl.textContent = `Auto-filling ${slot.slotLabel}: ${slot.playerName}...`;
+      locateSlot(
+        slot,
+        true,
+        () => {
+          cb.checked = true;
+          row.classList.add("done");
+          syncActiveRow();
+          if (autoFillActive) {
+            const nextTimer = window.setTimeout(() => runAutoFillStep(), 280);
+            activeTimers.push(nextTimer);
+          }
+        },
+        (failMsg) => {
+          stopAutoFill(`Paused at ${slot.playerName}: ${failMsg}`);
+        },
+      );
+    }
+
+    autoFillBtn.addEventListener("click", () => {
+      if (autoFillActive) {
+        stopAutoFill("Stopped. Review & Confirm manually on Sorare.");
+        return;
+      }
+      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
+      if (nextIdx === -1) return;
+      autoFillActive = true;
+      syncActiveRow();
+      runAutoFillStep();
+    });
+
     fillNextBtn.addEventListener("click", () => {
+      if (autoFillActive) return;
       const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
       if (nextIdx === -1) return;
       const slot = resolvedSlots[nextIdx];
@@ -3561,7 +3754,10 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
     const footer = document.createElement("div");
     footer.className = "footer";
-    footer.append(statusEl, fillNextBtn);
+    const footerActions = document.createElement("div");
+    footerActions.className = "footer-actions";
+    footerActions.append(fillNextBtn, autoFillBtn);
+    footer.append(statusEl, footerActions);
 
     hud.append(hdr, list, footer);
     shadow.append(style, hud);
@@ -3588,6 +3784,467 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     }
   }
 
+  // -------------------------------------------------------------------------
+  // M4: Safe Semi-Auto Set Duplicate Scrap Selector HUD
+  // Hard safety rule: NEVER clicks Sorare's final Scrap confirmation button.
+  // -------------------------------------------------------------------------
+  function findSetScrapSearchInput(): HTMLInputElement | null {
+    const inputs = Array.from(
+      document.querySelectorAll('input[type="search"], input[type="text"], input:not([type])'),
+    ).filter(
+      (el): el is HTMLInputElement =>
+        el instanceof HTMLInputElement &&
+        isElementVisible(el) &&
+        !el.disabled &&
+        !el.readOnly &&
+        !el.closest("#jamassist-scrap-hud, #jamassist-lineup-hud"),
+    );
+    const hinted = inputs.find((inp) => {
+      const hint = `${inp.placeholder} ${inp.getAttribute("aria-label") ?? ""} ${inp.name}`.toLowerCase();
+      return /search|player|filter|name|card/.test(hint);
+    });
+    return hinted ?? inputs[0] ?? null;
+  }
+
+  function isTileAlreadySelectedForScrap(tile: HTMLElement): boolean {
+    if (tile.getAttribute("data-jamassist-scrap-picked") === "1") return true;
+    if (
+      tile.getAttribute("aria-checked") === "true" ||
+      tile.getAttribute("aria-selected") === "true" ||
+      tile.getAttribute("aria-pressed") === "true"
+    ) {
+      return true;
+    }
+    const cb = tile.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+    if (cb?.checked) return true;
+    return false;
+  }
+
+  function findEligibleScrapTilesForTarget(target: ScrapTargetPlayer): HTMLElement[] {
+    const normName = normalizeNameForMatch(target.playerName);
+    const slugLower = target.playerSlug.trim().toLowerCase();
+    const targetCardSlugs = new Set(target.cardSlugs.map((s) => s.toLowerCase()));
+    const matches: Array<{ tile: HTMLElement; exactSlug: boolean }> = [];
+    const seen = new Set<HTMLElement>();
+
+    const nodes = document.querySelectorAll(
+      'img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], [data-card-slug], [data-testid*="card" i]',
+    );
+    for (const node of Array.from(nodes)) {
+      if (!isElementVisible(node)) continue;
+      if (node.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud')) continue;
+      const tile = pickClickableContainer(node);
+      if (!tile || seen.has(tile)) continue;
+      if (tile.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud')) continue;
+      if (isTileAlreadySelectedForScrap(tile)) continue;
+
+      const src = (node.getAttribute("src") ?? "").toLowerCase();
+      const href = (node.getAttribute("href") ?? "").toLowerCase();
+      const dataSlug = (node.getAttribute("data-card-slug") ?? "").toLowerCase();
+      const alt = node.getAttribute("alt") ?? "";
+      const aria = node.getAttribute("aria-label") ?? "";
+      const text = tile.textContent ?? "";
+
+      const exactSlug =
+        (dataSlug && targetCardSlugs.has(dataSlug)) ||
+        Array.from(targetCardSlugs).some(
+          (s) => containsExactSlug(src, s) || containsExactSlug(href, s),
+        );
+      const playerMatch =
+        exactSlug ||
+        (slugLower && (src.includes(slugLower) || href.includes(slugLower))) ||
+        (normName &&
+          (normalizeNameForMatch(alt).includes(normName) ||
+            normalizeNameForMatch(aria).includes(normName) ||
+            normalizeNameForMatch(text).includes(normName)));
+      if (!playerMatch) continue;
+
+      if (
+        !isSafeScrapTileMetadata({
+          text,
+          alt,
+          ariaLabel: aria,
+          src,
+          href,
+          allowExcessShiny: target.allowExcessShiny,
+        })
+      ) {
+        continue;
+      }
+
+      seen.add(tile);
+      matches.push({ tile, exactSlug });
+    }
+
+    // Prefer exact slug matches first.
+    matches.sort((a, b) => Number(b.exactSlug) - Number(a.exactSlug));
+    return matches.map((m) => m.tile);
+  }
+
+  function tryEnterScrapSelectionMode(): boolean {
+    const alreadyCheckboxes = document.querySelectorAll(
+      'main input[type="checkbox"], [data-testid*="card" i] input[type="checkbox"]',
+    );
+    if (alreadyCheckboxes.length > 0) return true;
+    const buttons = Array.from(document.querySelectorAll('button, [role="button"]')).filter(
+      (b): b is HTMLElement =>
+        b instanceof HTMLElement &&
+        isElementVisible(b) &&
+        !b.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud'),
+    );
+    const modeBtn = buttons.find((b) => isScrapModeEntryButtonText(b.textContent ?? ""));
+    if (modeBtn) {
+      modeBtn.click();
+      return true;
+    }
+    return false;
+  }
+
+  function showScrapHelperHud(
+    targets: ScrapTargetPlayer[],
+    totalCards: number,
+    totalEssence: number,
+    hasEstimates: boolean,
+  ): void {
+    const existing = document.getElementById("jamassist-scrap-hud");
+    if (existing) existing.remove();
+    if (!document.body || targets.length === 0) return;
+
+    // Restore any prior hide-unselected filter.
+    document.querySelectorAll("[data-jamassist-scrap-hidden]").forEach((el) => {
+      if (el instanceof HTMLElement) {
+        el.style.display = "";
+        el.removeAttribute("data-jamassist-scrap-hidden");
+      }
+    });
+
+    const host = document.createElement("div");
+    host.id = "jamassist-scrap-hud";
+    const shadow = host.attachShadow({ mode: "open" });
+
+    const style = document.createElement("style");
+    style.textContent = `
+      :host { all: initial; }
+      button, input { font-family: inherit; }
+      .hud {
+        position: fixed; right: 18px; bottom: 66px; width: 320px; max-height: 70vh;
+        display: flex; flex-direction: column; z-index: 2147483647;
+        border-radius: 16px; border: 1px solid rgba(192, 132, 252, 0.35);
+        background: linear-gradient(180deg, rgba(26, 20, 38, 0.94) 0%, rgba(14, 16, 24, 0.97) 100%);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 20px 44px -10px rgba(0, 0, 0, 0.82);
+        backdrop-filter: blur(16px) saturate(150%);
+        padding: 11px 12px; color: #f4f4f5;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
+      }
+      .hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+      .title { font-size: 11.5px; font-weight: 700; color: #d8b4fe; }
+      .meta { font-size: 9.5px; color: #a1a1aa; }
+      .close { background: transparent; border: none; color: #a1a1aa; cursor: pointer; font-size: 15px; padding: 2px 4px; }
+      .close:hover { color: #ffffff; }
+      .safety {
+        font-size: 9px; color: #86efac; background: rgba(16, 185, 129, 0.12);
+        border: 1px solid rgba(16, 185, 129, 0.28); border-radius: 8px;
+        padding: 4px 7px; margin-bottom: 7px;
+      }
+      .list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; max-height: 220px; padding-right: 2px; }
+      .row {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        font-size: 10.5px; padding: 4px 7px; border-radius: 9px;
+        background: rgba(17, 23, 38, 0.78); border: 1px solid rgba(255, 255, 255, 0.07);
+      }
+      .row.active { border-color: rgba(192, 132, 252, 0.65); background: rgba(168, 85, 247, 0.16); }
+      .row.done { opacity: 0.55; }
+      .row.done .name { text-decoration: line-through; color: #94a3b8; }
+      .name { font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+      .badge { font-size: 9.5px; color: #e9d5ff; flex-shrink: 0; }
+      .footer {
+        margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
+        display: flex; flex-direction: column; gap: 6px;
+      }
+      .status { font-size: 9.5px; color: #cbd5e1; line-height: 1.3; }
+      .actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+      .btn {
+        border: none; border-radius: 8px; font-size: 10px; font-weight: 700;
+        padding: 5px 8px; cursor: pointer;
+      }
+      .btn-primary { background: linear-gradient(180deg, #c084fc, #9333ea); color: #ffffff; }
+      .btn-stop { background: linear-gradient(180deg, #fb7185, #e11d48); color: #fff1f2; }
+      .btn-sec { background: rgba(255,255,255,0.09); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.14); }
+      .btn:disabled { opacity: 0.45; cursor: default; }
+      .hide-toggle { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: #cbd5e1; cursor: pointer; }
+    `;
+
+    const hud = document.createElement("div");
+    hud.className = "hud";
+
+    const hdr = document.createElement("div");
+    hdr.className = "hdr";
+    const left = document.createElement("div");
+    const titleEl = document.createElement("div");
+    titleEl.className = "title";
+    titleEl.textContent = `Set Scrap Helper • ${totalCards} cards (${hasEstimates ? "~" : ""}${totalEssence}E)`;
+    const metaEl = document.createElement("div");
+    metaEl.className = "meta";
+    metaEl.textContent = `${targets.length} player${targets.length === 1 ? "" : "s"} • Standard copies only`;
+    left.append(titleEl, metaEl);
+
+    let running = false;
+    let aborted = false;
+    let currentIndex = 0;
+    let totalPicked = 0;
+    let timers: number[] = [];
+
+    function clearTimers(): void {
+      for (const id of timers) window.clearTimeout(id);
+      timers = [];
+    }
+
+    function applyHideUnselected(enable: boolean): void {
+      const cards = document.querySelectorAll(
+        'a[href*="/nba/cards/"], [data-card-slug], [data-testid*="card" i]',
+      );
+      for (const node of Array.from(cards)) {
+        const tile = pickClickableContainer(node);
+        if (!tile || tile.closest("#jamassist-scrap-hud")) continue;
+        const wrapper = tile.parentElement ?? tile;
+        if (!enable) {
+          if (wrapper.hasAttribute("data-jamassist-scrap-hidden")) {
+            wrapper.style.display = "";
+            wrapper.removeAttribute("data-jamassist-scrap-hidden");
+          }
+          continue;
+        }
+        if (!isTileAlreadySelectedForScrap(tile)) {
+          wrapper.style.display = "none";
+          wrapper.setAttribute("data-jamassist-scrap-hidden", "1");
+        }
+      }
+    }
+
+    function clearSearchInputSafely(): void {
+      const inp = findSetScrapSearchInput();
+      if (inp && inp.value) {
+        setReactInputValue(inp, "");
+      }
+    }
+
+    function cleanupAndClose(): void {
+      running = false;
+      aborted = true;
+      clearTimers();
+      applyHideUnselected(false);
+      window.removeEventListener("keydown", onEsc);
+      host.remove();
+    }
+
+    const onEsc = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && running) {
+        running = false;
+        aborted = true;
+        clearTimers();
+        clearSearchInputSafely();
+        statusEl.textContent = `Stopped (Esc). Selected ${totalPicked}/${totalCards} cards. Review & click Scrap on Sorare.`;
+        syncUi();
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "close";
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", cleanupAndClose);
+    hdr.append(left, closeBtn);
+
+    const safetyBanner = document.createElement("div");
+    safetyBanner.className = "safety";
+    safetyBanner.textContent =
+      "Safe mode: skips Holo/Legendary, Sealed & In-Lineup cards. Never clicks final Scrap confirmation.";
+
+    const list = document.createElement("div");
+    list.className = "list";
+    const rowEls: HTMLDivElement[] = [];
+    const pickedCounts: number[] = targets.map(() => 0);
+
+    targets.forEach((t, idx) => {
+      const r = document.createElement("div");
+      r.className = "row";
+      const n = document.createElement("span");
+      n.className = "name";
+      n.textContent = t.playerName;
+      const b = document.createElement("span");
+      b.className = "badge";
+      b.textContent = `0/${t.count} • ${t.hasEstimates ? "~" : ""}${t.estimatedEssence}E`;
+      r.append(n, b);
+      list.append(r);
+      rowEls.push(r);
+      void idx;
+    });
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "status";
+    statusEl.textContent = "Click Auto-Select All (or Select Next). Press Esc or Stop anytime.";
+
+    const autoBtn = document.createElement("button");
+    autoBtn.type = "button";
+    autoBtn.className = "btn btn-primary";
+    autoBtn.textContent = "Auto-Select All";
+
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "btn btn-sec";
+    nextBtn.textContent = "Select Next";
+
+    const hideLabel = document.createElement("label");
+    hideLabel.className = "hide-toggle";
+    const hideCb = document.createElement("input");
+    hideCb.type = "checkbox";
+    hideCb.addEventListener("change", () => {
+      applyHideUnselected(hideCb.checked);
+    });
+    hideLabel.append(hideCb, document.createTextNode("Hide unselected on screen"));
+
+    function syncUi(): void {
+      rowEls.forEach((r, idx) => {
+        const t = targets[idx];
+        const done = pickedCounts[idx] >= t.count;
+        r.classList.toggle("done", done);
+        r.classList.toggle("active", !done && idx === currentIndex);
+        const badge = r.querySelector(".badge");
+        if (badge) {
+          badge.textContent = `${pickedCounts[idx]}/${t.count} • ${t.hasEstimates ? "~" : ""}${t.estimatedEssence}E`;
+        }
+      });
+      if (running) {
+        autoBtn.className = "btn btn-stop";
+        autoBtn.textContent = "Stop (Esc)";
+        autoBtn.disabled = false;
+        nextBtn.disabled = true;
+      } else {
+        const allDone = currentIndex >= targets.length;
+        autoBtn.className = "btn btn-primary";
+        autoBtn.textContent = allDone ? "Completed" : currentIndex > 0 ? "Resume Auto-Select" : "Auto-Select All";
+        autoBtn.disabled = allDone;
+        nextBtn.disabled = allDone;
+      }
+    }
+
+    function processSingleTarget(idx: number, onComplete: () => void): void {
+      if (aborted || idx >= targets.length) {
+        onComplete();
+        return;
+      }
+      const target = targets[idx];
+      currentIndex = idx;
+      syncUi();
+      tryEnterScrapSelectionMode();
+      scanVisibleScrapEssence();
+
+      const searchInput = findSetScrapSearchInput();
+      if (searchInput) {
+        setReactInputValue(searchInput, target.playerName);
+        statusEl.textContent = `Searching "${target.playerName}" (${idx + 1}/${targets.length})...`;
+      } else {
+        statusEl.textContent = `Scanning "${target.playerName}" on page...`;
+      }
+
+      let attempts = 0;
+      const pollSelect = () => {
+        if (aborted) return;
+        attempts += 1;
+        scanVisibleScrapEssence();
+        const tiles = findEligibleScrapTilesForTarget(target);
+        const remaining = target.count - pickedCounts[idx];
+        if (tiles.length > 0 && remaining > 0) {
+          const toPick = tiles.slice(0, remaining);
+          for (const tile of toPick) {
+            tile.setAttribute("data-jamassist-scrap-picked", "1");
+            highlightTile(tile);
+            tile.click();
+            pickedCounts[idx] += 1;
+            totalPicked += 1;
+          }
+          syncUi();
+          if (pickedCounts[idx] >= target.count || attempts >= 8) {
+            statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName}.`;
+            currentIndex = idx + 1;
+            syncUi();
+            onComplete();
+            return;
+          }
+        }
+        if (attempts < 10) {
+          timers.push(window.setTimeout(pollSelect, 260));
+        } else {
+          statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName} (moving on).`;
+          currentIndex = idx + 1;
+          syncUi();
+          onComplete();
+        }
+      };
+
+      timers.push(window.setTimeout(pollSelect, 320));
+    }
+
+    function runAllLoop(): void {
+      if (!running || aborted) return;
+      if (currentIndex >= targets.length) {
+        running = false;
+        clearSearchInputSafely();
+        statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${hasEstimates ? "~" : ""}${totalEssence}E). Review on Sorare and click Scrap yourself.`;
+        syncUi();
+        return;
+      }
+      processSingleTarget(currentIndex, () => {
+        if (running && !aborted) {
+          timers.push(window.setTimeout(runAllLoop, 280));
+        }
+      });
+    }
+
+    autoBtn.addEventListener("click", () => {
+      if (running) {
+        running = false;
+        aborted = true;
+        clearTimers();
+        clearSearchInputSafely();
+        statusEl.textContent = `Stopped. Selected ${totalPicked}/${totalCards} cards. Review & click Scrap on Sorare.`;
+        syncUi();
+        return;
+      }
+      aborted = false;
+      running = true;
+      syncUi();
+      runAllLoop();
+    });
+
+    nextBtn.addEventListener("click", () => {
+      if (running || currentIndex >= targets.length) return;
+      aborted = false;
+      nextBtn.disabled = true;
+      autoBtn.disabled = true;
+      processSingleTarget(currentIndex, () => {
+        if (currentIndex >= targets.length) {
+          clearSearchInputSafely();
+          statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${hasEstimates ? "~" : ""}${totalEssence}E). Review on Sorare and click Scrap yourself.`;
+        }
+        syncUi();
+      });
+    });
+
+    const footer = document.createElement("div");
+    footer.className = "footer";
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.append(nextBtn, autoBtn);
+    footer.append(statusEl, hideLabel, actions);
+
+    hud.append(hdr, safetyBanner, list, footer);
+    shadow.append(style, hud);
+    document.body.appendChild(host);
+    syncUi();
+  }
+
   try {
     chrome.runtime.onMessage.addListener((msg: {
       type?: string;
@@ -3596,6 +4253,10 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
       projectedTotal?: number;
       slots?: unknown[];
       autoHighlightFirst?: boolean;
+      targets?: ScrapTargetPlayer[];
+      totalCards?: number;
+      totalEssence?: number;
+      hasEstimates?: boolean;
     }) => {
       if (
         msg.type === "SHOW_LINEUP_CHECKLIST" &&
@@ -3627,6 +4288,24 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
           safeSlots,
           Boolean(msg.autoHighlightFirst),
         );
+      } else if (msg.type === "SHOW_SCRAP_HELPER" && Array.isArray(msg.targets)) {
+        const safeTargets = msg.targets.filter(
+          (t): t is ScrapTargetPlayer =>
+            Boolean(t) &&
+            typeof t.playerName === "string" &&
+            typeof t.count === "number" &&
+            t.count >= 1,
+        );
+        if (safeTargets.length > 0) {
+          showScrapHelperHud(
+            safeTargets,
+            typeof msg.totalCards === "number"
+              ? msg.totalCards
+              : safeTargets.reduce((s, t) => s + t.count, 0),
+            typeof msg.totalEssence === "number" ? msg.totalEssence : 0,
+            Boolean(msg.hasEstimates),
+          );
+        }
       }
     });
   } catch {

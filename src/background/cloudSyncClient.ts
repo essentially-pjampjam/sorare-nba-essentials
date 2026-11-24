@@ -116,22 +116,22 @@ export async function loginWithSorareOAuth(
   };
 }
 
-async function loadCloudJwt(): Promise<string | null> {
+export async function loadCloudJwt(): Promise<string | null> {
   try {
     const res = await chrome.storage.local.get(CLOUD_JWT_STORAGE_KEY);
     const raw = res[CLOUD_JWT_STORAGE_KEY];
-    if (typeof raw !== "string" || !raw) return null;
+    if (!raw) return null;
     if (isEncryptedSecret(raw)) {
       const dec = await decryptSecret(raw);
       return dec || null;
     }
-    return raw;
+    return typeof raw === "string" ? raw : null;
   } catch {
     return null;
   }
 }
 
-async function saveCloudJwt(token: string | null): Promise<void> {
+export async function saveCloudJwt(token: string | null): Promise<void> {
   if (!token) {
     await chrome.storage.local.remove(CLOUD_JWT_STORAGE_KEY);
     return;
@@ -233,7 +233,7 @@ export async function pushCloudCardTags(
   }
   const token = await loadCloudJwt();
   if (!token) {
-    throw new Error("Not authenticated. Complete the 1-time Sorare Profile verification first.");
+    throw new Error("Not authenticated. Sign in with Sorare first.");
   }
   const sanitized = sanitizeCardTagsMap(tags);
 
@@ -252,6 +252,10 @@ export async function pushCloudCardTags(
     updatedAtIso?: string;
     error?: string;
   };
+  if (res.status === 401) {
+    await clearCloudSession();
+    throw new Error("Cloud session expired. Click Sign in to reconnect with Sorare.");
+  }
   if (!res.ok) {
     throw new Error(payload.error || `Failed to sync tags (${res.status}).`);
   }
@@ -333,6 +337,10 @@ export async function pushCloudSyncState(
   const payload = (await res.json().catch(() => ({}))) as Partial<CloudSyncStatePayload> & {
     error?: string;
   };
+  if (res.status === 401) {
+    await clearCloudSession();
+    throw new Error("Cloud session expired. Click Sign in to reconnect with Sorare.");
+  }
   if (!res.ok) {
     throw new Error(payload.error || `Failed to push cloud state (${res.status}).`);
   }
@@ -372,6 +380,10 @@ export async function pullCloudSyncState(
   const payload = (await res.json().catch(() => ({}))) as Partial<CloudSyncStatePayload> & {
     error?: string;
   };
+  if (res.status === 401) {
+    await clearCloudSession();
+    throw new Error("Cloud session expired. Click Sign in to reconnect with Sorare.");
+  }
   if (!res.ok) {
     throw new Error(payload.error || `Failed to pull cloud state (${res.status}).`);
   }

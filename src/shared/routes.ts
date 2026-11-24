@@ -163,6 +163,14 @@ export function buildSquadLineupUrl(boardStepId?: string | null): string {
   return buildSetPlayUrl("squad");
 }
 
+export function buildSetScrapUrl(setSlug?: string | null): string {
+  const slug = normalizeSorareSlug(setSlug);
+  const base = slug
+    ? `${SORARE_ORIGIN}/nba/series/my-cards/cards/common/${encodeURIComponent(slug)}`
+    : `${SORARE_ORIGIN}/nba/series/my-cards/cards/common`;
+  return `${base}?dk=player.slug&s=Cards+Highest+Average+Score`;
+}
+
 export function buildCardUrl(cardSlug: string): string {
   const slug = normalizeSorareSlug(cardSlug);
   return slug ? `${SORARE_NBA_CARD_URL}/${encodeURIComponent(slug)}` : SORARE_NBA_MARKET_URL;

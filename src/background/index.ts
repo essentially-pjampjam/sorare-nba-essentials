@@ -106,6 +106,8 @@ const DETECTED_USER_KEY = "jamassist_detected_username";
 const DETECTED_LINEUPS_KEY = "jamassist_detected_lineups_v1";
 const PENDING_TAB_KEY = "jamassist_pending_tab";
 const PENDING_LINEUP_HUD_KEY = "jamassist_pending_lineup_hud";
+const PENDING_SCRAP_HUD_KEY = "jamassist_pending_scrap_hud";
+const SCRAP_ESSENCE_CACHE_KEY = "jamassist_scrap_essence_cache_v1";
 const OVERLAY_LOOKUP_KEY = "jamassist_overlay_lookup_v1";
 const WATCHLIST_ALARM_NAME = "jamassist-watchlist-sniper";
 const COOLDOWN_KEY = "jamassist_cooldown_until";
@@ -128,6 +130,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "CLOUD_FETCH_PUBLIC_TAGS",
   "SET_CARD_TAG_FROM_CONTENT",
   "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
+  "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -525,14 +528,13 @@ async function syncCloudFullStateNow(
     savedRosters: settings.savedRosters ?? [],
     proProgressHistory: progress,
   });
-  const { sorareApiKey: _omitSecret, ...publicSettings } = settings;
-  await chrome.storage.local.set({
-    [SETTINGS_KEY]: {
-      ...publicSettings,
+  await saveSettings(
+    {
       cloudSyncWorkerUrl: workerUrl,
       cloudLastSyncedAtIso: res.updatedAtIso ?? new Date().toISOString(),
     },
-  });
+    { skipCloudSync: true },
+  );
   return res;
 }
 
@@ -2323,6 +2325,7 @@ async function handleMessage(
         const current = await loadSettings();
         const workerUrl = resolveCloudWorkerUrl(msg.workerUrl, current.cloudSyncWorkerUrl);
         const loginRes = await loginWithSorareOAuth(workerUrl);
+        const merged = await pullAndMergeCloudState(workerUrl);
         await saveSettings(
           {
             cloudSyncWorkerUrl: workerUrl,
@@ -2331,7 +2334,6 @@ async function handleMessage(
           },
           { skipCloudSync: true },
         );
-        const merged = await pullAndMergeCloudState(workerUrl);
         await syncCloudFullStateNow(workerUrl);
         return { ok: true, data: { ...loginRes, restored: merged.restored } };
       }
@@ -2363,6 +2365,102 @@ async function handleMessage(
           return { ok: false, error: "Invalid boost cooldown payload" };
         }
         await saveBoostCooldownOverride(cleanSlug, msg.cooldownLabel, msg.expiresAtMs);
+        return { ok: true, data: true };
+      }
+      case "GET_SCRAP_ESSENCE_CACHE": {
+        const raw = await chrome.storage.local.get(SCRAP_ESSENCE_CACHE_KEY);
+        const map =
+          raw[SCRAP_ESSENCE_CACHE_KEY] && typeof raw[SCRAP_ESSENCE_CACHE_KEY] === "object"
+            ? (raw[SCRAP_ESSENCE_CACHE_KEY] as Record<string, number>)
+            : {};
+        return { ok: true, data: map };
+      }
+      case "DETECTED_SCRAP_ESSENCE_FROM_CONTENT": {
+        const incoming = msg.entries && typeof msg.entries === "object" ? msg.entries : {};
+        const raw = await chrome.storage.local.get(SCRAP_ESSENCE_CACHE_KEY);
+        const existing =
+          raw[SCRAP_ESSENCE_CACHE_KEY] && typeof raw[SCRAP_ESSENCE_CACHE_KEY] === "object"
+            ? { ...(raw[SCRAP_ESSENCE_CACHE_KEY] as Record<string, number>) }
+            : {};
+        let changed = false;
+        for (const [slugRaw, val] of Object.entries(incoming)) {
+          const slug = slugRaw.trim().toLowerCase();
+          if (
+            slug &&
+            slug.length <= 160 &&
+            typeof val === "number" &&
+            Number.isFinite(val) &&
+            val > 0 &&
+            val <= 10_000
+          ) {
+            const rounded = Math.round(val);
+            if (existing[slug] !== rounded) {
+              existing[slug] = rounded;
+              changed = true;
+            }
+          }
+        }
+        // Keep cache bounded at 1,500 most recent entries.
+        const keys = Object.keys(existing);
+        if (keys.length > 1500) {
+          for (const dropKey of keys.slice(0, keys.length - 1500)) {
+            delete existing[dropKey];
+          }
+          changed = true;
+        }
+        if (changed) {
+          await chrome.storage.local.set({ [SCRAP_ESSENCE_CACHE_KEY]: existing });
+        }
+        return { ok: true, data: Object.keys(existing).length };
+      }
+      case "START_SET_SCRAP_HELPER": {
+        const targetUrl = msg.targetUrl?.trim();
+        if (!targetUrl || !isVerifiedSorareNavUrl(targetUrl)) {
+          return { ok: false, error: "Blocked disallowed scrap helper target." };
+        }
+        const safeTargets = Array.isArray(msg.targets)
+          ? msg.targets
+              .filter(
+                (t) =>
+                  t &&
+                  typeof t.playerName === "string" &&
+                  t.playerName.trim().length > 0 &&
+                  typeof t.count === "number" &&
+                  t.count >= 1,
+              )
+              .slice(0, 100)
+          : [];
+        if (safeTargets.length === 0) {
+          return { ok: false, error: "No eligible duplicate cards to scrap." };
+        }
+        const payload = {
+          targets: safeTargets,
+          totalCards: msg.totalCards,
+          totalEssence: msg.totalEssence,
+          hasEstimates: Boolean(msg.hasEstimates),
+          createdAt: Date.now(),
+        };
+        await chrome.storage.local.set({ [PENDING_SCRAP_HUD_KEY]: payload });
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        const activeTab = tabs[0];
+        if (activeTab?.id !== undefined) {
+          const onSetCardsPage = Boolean(
+            activeTab.url &&
+              isAllowedSorareUrl(activeTab.url) &&
+              /\/nba\/series\/my-cards\/cards\/common/i.test(activeTab.url),
+          );
+          if (!onSetCardsPage) {
+            await chrome.tabs.update(activeTab.id, { url: targetUrl });
+          } else {
+            await chrome.storage.local.remove(PENDING_SCRAP_HUD_KEY);
+            void chrome.tabs
+              .sendMessage(activeTab.id, {
+                type: "SHOW_SCRAP_HELPER",
+                ...payload,
+              })
+              .catch(() => {});
+          }
+        }
         return { ok: true, data: true };
       }
       default:

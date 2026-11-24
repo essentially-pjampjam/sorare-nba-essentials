@@ -549,3 +549,20 @@ export function cloudPullState(workerUrl?: string): Promise<CloudSyncStatePayloa
     workerUrl,
   });
 }
+
+export function getScrapEssenceCache(): Promise<Record<string, number>> {
+  return sendBackground<Record<string, number>>({ type: "GET_SCRAP_ESSENCE_CACHE" });
+}
+
+export function startSetScrapHelper(payload: {
+  targets: import("../shared/types").ScrapTargetPlayer[];
+  totalCards: number;
+  totalEssence: number;
+  hasEstimates: boolean;
+  targetUrl: string;
+}): Promise<boolean> {
+  return sendBackground<boolean>({
+    type: "START_SET_SCRAP_HELPER",
+    ...payload,
+  });
+}

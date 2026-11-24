@@ -1216,7 +1216,9 @@ export function App() {
                         if (isHeaderOAuthBusy) return;
                         setIsHeaderOAuthBusy(true);
                         setError(null);
-                        void cloudOAuthLogin(DEFAULT_CLOUD_SYNC_WORKER_URL)
+                        void cloudOAuthLogin(
+                          settings.cloudSyncWorkerUrl || DEFAULT_CLOUD_SYNC_WORKER_URL,
+                        )
                           .then(async (res) => {
                             const refreshed = await getSettings();
                             setSettings(refreshed);

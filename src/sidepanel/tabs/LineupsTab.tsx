@@ -69,6 +69,7 @@ import {
   type LineupSlotPick,
 } from "../../calculators/lineupOptimizerMath";
 import { buildTeamOutStarMap } from "../../calculators/questOptimizerMath";
+import { simulateLineupMonteCarlo } from "../../calculators/monteCarloMath";
 import {
   BOOSTING_GUIDE_RULES,
   NBA_COMPETITION_DIRECTORY,
@@ -2804,37 +2805,100 @@ export function LineupsTab({
                 )}
               </div>
 
-              {/* Estimated Win Odds Strip */}
-              <div className="mb-2.5 grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                  <div className="truncate text-slate-400">
-                    {lineup.odds.paidLabel ?? "Essence"} (≥{lineup.odds.essenceTarget})
-                  </div>
-                  <div className="font-semibold text-emerald-300">
-                    {lineup.odds.essencePct}%
-                  </div>
-                </div>
-                <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                  <div className="truncate text-slate-400">
-                    {lineup.odds.tierLabel ?? "Tier 1"} (≥{lineup.odds.tier1Target})
-                  </div>
-                  <div className="font-semibold text-sky-300">
-                    {lineup.odds.tier1Pct}%
-                  </div>
-                </div>
-                <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                  <div className="truncate text-slate-400">
-                    {lineup.odds.estRank && lineup.odds.totalEntries
-                      ? `Est. Rank (${lineup.odds.benchmarkFixture ?? "Last GW"})`
-                      : `Podium (≥${lineup.odds.podiumTarget})`}
-                  </div>
-                  <div className="font-semibold text-amber-300">
-                    {lineup.odds.estRank && lineup.odds.totalEntries
-                      ? `#${lineup.odds.estRank.toLocaleString()}/${lineup.odds.totalEntries.toLocaleString()} (Top ${lineup.odds.topPercentilePct}%)`
-                      : `${lineup.odds.podiumPct}%`}
-                  </div>
-                </div>
-              </div>
+              {/* Estimated Win Odds Strip + 2,000-Sample Peak-Game Monte Carlo */}
+              {(() => {
+                const mc = simulateLineupMonteCarlo(
+                  lineup.slots.map((s) => {
+                    const ev = s.evaluated;
+                    const mult = Math.max(1, ev.card.powerMultiplier || 1);
+                    const games = Math.max(0, ev.gamesInSlate ?? 1);
+                    // Undo multi-game peak factor back to single-game mean so MC models max(G_1..G_k) honestly.
+                    const peakDiv = games >= 4 ? 1.24 : games === 3 ? 1.18 : games === 2 ? 1.11 : 1;
+                    const singleMean = Math.max(0, s.slotScore / mult / peakDiv);
+                    const playProb =
+                      ev.injuryStatus === "OUT"
+                        ? 0
+                        : ev.injuryStatus === "DOUBTFUL"
+                          ? 0.25
+                          : ev.injuryStatus === "QUESTIONABLE" || ev.injuryStatus === "DAY_TO_DAY"
+                            ? 0.65
+                            : 1;
+                    return {
+                      slug: ev.card.slug,
+                      teamSlug: ev.card.teamSlug,
+                      singleGameMean: singleMean,
+                      cv: ev.cv,
+                      gamesInWindow: games,
+                      multiplier: mult,
+                      playProbability: playProb,
+                    };
+                  }),
+                  {
+                    rewardCutoff: lineup.odds.essenceTarget,
+                    cashCutoff: lineup.odds.tier1Target,
+                    topTenCutoff: lineup.odds.podiumTarget,
+                  },
+                );
+                return (
+                  <>
+                    <div className="mb-1.5 grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                      <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
+                        <div className="truncate text-slate-400">
+                          {lineup.odds.paidLabel ?? "Essence"} (≥{lineup.odds.essenceTarget})
+                        </div>
+                        <div className="font-semibold text-emerald-300">
+                          {lineup.odds.essencePct}%
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
+                        <div className="truncate text-slate-400">
+                          {lineup.odds.tierLabel ?? "Tier 1"} (≥{lineup.odds.tier1Target})
+                        </div>
+                        <div className="font-semibold text-sky-300">
+                          {lineup.odds.tier1Pct}%
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
+                        <div className="truncate text-slate-400">
+                          {lineup.odds.estRank && lineup.odds.totalEntries
+                            ? `Est. Rank (${lineup.odds.benchmarkFixture ?? "Last GW"})`
+                            : `Podium (≥${lineup.odds.podiumTarget})`}
+                        </div>
+                        <div className="font-semibold text-amber-300">
+                          {lineup.odds.estRank && lineup.odds.totalEntries
+                            ? `#${lineup.odds.estRank.toLocaleString()}/${lineup.odds.totalEntries.toLocaleString()} (Top ${lineup.odds.topPercentilePct}%)`
+                            : `${lineup.odds.podiumPct}%`}
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg border border-indigo-400/20 bg-indigo-500/8 px-2 py-1 text-[9.5px] text-slate-300"
+                      title="2,000-sample deterministic Monte Carlo modeling Sorare NBA's best-of-N peak-game log-normal distribution with teammate correlation and GTD risk"
+                    >
+                      <span className="font-semibold text-indigo-200">
+                        MC 2k Peak-Game
+                      </span>
+                      <span>
+                        p10 <strong className="text-slate-100">{mc.p10Floor.toFixed(0)}</strong> • p90{" "}
+                        <strong className="text-sky-200">{mc.p90Ceiling.toFixed(0)}</strong> • p95{" "}
+                        <strong className="text-amber-200">{mc.p95Moonshot.toFixed(0)}</strong>
+                      </span>
+                      <span>
+                        {mc.rewardOddsPct !== null ? (
+                          <>
+                            Rew <strong className="text-emerald-300">{mc.rewardOddsPct.toFixed(0)}%</strong>
+                          </>
+                        ) : null}
+                        {mc.cashOddsPct !== null ? (
+                          <>
+                            {" "}• Cash/T1 <strong className="text-sky-300">{mc.cashOddsPct.toFixed(0)}%</strong>
+                          </>
+                        ) : null}
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
 
               {/* Color-Coded 5-Slot Roster with Sorare Portraits */}
               <div className="space-y-1">

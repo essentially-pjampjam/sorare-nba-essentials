@@ -1,6 +1,6 @@
 # Privacy Policy - pjampjam's Sorare NBA Essentials
 
-Last updated: 2026-11-23
+Last updated: 2026-11-24
 
 **pjampjam's Sorare NBA Essentials** is an independent, client-side Chrome extension.
 
@@ -8,7 +8,7 @@ Last updated: 2026-11-23
 - **Local-only storage (`chrome.storage.local`):** Your entered Sorare username/slug, per-rarity Essence balances, UI preferences, watchlist rules, optional Sorare API Key (encrypted on your device with a key that web pages cannot reach), and a temporary 10-minute market/collection cache are stored **exclusively on your local device** in Chrome storage.
 - **No analytics or developer tracking:** This extension does not collect telemetry, track browsing history, or transmit your API key or personal data to any third-party analytics service.
 - **Read-only GitHub update check:** Once every 24 hours, the background worker sends an unauthenticated GET request to `https://api.github.com/repos/essentially-pjampjam/sorare-nba-essentials/releases/latest` solely to check if a newer release is available. No user data or identifiers are sent.
-- **Optional opt-in Cloud Sync & Login with Sorare (M5):** Card tags (`Keep` / `Sell` / `Core` / `Trade`), theme/UI settings, saved rosters, and Wrapped Pro progress stay 100% local by default. Only if you explicitly connect a Cloudflare Worker URL in Settings and click **Sign in with Sorare** (OAuth2 via `chrome.identity`) or verify your profile will those non-secret items sync with your chosen Worker/D1 database (your personal Sorare API Key stays local-only and is never uploaded; JWTs are encrypted at rest locally and cleared on Worker URL change or Sign Out).
+- **Optional opt-in Cloud Sync & Login with Sorare (M5):** Card tags (`Keep` / `Sell` / `Core` / `Trade`), theme/UI settings, saved rosters, and Wrapped Pro progress stay 100% local by default, and zero data leaves your device unless you explicitly click **Sign in with Sorare** (OAuth2 via `chrome.identity`) or verify your profile. The extension includes a built-in hosted sync Worker (`https://sorare-nba-essentials-tags.pps-essentials.workers.dev`) backed by Cloudflare D1 (with an option in Advanced Settings to swap in your own Worker URL). Your personal Sorare API Key stays strictly local-only and is never uploaded; JWTs are encrypted at rest locally and cleared on Worker URL change, 401 expiry, or Sign Out.
 - **Reading your open Sorare tabs (on your device only):** Some of your Sorare data is private and not in the public API (your lineups and their live rank, Squad, daily pickers, shop packs, sealed states, Essence). The extension reads it from the data your logged-in `sorare.com` tab has already loaded, inside your browser. It sends no requests with your session and nothing leaves your computer.
 - **Direct Sorare API requests:** Queries are sent directly from Chrome's background service worker to `https://api.sorare.com/graphql` (and never include your `sorare.com` browser session cookies). If you provide a personal Sorare API key, it is sent solely in the `APIKEY` request header to `https://api.sorare.com/graphql`.
 
