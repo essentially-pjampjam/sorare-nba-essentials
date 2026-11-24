@@ -2847,11 +2847,12 @@ export class SorareClient {
 
     const sales: WrappedSaleRecord[] = [];
     if (this.hasOAuthToken()) {
-      // Graceful OAuth-authenticated probe for accepted outgoing NBA sales (currentUser requires Bearer).
+      // Graceful OAuth-authenticated probe for accepted NBA sales (both SENT listings/offers
+      // and RECEIVED direct buyer cash offers accepted by the user). Depth <= 7, single HTTP call.
       const salesQuery = `
         query WrappedAcceptedSales($first: Int!) {
           currentUser {
-            tokenOffers(
+            sentOffers: tokenOffers(
               sport: NBA
               direction: SENT
               status: ACCEPTED
@@ -2872,6 +2873,9 @@ export class SorareClient {
                   }
                 }
                 receiverSide {
+                  nfts {
+                    slug
+                  }
                   amounts {
                     eurCents
                     usdCents
@@ -2880,39 +2884,84 @@ export class SorareClient {
                 }
               }
             }
+            receivedOffers: tokenOffers(
+              sport: NBA
+              direction: RECEIVED
+              status: ACCEPTED
+              first: $first
+            ) {
+              nodes {
+                id
+                acceptedAt
+                senderSide {
+                  nfts {
+                    slug
+                  }
+                  amounts {
+                    eurCents
+                    usdCents
+                    referenceCurrency
+                  }
+                }
+                receiverSide {
+                  nfts {
+                    slug
+                    rarityTyped
+                    metadata {
+                      ... on TokenCardMetadata {
+                        playerDisplayName
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       `;
+      type RawSaleOfferNode = {
+        id?: string | null;
+        acceptedAt?: string | null;
+        senderSide?: {
+          nfts?: Array<{
+            slug?: string | null;
+            rarityTyped?: string | null;
+            metadata?: { playerDisplayName?: string | null } | null;
+          }> | null;
+          amounts?: MonetaryAmountsRaw | null;
+        } | null;
+        receiverSide?: {
+          nfts?: Array<{
+            slug?: string | null;
+            rarityTyped?: string | null;
+            metadata?: { playerDisplayName?: string | null } | null;
+          }> | null;
+          amounts?: MonetaryAmountsRaw | null;
+        } | null;
+      };
       try {
         const data = await this.postGraphQL<{
           currentUser?: {
-            tokenOffers?: {
-              nodes?: Array<{
-                id?: string | null;
-                acceptedAt?: string | null;
-                senderSide?: {
-                  nfts?: Array<{
-                    slug?: string | null;
-                    rarityTyped?: string | null;
-                    metadata?: { playerDisplayName?: string | null } | null;
-                  }> | null;
-                } | null;
-                receiverSide?: {
-                  amounts?: MonetaryAmountsRaw | null;
-                } | null;
-              }> | null;
-            } | null;
+            tokenOffers?: { nodes?: RawSaleOfferNode[] | null } | null;
+            sentOffers?: { nodes?: RawSaleOfferNode[] | null } | null;
+            receivedOffers?: { nodes?: RawSaleOfferNode[] | null } | null;
           } | null;
-        }>(salesQuery, { first: 25 }, `wrapped_sales_v1_${currency}_oauth`, signal, true);
+        }>(salesQuery, { first: 20 }, `wrapped_sales_v2_${currency}_oauth`, signal, true);
 
-        for (const node of data.currentUser?.tokenOffers?.nodes ?? []) {
-          const nfts = node.senderSide?.nfts ?? [];
-          if (nfts.length !== 1) continue; // Single-card sales only (exclude multi-card bundles)
-          const nft = nfts[0];
-          const cents = convertAmountsToCurrencyCents(node.receiverSide?.amounts, currency);
+        const pushSale = (
+          node: RawSaleOfferNode,
+          soldSide: RawSaleOfferNode["senderSide"],
+          paidSide: RawSaleOfferNode["receiverSide"],
+        ) => {
+          const soldNfts = soldSide?.nfts ?? [];
+          const receivedNfts = paidSide?.nfts ?? [];
+          // Pure single-card cash sales only (exclude multi-card bundles and card-for-card trades)
+          if (soldNfts.length !== 1 || receivedNfts.length > 0) return;
+          const nft = soldNfts[0];
+          const cents = convertAmountsToCurrencyCents(paidSide?.amounts, currency);
           const soldTs = node.acceptedAt ? Date.parse(node.acceptedAt) : NaN;
           if (!node.id || !nft?.slug || cents === null || cents <= 0 || !Number.isFinite(soldTs)) {
-            continue;
+            return;
           }
           const rawRarity = (nft.rarityTyped ?? "limited").toLowerCase();
           const rarity: CardRarity =
@@ -2937,6 +2986,15 @@ export class SorareClient {
             currency,
             soldAtMs: soldTs,
           });
+        };
+
+        const sentNodes =
+          data.currentUser?.sentOffers?.nodes ?? data.currentUser?.tokenOffers?.nodes ?? [];
+        for (const node of sentNodes) {
+          pushSale(node, node.senderSide, node.receiverSide);
+        }
+        for (const node of data.currentUser?.receivedOffers?.nodes ?? []) {
+          pushSale(node, node.receiverSide, node.senderSide);
         }
       } catch (err) {
         if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;

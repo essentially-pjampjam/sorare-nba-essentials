@@ -3921,7 +3921,16 @@ import type {
     const cardCheckboxes = document.querySelectorAll(
       'main input[type="checkbox"], main [role="checkbox"], [data-testid*="card" i] input[type="checkbox"]',
     );
-    if (cardCheckboxes.length > 0) return true;
+    for (const cb of Array.from(cardCheckboxes)) {
+      if (
+        cb instanceof HTMLElement &&
+        !cb.closest("#jamassist-scrap-hud, #jamassist-lineup-hud") &&
+        isElementVisible(cb) &&
+        isInsideGalleryCardCell(cb)
+      ) {
+        return true;
+      }
+    }
     // Check Sorare's floating bottom-middle confirmation bar ("1 selected", "Scrap (2)", "Scrap 1 card", "Deselect all", etc.).
     const barCandidates = document.querySelectorAll('button, [role="button"], [role="status"], footer, aside, div');
     for (const el of Array.from(barCandidates)) {
@@ -3981,7 +3990,10 @@ import type {
     for (const b of btns) {
       if (!(b instanceof HTMLElement) || b.closest(".jamassist-card-tag-btn, .jamassist-card-overlay-pill")) continue;
       const lbl = `${b.textContent ?? ""} ${b.getAttribute("aria-label") ?? ""}`.trim().toLowerCase();
-      if (/\b(?:selected|deselect|unselect|remove from scrap|cancel scrap)\b/.test(lbl) || /^remove$/.test(lbl)) {
+      if (
+        /\b(?:selected|deselect|unselect|remove from scrap|cancel scrap)\b/.test(lbl) ||
+        /^(?:remove|added|picked)$/.test(lbl)
+      ) {
         return true;
       }
       if (
@@ -4069,25 +4081,33 @@ import type {
     // Verify cell strictly scopes to 1 card so we never grab a page-level bar button.
     if (countDistinctCardsInContainer(cell) > 1) return null;
 
-    const buttons = Array.from(cell.querySelectorAll('button, [role="button"]')).filter(
+    const allCellButtons = Array.from(cell.querySelectorAll('button, [role="button"]')).filter(
       (b): b is HTMLElement =>
         b instanceof HTMLElement &&
         b.tagName.toLowerCase() !== "a" &&
-        !b.closest("a[href]") &&
         !b.closest(".jamassist-card-tag-btn, .jamassist-card-overlay-pill, #jamassist-scrap-hud") &&
         !b.classList.contains("jamassist-card-tag-btn") &&
         !(b as HTMLButtonElement).disabled &&
         b.getAttribute("aria-disabled") !== "true" &&
         !isInsideScrapConfirmBar(b),
     );
+    const buttons = allCellButtons.filter((b) => !b.closest("a[href]"));
 
     // Prefer visible buttons first, then CSS-hover-mounted buttons already present in the DOM.
     const sortedButtons = [...buttons].sort(
       (a, b) => Number(isElementVisible(b)) - Number(isElementVisible(a)),
     );
+    // For explicit per-card <button> labels ("Select to scrap"), also allow a real <button>
+    // nested inside a card link wrapper (never an <a> or generic role="button" wrapper).
+    const explicitCandidates = [
+      ...sortedButtons,
+      ...allCellButtons.filter(
+        (b) => b.tagName.toLowerCase() === "button" && Boolean(b.closest("a[href]")),
+      ),
+    ];
 
     // 1. Explicit per-card "Select to scrap" / "Select" (in multi-select) / "Scrap" button.
-    for (const btn of sortedButtons) {
+    for (const btn of explicitCandidates) {
       const textOnly = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
       const ariaOnly = (btn.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim();
       const titleOnly = (btn.getAttribute("title") ?? "").replace(/\s+/g, " ").trim();
@@ -4505,7 +4525,7 @@ import type {
     // log the scrapped card count & Essence to Wrapped history (never auto-clicked).
     const onTrustedUserScrapConfirm = (ev: MouseEvent) => {
       if (!ev.isTrusted || scrapConfirmRecorded || totalPicked <= 0) return;
-      const targetEl = ev.target instanceof HTMLElement ? ev.target.closest('button, [role="button"]') : null;
+      const targetEl = ev.target instanceof Element ? ev.target.closest('button, [role="button"]') : null;
       if (!(targetEl instanceof HTMLElement) || targetEl.closest("#jamassist-scrap-hud")) return;
       const label = getScrapControlLabel(targetEl);
       if (!isScrapConfirmationButtonText(label)) return;
@@ -4666,13 +4686,14 @@ import type {
           }
         }
         stopFirstCardUnlockWatcher();
-        statusEl.textContent = "Multi-select unlocked! Selecting remaining cards via per-card buttons...";
         if (autoResumeLoop) {
+          statusEl.textContent = "Multi-select unlocked! Selecting remaining cards via per-card buttons...";
           aborted = false;
           running = true;
           syncUi();
           timers.push(window.setTimeout(runAllLoop, 260));
         } else {
+          statusEl.textContent = "Multi-select unlocked! Click Select Next or Resume Auto-Select to continue.";
           syncUi();
         }
       };

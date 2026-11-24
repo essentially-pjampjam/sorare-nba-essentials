@@ -2509,8 +2509,24 @@ async function handleMessage(
         if (!cleanUser) {
           throw new Error("Enter a Sorare username or sign in first.");
         }
-        await loadSettings();
+        const current = await loadSettings();
         let ledger = await loadWrappedLedger(cleanUser);
+        // Seed Essence baseline once from saved settings so the very next gain is recorded.
+        if (
+          Object.keys(ledger.lastEssenceByRarity ?? {}).length === 0 &&
+          (current.essenceByRarity || typeof current.commonEssence === "number")
+        ) {
+          ledger = await recordEssenceBalancesToLedger(
+            cleanUser,
+            {
+              ...(current.essenceByRarity ?? {}),
+              ...(typeof current.commonEssence === "number"
+                ? { common: current.commonEssence }
+                : {}),
+            },
+            "balance_sync",
+          );
+        }
         const gallery =
           (await fetchGalleryForLineups(cleanUser, false, true)) ??
           (await fetchGalleryForLineups(cleanUser, false, false));
@@ -2522,14 +2538,23 @@ async function handleMessage(
           ledger = await recordSquadSnapshotToLedger(cleanUser, savedSquad);
         }
         const staleMs = 12 * 60 * 60 * 1000;
+        const batchCooldownMs = 10 * 60 * 1000;
         const alreadyKnown = new Set(
           msg.forceRefresh ? [] : ledger.acquisitions.map((a) => a.cardSlug),
         );
+        const sinceLastSyncMs = ledger.lastSyncedAtMs ? Date.now() - ledger.lastSyncedAtMs : Infinity;
+        const hasUnscannedBelowCap =
+          ledger.acquisitions.length < 400 &&
+          sinceLastSyncMs > batchCooldownMs &&
+          Boolean(
+            gallery &&
+              gallery.cards.some((c) => c.rarity !== "common" && !alreadyKnown.has(c.slug)),
+          );
         const needsGraphqlSync =
           Boolean(msg.forceRefresh) ||
           !ledger.lastSyncedAtMs ||
-          Date.now() - ledger.lastSyncedAtMs > staleMs ||
-          Boolean(gallery && gallery.cards.some((c) => c.rarity !== "common" && !alreadyKnown.has(c.slug)));
+          sinceLastSyncMs > staleMs ||
+          hasUnscannedBelowCap;
         if (needsGraphqlSync && gallery) {
           await assertNoCooldown();
           const fetched = await sorareClient.fetchWrappedAccountActivity({

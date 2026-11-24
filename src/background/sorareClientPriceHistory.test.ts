@@ -162,4 +162,87 @@ describe("SorareClient.fetchPlayerPriceHistory (live schema contract)", () => {
       priceCents: 6500,
     });
   });
+
+  it("captures both SENT and RECEIVED pure cash sales while excluding card-for-card+cash trades", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            currentUser: {
+              sentOffers: {
+                nodes: [
+                  {
+                    id: "sent-cash-sale",
+                    acceptedAt: "2026-11-10T12:00:00Z",
+                    senderSide: {
+                      nfts: [
+                        {
+                          slug: "luka-doncic-2026-limited-1",
+                          rarityTyped: "limited",
+                          metadata: { playerDisplayName: "Luka Doncic" },
+                        },
+                      ],
+                    },
+                    receiverSide: {
+                      nfts: [],
+                      amounts: { eurCents: 8200, usdCents: 8900, referenceCurrency: "EUR" },
+                    },
+                  },
+                  {
+                    id: "sent-card-trade",
+                    acceptedAt: "2026-11-11T12:00:00Z",
+                    senderSide: {
+                      nfts: [
+                        {
+                          slug: "trade-out-1",
+                          rarityTyped: "limited",
+                          metadata: { playerDisplayName: "Trade Out" },
+                        },
+                      ],
+                    },
+                    receiverSide: {
+                      nfts: [{ slug: "trade-in-1" }],
+                      amounts: { eurCents: 1500, usdCents: 1600, referenceCurrency: "EUR" },
+                    },
+                  },
+                ],
+              },
+              receivedOffers: {
+                nodes: [
+                  {
+                    id: "received-direct-sale",
+                    acceptedAt: "2026-11-12T12:00:00Z",
+                    senderSide: {
+                      nfts: [],
+                      amounts: { eurCents: 9400, usdCents: 10200, referenceCurrency: "EUR" },
+                    },
+                    receiverSide: {
+                      nfts: [
+                        {
+                          slug: "victor-wembanyama-2026-rare-3",
+                          rarityTyped: "rare",
+                          metadata: { playerDisplayName: "Victor Wembanyama" },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, minSpacingMs: 0 }));
+    client.setOAuthToken("test-oauth-jwt");
+    const res = await client.fetchWrappedAccountActivity({ cards: [], currency: "EUR" });
+
+    expect(res.sales.map((s) => ({ id: s.id, playerName: s.playerName, priceCents: s.priceCents }))).toEqual([
+      { id: "sent-cash-sale", playerName: "Luka Doncic", priceCents: 8200 },
+      { id: "received-direct-sale", playerName: "Victor Wembanyama", priceCents: 9400 },
+    ]);
+  });
 });

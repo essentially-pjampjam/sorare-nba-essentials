@@ -445,4 +445,148 @@ describe("v3.0.1-exp14 Wrapped Overhaul (Zero Vice City Text, Activity Ledger, X
     expect(summary.commonSetStats.squadCarriedCount).toBe(1);
     expect(summary.commonSetStats.bestCommonPull?.edition).toBe("Legendary");
   });
+
+  it("filters XP gain, Squad stages, and dated crafts by Wrapped period, and ranks rarer 5-star Standard pulls above 1-star Shiny pulls", () => {
+    const nov2026 = Date.UTC(2026, 10, 15);
+    const feb2025 = Date.UTC(2025, 1, 15);
+
+    const galleryCards: GalleryCard[] = [
+      makeCard({
+        slug: "old-craft-2025",
+        playerName: "Old Craft",
+        seasonYear: 2025,
+        xp: 5000,
+        acquisitionType: "CRAFT",
+      }),
+      makeCard({
+        slug: "new-craft-2026",
+        playerName: "New Craft",
+        seasonYear: 2026,
+        xp: 4000,
+        acquisitionType: "CRAFT",
+      }),
+      makeCard({
+        slug: "icon-std-5star",
+        playerName: "Nikola Jokic",
+        rarity: "common",
+        cardEditionName: "divination_standard_base",
+        gameplayTier: "GOAT",
+        starCost: 5,
+        l10: 55,
+      }),
+      makeCard({
+        slug: "dnp-shiny-1star",
+        playerName: "Bench Shiny",
+        rarity: "common",
+        cardEditionName: "divination_shiny_base",
+        gameplayTier: "DNP",
+        starCost: 1,
+        l10: 8,
+      }),
+    ];
+
+    const ledger: WrappedActivityLedger = {
+      username: "pjampjam",
+      lastSyncedAtMs: nov2026,
+      syncedWithAuth: "oauth",
+      acquisitions: [
+        {
+          cardSlug: "old-craft-2025",
+          playerSlug: "old-craft",
+          playerName: "Old Craft",
+          teamSlug: "denver-nuggets",
+          rarity: "limited",
+          seasonYear: 2025,
+          acquiredAtMs: feb2025,
+          acquiredPriceCents: 0,
+          acquisitionType: "craft",
+          currentFloorCents: 9900,
+          currency: "EUR",
+        },
+        {
+          cardSlug: "new-craft-2026",
+          playerSlug: "new-craft",
+          playerName: "New Craft",
+          teamSlug: "denver-nuggets",
+          rarity: "limited",
+          seasonYear: 2026,
+          acquiredAtMs: nov2026,
+          acquiredPriceCents: 0,
+          acquisitionType: "craft",
+          currentFloorCents: 3000,
+          currency: "EUR",
+        },
+      ],
+      sales: [],
+      essenceEarnedEvents: [],
+      xpSnapshots: {
+        "old-craft-2025": {
+          cardSlug: "old-craft-2025",
+          playerSlug: "old-craft",
+          playerName: "Old Craft",
+          rarity: "limited",
+          initialXp: 1000,
+          latestXp: 5000,
+          latestGrade: 5,
+          firstSeenMs: feb2025,
+          updatedAtMs: feb2025,
+        },
+        "new-craft-2026": {
+          cardSlug: "new-craft-2026",
+          playerSlug: "new-craft",
+          playerName: "New Craft",
+          rarity: "limited",
+          initialXp: 2500,
+          latestXp: 4000,
+          latestGrade: 4,
+          firstSeenMs: nov2026 - 86_400_000,
+          updatedAtMs: nov2026,
+        },
+      },
+      squadStages: [
+        {
+          key: "old:450:w1",
+          squadName: "Hoopers",
+          target: 450,
+          state: "CLAIMED",
+          minimumLineups: 3,
+          myRank: 1,
+          carriedStage: true,
+          recordedAtMs: feb2025,
+        },
+        {
+          key: "new:580:w2",
+          squadName: "Hoopers",
+          target: 580,
+          state: "CLAIMED",
+          minimumLineups: 3,
+          myRank: 1,
+          carriedStage: true,
+          recordedAtMs: nov2026,
+        },
+      ],
+      soloRecord: null,
+      scrapEvents: [],
+    };
+
+    const summary = buildWrappedSummary({
+      mode: "year_end",
+      username: "pjampjam",
+      seasonYear: 2026,
+      wrappedYear: 2026,
+      progressHistory: [],
+      galleryCards,
+      activityLedger: ledger,
+    });
+
+    // Only 2026 craft, 2026 XP gain (1500, not +4000 from 2025), and 2026 Squad stage counted
+    expect(summary.activityStats.cardsCraftedCount).toBe(1);
+    expect(summary.activityStats.bestCraft?.playerName).toBe("New Craft");
+    expect(summary.xpVaultStats.xpGainedInPeriod).toBe(1500);
+    expect(summary.commonSetStats.squadFirstPlaceCount).toBe(1);
+    expect(summary.commonSetStats.squadStagesTracked).toBe(1);
+    // 5-star Icon Standard (0.1% odds) beats 1-star Reserve Shiny (1.0% odds)
+    expect(summary.commonSetStats.bestCommonPull?.playerName).toBe("Nikola Jokic");
+    expect(summary.commonSetStats.bestCommonPull?.oddsPct).toBe(0.1);
+  });
 });

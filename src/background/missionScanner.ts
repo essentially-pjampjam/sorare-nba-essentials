@@ -411,7 +411,7 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
       let highestTarget = 0;
       let stagesWon = 0;
       careerSteps.forEach((step, i) => {
-        const cleared = /^(?:CLAIMED|COMPLETED|WON|FINISHED|SETTLED)$/.test(step.state);
+        const cleared = /^(?:CLAIMED|COMPLETED|WON|FINISHED|SETTLED|ACHIEVED)$/.test(step.state);
         if (cleared) {
           stagesWon += 1;
           highestLevel = Math.max(highestLevel, step.rankIdx > 0 ? step.rankIdx : i + 1);
@@ -583,14 +583,30 @@ async function readTab(tabId: number): Promise<PickerMissionsSnapshot | null> {
   const all = await getSavedPickerMissions();
   const snapshot = mergeMissionSnapshots(all[data.mode], data, now);
   await chrome.storage.local.set({ [PICKER_MISSIONS_KEY]: { ...all, [data.mode]: snapshot } });
-  if (data.userSlug && data.soloProgress && data.soloProgress.stagesWon > 0) {
-    await recordSoloProgressToLedger(
-      data.userSlug,
-      data.soloProgress.highestLevel,
-      data.soloProgress.highestTarget,
-      data.soloProgress.stagesWon,
-      now,
-    ).catch(() => {});
+  if (data.soloProgress && data.soloProgress.stagesWon > 0) {
+    let targetUser = (data.userSlug ?? "").trim();
+    if (!targetUser) {
+      try {
+        const rawSettings = await chrome.storage.local.get([
+          "jamassist_settings_v2",
+          "jamassist_settings_v1",
+        ]);
+        const s2 = rawSettings?.jamassist_settings_v2 as { username?: string } | undefined;
+        const s1 = rawSettings?.jamassist_settings_v1 as { username?: string } | undefined;
+        targetUser = String(s2?.username ?? s1?.username ?? "").trim();
+      } catch {
+        // Ignore storage read error
+      }
+    }
+    if (targetUser) {
+      await recordSoloProgressToLedger(
+        targetUser,
+        data.soloProgress.highestLevel,
+        data.soloProgress.highestTarget,
+        data.soloProgress.stagesWon,
+        now,
+      ).catch(() => {});
+    }
   }
   return snapshot;
 }

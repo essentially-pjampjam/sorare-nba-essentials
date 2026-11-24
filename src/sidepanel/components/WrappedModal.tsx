@@ -256,6 +256,8 @@ export function WrappedModal({
   const [isTeasing, setIsTeasing] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
   const [holdPaused, setHoldPaused] = useState(false);
+  const remainingPlayMsRef = useRef(6500);
+  const playStartedAtRef = useRef<number | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [liveFinalsRecord, setLiveFinalsRecord] = useState<NbaFinalsRecord | null | undefined>(
@@ -458,17 +460,34 @@ export function WrappedModal({
     return () => window.clearTimeout(timer);
   }, [open, activeSlide.id, activeSlide.revealable, mode]);
 
-  // Auto-play story progression (with WCAG 2.2.2 Pause control and hold-to-pause support)
+  // Reset per-slide auto-play budget whenever the active slide, mode, or Play toggle resets
+  useEffect(() => {
+    remainingPlayMsRef.current = 6500;
+    playStartedAtRef.current = null;
+  }, [open, activeSlide.id, mode, autoPlay, isTeasing]);
+
+  // Auto-play story progression (with WCAG 2.2.2 Pause control and accurate hold-to-pause resume)
   useEffect(() => {
     if (!open || !autoPlay || holdPaused || isTeasing) return;
     if (clampedIdx >= slides.length - 1) {
       setAutoPlay(false);
       return;
     }
+    const waitMs = Math.max(80, remainingPlayMsRef.current);
+    playStartedAtRef.current = Date.now();
     const timer = window.setTimeout(() => {
+      remainingPlayMsRef.current = 6500;
+      playStartedAtRef.current = null;
       goToSlide(clampedIdx + 1);
-    }, 6500);
-    return () => window.clearTimeout(timer);
+    }, waitMs);
+    return () => {
+      window.clearTimeout(timer);
+      if (playStartedAtRef.current !== null) {
+        const elapsed = Date.now() - playStartedAtRef.current;
+        remainingPlayMsRef.current = Math.max(80, remainingPlayMsRef.current - elapsed);
+        playStartedAtRef.current = null;
+      }
+    };
   }, [open, autoPlay, holdPaused, isTeasing, clampedIdx, slides.length, goToSlide]);
 
   useEffect(() => {
@@ -629,10 +648,15 @@ export function WrappedModal({
 
         {/* Hero Story Poster Stage */}
         <div
-          onPointerDown={() => {
-            if (autoPlay) setHoldPaused(true);
+          onPointerDown={(e) => {
+            if (!autoPlay) return;
+            if (e.target instanceof Element && e.target.closest("button, select, input, a")) {
+              return;
+            }
+            setHoldPaused(true);
           }}
           onPointerUp={() => setHoldPaused(false)}
+          onPointerCancel={() => setHoldPaused(false)}
           onPointerLeave={() => setHoldPaused(false)}
           className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br p-4 shadow-inner ${theme.shell}`}
         >
@@ -1300,7 +1324,15 @@ export function WrappedModal({
             </button>
             <button
               type="button"
-              onClick={() => setAutoPlay((p) => !p)}
+              onClick={() => {
+                if (!autoPlay && clampedIdx >= slides.length - 1) {
+                  setNavDir("forward");
+                  setSlideIdx(0);
+                  setAutoPlay(true);
+                } else {
+                  setAutoPlay((p) => !p);
+                }
+              }}
               aria-label={autoPlay ? "Pause story auto-play" : "Play story auto-play"}
               title={autoPlay ? "Pause story" : "Auto-play story"}
               className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-[10.5px] font-bold text-fuchsia-200 transition hover:bg-white/10"

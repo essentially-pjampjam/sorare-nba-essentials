@@ -174,4 +174,71 @@ describe("wrappedHistoryStore persistence & deduplication", () => {
     expect(ledger.squadStages).toHaveLength(1);
     expect(ledger.squadStages[0]?.carriedStage).toBe(true);
   });
+
+  it("serializes concurrent ledger writes so parallel updates never clobber each other", async () => {
+    // Inject async ticks into storage.local.get/set to expose unserialized read-modify-write races
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => {
+            await new Promise((r) => setTimeout(r, 5));
+            return { [key]: mem[key] };
+          }),
+          set: vi.fn(async (obj: Record<string, unknown>) => {
+            await new Promise((r) => setTimeout(r, 5));
+            Object.assign(mem, obj);
+          }),
+        },
+      },
+    };
+
+    const card: GalleryCard = {
+      slug: "curry-1",
+      rarity: "limited",
+      seasonYear: 2026,
+      inSeasonEligible: true,
+      grade: 5,
+      xp: 3100,
+      powerMultiplier: 1.08,
+      teamName: "Golden State Warriors",
+      teamSlug: "golden-state-warriors",
+      playerSlug: "stephen-curry",
+      playerName: "Stephen Curry",
+      positions: ["basketball_guard"],
+      l10: 44,
+      l5: 46,
+      sorareClassicProjected: 45,
+      sorareDailyProjected: 45,
+      starCost: 4,
+    };
+
+    await Promise.all([
+      recordEssenceBalancesToLedger("pjampjam", { limited: 500 }, "balance_sync", 1000),
+      recordGalleryXpToLedger("pjampjam", [card], 1000),
+      recordSoloProgressToLedger("pjampjam", 3, 210, 3, 1000),
+      recordScrapEventToLedger("pjampjam", 5, 125, 1000),
+      mergeWrappedSales(
+        "pjampjam",
+        [
+          {
+            id: "sale-concurrent",
+            cardSlug: "c-sale",
+            playerName: "Anthony Edwards",
+            rarity: "limited",
+            priceCents: 4200,
+            currency: "EUR",
+            soldAtMs: 1000,
+          },
+        ],
+        "oauth",
+      ),
+    ]);
+
+    const ledger = await loadWrappedLedger("pjampjam");
+    expect(ledger.lastEssenceByRarity?.limited).toBe(500);
+    expect(ledger.xpSnapshots["curry-1"]?.latestXp).toBe(3100);
+    expect(ledger.soloRecord?.highestLevel).toBe(3);
+    expect(ledger.scrapEvents).toHaveLength(1);
+    expect(ledger.sales).toHaveLength(1);
+  });
 });

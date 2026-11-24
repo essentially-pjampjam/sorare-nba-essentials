@@ -332,4 +332,22 @@ describe("missionScanner readPickerTasksFromPage", () => {
     expect(res.tasks[0]?.submitted).toBe(true);
     expect(res.tasks[0]?.pickedCount).toBe(1);
   });
+
+  it("extracts cleared Set Solo CareerStep levels including ACHIEVED state", () => {
+    mockSorarePage("/nba/series/play", {
+      "CurrentUser:me": { slug: "pjampjam" },
+      "CareerStep:1": { __typename: "CareerStep", target: 150, state: "CLAIMED", step: 1 },
+      "CareerStep:2": { __typename: "CareerStep", target: 180, state: "ACHIEVED", step: 2 },
+      "CareerStep:3": { __typename: "CareerStep", target: 210, state: "OPEN", step: 3 },
+    });
+
+    const res = readPickerTasksFromPage();
+    expect("error" in res).toBe(false);
+    if ("error" in res) return;
+    expect(res.soloProgress).toEqual({
+      highestLevel: 2,
+      highestTarget: 180,
+      stagesWon: 2,
+    });
+  });
 });

@@ -1398,6 +1398,15 @@ export function buildWrappedSummary(params: {
     }
   }
   for (const c of proCards) {
+    // If the ledger has a dated acquisition for this card outside the selected period, do not leak it back in.
+    const datedRec = mergedAcqMap.get(c.slug);
+    if (
+      periodAcquisitions.length > 0 &&
+      datedRec?.acquiredAtMs &&
+      !isTimestampInWrappedPeriod(datedRec.acquiredAtMs, mode, seasonYear, wrappedYear)
+    ) {
+      continue;
+    }
     const raw = (c.acquisitionType ?? "").toUpperCase();
     if (raw.includes("CRAFT") || raw.includes("FACTORY")) craftedSlugs.add(c.slug);
     if (raw.includes("REWARD")) rewardedSlugs.add(c.slug);
@@ -1501,7 +1510,11 @@ export function buildWrappedSummary(params: {
   for (const c of proCards) {
     const xp = typeof c.xp === "number" && Number.isFinite(c.xp) ? Math.max(0, Math.round(c.xp)) : 0;
     const snap = xpSnapshots[c.slug];
-    const xpGain = snap ? Math.max(0, snap.latestXp - snap.initialXp) : 0;
+    const snapInPeriod =
+      snap &&
+      (!snap.updatedAtMs ||
+        isTimestampInWrappedPeriod(snap.updatedAtMs, mode, seasonYear, wrappedYear));
+    const xpGain = snap && snapInPeriod ? Math.max(0, snap.latestXp - snap.initialXp) : 0;
     const xpBoostPct = Math.round(((c.powerBreakdown?.xp ?? 0) * 100) * 10) / 10;
     const totalBoostPct = Math.round(((c.powerMultiplier - 1) * 100) * 10) / 10;
 
@@ -1565,7 +1578,12 @@ export function buildWrappedSummary(params: {
 
   // Common / Set Section: Squad #1 & Carries, Biggest Solo Level, Best Common Pull & Odds
   const myNormUser = (username ?? "").trim().toLowerCase().replace(/^@/, "");
-  const ledgerSquadStages = activityLedger?.squadStages ?? [];
+  const allLedgerSquadStages = activityLedger?.squadStages ?? [];
+  const periodSquadStages = allLedgerSquadStages.filter((st) =>
+    isTimestampInWrappedPeriod(st.recordedAtMs, mode, seasonYear, wrappedYear),
+  );
+  const ledgerSquadStages =
+    periodSquadStages.length > 0 ? periodSquadStages : allLedgerSquadStages;
   let squadFirstPlaceCount = 0;
   let squadCarriedCount = 0;
   let squadStagesTracked = ledgerSquadStages.length;
@@ -1594,36 +1612,38 @@ export function buildWrappedSummary(params: {
     }
   }
 
-  const editionRank: Record<"Legendary" | "Holo" | "Shiny" | "Standard", number> = {
-    Legendary: 4,
-    Holo: 3,
-    Shiny: 2,
+  const chaseEditionTier: Record<"Legendary" | "Holo" | "Shiny" | "Standard", number> = {
+    Legendary: 3,
+    Holo: 2,
+    Shiny: 1,
     Standard: 1,
   };
-  const bestCommonCard =
-    [...commonCards].sort((a, b) => {
-      const edDiff = editionRank[detectCommonEdition(b)] - editionRank[detectCommonEdition(a)];
-      if (edDiff !== 0) return edDiff;
-      if (b.starCost !== a.starCost) return b.starCost - a.starCost;
-      return (b.l10 ?? 0) - (a.l10 ?? 0);
+  const commonPullCandidates = commonCards.map((card) => ({
+    card,
+    odds: resolveCommonPullOdds(card, setPacks),
+  }));
+  const bestCommonEntry =
+    commonPullCandidates.sort((a, b) => {
+      const chaseDiff = chaseEditionTier[b.odds.edition] - chaseEditionTier[a.odds.edition];
+      if (chaseDiff !== 0) return chaseDiff;
+      if (a.odds.oddsPct !== b.odds.oddsPct) return a.odds.oddsPct - b.odds.oddsPct;
+      if (b.card.starCost !== a.card.starCost) return b.card.starCost - a.card.starCost;
+      return (b.card.l10 ?? 0) - (a.card.l10 ?? 0);
     })[0] ?? null;
 
-  const bestCommonPull: WrappedCommonSetStats["bestCommonPull"] = bestCommonCard
-    ? (() => {
-        const odds = resolveCommonPullOdds(bestCommonCard, setPacks);
-        return {
-          playerName: bestCommonCard.playerName,
-          teamName: bestCommonCard.teamName,
-          edition: odds.edition,
-          starCost: bestCommonCard.starCost,
-          tierLabel: odds.tierLabel,
-          l10: bestCommonCard.l10 !== null ? Math.round(bestCommonCard.l10 * 10) / 10 : null,
-          oddsPct: odds.oddsPct,
-          oddsLabel: odds.oddsLabel,
-          oddsSource: odds.oddsSource,
-          pictureUrl: bestCommonCard.pictureUrl ?? null,
-        };
-      })()
+  const bestCommonPull: WrappedCommonSetStats["bestCommonPull"] = bestCommonEntry
+    ? {
+        playerName: bestCommonEntry.card.playerName,
+        teamName: bestCommonEntry.card.teamName,
+        edition: bestCommonEntry.odds.edition,
+        starCost: bestCommonEntry.card.starCost,
+        tierLabel: bestCommonEntry.odds.tierLabel,
+        l10: bestCommonEntry.card.l10 !== null ? Math.round(bestCommonEntry.card.l10 * 10) / 10 : null,
+        oddsPct: bestCommonEntry.odds.oddsPct,
+        oddsLabel: bestCommonEntry.odds.oddsLabel,
+        oddsSource: bestCommonEntry.odds.oddsSource,
+        pictureUrl: bestCommonEntry.card.pictureUrl ?? null,
+      }
     : null;
 
   const commonSetStats: WrappedCommonSetStats = {
