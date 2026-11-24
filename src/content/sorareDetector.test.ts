@@ -12,6 +12,7 @@ import {
   extractPlayerSlugFromHref,
   formatDisplayPlayerName,
   isPartialLineupPage,
+  isValidContentCardSlug,
   type DomDocumentLike,
   type DomElementLike,
   type DomNodeLike,
@@ -1588,6 +1589,8 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
 
     expect(isValidCardTagSlug("limited")).toBe(false);
     expect(isValidCardTagSlug("brook-lopez-2025-limited-109")).toBe(true);
+    expect(isValidContentCardSlug("limited")).toBe(false);
+    expect(isValidContentCardSlug("brook-lopez-2025-limited-109")).toBe(true);
     const updated = setCardTagInMap({}, "brook-lopez-2025-limited-109", "keep");
     expect(updated).toEqual({ "brook-lopez-2025-limited-109": "keep" });
     expect(setCardTagInMap(updated, "limited", "sell")).toEqual({

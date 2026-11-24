@@ -15,6 +15,7 @@ import {
   isCraftRoute as isCraftRouteUrl,
   isNbaSorareUrl,
   isPartialLineupPage,
+  isValidContentCardSlug,
   normalizeNameForMatch,
   parseWalletButtonText,
   type DomDetectedLineup,
@@ -26,7 +27,6 @@ import {
   toggleManualCompletion,
   type DailyManualCompletionState,
 } from "../calculators/dailyChecklistMath";
-import { isValidCardTagSlug } from "../calculators/cardTagsMath";
 import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
 
 (() => {
@@ -923,7 +923,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
     if (rec.ownCardTags && typeof rec.ownCardTags === "object") {
       for (const [k, v] of Object.entries(rec.ownCardTags)) {
         const cleanSlug = k.trim().toLowerCase();
-        if (typeof v === "string" && v && isValidCardTagSlug(cleanSlug)) {
+        if (typeof v === "string" && v && isValidContentCardSlug(cleanSlug)) {
           ownCardTags[cleanSlug] = v;
         }
       }
@@ -2480,7 +2480,7 @@ import type { PickerMissionsByMode, SetShopStatus } from "../shared/types";
   function injectCardDetailTagControl(): void {
     const m = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
     const rawSlug = m?.[1]?.toLowerCase() ?? "";
-    if (!rawSlug || !isValidCardTagSlug(rawSlug)) {
+    if (!rawSlug || !isValidContentCardSlug(rawSlug)) {
       document.querySelectorAll<HTMLElement>(".jamassist-detail-tag-wrap").forEach((el) => el.remove());
       return;
     }

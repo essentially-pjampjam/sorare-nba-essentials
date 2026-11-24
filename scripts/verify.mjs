@@ -104,6 +104,18 @@ if (failed === 0 && args.has("--full")) {
     failed += 1;
   } else {
     console.log("PASS  npm run check");
+    const contentBundlePath = join(ROOT, "dist/content/sorareDetector.js");
+    const contentBundle = existsSync(contentBundlePath) ? readFileSync(contentBundlePath, "utf8") : "";
+    const isClassicContentScript =
+      Boolean(contentBundle) && !/^\s*(?:import|export)\b/m.test(contentBundle);
+    if (!isClassicContentScript) {
+      console.log(
+        "FAIL  Content script bundle must be a classic script (no top-level ESM import/export in dist/content/sorareDetector.js)",
+      );
+      failed += 1;
+    } else {
+      console.log("PASS  Content script bundle is classic IIFE (no top-level ESM import/export)");
+    }
   }
 }
 

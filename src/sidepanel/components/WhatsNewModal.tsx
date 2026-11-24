@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp9",
+    title: "v3.0.1-exp9: Restore On-Page Floating Dock & Card Overlays",
+    items: [
+      "Fixed an MV3 content-script bundle regression from 3.0.1-exp8 so the Sorare Floating Dock Anchor, Dailies checklist, card hover overlays, and + Tag buttons load reliably on sorare.com again.",
+      "Added a permanent classic-script bundle guard to verify.mjs so shared-chunk imports can never break content_scripts in future builds.",
+    ],
+  },
+  {
     version: "3.0.1-exp8",
     title: "v3.0.1-exp8: M5 Sorare OAuth2 Cloud Sync, Card-Detail Tagging & Active-L5 RW0 Note",
     items: [

@@ -1803,6 +1803,13 @@ export function isReservedCardRouteSegment(seg: string): boolean {
   return RESERVED_CARD_ROUTE_SEGMENTS.has(seg.trim().toLowerCase());
 }
 
+export function isValidContentCardSlug(slug: string): boolean {
+  const clean = slug.trim().toLowerCase();
+  if (!clean || clean.length > 140) return false;
+  if (RESERVED_CARD_ROUTE_SEGMENTS.has(clean)) return false;
+  return /^[a-z0-9][a-z0-9_-]*$/i.test(clean);
+}
+
 function isLikelyIndividualCardSlug(raw: string | null | undefined): string | null {
   const clean = (raw ?? "").trim().toLowerCase();
   if (!clean || clean.length > 140) return null;

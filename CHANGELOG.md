@@ -2,6 +2,11 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp9 (2026-11-24)
+
+Fixed:
+- Restored Sorare Floating Dock Anchor, Dailies checklist, and all on-page card overlays/tags (`sorareDetector.ts`, `sorareDomParser.ts`): `3.0.1-exp8` accidentally imported `cardTagsMath.ts` (shared with sidepanel chunks), causing Rollup to emit an ESM `import` at line 1 of `dist/content/sorareDetector.js` that Chrome rejects for classic content scripts. Inlined `isValidContentCardSlug` in `sorareDomParser.ts` and added an automated `dist/content/sorareDetector.js` classic-script invariant check to `scripts/verify.mjs`.
+
 ## 3.0.1-exp8 (2026-11-24)
 
 Added:
