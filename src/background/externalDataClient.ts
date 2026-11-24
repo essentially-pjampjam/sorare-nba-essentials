@@ -419,7 +419,7 @@ interface EspnByAthletePayload {
 
 /** ESPN season averages for every NBA player (one request, cached 10 min). */
 export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSeasonStats>> {
-  const cacheKey = "espn_player_season_stats_v2";
+  const cacheKey = "espn_player_season_stats_v3";
   const cached = await getCached<Record<string, PlayerSeasonStats>>(cacheKey);
   if (cached) return cached.value;
   const res = await fetch(
@@ -435,6 +435,14 @@ export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSea
   const iGp = indexOf("general", "gamesPlayed");
   const iPts = indexOf("offensive", "avgPoints");
   const iAst = indexOf("offensive", "avgAssists");
+  const i3pm = indexOf("offensive", "avgThreePointFieldGoalsMade");
+  const i3pa = indexOf("offensive", "avgThreePointFieldGoalsAttempted");
+  const i3pPct = indexOf("offensive", "threePointFieldGoalPct");
+  const iFtm = indexOf("offensive", "avgFreeThrowsMade");
+  const iFtPct = indexOf("offensive", "freeThrowPct");
+  const iFgm = indexOf("offensive", "avgFieldGoalsMade");
+  const iFgPct = indexOf("offensive", "fieldGoalPct");
+  const iTov = indexOf("offensive", "avgTurnovers");
   const iDd = indexOf("general", "doubleDouble");
   const iTd = indexOf("general", "tripleDouble");
   const iStl = indexOf("defensive", "avgSteals");
@@ -453,6 +461,14 @@ export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSea
       gamesPlayed: Number(g[iGp] ?? 0) || 0,
       avgPoints: Number(o[iPts] ?? 0) || 0,
       avgAssists: Number(o[iAst] ?? 0) || 0,
+      avgThreePointersMade: Number(o[i3pm] ?? 0) || 0,
+      avgThreePointersAttempted: Number(o[i3pa] ?? 0) || 0,
+      threePointPct: Number(o[i3pPct] ?? 0) || 0,
+      avgFreeThrowsMade: Number(o[iFtm] ?? 0) || 0,
+      freeThrowPct: Number(o[iFtPct] ?? 0) || 0,
+      avgFieldGoalsMade: Number(o[iFgm] ?? 0) || 0,
+      fieldGoalPct: Number(o[iFgPct] ?? 0) || 0,
+      avgTurnovers: Number(o[iTov] ?? 0) || 0,
       avgSteals: Number(d[iStl] ?? 0) || 0,
       avgBlocks: Number(d[iBlk] ?? 0) || 0,
       doubleDoubles: Number(g[iDd] ?? 0) || 0,

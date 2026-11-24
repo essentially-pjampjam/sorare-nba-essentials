@@ -52,14 +52,15 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
     ctx.stroke();
   }
 
+  const pal = data.annualPalette;
   const glowA = ctx.createRadialGradient(220, 90, 20, 220, 90, 560);
-  glowA.addColorStop(0, "rgba(217, 70, 239, 0.28)");
+  glowA.addColorStop(0, pal.canvasGlowA);
   glowA.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = glowA;
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
   const glowB = ctx.createRadialGradient(980, 580, 20, 980, 580, 520);
-  glowB.addColorStop(0, "rgba(236, 72, 153, 0.22)");
+  glowB.addColorStop(0, pal.canvasGlowB);
   glowB.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = glowB;
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -71,23 +72,23 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
 
   const bar = ctx.createLinearGradient(50, 20, CANVAS_W - 50, 20);
   bar.addColorStop(0, "rgba(255,255,255,0)");
-  bar.addColorStop(0.22, "#7e22ce");
-  bar.addColorStop(0.52, "#d946ef");
-  bar.addColorStop(0.82, "#ec4899");
+  bar.addColorStop(0.22, pal.canvasStops[0]);
+  bar.addColorStop(0.52, pal.canvasStops[1]);
+  bar.addColorStop(0.82, pal.canvasStops[2]);
   bar.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = bar;
   ctx.fillRect(50, 20, CANVAS_W - 100, 4);
 
   // Header
-  const pill = `${data.seasonLabel} SORARE NBA WRAPPED`;
+  const pill = `${data.wrappedYear} ${pal.editionLabel} • ${data.persona.archetype}`;
   ctx.font = "700 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   const pillW = Math.ceil(ctx.measureText(pill).width) + 26;
   roundRectPath(ctx, 54, 48, pillW, 30, 15);
-  ctx.fillStyle = "rgba(217, 70, 239, 0.22)";
+  ctx.fillStyle = pal.canvasPillBg;
   ctx.fill();
-  ctx.strokeStyle = "rgba(240, 171, 252, 0.52)";
+  ctx.strokeStyle = pal.canvasPillBorder;
   ctx.stroke();
-  ctx.fillStyle = "#fae8ff";
+  ctx.fillStyle = pal.canvasPillText;
   ctx.textBaseline = "middle";
   ctx.fillText(pill, 67, 63);
 
@@ -99,7 +100,7 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
   ctx.font = "600 18px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   ctx.fillStyle = "#94a3b8";
   const handle = data.username ? `@${data.username.replace(/^@/, "")}` : "Sorare NBA Manager";
-  ctx.fillText(`${handle}  •  ${data.subtitle}`, 54, 162, 820);
+  ctx.fillText(`${handle}  •  ${data.persona.slogan}`, 54, 162, 820);
 
   // Right summary pill
   ctx.textAlign = "right";
@@ -115,8 +116,8 @@ export function renderWrappedShareCanvas(data: WrappedSummaryData): HTMLCanvasEl
   const tiles = [
     {
       label: "GAME WEEKS TRACKED",
-      value: `${data.totalGameWeeks} GWs`,
-      sub: `${data.totalLineups} lineups • ${data.rewardedLineups} rewarded`,
+      value: `${data.totalGameWeeks} ${data.totalGameWeeks === 1 ? "GW" : "GWs"}`,
+      sub: `${data.totalLineups} ${data.totalLineups === 1 ? "lineup" : "lineups"} • ${data.rewardedLineups} rewarded`,
       color: "#7dd3fc",
     },
     {

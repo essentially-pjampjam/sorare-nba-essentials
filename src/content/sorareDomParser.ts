@@ -2251,6 +2251,58 @@ export function isScrapModeEntryButtonText(rawText: string): boolean {
 }
 
 /**
+ * Strictly identifies a per-card button/menuitem label that selects ONE gallery card for scrapping.
+ * NEVER matches confirmation buttons (e.g. "Scrap 5 cards", "Confirm", "Scrap for 250 Essence")
+ * or deselection/sell/list actions.
+ */
+export function isPerCardScrapSelectButtonText(
+  rawText: string,
+  inMultiSelectMode: boolean,
+): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 32) return false;
+  if (/\d/.test(clean)) return false;
+  if (
+    /\b(?:confirm|yes|submit|proceed|continue|essence|delete|burn|selected|unselect|deselect|remove|cancel|list|sell|buy|trade|seal|boost|info|detail|view|open)\b/.test(
+      clean,
+    )
+  ) {
+    return false;
+  }
+  if (/^(?:select to scrap|select for scrap|add to scrap|scrap|scrap card|scrap this card)$/.test(clean)) {
+    return true;
+  }
+  if (inMultiSelectMode && /^(?:select|select card|pick)$/.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detects Sorare's active multi-select scrap bar text (e.g. "1 selected", "3 cards selected",
+ * "Scrap (2)", "Scrap 2 cards") proving the gallery is currently in scrap selection mode.
+ */
+export function isScrapSelectionBarText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 80) return false;
+  return (
+    /\b\d+\s+(?:cards?\s+)?selected\b/.test(clean) ||
+    /\bscrap\s*\(\s*\d+\s*\)/.test(clean) ||
+    /\bscrap\s+\d+\s+cards?\b/.test(clean)
+  );
+}
+
+/**
+ * True when the current Sorare URL is viewing an individual card detail page or `?card=` drawer,
+ * where gallery-level "Select to scrap" controls do not exist.
+ */
+export function isCardDetailLocation(pathname: string, search: string): boolean {
+  if (/\/nba\/cards\/[^/?#]+/i.test(pathname)) return true;
+  if (/[?&]card=[^&]+/i.test(search)) return true;
+  return false;
+}
+
+/**
  * Extracts a positive per-card Set Scrap Essence value from a card tile's text
  * (e.g. "+45 Essence", "70 Essence", "+110 E", "45E"). Returns null when none found.
  */

@@ -25,6 +25,8 @@ import {
   MAX_REQUESTS_PER_MINUTE,
   MIN_REQUEST_SPACING_MS,
   NBA_26_DRAFT_TOP_30_SLUGS,
+  OAUTH_MODE_REQUESTS_PER_MINUTE,
+  OAUTH_MODE_SPACING_MS,
   RESERVED_USER_SLUGS,
   SORARE_NBA_CARD_URL,
 } from "../shared/constants";
@@ -90,10 +92,13 @@ import {
   clearCloudSession,
   extractSyncablePreferences,
   fetchPublicCloudTags,
+  loadSorareOAuthAccessToken,
   loginWithSorareOAuth,
   pullCloudSyncState,
   pushCloudCardTags,
   pushCloudSyncState,
+  refreshSorareOAuthAccessToken,
+  saveSorareOAuthTokens,
   startCloudBioAuth,
   verifyCloudBioAuth,
 } from "./cloudSyncClient";
@@ -232,15 +237,42 @@ watchLineupPages((snap) => {
   void recordProProgress(pageLineupsForHistory(snap.lineups), []);
 });
 
-function applyNetworkMode(settings: UserSettings): void {
-  const key = settings.sorareApiKey?.trim() ?? "";
-  sorareClient.setApiKey(key);
-  if (key) {
+function applyQueueLimitsFromClient(): void {
+  const tier = sorareClient.getAuthTier();
+  if (tier === "api_key") {
     // Pipeline up to 2 in-flight queries in Fast Mode while still strictly enforcing 45/min & 220ms spacing.
     queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 2);
+  } else if (tier === "oauth") {
+    // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 36/min.
+    queue.setLimits(OAUTH_MODE_REQUESTS_PER_MINUTE, OAUTH_MODE_SPACING_MS, 2);
   } else {
     queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
   }
+}
+
+async function syncOAuthBearerToClient(settings: UserSettings): Promise<void> {
+  if (!settings.cloudSyncUsername) {
+    sorareClient.setOAuthToken(null);
+    applyQueueLimitsFromClient();
+    return;
+  }
+  const workerUrl = resolveCloudWorkerUrl(undefined, settings.cloudSyncWorkerUrl);
+  const accessToken = await loadSorareOAuthAccessToken(workerUrl).catch(() => null);
+  sorareClient.setOAuthToken(accessToken, {
+    onRefresh: () => refreshSorareOAuthAccessToken(workerUrl),
+    onInvalidated: () => {
+      void saveSorareOAuthTokens(null);
+      applyQueueLimitsFromClient();
+    },
+  });
+  applyQueueLimitsFromClient();
+}
+
+function applyNetworkMode(settings: UserSettings): void {
+  const key = settings.sorareApiKey?.trim() ?? "";
+  sorareClient.setApiKey(key);
+  applyQueueLimitsFromClient();
+  void syncOAuthBearerToClient(settings);
 }
 
 function ensureWatchlistAlarm(): void {
@@ -492,7 +524,8 @@ async function loadSettings(): Promise<UserSettings> {
         cardTags: sanitizeCardTagsMap(stored.cardTags),
       };
 
-  applyNetworkMode(merged);
+  sorareClient.setApiKey(merged.sorareApiKey?.trim() ?? "");
+  await syncOAuthBearerToClient(merged);
   return merged;
 }
 
@@ -778,7 +811,13 @@ async function scanUserCollections(
     phase: "collections",
     completed: 0,
     total: 1,
-    message: `${sorareClient.hasApiKey() ? "Fast Mode" : "Safe Mode"}: loading ${inSeasonOnly ? "active-season" : "all-season"} ${rarity.replace("_", " ")} collections...`,
+    message: `${
+      sorareClient.getAuthTier() === "api_key"
+        ? "Fast Mode"
+        : sorareClient.getAuthTier() === "oauth"
+          ? "OAuth Mode"
+          : "Safe Mode"
+    }: loading ${inSeasonOnly ? "active-season" : "all-season"} ${rarity.replace("_", " ")} collections...`,
   });
 
   const missingSlotsByCollection: Record<string, MissingSlot[]> = {};
@@ -938,7 +977,7 @@ async function priceCollectionsBatch(
   const nextPricedSlugs = new Set(current.pricedCollectionSlugs);
   const newPrices = { ...current.marketPrices };
 
-  const chunkSize = sorareClient.hasApiKey() ? 8 : 5;
+  const chunkSize = sorareClient.hasElevatedAuth() ? 8 : 5;
   for (let start = 0; start < targets.length; start += chunkSize) {
     if (signal.aborted) break;
     const slice = targets.slice(start, start + chunkSize);
@@ -2315,6 +2354,8 @@ async function handleMessage(
       }
       case "CLOUD_LOGOUT": {
         await clearCloudSession();
+        sorareClient.setOAuthToken(null);
+        applyQueueLimitsFromClient();
         await saveSettings(
           { cloudSyncUsername: "", cloudSyncUserId: "", cloudLastSyncedAtIso: "" },
           { skipCloudSync: true },
@@ -2326,7 +2367,7 @@ async function handleMessage(
         const workerUrl = resolveCloudWorkerUrl(msg.workerUrl, current.cloudSyncWorkerUrl);
         const loginRes = await loginWithSorareOAuth(workerUrl);
         const merged = await pullAndMergeCloudState(workerUrl);
-        await saveSettings(
+        const saved = await saveSettings(
           {
             cloudSyncWorkerUrl: workerUrl,
             cloudSyncUsername: loginRes.username,
@@ -2334,6 +2375,7 @@ async function handleMessage(
           },
           { skipCloudSync: true },
         );
+        await syncOAuthBearerToClient(saved);
         await syncCloudFullStateNow(workerUrl);
         return { ok: true, data: { ...loginRes, restored: merged.restored } };
       }
@@ -2447,7 +2489,8 @@ async function handleMessage(
           const onSetCardsPage = Boolean(
             activeTab.url &&
               isAllowedSorareUrl(activeTab.url) &&
-              /\/nba\/series\/my-cards\/cards\/common/i.test(activeTab.url),
+              /\/nba\/series\/my-cards\/cards\/common/i.test(activeTab.url) &&
+              !/[?&]card=/i.test(activeTab.url),
           );
           if (!onSetCardsPage) {
             await chrome.tabs.update(activeTab.id, { url: targetUrl });

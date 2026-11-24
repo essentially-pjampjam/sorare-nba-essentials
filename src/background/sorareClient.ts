@@ -192,6 +192,9 @@ function parseAuctionPriceCents(
 export class SorareClient {
   private readonly queue: RateLimitQueue;
   private apiKey = "";
+  private oauthToken = "";
+  private onRefreshOAuth: (() => Promise<string | null>) | null = null;
+  private onOAuthInvalidated: (() => void) | null = null;
 
   constructor(queue: RateLimitQueue) {
     this.queue = queue;
@@ -205,6 +208,63 @@ export class SorareClient {
     return this.apiKey.length > 0;
   }
 
+  setOAuthToken(
+    token: string | null,
+    hooks?: {
+      onRefresh?: () => Promise<string | null>;
+      onInvalidated?: () => void;
+    },
+  ): void {
+    this.oauthToken = (token ?? "").trim();
+    if (hooks?.onRefresh !== undefined) {
+      this.onRefreshOAuth = hooks.onRefresh;
+    }
+    if (hooks?.onInvalidated !== undefined) {
+      this.onOAuthInvalidated = hooks.onInvalidated;
+    }
+  }
+
+  hasOAuthToken(): boolean {
+    return this.oauthToken.length > 0;
+  }
+
+  /** True when either a personal APIKEY or a signed-in Sorare OAuth Bearer token lifts the 500-complexity / 20-rpm public cap. */
+  hasElevatedAuth(): boolean {
+    return this.hasApiKey() || this.hasOAuthToken();
+  }
+
+  getAuthTier(): "api_key" | "oauth" | "public" {
+    if (this.hasApiKey()) return "api_key";
+    if (this.hasOAuthToken()) return "oauth";
+    return "public";
+  }
+
+  private async executeGraphQLFetch(
+    query: string,
+    variables: Record<string, unknown>,
+    useBearer: boolean,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (this.apiKey) {
+      headers["APIKEY"] = this.apiKey;
+    } else if (useBearer && this.oauthToken) {
+      headers["Authorization"] = `Bearer ${this.oauthToken}`;
+    }
+
+    return fetch(SORARE_GRAPHQL_URL, {
+      method: "POST",
+      headers,
+      // Keep extension calls isolated from the user's sorare.com browser session cookies
+      credentials: "omit",
+      signal: combineWithTimeout(signal, 20_000),
+      body: JSON.stringify({ query, variables }),
+    });
+  }
+
   async postGraphQL<T>(
     query: string,
     variables: Record<string, unknown>,
@@ -213,22 +273,24 @@ export class SorareClient {
   ): Promise<T> {
     return this.queue.enqueue(
       async () => {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        };
-        if (this.apiKey) {
-          headers["APIKEY"] = this.apiKey;
-        }
+        const usingBearer = !this.apiKey && this.oauthToken.length > 0;
+        let response = await this.executeGraphQLFetch(query, variables, usingBearer, signal);
 
-        const response = await fetch(SORARE_GRAPHQL_URL, {
-          method: "POST",
-          headers,
-          // Keep extension calls isolated from the user's sorare.com browser session cookies
-          credentials: "omit",
-          signal: combineWithTimeout(signal, 20_000),
-          body: JSON.stringify({ query, variables }),
-        });
+        // If an OAuth Bearer token expired/revoked (HTTP 401), try refreshing once then gracefully fall back.
+        if (response.status === 401 && usingBearer) {
+          const refreshed = this.onRefreshOAuth
+            ? await this.onRefreshOAuth().catch(() => null)
+            : null;
+          if (refreshed) {
+            this.oauthToken = refreshed;
+            response = await this.executeGraphQLFetch(query, variables, true, signal);
+          }
+          if (response.status === 401) {
+            this.oauthToken = "";
+            this.onOAuthInvalidated?.();
+            response = await this.executeGraphQLFetch(query, variables, false, signal);
+          }
+        }
 
         if (response.status === 429) {
           const retryAfter = response.headers.get("Retry-After");
@@ -268,7 +330,7 @@ export class SorareClient {
       cardCounts: CardCounts | null,
     ) => void,
   ): Promise<{ collections: CollectionRaw[]; cardCounts: CardCounts | null }> {
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const pageSize = useFast ? 30 : 8;
     // Omit nested `bonusThresholds` in unauthenticated list queries to stay well below complexity 500
     const query = `
@@ -537,7 +599,7 @@ export class SorareClient {
       }
     }
 
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const groupedPageSize = useFast ? 40 : 25;
     const groupedQuery = `
       query GroupedTeamFloor($filters: [SearchFilterInput!], $query: String, $pageSize: Int!) {
@@ -990,7 +1052,7 @@ export class SorareClient {
     worker: (item: T) => Promise<void>,
   ): Promise<void> {
     if (items.length === 0) return;
-    const workerCount = this.hasApiKey() ? Math.min(2, items.length) : 1;
+    const workerCount = this.hasElevatedAuth() ? Math.min(2, items.length) : 1;
     let nextIndex = 0;
     let fatalError: unknown = null;
 
@@ -1029,7 +1091,7 @@ export class SorareClient {
     currentLineups: CurrentLineupEntry[];
     leaderboardBenchmarks: LeaderboardBenchmark[];
   }> {
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const proExtraFields = useFast
       ? `
               powerBreakdown {
@@ -1396,7 +1458,7 @@ export class SorareClient {
     const special = discovered.map((d) => d.slug).filter((slug) => /^[a-z0-9-]+$/.test(slug));
     const slugs = Array.from(new Set([...special, ...liveSlugs, ...standard])).slice(0, 10);
     if (slugs.length === 0) return [];
-    const withOdds = this.hasApiKey();
+    const withOdds = this.hasElevatedAuth();
     type Odds = Array<{ gameplayTier: string; probabilityBasisPoint: number }> | null;
     interface RawPack {
       slug: string;
@@ -1890,8 +1952,8 @@ export class SorareClient {
       } | null;
     }
 
-    const pageSize = this.hasApiKey() ? 50 : 18;
-    const maxPages = this.hasApiKey() ? 6 : 5;
+    const pageSize = this.hasElevatedAuth() ? 50 : 18;
+    const maxPages = this.hasElevatedAuth() ? 6 : 5;
     const out: QuestCardSummary[] = [];
     let after: string | null = null;
     let pages = 0;
@@ -2152,7 +2214,7 @@ export class SorareClient {
       };
     }
 
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const hydrateChunkSize = useFast ? 35 : 10; // 10 cards ~ complexity 470 without a key (12 = 517)
     const auctionChunkSize = useFast ? 35 : 10;
     const activeSeasonStr = String(getActiveNbaSeasonYear());
@@ -2585,7 +2647,7 @@ export class SorareClient {
     const proCards = cards.filter((c) => c.rarity !== "common").slice(0, 30);
     if (proCards.length === 0) return [];
 
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const chunkSize = useFast ? 10 : 6;
     const query = `
       query CardOwnershipPnl($slugs: [String!]!) {

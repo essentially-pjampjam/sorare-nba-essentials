@@ -472,6 +472,14 @@ export interface PlayerSeasonStats {
   avgAssists?: number;
   avgSteals?: number;
   avgBlocks?: number;
+  avgThreePointersMade?: number;
+  avgThreePointersAttempted?: number;
+  threePointPct?: number;
+  avgFreeThrowsMade?: number;
+  freeThrowPct?: number;
+  avgFieldGoalsMade?: number;
+  fieldGoalPct?: number;
+  avgTurnovers?: number;
   /** Season double-doubles / triple-doubles (ESPN `general.doubleDouble` / `tripleDouble`). */
   doubleDoubles?: number;
   tripleDoubles?: number;
@@ -547,6 +555,12 @@ export interface RawPickerTaskSnapshot {
   slug: string;
   picks: number;
   state: string;
+  /** Structured Sorare DecisivePlayerPickerTask decisive action keys when exposed in Apollo cache (e.g. ["three_pointers"], ["rebounds"]). */
+  decisiveActions?: string[];
+  /** Structured numeric stat threshold from DecisivePlayerPickerTask.target when present. */
+  statTarget?: number;
+  /** Structured overperformance delta from DecisivePlayerPickerTask.overperform.by (default 7). */
+  overperformBy?: number;
   /** Number of picks/appearances already submitted for this task (when present in Apollo cache). */
   pickedCount?: number;
   /** True when Apollo cache shows the task has submitted picks/lineup or a completed/claimed state. */

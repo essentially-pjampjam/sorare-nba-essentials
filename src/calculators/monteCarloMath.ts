@@ -67,6 +67,30 @@ function nextStandardNormal(rand: () => number): number {
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/**
+ * Calibrates a peak-of-GW projected mean back to the underlying single-game mean
+ * so `simulateLineupMonteCarlo`'s `max(G_1..G_k)` matches the expected peak projection
+ * instead of over-inflating 2G-4G or high-CV cards.
+ *
+ * Expected max of k standard normals: E[M_1]=0, E[M_2]=0.5642, E[M_3]=0.8463, E[M_4]=1.0294.
+ */
+export function calibrateSingleGameMeanForPeakMc(
+  peakMeanBeforePower: number,
+  gamesInWindow: number,
+  cv = 0.34,
+): number {
+  if (!(peakMeanBeforePower > 0) || gamesInWindow <= 0) return 0;
+  const k = Math.max(1, Math.min(5, Math.floor(gamesInWindow)));
+  if (k === 1) return peakMeanBeforePower;
+  const safeCv = Math.max(0.12, Math.min(0.85, Number.isFinite(cv) ? cv : 0.34));
+  const sigma = Math.sqrt(Math.log(1 + safeCv * safeCv));
+  const expectedMaxZ = k === 2 ? 0.5642 : k === 3 ? 0.8463 : k === 4 ? 1.0294 : 1.163;
+  // For LogNormal(mu, sigma^2), E[max(G_1..G_k)] / E[G_1] ~= exp(expectedMaxZ * sigma - 0.5 * sigma^2)
+  // clamped slightly above 1.0 so higher-game slates still have higher expected peak.
+  const ratio = Math.max(1.04, Math.min(1.65, Math.exp(expectedMaxZ * sigma - 0.35 * sigma * sigma)));
+  return peakMeanBeforePower / ratio;
+}
+
 function percentile(sorted: Float64Array, p: number): number {
   if (sorted.length === 0) return 0;
   const idx = Math.max(0, Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1))));

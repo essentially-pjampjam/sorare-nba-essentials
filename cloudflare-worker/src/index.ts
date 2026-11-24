@@ -64,9 +64,53 @@ const USERNAME_RE = /^[a-z0-9_-]{2,40}$/;
 const CARD_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,139}$/i;
 const SORARE_GRAPHQL_URL = "https://api.sorare.com/graphql";
 const SORARE_OAUTH_TOKEN_URL = "https://api.sorare.com/oauth/token";
+const SORARE_OAUTH_USER_AGENT = "sorare-nba-essentials-oauth/3.0";
 const DEFAULT_OAUTH_CLIENT_ID = "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8";
 const DEFAULT_OAUTH_REDIRECT_URI =
   "https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback";
+
+function parseRetryAfterSeconds(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const trimmed = headerVal.trim();
+  const secs = Number(trimmed);
+  if (Number.isFinite(secs) && secs >= 0) return Math.min(300, Math.ceil(secs));
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const delta = Math.ceil((dateMs - Date.now()) / 1000);
+    return delta > 0 ? Math.min(300, delta) : 1;
+  }
+  return null;
+}
+
+async function fetchSorareWith429Retry(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 12_000,
+): Promise<Response> {
+  const headers = new Headers(init.headers ?? {});
+  if (!headers.has("User-Agent")) {
+    headers.set("User-Agent", SORARE_OAUTH_USER_AGENT);
+  }
+  const first = await fetch(url, {
+    ...init,
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (first.status !== 429) return first;
+
+  const retryAfterSec = parseRetryAfterSeconds(first.headers.get("Retry-After"));
+  // Only auto-retry once if the requested delay is short (<= 4s); longer windows should fail fast with Retry-After.
+  if (retryAfterSec !== null && retryAfterSec > 4) {
+    return first;
+  }
+  const waitMs = retryAfterSec !== null ? Math.max(500, retryAfterSec * 1000) : 1200;
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+  return fetch(url, {
+    ...init,
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -415,21 +459,49 @@ export default {
       }).toString();
 
       let accessToken = "";
+      let refreshToken: string | null = null;
+      let expiresIn: number | null = null;
       try {
-        const tokenRes = await fetch(SORARE_OAUTH_TOKEN_URL, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            Accept: "application/json",
+        const tokenRes = await fetchSorareWith429Retry(
+          SORARE_OAUTH_TOKEN_URL,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              Accept: "application/json",
+            },
+            body: formBody,
           },
-          body: formBody,
-          signal: AbortSignal.timeout(12_000),
-        });
+          12_000,
+        );
+        if (tokenRes.status === 429) {
+          const retrySec = parseRetryAfterSeconds(tokenRes.headers.get("Retry-After")) ?? 30;
+          return json(
+            {
+              error: `Sorare OAuth is temporarily rate-limiting sign-in attempts (429). Wait ~${retrySec}s and click Sign in again.`,
+              retryAfterSeconds: retrySec,
+            },
+            429,
+            { "Retry-After": String(retrySec) },
+          );
+        }
         if (!tokenRes.ok) {
           return json({ error: `Sorare token exchange rejected (${tokenRes.status}).` }, 401);
         }
-        const tokenData = (await tokenRes.json()) as { access_token?: string };
+        const tokenData = (await tokenRes.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        };
         accessToken = typeof tokenData.access_token === "string" ? tokenData.access_token : "";
+        refreshToken =
+          typeof tokenData.refresh_token === "string" && tokenData.refresh_token.trim()
+            ? tokenData.refresh_token.trim()
+            : null;
+        expiresIn =
+          typeof tokenData.expires_in === "number" && Number.isFinite(tokenData.expires_in) && tokenData.expires_in > 0
+            ? Math.floor(tokenData.expires_in)
+            : null;
       } catch {
         return json({ error: "Failed to contact Sorare OAuth endpoint." }, 502);
       }
@@ -441,18 +513,32 @@ export default {
       let sorareUserId = "";
       let nickname: string | null = null;
       try {
-        const meRes = await fetch(SORARE_GRAPHQL_URL, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-            Authorization: `Bearer ${accessToken}`,
+        const meRes = await fetchSorareWith429Retry(
+          SORARE_GRAPHQL_URL,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              query: "query CurrentOAuthUser { currentUser { id slug nickname } }",
+            }),
           },
-          body: JSON.stringify({
-            query: "query CurrentOAuthUser { currentUser { id slug nickname } }",
-          }),
-          signal: AbortSignal.timeout(10_000),
-        });
+          10_000,
+        );
+        if (meRes.status === 429) {
+          const retrySec = parseRetryAfterSeconds(meRes.headers.get("Retry-After")) ?? 30;
+          return json(
+            {
+              error: `Sorare API rate-limited identity verification (429). Wait ~${retrySec}s and try again.`,
+              retryAfterSeconds: retrySec,
+            },
+            429,
+            { "Retry-After": String(retrySec) },
+          );
+        }
         if (!meRes.ok) {
           return json({ error: "Failed to verify Sorare identity after OAuth." }, 502);
         }
@@ -489,7 +575,93 @@ export default {
         username: slug,
         userId: sorareUserId,
         nickname,
+        // Returned directly over HTTPS so the extension can seal them locally (never stored in D1).
+        sorareAccessToken: accessToken,
+        ...(refreshToken ? { sorareRefreshToken: refreshToken } : {}),
+        ...(expiresIn !== null ? { sorareExpiresIn: expiresIn } : {}),
       });
+    }
+
+    // 2c. Authenticated Sorare OAuth2 Refresh Token Proxy (keeps SORARE_CLIENT_SECRET server-side, stores nothing in D1)
+    if (request.method === "POST" && path === "/api/auth/oauth/refresh") {
+      if (!env.JWT_SECRET || !env.SORARE_CLIENT_SECRET) {
+        return json({ error: "Worker OAuth secrets are not configured." }, 500);
+      }
+      const authHeader = request.headers.get("Authorization") ?? "";
+      const jwt = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const claims = jwt ? await verifyJwt(jwt, env.JWT_SECRET) : null;
+      if (!claims) {
+        return json({ error: "Unauthorized. Sign in with Sorare first." }, 401);
+      }
+      const allowed = await checkRateLimit(env.DB, `oauth_refresh:${claims.sub}`, 12, 10 * 60_000);
+      if (!allowed) return json({ error: "Too many OAuth refresh requests." }, 429);
+
+      const body = (await request.json().catch(() => ({}))) as { refreshToken?: string };
+      const refreshTokenIn = typeof body.refreshToken === "string" ? body.refreshToken.trim() : "";
+      if (!refreshTokenIn) {
+        return json({ error: "Missing refreshToken." }, 400);
+      }
+
+      const clientId = env.SORARE_OAUTH_CLIENT_ID ?? DEFAULT_OAUTH_CLIENT_ID;
+      const formBody = new URLSearchParams({
+        client_id: clientId,
+        client_secret: env.SORARE_CLIENT_SECRET,
+        refresh_token: refreshTokenIn,
+        grant_type: "refresh_token",
+      }).toString();
+
+      try {
+        const tokenRes = await fetchSorareWith429Retry(
+          SORARE_OAUTH_TOKEN_URL,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              Accept: "application/json",
+            },
+            body: formBody,
+          },
+          12_000,
+        );
+        if (tokenRes.status === 429) {
+          const retrySec = parseRetryAfterSeconds(tokenRes.headers.get("Retry-After")) ?? 30;
+          return json(
+            {
+              error: `Sorare OAuth refresh rate-limited (429). Wait ~${retrySec}s.`,
+              retryAfterSeconds: retrySec,
+            },
+            429,
+            { "Retry-After": String(retrySec) },
+          );
+        }
+        if (!tokenRes.ok) {
+          return json({ error: `Sorare token refresh rejected (${tokenRes.status}).` }, 401);
+        }
+        const tokenData = (await tokenRes.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        };
+        const nextAccess = typeof tokenData.access_token === "string" ? tokenData.access_token : "";
+        if (!nextAccess) {
+          return json({ error: "Sorare refresh response missing access token." }, 401);
+        }
+        const nextRefresh =
+          typeof tokenData.refresh_token === "string" && tokenData.refresh_token.trim()
+            ? tokenData.refresh_token.trim()
+            : refreshTokenIn;
+        const nextExpires =
+          typeof tokenData.expires_in === "number" && Number.isFinite(tokenData.expires_in) && tokenData.expires_in > 0
+            ? Math.floor(tokenData.expires_in)
+            : null;
+        return json({
+          sorareAccessToken: nextAccess,
+          sorareRefreshToken: nextRefresh,
+          ...(nextExpires !== null ? { sorareExpiresIn: nextExpires } : {}),
+        });
+      } catch {
+        return json({ error: "Failed to contact Sorare OAuth refresh endpoint." }, 502);
+      }
     }
 
     // 3. Authenticated PUT /api/tags (strict enum + max tags anti-bloat guardrail)

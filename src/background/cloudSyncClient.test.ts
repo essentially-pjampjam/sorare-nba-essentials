@@ -23,11 +23,14 @@ vi.mock("./secretStore", async (importOriginal) => {
 import {
   clearCloudSession,
   loadCloudJwt,
+  loadSorareOAuthAccessToken,
   loginWithSorareOAuth,
   pullCloudSyncState,
   pushCloudSyncState,
   saveCloudJwt,
 } from "./cloudSyncClient";
+import { RateLimitQueue } from "./rateLimitQueue";
+import { SorareClient } from "./sorareClient";
 
 describe("cloudSyncClient encrypted JWT & OAuth flow", () => {
   const store = new Map<string, unknown>();
@@ -178,5 +181,79 @@ describe("cloudSyncClient encrypted JWT & OAuth flow", () => {
       pullCloudSyncState("https://sorare-nba-essentials-tags.pps-essentials.workers.dev"),
     ).rejects.toThrow(/session expired/i);
     expect(await loadCloudJwt()).toBeNull();
+  });
+
+  it("surfaces actionable 429 message on OAuth rate limit and seals Sorare OAuth tokens on success", async () => {
+    const workerUrl = "https://sorare-nba-essentials-tags.pps-essentials.workers.dev";
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: "Sorare OAuth is temporarily rate-limiting sign-in attempts (429). Wait ~25s and click Sign in again.",
+            retryAfterSeconds: 25,
+          }),
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "25" } },
+        ),
+    ) as unknown as typeof fetch;
+
+    await expect(loginWithSorareOAuth(workerUrl)).rejects.toThrow(/Wait ~25s/i);
+
+    // On 200 with sorareAccessToken, seals it locally and clears it on clearCloudSession()
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            token: "oauth.jwt.token",
+            username: "pjampjam",
+            userId: "user-42",
+            sorareAccessToken: "sorare-bearer-xyz",
+            sorareRefreshToken: "sorare-refresh-abc",
+            sorareExpiresIn: 7200,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    ) as unknown as typeof fetch;
+
+    await loginWithSorareOAuth(workerUrl);
+    expect(await loadSorareOAuthAccessToken(workerUrl)).toBe("sorare-bearer-xyz");
+    expect(typeof store.get("jamassist_sorare_oauth_v1")).toBe("object");
+
+    await clearCloudSession();
+    expect(await loadSorareOAuthAccessToken(workerUrl)).toBeNull();
+  });
+
+  it("SorareClient sends OAuth Bearer when no API key is set and falls back cleanly on HTTP 401", async () => {
+    const queue = new RateLimitQueue({ maxPerMinute: 100, minSpacingMs: 0 });
+    const client = new SorareClient(queue);
+    const seenHeaders: Array<Record<string, string>> = [];
+    let call = 0;
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      call += 1;
+      seenHeaders.push((init?.headers as Record<string, string>) ?? {});
+      if (call === 1) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      return new Response(JSON.stringify({ data: { ok: true } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    let invalidated = false;
+    client.setOAuthToken("stale-bearer", {
+      onRefresh: async () => null,
+      onInvalidated: () => {
+        invalidated = true;
+      },
+    });
+    expect(client.getAuthTier()).toBe("oauth");
+    expect(client.hasElevatedAuth()).toBe(true);
+
+    const data = await client.postGraphQL<{ ok: boolean }>("query { ok }", {});
+    expect(data.ok).toBe(true);
+    expect(seenHeaders[0].Authorization).toBe("Bearer stale-bearer");
+    expect(seenHeaders[1].Authorization).toBeUndefined();
+    expect(invalidated).toBe(true);
+    expect(client.getAuthTier()).toBe("public");
   });
 });

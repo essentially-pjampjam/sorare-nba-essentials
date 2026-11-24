@@ -143,8 +143,8 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     return (
       /^(classic|in-season):/i.test(desc) ||
       /\b(xp|limited|rare|super\s*rare|unique)\b/i.test(desc) ||
-      /\b(classic|pro|limited|rare|playmaker|rebound|double|triple)\b/.test(slug) ||
-      /\b(playmaker|rebound|double[- ]double|triple[- ]double)\b/.test(title) ||
+      /\b(classic|pro|limited|rare|playmaker|rebound|double|triple|sharpshooter|three|3pt|3pm|scorer|steal|block|stock|defender|lockdown|rim|glass|dimer|free.?throw)\b/.test(slug) ||
+      /\b(playmaker|rebound|double[- ]double|triple[- ]double|sharpshooter|three[- ]pointer|scorer|defender|lockdown|rim\s*protector|pickpocket|thief|glass|dimer|stocks)\b/.test(title) ||
       t.picks > 1
     );
   };
@@ -253,6 +253,22 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
       (lineupSubmitted && picks <= 1) ||
       (target !== null && target > 0 && progress !== null && progress >= target);
 
+    const rawDecisive = Array.isArray(t.decisiveActions)
+      ? t.decisiveActions.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : [];
+    const statTarget =
+      typeof t.target === "number" &&
+      Number.isFinite(t.target) &&
+      t.target > 0 &&
+      (mode.toUpperCase() === "DECISIVE" || rawDecisive.length > 0 || t.maxAppearancesCount !== undefined)
+        ? t.target
+        : undefined;
+    const overperformObj = deref(t.overperform);
+    const overperformBy =
+      overperformObj && typeof overperformObj.by === "number" && Number.isFinite(overperformObj.by)
+        ? overperformObj.by
+        : undefined;
+
     const nextTask: RawPickerTaskSnapshot = {
       title,
       description,
@@ -260,6 +276,9 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
       slug,
       picks,
       state,
+      ...(rawDecisive.length > 0 ? { decisiveActions: rawDecisive } : {}),
+      ...(statTarget !== undefined ? { statTarget } : {}),
+      ...(overperformBy !== undefined ? { overperformBy } : {}),
       ...(pickedCount > 0 ? { pickedCount } : {}),
       ...(submitted ? { submitted: true } : {}),
     };

@@ -21,6 +21,16 @@ import { getCached, setCached } from "./cache";
 import { decryptSecret, isEncryptedSecret, sealForStorage } from "./secretStore";
 
 const CLOUD_JWT_STORAGE_KEY = "jamassist_cloud_jwt_v1";
+const SORARE_OAUTH_TOKENS_STORAGE_KEY = "jamassist_sorare_oauth_v1";
+
+export interface StoredSorareOAuthTokens {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAtMs?: number;
+}
+
+let inFlightOAuthLogin: Promise<CloudOAuthLoginResult> | null = null;
+let inFlightSorareRefresh: Promise<string | null> | null = null;
 
 export function extractSyncablePreferences(settings: UserSettings): CloudSyncPreferences {
   return {
@@ -49,71 +59,224 @@ function randomOAuthStateHex(): string {
 export async function loginWithSorareOAuth(
   workerUrlRaw: string,
 ): Promise<CloudOAuthLoginResult> {
-  const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
-  if (!baseUrl) {
-    throw new Error("Configure your HTTPS Cloudflare Worker URL first before signing in with Sorare.");
+  if (inFlightOAuthLogin) {
+    return inFlightOAuthLogin;
   }
-  if (!chrome.identity?.launchWebAuthFlow || !chrome.identity?.getRedirectURL) {
-    throw new Error("Chrome identity API is unavailable in this browser context.");
-  }
+  const run = (async (): Promise<CloudOAuthLoginResult> => {
+    const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
+    if (!baseUrl) {
+      throw new Error("Configure your HTTPS Cloudflare Worker URL first before signing in with Sorare.");
+    }
+    if (!chrome.identity?.launchWebAuthFlow || !chrome.identity?.getRedirectURL) {
+      throw new Error("Chrome identity API is unavailable in this browser context.");
+    }
 
-  const state = randomOAuthStateHex();
-  const redirectUri = chrome.identity.getRedirectURL(SORARE_OAUTH_CALLBACK_PATH);
-  const authUrl = new URL(SORARE_OAUTH_AUTHORIZE_URL);
-  authUrl.searchParams.set("client_id", SORARE_OAUTH_CLIENT_ID);
-  authUrl.searchParams.set("redirect_uri", redirectUri);
-  authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("scope", "");
-  authUrl.searchParams.set("state", state);
+    const state = randomOAuthStateHex();
+    const redirectUri = chrome.identity.getRedirectURL(SORARE_OAUTH_CALLBACK_PATH);
+    const authUrl = new URL(SORARE_OAUTH_AUTHORIZE_URL);
+    authUrl.searchParams.set("client_id", SORARE_OAUTH_CLIENT_ID);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("scope", "");
+    authUrl.searchParams.set("state", state);
 
-  const callbackUrlStr = await chrome.identity.launchWebAuthFlow({
-    url: authUrl.toString(),
-    interactive: true,
-  });
-  if (!callbackUrlStr) {
-    throw new Error("Sorare login was cancelled.");
-  }
+    const callbackUrlStr = await chrome.identity.launchWebAuthFlow({
+      url: authUrl.toString(),
+      interactive: true,
+    });
+    if (!callbackUrlStr) {
+      throw new Error("Sorare login was cancelled.");
+    }
 
-  const parsed = new URL(callbackUrlStr);
-  const oauthError = parsed.searchParams.get("error");
-  if (oauthError) {
-    throw new Error(`Sorare OAuth denied: ${oauthError}`);
-  }
-  const returnedState = parsed.searchParams.get("state");
-  if (!returnedState || returnedState !== state) {
-    throw new Error("Sorare OAuth state mismatch. Please retry sign-in.");
-  }
-  const code = parsed.searchParams.get("code")?.trim();
-  if (!code) {
-    throw new Error("Missing authorization code from Sorare callback.");
-  }
+    const parsed = new URL(callbackUrlStr);
+    const oauthError = parsed.searchParams.get("error");
+    if (oauthError) {
+      throw new Error(`Sorare OAuth denied: ${oauthError}`);
+    }
+    const returnedState = parsed.searchParams.get("state");
+    if (!returnedState || returnedState !== state) {
+      throw new Error("Sorare OAuth state mismatch. Please retry sign-in.");
+    }
+    const code = parsed.searchParams.get("code")?.trim();
+    if (!code) {
+      throw new Error("Missing authorization code from Sorare callback.");
+    }
 
-  const res = await fetch(`${baseUrl}/api/auth/oauth/exchange`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, redirectUri }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  const payload = (await res.json().catch(() => ({}))) as {
-    token?: string;
-    username?: string;
-    userId?: string;
-    nickname?: string;
-    error?: string;
-  };
-  if (!res.ok || !payload.token || !payload.username) {
-    throw new Error(
-      payload.error || `Sorare OAuth exchange failed (${res.status}).`,
-    );
-  }
+    const res = await fetch(`${baseUrl}/api/auth/oauth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, redirectUri }),
+      signal: AbortSignal.timeout(18_000),
+    });
+    const payload = (await res.json().catch(() => ({}))) as {
+      token?: string;
+      username?: string;
+      userId?: string;
+      nickname?: string;
+      sorareAccessToken?: string;
+      sorareRefreshToken?: string;
+      sorareExpiresIn?: number;
+      retryAfterSeconds?: number;
+      error?: string;
+    };
+    if (res.status === 429) {
+      const waitSec =
+        typeof payload.retryAfterSeconds === "number" && payload.retryAfterSeconds > 0
+          ? payload.retryAfterSeconds
+          : Number(res.headers.get("Retry-After")) || 30;
+      throw new Error(
+        payload.error ||
+          `Sorare OAuth is temporarily rate-limiting sign-in attempts (429). Wait ~${Math.ceil(waitSec)}s and click Sign in again.`,
+      );
+    }
+    if (!res.ok || !payload.token || !payload.username) {
+      throw new Error(
+        payload.error || `Sorare OAuth exchange failed (${res.status}).`,
+      );
+    }
 
-  await saveCloudJwt(payload.token);
-  return {
-    username: payload.username.trim().toLowerCase(),
-    userId: payload.userId ?? payload.username.trim().toLowerCase(),
-    nickname: payload.nickname,
-    verified: true,
-  };
+    await saveCloudJwt(payload.token);
+    if (typeof payload.sorareAccessToken === "string" && payload.sorareAccessToken.trim()) {
+      const expiresAtMs =
+        typeof payload.sorareExpiresIn === "number" && payload.sorareExpiresIn > 0
+          ? Date.now() + payload.sorareExpiresIn * 1000
+          : undefined;
+      await saveSorareOAuthTokens({
+        accessToken: payload.sorareAccessToken.trim(),
+        ...(payload.sorareRefreshToken?.trim()
+          ? { refreshToken: payload.sorareRefreshToken.trim() }
+          : {}),
+        ...(expiresAtMs ? { expiresAtMs } : {}),
+      });
+    }
+    return {
+      username: payload.username.trim().toLowerCase(),
+      userId: payload.userId ?? payload.username.trim().toLowerCase(),
+      nickname: payload.nickname,
+      verified: true,
+    };
+  })();
+
+  inFlightOAuthLogin = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightOAuthLogin === run) {
+      inFlightOAuthLogin = null;
+    }
+  }
+}
+
+export async function saveSorareOAuthTokens(
+  tokens: StoredSorareOAuthTokens | null,
+): Promise<void> {
+  if (!tokens || !tokens.accessToken) {
+    await chrome.storage.local.remove(SORARE_OAUTH_TOKENS_STORAGE_KEY);
+    return;
+  }
+  const sealed = await sealForStorage(JSON.stringify(tokens));
+  await chrome.storage.local.set({ [SORARE_OAUTH_TOKENS_STORAGE_KEY]: sealed });
+}
+
+export async function loadSorareOAuthTokens(): Promise<StoredSorareOAuthTokens | null> {
+  try {
+    const res = await chrome.storage.local.get(SORARE_OAUTH_TOKENS_STORAGE_KEY);
+    const raw = res[SORARE_OAUTH_TOKENS_STORAGE_KEY];
+    if (!raw) return null;
+    let jsonStr: string | null = null;
+    if (isEncryptedSecret(raw)) {
+      jsonStr = await decryptSecret(raw);
+    } else if (typeof raw === "string") {
+      jsonStr = raw;
+    }
+    if (!jsonStr) return null;
+    const parsed = JSON.parse(jsonStr) as Partial<StoredSorareOAuthTokens>;
+    if (typeof parsed.accessToken !== "string" || !parsed.accessToken.trim()) return null;
+    return {
+      accessToken: parsed.accessToken.trim(),
+      ...(typeof parsed.refreshToken === "string" && parsed.refreshToken.trim()
+        ? { refreshToken: parsed.refreshToken.trim() }
+        : {}),
+      ...(typeof parsed.expiresAtMs === "number" && Number.isFinite(parsed.expiresAtMs)
+        ? { expiresAtMs: parsed.expiresAtMs }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshSorareOAuthAccessToken(
+  workerUrlRaw: string | undefined,
+): Promise<string | null> {
+  if (inFlightSorareRefresh) return inFlightSorareRefresh;
+  const run = (async (): Promise<string | null> => {
+    const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw ?? "");
+    const jwt = await loadCloudJwt();
+    const existing = await loadSorareOAuthTokens();
+    if (!baseUrl || !jwt || !existing?.refreshToken) return null;
+    try {
+      const res = await fetch(`${baseUrl}/api/auth/oauth/refresh`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${jwt}`,
+        },
+        body: JSON.stringify({ refreshToken: existing.refreshToken }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          await saveSorareOAuthTokens(null);
+        }
+        return null;
+      }
+      const payload = (await res.json().catch(() => ({}))) as {
+        sorareAccessToken?: string;
+        sorareRefreshToken?: string;
+        sorareExpiresIn?: number;
+      };
+      if (!payload.sorareAccessToken?.trim()) return null;
+      const expiresAtMs =
+        typeof payload.sorareExpiresIn === "number" && payload.sorareExpiresIn > 0
+          ? Date.now() + payload.sorareExpiresIn * 1000
+          : undefined;
+      await saveSorareOAuthTokens({
+        accessToken: payload.sorareAccessToken.trim(),
+        refreshToken: payload.sorareRefreshToken?.trim() || existing.refreshToken,
+        ...(expiresAtMs ? { expiresAtMs } : {}),
+      });
+      return payload.sorareAccessToken.trim();
+    } catch {
+      return null;
+    }
+  })();
+
+  inFlightSorareRefresh = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightSorareRefresh === run) {
+      inFlightSorareRefresh = null;
+    }
+  }
+}
+
+export async function loadSorareOAuthAccessToken(
+  workerUrlRaw?: string,
+): Promise<string | null> {
+  const stored = await loadSorareOAuthTokens();
+  if (!stored) return null;
+  // Refresh proactively if within 2 minutes of expiry.
+  if (stored.expiresAtMs && stored.expiresAtMs - Date.now() < 120_000) {
+    if (stored.refreshToken && workerUrlRaw) {
+      return refreshSorareOAuthAccessToken(workerUrlRaw);
+    }
+    if (stored.expiresAtMs <= Date.now()) {
+      return null;
+    }
+  }
+  return stored.accessToken;
 }
 
 export async function loadCloudJwt(): Promise<string | null> {
@@ -142,6 +305,7 @@ export async function saveCloudJwt(token: string | null): Promise<void> {
 
 export async function clearCloudSession(): Promise<boolean> {
   await saveCloudJwt(null);
+  await saveSorareOAuthTokens(null);
   return true;
 }
 

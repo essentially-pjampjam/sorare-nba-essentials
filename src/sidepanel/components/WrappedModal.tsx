@@ -167,10 +167,65 @@ export function WrappedModal({
 
   const mvpCard = topRosterCards[0] ?? null;
   const currencySymbol = currency === "USD" ? "$" : "€";
-  const slides = summary.slides;
+  const slides = useMemo(() => {
+    const base = [...summary.slides];
+    // In Regular Season mode, once that season's NBA Finals have concluded, surface the Finals Verdict page right before the summary card.
+    if (
+      mode === "regular_season" &&
+      summary.finalsVerdict.outcome !== "finals_pending" &&
+      !base.some((s) => s.id === "finals")
+    ) {
+      const finalsSlide = {
+        id: "finals",
+        eyebrow: summary.finalsVerdict.badge,
+        headline: summary.finalsVerdict.headline,
+        metric: summary.finalsVerdict.seriesScore
+          ? `${summary.finalsVerdict.seriesScore} FINALS`
+          : "NBA CHAMPS",
+        subtext: summary.finalsVerdict.quote,
+        accent: "amber" as const,
+      };
+      base.splice(Math.max(0, base.length - 1), 0, finalsSlide);
+    }
+    return base;
+  }, [mode, summary.finalsVerdict, summary.slides]);
   const clampedIdx = Math.min(slideIdx, slides.length - 1);
   const activeSlide = slides[clampedIdx];
-  const theme = SLIDE_THEMES[activeSlide.id] ?? SLIDE_THEMES.overview;
+  const palette = summary.annualPalette;
+  const baseTheme = SLIDE_THEMES[activeSlide.id] ?? SLIDE_THEMES.overview;
+  const theme: SlideTheme =
+    activeSlide.id === "overview" || activeSlide.id === "summary"
+      ? {
+          ...baseTheme,
+          shell: palette.heroShell,
+          spotlight: palette.heroSpotlight,
+          badge: palette.badgeClass,
+          metric: palette.metricClass,
+          barFill: palette.gradientBar,
+        }
+      : activeSlide.id === "finals"
+        ? summary.finalsVerdict.outcome === "fav_won_finals"
+          ? {
+              shell: "border-amber-400/45 from-[#2a1d08] via-[#17121b] to-[#090b12]",
+              spotlight:
+                "radial-gradient(85% 75% at 15% 10%, rgba(251, 191, 36, 0.34), transparent 65%), radial-gradient(70% 65% at 88% 88%, rgba(245, 158, 11, 0.22), transparent 65%)",
+              badge: "border-amber-300/50 bg-amber-500/20 text-amber-100",
+              metric: "bg-gradient-to-r from-amber-100 via-yellow-200 to-amber-300 bg-clip-text text-transparent",
+              barFill: "from-amber-400 via-yellow-300 to-amber-500",
+              chip: "border-amber-400/30 bg-amber-950/50 text-amber-100",
+            }
+          : summary.finalsVerdict.isRivalInvolved
+            ? {
+                shell: "border-rose-400/45 from-[#2b0d17] via-[#16101e] to-[#090b12]",
+                spotlight:
+                  "radial-gradient(85% 75% at 15% 10%, rgba(244, 63, 94, 0.34), transparent 65%), radial-gradient(70% 65% at 88% 88%, rgba(239, 68, 68, 0.2), transparent 65%)",
+                badge: "border-rose-300/50 bg-rose-500/20 text-rose-100",
+                metric: "bg-gradient-to-r from-white via-rose-200 to-orange-200 bg-clip-text text-transparent",
+                barFill: "from-rose-500 via-red-500 to-orange-400",
+                chip: "border-rose-400/30 bg-rose-950/50 text-rose-100",
+              }
+            : SLIDE_THEMES.mvp
+        : baseTheme;
 
   useEffect(() => {
     if (!open) return;
@@ -220,20 +275,20 @@ export function WrappedModal({
         {/* Top bar */}
         <div className="mb-3 flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-fuchsia-300/40 bg-gradient-to-br from-purple-600 via-fuchsia-600 to-pink-600 shadow-[0_4px_14px_rgba(217,70,239,0.5)]">
+            <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-gradient-to-br ${palette.gradientBar} shadow-md`}>
               <Sparkles className="h-4 w-4 text-white" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <h1 id="wrapped-modal-title" className="text-sm font-extrabold tracking-tight text-white">
                   Sorare NBA Wrapped
                 </h1>
-                <span className="rounded-full border border-fuchsia-400/40 bg-fuchsia-500/20 px-2 py-0.5 text-[9.5px] font-bold text-fuchsia-100">
-                  {seasonalDefault.seasonBadge}
+                <span className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${palette.badgeClass}`}>
+                  {summary.wrappedYear} • {palette.editionLabel}
                 </span>
               </div>
               <p className="truncate text-[10.5px] text-slate-400">
-                {displayHandle} • {summary.seasonLabel} Season
+                {displayHandle} • {summary.seasonLabel} • {seasonalDefault.seasonBadge}
               </p>
             </div>
           </div>
@@ -256,7 +311,7 @@ export function WrappedModal({
           {(
             [
               { id: "regular_season", label: "Regular Season" },
-              { id: "playoffs", label: "Playoffs" },
+              { id: "playoffs", label: "Playoffs & Finals" },
               { id: "year_end", label: "Year-End" },
             ] as const
           ).map((m) => (
@@ -271,7 +326,7 @@ export function WrappedModal({
               }}
               className={`jam-wrapped-tab cursor-pointer rounded-lg px-2 py-1.5 font-bold transition ${
                 mode === m.id
-                  ? "bg-gradient-to-r from-purple-600 via-fuchsia-600 to-pink-600 text-white shadow-[0_2px_10px_rgba(217,70,239,0.45)]"
+                  ? `bg-gradient-to-r ${palette.gradientBar} text-white shadow-md`
                   : "text-slate-400 hover:bg-white/5 hover:text-slate-100"
               }`}
             >
@@ -336,7 +391,7 @@ export function WrappedModal({
                 <div className={`mt-1 text-[42px] font-black leading-none tracking-tight tabular-nums ${theme.metric}`}>
                   {activeSlide.metric}
                 </div>
-                <div className="mt-3.5 rounded-xl border border-white/10 bg-black/35 p-2.5">
+                <div className="mt-3 rounded-xl border border-white/10 bg-black/35 p-2.5">
                   <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
                     <span className="font-semibold text-slate-300">Reward Hit Rate</span>
                     <span className="font-extrabold tabular-nums text-fuchsia-200">
@@ -356,6 +411,21 @@ export function WrappedModal({
                     />
                   </div>
                 </div>
+                {summary.yearEndSneakPeek && (
+                  <div className="mt-2 rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-[10px]">
+                    <div className="flex items-center justify-between gap-2 font-bold text-white">
+                      <span className="uppercase tracking-wider text-pink-200">
+                        {summary.yearEndSneakPeek.currentSeasonLabel} Sneak Peek
+                      </span>
+                      {summary.yearEndSneakPeek.hottestEarlyCardName && (
+                        <span className="truncate text-sky-200">
+                          Early Star: {summary.yearEndSneakPeek.hottestEarlyCardName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-slate-300">{summary.yearEndSneakPeek.verdictLine}</div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -365,7 +435,7 @@ export function WrappedModal({
                 <div className={`mt-1 text-[42px] font-black leading-none tracking-tight tabular-nums ${theme.metric}`}>
                   {activeSlide.metric}
                 </div>
-                <div className="mt-3.5 grid grid-cols-3 gap-1.5">
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
                   <div className={`rounded-xl border px-2 py-2 text-center ${theme.chip}`}>
                     <div className="text-[9px] uppercase tracking-wider text-emerald-200/75">Best Finish</div>
                     <div className="mt-0.5 text-xs font-extrabold tabular-nums">
@@ -385,6 +455,12 @@ export function WrappedModal({
                     </div>
                   </div>
                 </div>
+                {mode === "regular_season" && (
+                  <div className="mt-2 rounded-xl border border-emerald-400/20 bg-black/35 px-2.5 py-1.5 text-[10px]">
+                    <div className="font-bold text-emerald-200">{summary.yoyComparison.headline}</div>
+                    <div className="text-slate-300">{summary.yoyComparison.subtext}</div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -491,13 +567,43 @@ export function WrappedModal({
               </div>
             )}
 
+            {activeSlide.id === "finals" && (
+              <div className="my-2 space-y-2.5">
+                <div>
+                  <p className="text-xs font-semibold text-slate-300">{summary.finalsVerdict.seasonLabel} NBA Finals</p>
+                  <div className={`mt-0.5 text-2xl font-black leading-tight tracking-tight ${theme.metric}`}>
+                    {summary.finalsVerdict.headline}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-black/40 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <span className="font-bold text-amber-200">
+                      {summary.finalsVerdict.championName
+                        ? `Champion: ${summary.finalsVerdict.championName}${summary.finalsVerdict.seriesScore ? ` (${summary.finalsVerdict.seriesScore})` : ""}`
+                        : "Champion: TBD (June Finals)"}
+                    </span>
+                    {summary.finalsVerdict.favoriteTeamName && (
+                      <span className="rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 font-semibold text-slate-200">
+                        Your Team: {summary.finalsVerdict.favoriteTeamName}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-[11px] font-medium leading-relaxed text-white">
+                    &ldquo;{summary.finalsVerdict.quote}&rdquo;
+                  </p>
+                </div>
+              </div>
+            )}
+
             {activeSlide.id === "summary" && (
               <div className="my-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="truncate text-lg font-black text-white">{displayHandle}</div>
-                    <div className="text-[10.5px] font-semibold text-pink-200/80">
-                      {summary.title} • {summary.seasonLabel}
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-pink-200/90">
+                      <span>{summary.persona.era}</span>
+                      <span>•</span>
+                      <span>{summary.persona.signatureMove}</span>
                     </div>
                   </div>
                   {mvpCard?.pictureUrl && (
@@ -539,7 +645,9 @@ export function WrappedModal({
               </div>
             )}
 
-            <p className="text-[11px] leading-relaxed text-slate-300/90">{activeSlide.subtext}</p>
+            <p className="text-[11px] leading-relaxed text-slate-300/90">
+              {activeSlide.id === "finals" ? summary.finalsVerdict.subtext : activeSlide.subtext}
+            </p>
           </div>
           </div>
         </div>

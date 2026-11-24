@@ -1,15 +1,38 @@
 import type { GalleryCard, InjuryReportEntry, PlayerSeasonStats } from "../shared/types";
 import { rankDailyPickerCandidates } from "./commonSetMath";
-import { normalizePlayerName } from "./lineupOptimizerMath";
+import { evaluateCardForLineup, normalCdf, normalizePlayerName } from "./lineupOptimizerMath";
 import { buildTeamOutStarMap } from "./questOptimizerMath";
 
 /** Preset mission ids (used until the live missions are scanned from Sorare). */
-export type DailyMission = "set_daily" | "pro_daily" | "rebounds" | "playmaker" | "double_double";
+export type DailyMission =
+  | "set_daily"
+  | "pro_daily"
+  | "sharpshooter"
+  | "rebounds"
+  | "playmaker"
+  | "double_double";
 export type PickStrategy = "best" | "safe" | "risk";
 export type OwnershipFilter = "owned" | "not_owned" | "all";
 
-export type PickerKind = "score" | "stat" | "double_double" | "triple_double";
-export type PickerStat = "rebounds" | "points" | "assists" | "steals" | "blocks";
+export type PickerKind =
+  | "score"
+  | "stat"
+  | "double_double"
+  | "triple_double"
+  | "fantasy_threshold"
+  | "unsupported";
+
+export type PickerStat =
+  | "rebounds"
+  | "points"
+  | "assists"
+  | "steals"
+  | "blocks"
+  | "three_pointers"
+  | "stocks"
+  | "pra"
+  | "free_throws"
+  | "field_goals";
 
 /** One daily picker mission, preset or parsed from Sorare's live task (`DecisivePlayerPickerTask`). */
 export interface PickerMissionSpec {
@@ -22,10 +45,12 @@ export interface PickerMissionSpec {
   rarity: GalleryCard["rarity"];
   kind: PickerKind;
   stat?: PickerStat;
-  /** Stat target for kind "stat" (e.g. 5 rebounds). */
+  /** Stat or fantasy score target (e.g. 3 three-pointers, 5 rebounds, 35 fantasy pts). */
   target?: number;
   /** Highest star rating allowed (e.g. 1.5), when the mission has one. */
   maxStars?: number | null;
+  /** True when a DECISIVE picker's rule didn't match a known stat and fell back to score ranking. */
+  unrecognizedTheme?: boolean;
   source: "preset" | "detected";
 }
 
@@ -51,6 +76,18 @@ export const DAILY_MISSIONS: Record<DailyMission, PickerMissionSpec> = {
     picks: 3,
     rarity: "limited",
     kind: "score",
+    source: "preset",
+  },
+  sharpshooter: {
+    id: "sharpshooter",
+    title: "Sharpshooter Picker",
+    rule: "Player makes 3+ three-pointers in today's games",
+    reward: "1 Highest Rank Clue per hit, 10 if all 3 hit",
+    picks: 3,
+    rarity: "limited",
+    kind: "stat",
+    stat: "three_pointers",
+    target: 3,
     source: "preset",
   },
   rebounds: {
@@ -98,14 +135,57 @@ export interface RawPickerTask {
   mode: string;
   slug: string;
   picks: number;
+  decisiveActions?: string[];
+  statTarget?: number;
+  overperformBy?: number;
+}
+
+const DEFAULT_STAT_TARGET: Record<PickerStat, number> = {
+  three_pointers: 3,
+  rebounds: 5,
+  assists: 4,
+  points: 20,
+  steals: 2,
+  blocks: 2,
+  stocks: 3,
+  pra: 30,
+  free_throws: 5,
+  field_goals: 8,
+};
+
+/** Maps Sorare's structured `DecisivePlayerPickerTask.decisiveActions` tokens into our stat/kind model. */
+function detectFromDecisiveActions(
+  actions: string[] | undefined,
+): { kind: PickerKind; stat?: PickerStat } | null {
+  if (!actions || actions.length === 0) return null;
+  const joined = actions.map((a) => a.toLowerCase().trim()).join(" ");
+  if (/triple.?double/.test(joined)) return { kind: "triple_double" };
+  if (/double.?double/.test(joined)) return { kind: "double_double" };
+  if (/(?:steal.*block|block.*steal|stocks?)/.test(joined)) return { kind: "stat", stat: "stocks" };
+  if (/(?:three|3pt|3pm|made_3|3_point)/.test(joined)) return { kind: "stat", stat: "three_pointers" };
+  if (/rebound/.test(joined)) return { kind: "stat", stat: "rebounds" };
+  if (/assist/.test(joined)) return { kind: "stat", stat: "assists" };
+  if (/steal/.test(joined)) return { kind: "stat", stat: "steals" };
+  if (/block/.test(joined)) return { kind: "stat", stat: "blocks" };
+  if (/free.?throw|ftm/.test(joined)) return { kind: "stat", stat: "free_throws" };
+  if (/field.?goal|fgm/.test(joined)) return { kind: "stat", stat: "field_goals" };
+  if (/point/.test(joined)) return { kind: "stat", stat: "points" };
+  return null;
 }
 
 const STAT_WORDS: Array<[PickerStat, RegExp]> = [
-  ["rebounds", /rebound/],
-  ["assists", /assist/],
-  ["steals", /steal/],
-  ["blocks", /block/],
-  ["points", /\bpoints?\b(?!\s+per)/],
+  // Multi-stat combos first so they aren't swallowed by single-stat patterns.
+  ["stocks", /(?:steals?\s*(?:and|\+|&)\s*blocks?|blocks?\s*(?:and|\+|&)\s*steals?|\bstocks?\b|\blockdown\b|defensive\s+plays?)/],
+  ["pra", /(?:points?,?\s*rebounds?,?\s*(?:and|\+|&)\s*assists?|\bpra\b|p\+r\+a)/],
+  // Three-pointers MUST precede generic "points" because "three-pointers" contains "point".
+  ["three_pointers", /(?:three[- ]?pointers?|3[- ]?pointers?|\b3pm\b|\b3pt\b|\b3-pt\b|\bthrees\b|sharpshooter|from\s+deep|beyond\s+the\s+arc|made\s+3s?)/],
+  ["free_throws", /(?:free[- ]?throws?|\bftm\b)/],
+  ["field_goals", /(?:field[- ]?goals?|\bfgm\b)/],
+  ["rebounds", /(?:rebounds?|\bboards?\b|glass\s*cleaner)/],
+  ["assists", /(?:assists?|\bdimes?\b|playmaker|dimer)/],
+  ["steals", /(?:steals?|pickpocket|\bthief\b)/],
+  ["blocks", /(?:blocks?|rim\s*protector|shot\s*blocker|\bswats?\b)/],
+  ["points", /(?<!fantasy\s)(?<!sorare\s)\bpoints?\b(?!\s+per)/],
 ];
 
 const NAMED_TIER_STARS: Array<[RegExp, number]> = [
@@ -146,8 +226,20 @@ export function classifyPickerTaskMode(task: RawPickerTask): "pro" | "set" {
   const title = task.title.toLowerCase();
   if (/^(classic|in-season):/i.test(desc)) return "pro";
   if (/\b(xp|limited|rare|super\s*rare|unique)\b/i.test(desc)) return "pro";
-  if (/\b(classic|pro|limited|rare|playmaker|rebound|double|triple)\b/.test(slug)) return "pro";
-  if (/\b(playmaker|rebound|double[- ]double|triple[- ]double)\b/.test(title)) return "pro";
+  if (
+    /\b(classic|pro|limited|rare|playmaker|rebound|double|triple|sharpshooter|three|3pt|3pm|scorer|steal|block|stock|defender|lockdown|rim|glass|dimer|free.?throw)\b/.test(
+      slug,
+    )
+  ) {
+    return "pro";
+  }
+  if (
+    /\b(playmaker|rebound|double[- ]double|triple[- ]double|sharpshooter|three[- ]pointer|scorer|defender|lockdown|rim\s*protector|pickpocket|thief|glass|dimer|stocks)\b/.test(
+      title,
+    )
+  ) {
+    return "pro";
+  }
   if ((task.picks || 1) > 1) return "pro";
   return "set";
 }
@@ -173,15 +265,48 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
   let kind: PickerKind = "stat";
   let stat: PickerStat | undefined;
   let target: number | undefined;
-  if (/triple[- ]double/.test(text)) kind = "triple_double";
-  else if (/double[- ]double/.test(text)) kind = "double_double";
-  else if (/outperform|l10|overperformance/.test(text) || raw.mode === "SCORE") kind = "score";
-  else {
+
+  const fromActions = detectFromDecisiveActions(raw.decisiveActions);
+  if (fromActions) {
+    kind = fromActions.kind;
+    stat = fromActions.stat;
+  } else if (/triple[- ]double/.test(text)) {
+    kind = "triple_double";
+  } else if (/double[- ]double/.test(text)) {
+    kind = "double_double";
+  } else if (/outperform|\bl10\b|overperformance/.test(text) || raw.mode.toUpperCase() === "SCORE") {
+    kind = "score";
+  } else if (/(?:fantasy|sorare)\s+points?/.test(text)) {
+    const fNum =
+      text.match(/(\d+)\s*\+?\s*(?:or more\s+)?(?:fantasy|sorare)\s+points?/) ??
+      text.match(/at least\s+(\d+)\s*(?:fantasy|sorare)\s+points?/);
+    if (fNum) {
+      kind = "fantasy_threshold";
+      target = Number(fNum[1]);
+    } else {
+      kind = "score";
+    }
+  } else {
     stat = STAT_WORDS.find(([, re]) => re.test(text))?.[0];
-    const num = text.match(/(\d+)\s*\+?\s*(?:or more\s+)?(?:rebounds?|assists?|steals?|blocks?|points?)/) ?? text.match(/at least (\d+)/);
-    target = num ? Number(num[1]) : stat === "rebounds" ? 5 : undefined;
-    if (!stat || !target) kind = "score";
   }
+
+  let unrecognizedTheme = false;
+  if (kind === "stat") {
+    const numMatch =
+      text.match(
+        /(\d+)\s*\+?\s*(?:or more\s+)?(?:three[- ]?pointers?|3[- ]?pointers?|3pm|3pt|threes|free[- ]?throws?|ftm|field[- ]?goals?|fgm|rebounds?|boards?|assists?|dimes?|steals?|blocks?|stocks?|pra|points?)/,
+      ) ??
+      text.match(/(?:at least|minimum of|makes?|scores?|grabs?|records?|gets?)\s+(\d+)\+?/);
+    target =
+      (numMatch ? Number(numMatch[1]) : undefined) ??
+      (typeof raw.statTarget === "number" && raw.statTarget > 0 ? raw.statTarget : undefined) ??
+      (stat ? DEFAULT_STAT_TARGET[stat] : undefined);
+    if (!stat || !target) {
+      kind = "score";
+      unrecognizedTheme = true;
+    }
+  }
+
   const starMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:★|stars?)\s*(?:or less|or below|max)/) ?? text.match(/rated\s+(\d+(?:\.\d+)?)/);
   const maxStars = starMatch ? Number(starMatch[1]) : parseNamedTierMaxStars(text);
   const rewards = Array.from(desc.matchAll(/win (?:a total of )?([^.]+)/gi)).map((m) => m[1].trim());
@@ -203,6 +328,7 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
     stat,
     target,
     maxStars,
+    ...(unrecognizedTheme ? { unrecognizedTheme: true } : {}),
     source: "detected",
   };
 }
@@ -312,7 +438,30 @@ function strategyScore(strategy: PickStrategy, hitPct: number, upside: string[],
  * best = highest hit odds, safe = odds minus risk flags, risk = upside plays (hot form,
  * a star teammate OUT, big minutes) that can beat their usual numbers.
  */
-const STAT_LABEL: Record<PickerStat, string> = { rebounds: "reb", points: "pts", assists: "ast", steals: "stl", blocks: "blk" };
+const STAT_LABEL: Record<PickerStat, string> = {
+  rebounds: "reb",
+  points: "pts",
+  assists: "ast",
+  steals: "stl",
+  blocks: "blk",
+  three_pointers: "3PM",
+  stocks: "stl+blk",
+  pra: "PRA",
+  free_throws: "FTM",
+  field_goals: "FGM",
+};
+
+export function formatPickerRuleBadge(spec: PickerMissionSpec): string {
+  if (spec.unrecognizedTheme || spec.kind === "unsupported") return "Custom rule";
+  if (spec.kind === "score") return "L10+7 & 20+";
+  if (spec.kind === "double_double") return "Double-Double";
+  if (spec.kind === "triple_double") return "Triple-Double";
+  if (spec.kind === "fantasy_threshold" && spec.target) return `${spec.target}+ FPTS`;
+  if (spec.kind === "stat" && spec.stat && spec.target) {
+    return `${spec.target}+ ${STAT_LABEL[spec.stat].toUpperCase()}`;
+  }
+  return "Custom rule";
+}
 
 function statMean(stats: PlayerSeasonStats, stat: PickerStat): number {
   switch (stat) {
@@ -326,7 +475,40 @@ function statMean(stats: PlayerSeasonStats, stat: PickerStat): number {
       return stats.avgSteals ?? 0;
     case "blocks":
       return stats.avgBlocks ?? 0;
+    case "three_pointers":
+      return stats.avgThreePointersMade ?? 0;
+    case "stocks":
+      return (stats.avgSteals ?? 0) + (stats.avgBlocks ?? 0);
+    case "pra":
+      return stats.avgPoints + stats.avgRebounds + (stats.avgAssists ?? 0);
+    case "free_throws":
+      return stats.avgFreeThrowsMade ?? 0;
+    case "field_goals":
+      return stats.avgFieldGoalsMade ?? 0;
   }
+}
+
+function formatStatReason(stats: PlayerSeasonStats, stat: PickerStat, base: number, starCost: number): string {
+  const minStr = `${stats.avgMinutes.toFixed(0)} min`;
+  if (stat === "three_pointers") {
+    const att = stats.avgThreePointersAttempted ?? 0;
+    const pct = stats.threePointPct ?? 0;
+    const extra = att > 0 ? ` (${att.toFixed(1)} 3PA${pct > 0 ? `, ${Math.round(pct)}%` : ""})` : "";
+    return `${base.toFixed(1)} 3PM/g${extra} • ${minStr}, ${starCost}★`;
+  }
+  if (stat === "stocks") {
+    return `${(stats.avgSteals ?? 0).toFixed(1)} stl + ${(stats.avgBlocks ?? 0).toFixed(1)} blk = ${base.toFixed(1)}/g • ${minStr}, ${starCost}★`;
+  }
+  if (stat === "pra") {
+    return `${stats.avgPoints.toFixed(1)} pts / ${stats.avgRebounds.toFixed(1)} reb / ${(stats.avgAssists ?? 0).toFixed(1)} ast • ${minStr}, ${starCost}★`;
+  }
+  if (stat === "free_throws" && (stats.freeThrowPct ?? 0) > 0) {
+    return `${base.toFixed(1)} FTM/g (${Math.round(stats.freeThrowPct!)}%) • ${minStr}, ${starCost}★`;
+  }
+  if (stat === "field_goals" && (stats.fieldGoalPct ?? 0) > 0) {
+    return `${base.toFixed(1)} FGM/g (${Math.round(stats.fieldGoalPct!)}%) • ${minStr}, ${starCost}★`;
+  }
+  return `${base.toFixed(1)} ${STAT_LABEL[stat]}/game in ${minStr}, ${starCost}★`;
 }
 
 /**
@@ -357,7 +539,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
   const usageByTeam = buildTeamOutStarMap([...args.ownedCards, ...args.extraPlayers], args.injuriesByName);
 
   const ideas: DailyPickIdea[] = [];
-  if (info.kind !== "score") {
+  if (info.kind === "stat" || info.kind === "double_double" || info.kind === "triple_double") {
     const seen = new Set<string>();
     for (const card of [...owned, ...args.extraPlayers]) {
       if (seen.has(card.playerSlug) || !inSlate(card)) continue;
@@ -380,7 +562,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
         expected = round1(base * boost);
         hitPct = probabilityStatAtLeast(base * boost, info.target);
         targetLabel = `${info.target} ${STAT_LABEL[info.stat]}`;
-        reason = `${base.toFixed(1)} ${STAT_LABEL[info.stat]}/game in ${stats.avgMinutes.toFixed(0)} min, ${card.starCost}★`;
+        reason = formatStatReason(stats, info.stat, base, card.starCost);
       } else {
         const multi = info.kind === "triple_double" ? "triple_double" : "double_double";
         hitPct = probabilityMultiDouble(stats, multi, boost);
@@ -403,6 +585,42 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
         upsideTags: upside,
         riskTags: risk,
         reason,
+      });
+    }
+  } else if (info.kind === "fantasy_threshold" || info.kind === "unsupported") {
+    const seen = new Set<string>();
+    const gamesMap = slate ? Object.fromEntries(Array.from(slate).map((t) => [t, 1])) : {};
+    for (const card of [...owned, ...args.extraPlayers]) {
+      if (seen.has(card.playerSlug) || !inSlate(card)) continue;
+      seen.add(card.playerSlug);
+      if (info.maxStars != null && card.starCost > info.maxStars) continue;
+      const key = normalizePlayerName(card.playerName);
+      const injury = args.injuriesByName[key];
+      if (injury && (injury.status === "OUT" || injury.status === "DOUBTFUL")) continue;
+      const ev = evaluateCardForLineup(card, "blended_smart", new Map(), args.injuriesByName, gamesMap);
+      const daily = slate && typeof card.sorareDailyProjected === "number" ? card.sorareDailyProjected : null;
+      const expected = round1(daily ?? ev.injuryAdjustedBase);
+      if (expected <= 0) continue;
+      const target = info.kind === "fantasy_threshold" && info.target ? info.target : 30;
+      const sigma = Math.max(5.5, expected * 0.35);
+      const z = (expected - target) / sigma;
+      const hitPct = Math.round(Math.max(1, Math.min(95, (1 - normalCdf(-z)) * 100)));
+      const usageTag = card.teamSlug ? usageByTeam[card.teamSlug] : undefined;
+      const { upside, risk } = tagPlayer(card, injury, usageTag, args.statsByName[key]);
+      ideas.push({
+        card,
+        owned: !card.slug.startsWith("roster:"),
+        mission: info.id,
+        expected,
+        targetLabel: info.kind === "fantasy_threshold" ? `${target} fpts` : "custom rule",
+        hitPct,
+        strategyScore: strategyScore(args.strategy, hitPct, upside, risk),
+        upsideTags: upside,
+        riskTags: risk,
+        reason:
+          info.kind === "fantasy_threshold"
+            ? `Projected ${expected.toFixed(1)} fantasy pts vs ${target}+ bar`
+            : `Custom picker theme: ranked by projected daily score (${expected.toFixed(1)})`,
       });
     }
   } else {

@@ -15,6 +15,7 @@ import {
   Info,
   Layers,
   Lock,
+  RefreshCw,
   Send,
   SlidersHorizontal,
   Snowflake,
@@ -24,6 +25,7 @@ import {
   Trophy,
   Wallet,
   Wand2,
+  X,
   Zap,
 } from "lucide-react";
 import { StatusStrip } from "../components/StatusStrip";
@@ -46,8 +48,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildSetTeams,
-  type SetBuildMode,
+  extractSetEditionTier,
+  listAvailableSetSlugs,
   SET_SOLO_LATER_WEIGHT,
+  SET_SOLO_MAX_TEAMS,
+  SET_SOLO_STEP_TARGETS,
+  type SetBuildMode,
   type SetSoloTiming,
 } from "../../calculators/commonSetMath";
 import {
@@ -69,7 +75,10 @@ import {
   type LineupSlotPick,
 } from "../../calculators/lineupOptimizerMath";
 import { buildTeamOutStarMap } from "../../calculators/questOptimizerMath";
-import { simulateLineupMonteCarlo } from "../../calculators/monteCarloMath";
+import {
+  calibrateSingleGameMeanForPeakMc,
+  simulateLineupMonteCarlo,
+} from "../../calculators/monteCarloMath";
 import {
   BOOSTING_GUIDE_RULES,
   NBA_COMPETITION_DIRECTORY,
@@ -561,6 +570,29 @@ export function LineupsTab({
     }
   };
 
+  const [setStrategy, setSetStrategy] = useState<"proj" | "floor" | "ceiling">("proj");
+  const [setStageTarget, setSetStageTarget] = useState<number>(SET_SOLO_STEP_TARGETS[1]); // 180 default
+  const [setSlugFilter, setSetSlugFilter] = useState<string>("all");
+  const [setSkipGtd, setSetSkipGtd] = useState<boolean>(false);
+  const [setLockedSlugs, setSetLockedSlugs] = useState<string[]>([]);
+  const [setExcludedSlugs, setSetExcludedSlugs] = useState<string[]>([]);
+
+  const availableSets = useMemo(() => listAvailableSetSlugs(commonPool), [commonPool]);
+
+  const toggleSetLock = (slug: string) => {
+    setSetLockedSlugs((prev) =>
+      prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev.slice(-4), slug],
+    );
+    setSetExcludedSlugs((prev) => prev.filter((s) => s !== slug));
+  };
+
+  const toggleSetExclude = (slug: string) => {
+    setSetExcludedSlugs((prev) =>
+      prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug],
+    );
+    setSetLockedSlugs((prev) => prev.filter((s) => s !== slug));
+  };
+
   const setAutoBuilt = useMemo(() => {
     if (!gallery || commonPool.length === 0) return null;
     void buildSeed;
@@ -568,6 +600,7 @@ export function LineupsTab({
       mode: setBuildMode,
       teamCount: effectiveSetTeams,
       projectionSource,
+      strategy: setStrategy,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
       // Set lineups are played on the daily slate: only teams with a game before the next reset.
@@ -576,7 +609,11 @@ export function LineupsTab({
           ? Object.fromEntries(dailyPool.window.teamSlugs.map((t) => [t, 1]))
           : gallery.gamesPerTeam,
       excludeOut,
+      excludeQuestionable: setSkipGtd,
       disjointAcrossTeams: disjointLineups,
+      lockedCardSlugs: setLockedSlugs,
+      excludedCardSlugs: setExcludedSlugs,
+      setSlugFilter: setSlugFilter === "all" ? null : setSlugFilter,
       soloTiming,
       todayTeamSlugs: dailyPool?.window.teamSlugs ?? [],
       laterTeamSlugs: dailyPool?.laterTeamSlugs ?? [],
@@ -589,6 +626,11 @@ export function LineupsTab({
     customProjectionsRaw,
     disjointLineups,
     excludeOut,
+    setSkipGtd,
+    setLockedSlugs,
+    setExcludedSlugs,
+    setSlugFilter,
+    setStrategy,
     gallery,
     projectionSource,
     setBuildMode,
@@ -955,6 +997,9 @@ export function LineupsTab({
     <div className="space-y-3">
       <StatusStrip
         gallery={gallery}
+        mode={arenaMode}
+        dailyGamesCount={dailyPool?.window.games.length}
+        commonPoolCount={commonPool.length}
         reminderEnabled={cutoffReminderEnabled}
         onToggleReminder={onToggleCutoffReminder}
         onShowProgress={() => {
@@ -1746,7 +1791,7 @@ export function LineupsTab({
       )}
 
       {/* Pro Daily Play pickers */}
-      <div id="sec-pro-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} onRefreshPool={() => loadDailyPool(true)} missions={["pro_daily", "double_double", "rebounds", "playmaker"]} /></div>
+      <div id="sec-pro-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} onRefreshPool={() => loadDailyPool(true)} missions={["pro_daily", "sharpshooter", "double_double", "rebounds", "playmaker"]} /></div>
         </div>
       )}
 
@@ -1772,150 +1817,429 @@ export function LineupsTab({
           >
             <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
 
-          {/* Configurable N Teams Auto-Builder for Solo / Squad */}
-          <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-white/8 bg-[#111726] p-3">
+          {/* Configurable N Teams Auto-Builder for Solo / Squad (16★ Common Set Rules) */}
+          <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-set-400/20 bg-[#111726] p-3">
+            {/* Mode Switcher + Go */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-[#0b101b] p-0.5">
                 <button
                   type="button"
                   onClick={() => setSetBuildMode("solo")}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                     setBuildMode === "solo"
-                      ? "bg-sky-500/15 text-sky-100"
+                      ? "bg-set-500/25 text-set-100 ring-1 ring-set-400/40"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  Solo Mode
+                  Solo Mode (1-4)
                 </button>
                 <button
                   type="button"
                   onClick={() => setSetBuildMode("squad")}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                     setBuildMode === "squad"
-                      ? "bg-sky-500/15 text-sky-100"
+                      ? "bg-set-500/25 text-set-100 ring-1 ring-set-400/40"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  Squad Mode
+                  Squad Mode (16★)
                 </button>
               </div>
-              <GoButton
-                url={buildSetPlayUrl(setBuildMode === "squad" ? "squad" : "arcade")}
-                title={setBuildMode === "squad" ? "Open Set Squad on Sorare" : "Open Set Solo play on Sorare"}
-              />
 
-              <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/8 bg-[#0b101b] px-2.5 py-1 text-[11px] text-slate-300">
-                Teams:
-                <input
-                  type="number"
-                  min={1}
-                  max={setMaxTeams}
-                  value={effectiveSetTeams}
-                  aria-label="Number of Set teams"
-                  onChange={(e) =>
-                    setSetTeamCount(
-                      Math.max(1, Math.min(setMaxTeams, Number(e.target.value) || 1)),
-                    )
-                  }
-                  className="w-8 bg-transparent text-center font-semibold text-amber-300 focus:outline-none"
+              <div className="flex items-center gap-1.5">
+                {setBuildMode === "solo" ? (
+                  <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/8 bg-[#0b101b] p-0.5 text-[10.5px]">
+                    <span className="px-1.5 text-slate-400">Teams:</span>
+                    {([1, 2, 3, 4] as const).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setSetTeamCount(Math.min(SET_SOLO_MAX_TEAMS, n))}
+                        className={`cursor-pointer rounded-lg px-2 py-0.5 font-semibold transition ${
+                          effectiveSetTeams === n
+                            ? "bg-set-500/30 text-set-100"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="rounded-xl border border-set-400/25 bg-set-500/10 px-2 py-1 text-[10px] font-semibold text-set-200">
+                    1 Team • Top 3 Squad Scores Count
+                  </span>
+                )}
+                <GoButton
+                  url={buildSetPlayUrl(setBuildMode === "squad" ? "squad" : "arcade")}
+                  title={setBuildMode === "squad" ? "Open Set Squad on Sorare" : "Open Set Solo play on Sorare"}
                 />
-              </label>
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setBuildSeed((s) => s + 1)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm"
-            >
-              <Wand2 className="h-3.5 w-3.5" />
-              Auto-Build {effectiveSetTeams}{" "}
-              {setBuildMode === "solo" ? "Solo Teams (5 cards, 16★)" : "Squad Team (5 cards, 16★)"}
-            </button>
+            {/* Live Daily Slate Status Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#0b101b] px-2.5 py-1.5 text-[10px]">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-300">
+                <span className="font-semibold text-set-200">
+                  {dailyPool?.window.games.length
+                    ? `${dailyPool.window.rolledToNext ? "Next" : "Today's"} slate: ${dailyPool.window.games.length} NBA games (${dailyPool.window.teamSlugs.length} teams)`
+                    : "Daily slate not loaded"}
+                </span>
+                <span className="text-slate-500">•</span>
+                <span className="text-slate-400">
+                  {setAutoBuilt?.activePoolCount ?? 0} eligible Common cards
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={dailyPoolLoading}
+                onClick={() => loadDailyPool(true)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-set-400/40 hover:text-set-200 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-2.5 w-2.5 ${dailyPoolLoading ? "animate-spin" : ""}`} />
+                {dailyPoolLoading ? "Syncing..." : "Refresh Slate"}
+              </button>
+            </div>
 
-            {setBuildMode === "solo" && (
-              <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                <span className="text-slate-400">Game days:</span>
+            {/* Modern Set Controls: Projection Source + Strategy */}
+            <div className="grid grid-cols-12 gap-1.5 text-[11px]">
+              <div className="col-span-6">
+                <select
+                  value={projectionSource}
+                  onChange={(e) => onUpdateProjectionSource(e.target.value as ProjectionSource)}
+                  aria-label="Set projection source"
+                  className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2 py-1.5 text-[10.5px] font-medium text-slate-100 focus:border-set-400 focus:outline-none"
+                >
+                  <option value="blended_smart">Smart Consensus (RW + L5 + L10)</option>
+                  <option value="sorare_projected">Sorare / RotoWire Projected</option>
+                  <option value="sorare_l10">Sorare L10 Baseline</option>
+                  <option value="sorare_l5">Sorare L5 Recent Form</option>
+                </select>
+              </div>
+              <div className="col-span-6 grid grid-cols-3 gap-0.5 rounded-xl border border-white/10 bg-[#0b101b] p-0.5 text-[10px]">
                 {(
                   [
-                    ["today_only", "Only today", "Only players with a game today (before the 07:00 UTC reset)"],
-                    [
-                      "today_first",
-                      "Prioritize today (fast finish)",
-                      "A Solo stage completes as soon as your players' scores reach the target, even if others play later. Ranks today's players first and fills with tomorrow's.",
-                    ],
-                    ["any_day", "Best of today + tomorrow", "Highest projection across today's and tomorrow's games, no preference"],
-                  ] as Array<[SetSoloTiming, string, string]>
-                ).map(([id, label, hint]) => (
+                    ["proj", "Max Proj"],
+                    ["floor", "Safe"],
+                    ["ceiling", "Ceiling"],
+                  ] as const
+                ).map(([id, label]) => (
                   <button
                     key={id}
                     type="button"
-                    title={hint}
-                    onClick={() => chooseSoloTiming(id)}
-                    className={`rounded-lg border px-2 py-0.5 font-semibold ${
-                      soloTiming === id ? "border-sky-400/50 bg-sky-500/15 text-sky-100" : "border-white/10 text-slate-400 hover:text-slate-200"
+                    onClick={() => setSetStrategy(id)}
+                    className={`cursor-pointer rounded-lg py-1 font-semibold transition ${
+                      setStrategy === id
+                        ? "bg-set-500/25 text-set-100"
+                        : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
                     {label}
                   </button>
                 ))}
-                {soloTiming !== "today_only" && (dailyPool?.laterTeamSlugs?.length ?? 0) === 0 && (
-                  <span className="text-amber-300">Tomorrow's games not loaded yet: using today only.</span>
-                )}
+              </div>
+            </div>
+
+            {/* Set Collection Filter (auto-shown when owning 2+ distinct Sets) */}
+            {availableSets.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                <span className="text-slate-400">Set:</span>
+                <button
+                  type="button"
+                  onClick={() => setSetSlugFilter("all")}
+                  className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                    setSlugFilter === "all"
+                      ? "border-set-400/50 bg-set-500/20 text-set-100"
+                      : "border-white/10 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  All Sets ({commonPool.length})
+                </button>
+                {availableSets.map((s) => (
+                  <button
+                    key={s.slug}
+                    type="button"
+                    onClick={() => setSetSlugFilter(s.slug)}
+                    className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                      setSlugFilter === s.slug
+                        ? "border-set-400/50 bg-set-500/20 text-set-100"
+                        : "border-white/10 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {s.label} ({s.count})
+                  </button>
+                ))}
               </div>
             )}
 
+            {/* Solo-specific Game Days & Stage Target */}
+            {setBuildMode === "solo" && (
+              <div className="space-y-1.5 rounded-xl border border-white/6 bg-[#0b101b]/70 p-2 text-[10px]">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-slate-400">Game days:</span>
+                  {(
+                    [
+                      ["today_only", "Only today", "Only players with a game today (before the 07:00 UTC reset)"],
+                      [
+                        "today_first",
+                        "Prioritize today (fast finish)",
+                        "A Solo stage completes as soon as your players' scores reach the target, even if others play later. Ranks today's players first and fills with tomorrow's.",
+                      ],
+                      ["any_day", "Today + tomorrow", "Highest projection across today's and tomorrow's games, no preference"],
+                    ] as Array<[SetSoloTiming, string, string]>
+                  ).map(([id, label, hint]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      title={hint}
+                      onClick={() => chooseSoloTiming(id)}
+                      className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                        soloTiming === id
+                          ? "border-set-400/50 bg-set-500/20 text-set-100"
+                          : "border-white/10 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {soloTiming !== "today_only" && (dailyPool?.laterTeamSlugs?.length ?? 0) === 0 && (
+                    <span className="text-amber-300">Tomorrow&apos;s slate not loaded yet: using today only.</span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-slate-400">Stage target:</span>
+                  {SET_SOLO_STEP_TARGETS.map((step) => (
+                    <button
+                      key={step}
+                      type="button"
+                      onClick={() => setSetStageTarget(step)}
+                      className={`cursor-pointer rounded-md border px-1.5 py-0.5 font-semibold tabular-nums ${
+                        setStageTarget === step
+                          ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                          : "border-white/10 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {step}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Toggles & Active Lock/Exclude Chips */}
+            <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
+              <label className="inline-flex cursor-pointer items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={excludeOut}
+                  onChange={(e) => setExcludeOut(e.target.checked)}
+                  className="accent-set-400"
+                />
+                Skip OUT
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={setSkipGtd}
+                  onChange={(e) => setSetSkipGtd(e.target.checked)}
+                  className="accent-set-400"
+                />
+                Skip GTD
+              </label>
+              {setBuildMode === "solo" && effectiveSetTeams > 1 && (
+                <label className="inline-flex cursor-pointer items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={disjointLineups}
+                    onChange={(e) => setDisjointLineups(e.target.checked)}
+                    className="accent-set-400"
+                  />
+                  Unique players across teams
+                </label>
+              )}
+              {(setLockedSlugs.length > 0 || setExcludedSlugs.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSetLockedSlugs([]);
+                    setSetExcludedSlugs([]);
+                  }}
+                  className="ml-auto cursor-pointer rounded-md border border-amber-400/35 bg-amber-500/12 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                >
+                  Clear {setLockedSlugs.length}🔒 / {setExcludedSlugs.length}✕
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setBuildSeed((s) => s + 1)}
+              className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              Rebuild {effectiveSetTeams}{" "}
+              {setBuildMode === "solo"
+                ? `Solo Team${effectiveSetTeams === 1 ? "" : "s"} (5 cards, 16★)`
+                : "Squad Team (5 cards, 16★)"}
+            </button>
+
+            {/* Saved Set Roster Presets */}
+            {savedRosters.some((p) => /^Set\s/i.test(p.formatLabel)) && (
+              <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
+                <div className="flex items-center gap-1 text-[10px] font-semibold text-amber-200">
+                  <Bookmark className="h-3 w-3" />
+                  Saved Set Presets
+                </div>
+                {savedRosters
+                  .filter((p) => /^Set\s/i.test(p.formatLabel))
+                  .map((preset) => (
+                    <div
+                      key={preset.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#111726] px-2 py-1 text-[10px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-100">{preset.name}</span>{" "}
+                        <span className="text-emerald-300">{preset.projectedTotal.toFixed(1)} pts</span>
+                        <div className="truncate text-[9.5px] text-slate-400">{preset.playerNames.join(", ")}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void applyLineupHighlight(
+                              preset.playerNames,
+                              preset.formatLabel,
+                              preset.projectedTotal,
+                            )
+                          }
+                          className="cursor-pointer rounded-md border border-set-400/35 bg-set-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-set-200"
+                        >
+                          Load
+                        </button>
+                        {onDeleteRoster && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteRoster(preset.id)}
+                            aria-label={`Delete preset ${preset.name}`}
+                            className="cursor-pointer rounded-md border border-white/10 p-1 text-slate-400 hover:text-rose-300"
+                          >
+                            <Trash2 className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {/* SOLO MODE TEAM CARDS */}
             {setAutoBuilt && setBuildMode === "solo" && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {setAutoBuilt.soloTeams.length === 0 && (
-                  <div className="text-xs text-slate-400">
-                    Not enough Common cards for a 5-card team under the 16★ cap.
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
+                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Prioritize today&quot; or clearing Lock/Exclude filters.
                   </div>
                 )}
                 {setAutoBuilt.soloTeams.map((team, idx) => {
                   const lu = team.lineup;
                   const names = lu.slots.map((sl) => sl.evaluated.card.playerName);
                   const label = `Set Solo #${idx + 1}`;
+                  const activeStepOdd =
+                    team.stepOdds.find((o) => o.target === setStageTarget) ?? team.stepOdds[0];
+                  const todayStepOdd =
+                    team.todayStepOdds.find((o) => o.target === setStageTarget) ?? team.todayStepOdds[0];
+                  const nextTarget =
+                    SET_SOLO_STEP_TARGETS[
+                      Math.min(
+                        SET_SOLO_STEP_TARGETS.length - 1,
+                        SET_SOLO_STEP_TARGETS.indexOf(setStageTarget as (typeof SET_SOLO_STEP_TARGETS)[number]) + 1,
+                      )
+                    ];
+                  const nextStepOdd = team.stepOdds.find((o) => o.target === nextTarget);
+                  const unweightedSlots = lu.slots.map((sl) => {
+                    const t = sl.evaluated.card.teamSlug;
+                    const isToday = !dailyPool || (t !== null && dailyPool.window.teamSlugs.includes(t));
+                    const w = soloTiming === "today_first" && !isToday ? SET_SOLO_LATER_WEIGHT : 1;
+                    const edition = extractSetEditionTier(sl.evaluated.card);
+                    return {
+                      sl,
+                      isToday,
+                      realScore: sl.slotScore / w,
+                      edition,
+                      avgMin:
+                        dailyPool?.statsByName?.[normalizePlayerName(sl.evaluated.card.playerName)]?.avgMinutes ??
+                        null,
+                    };
+                  });
+
                   return (
-                    <div key={lu.rank} className="rounded-xl border border-white/8 bg-[#0b101b] p-2.5">
-                      <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-emerald-300">
-                          {label} • {team.projectedTotal.toFixed(1)} pts •{" "}
-                          {lu.capLimit ? `${lu.capUsed}/${lu.capLimit}★` : `${lu.totalStars}★`}
+                    <div
+                      key={lu.rank}
+                      className="rounded-xl border border-white/10 bg-[#0b101b] p-2.5 shadow-sm"
+                    >
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-emerald-300">{label}</span>
+                          <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-200 tabular-nums">
+                            {team.projectedTotal.toFixed(1)} pts
+                          </span>
+                          <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums">
+                            {lu.capLimit ? `${lu.capUsed}/${lu.capLimit}★` : `${lu.totalStars}★`}
+                          </span>
                           {team.avgBoostPct > 0 && (
-                            <span className="ml-1 text-[10px] font-normal text-sky-300">
+                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-set-200">
                               +{team.avgBoostPct}% boost
                             </span>
                           )}
-                        </span>
+                        </div>
                         <span className="flex items-center gap-1">
+                          {onSaveRoster && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSaveRoster({
+                                  id: `roster-set-solo-${Date.now()}-${idx}`,
+                                  name: `${label} (${setStageTarget})`,
+                                  formatLabel: "Set Solo 16★",
+                                  cardSlugs: lu.slots.map((s) => s.evaluated.card.slug),
+                                  playerNames: names,
+                                  projectedTotal: team.projectedTotal,
+                                  createdAtMs: Date.now(),
+                                })
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
+                              title="Save Set Solo roster preset"
+                            >
+                              <Bookmark className="h-2.5 w-2.5 text-amber-300" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
                               const shareKey = `solo-${idx}`;
                               void handleShareLineupCard(shareKey, {
                                 title: label,
-                                subtitle: team.avgBoostPct > 0 ? `+${team.avgBoostPct}% avg boost` : "Set Arcade",
+                                subtitle:
+                                  team.avgBoostPct > 0
+                                    ? `Set Solo 16★ • +${team.avgBoostPct}% boost`
+                                    : "Set Solo 16★",
                                 username: gallery?.username ?? null,
                                 rarity: "common",
                                 projectedTotal: team.projectedTotal,
                                 capLabel: lu.capLimit ? `${lu.capUsed}/${lu.capLimit}★` : `${lu.totalStars}★`,
-                                slots: lu.slots.map((sl) => {
-                                  const t = sl.evaluated.card.teamSlug;
-                                  const isToday = !dailyPool || (t !== null && dailyPool.window.teamSlugs.includes(t));
-                                  const w = soloTiming === "today_first" && !isToday ? SET_SOLO_LATER_WEIGHT : 1;
-                                  return {
-                                    playerName: sl.evaluated.card.playerName,
-                                    teamSlug: sl.evaluated.card.teamSlug,
-                                    rarity: sl.evaluated.card.rarity,
-                                    pictureUrl: sl.evaluated.card.pictureUrl,
-                                    starCost: sl.evaluated.card.starCost,
-                                    projectedPts: sl.slotScore / w,
-                                    boostPct:
-                                      sl.evaluated.card.powerMultiplier > 1.005
-                                        ? Math.round((sl.evaluated.card.powerMultiplier - 1) * 100)
-                                        : null,
-                                  };
-                                }),
+                                slots: unweightedSlots.map(({ sl, realScore }) => ({
+                                  playerName: sl.evaluated.card.playerName,
+                                  teamSlug: sl.evaluated.card.teamSlug,
+                                  rarity: sl.evaluated.card.rarity,
+                                  pictureUrl: sl.evaluated.card.pictureUrl,
+                                  starCost: sl.evaluated.card.starCost,
+                                  projectedPts: realScore,
+                                  boostPct:
+                                    sl.evaluated.card.powerMultiplier > 1.005
+                                      ? Math.round((sl.evaluated.card.powerMultiplier - 1) * 100)
+                                      : null,
+                                })),
                                 stats: team.stepOdds.slice(0, 3).map((o) => ({
                                   label: `${o.target} pts`,
                                   value: `${o.hitPct}%`,
@@ -1923,7 +2247,7 @@ export function LineupsTab({
                                 })),
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
                             title="Copy or save a shareable 16:9 PNG lineup card"
                             aria-label="Share Set Solo lineup card PNG"
                           >
@@ -1946,21 +2270,21 @@ export function LineupsTab({
                                 names,
                                 label,
                                 team.projectedTotal,
-                                lu.slots.map((sl) => ({
+                                unweightedSlots.map(({ sl, realScore }) => ({
                                   slotLabel: sl.slotLabel,
                                   cardSlug: sl.evaluated.card.slug,
                                   playerName: sl.evaluated.card.playerName,
                                   rarity: sl.evaluated.card.rarity,
                                   seasonYear: sl.evaluated.card.seasonYear,
-                                  isCaptain: sl.isCaptainOrMvp,
+                                  isCaptain: false,
                                   pictureUrl: sl.evaluated.card.pictureUrl,
                                   starCost: sl.evaluated.card.starCost,
-                                  projectedPts: sl.slotScore,
+                                  projectedPts: realScore,
                                   teamSlug: sl.evaluated.card.teamSlug,
                                 })),
                               )
                             }
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
                           >
                             <Send className="h-2.5 w-2.5" />
                             Apply
@@ -1968,89 +2292,240 @@ export function LineupsTab({
                           <GoButton url={buildSetPlayUrl("arcade")} title="Open Set Solo play on Sorare" />
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-300">
-                        {lu.slots.map((sl, idx) => {
-                          const t = sl.evaluated.card.teamSlug;
-                          const isToday = !dailyPool || (t !== null && dailyPool.window.teamSlugs.includes(t));
-                          const w = soloTiming === "today_first" && !isToday ? SET_SOLO_LATER_WEIGHT : 1;
-                          const avgMin = dailyPool?.statsByName?.[normalizePlayerName(sl.evaluated.card.playerName)]?.avgMinutes;
-                          return (
-                            <span key={sl.evaluated.card.slug} className="inline-flex items-center gap-1">
-                              {idx > 0 && <span className="text-slate-600">•</span>}
-                              <span>
-                                {sl.evaluated.card.playerName} {(sl.slotScore / w).toFixed(0)}
-                                {soloTiming !== "today_only" ? (isToday ? " (today)" : " (tmrw)") : ""}
-                              </span>
-                              {typeof avgMin === "number" && avgMin > 0 && (
-                                <span
-                                  className={
-                                    avgMin < 20
-                                      ? "rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-200"
-                                      : "rounded bg-white/8 px-1 text-[9px] font-medium text-slate-300"
-                                  }
-                                  title={avgMin < 20 ? `Bench role (${Math.round(avgMin)} min/game)` : `Season average ${Math.round(avgMin)} min/game`}
-                                >
-                                  {avgMin < 20 ? "Bench (<20m)" : `${Math.round(avgMin)}m`}
-                                </span>
-                              )}
-                            </span>
-                          );
-                        })}
+
+                      {/* Visual 5-card portrait deck with golden tiered stars & day/edition badges */}
+                      <LineupCardStrip
+                        compact
+                        starDisplayMode={starDisplayMode}
+                        cards={unweightedSlots.map(({ sl, isToday, realScore, edition, avgMin }) => ({
+                          key: sl.evaluated.card.slug,
+                          playerName: sl.evaluated.card.playerName,
+                          teamSlug: sl.evaluated.card.teamSlug,
+                          rarity: sl.evaluated.card.rarity,
+                          pictureUrl: sl.evaluated.card.pictureUrl,
+                          starCost: sl.evaluated.card.starCost,
+                          projectedPts: realScore,
+                          l10: sl.evaluated.card.l10,
+                          l5: sl.evaluated.card.l5,
+                          gamesInSlate: 1,
+                          powerMultiplier: sl.evaluated.card.powerMultiplier,
+                          avgMinutes: avgMin,
+                          badge:
+                            soloTiming !== "today_only"
+                              ? isToday
+                                ? "TODAY"
+                                : "TMRW"
+                              : edition === "legendary"
+                                ? "LEG"
+                                : edition === "holo"
+                                  ? "HOLO"
+                                  : edition === "shiny"
+                                    ? "SHINY"
+                                    : null,
+                          isCaptain: false,
+                        }))}
+                      />
+
+                      {/* Floor / Projected / Ceiling vs Selected Stage Target */}
+                      <div className="mt-2">
+                        <LineupRangeBar
+                          p10={team.p10Floor}
+                          mean={team.projectedTotal}
+                          p90={team.p90Ceiling}
+                          cutLine={setStageTarget}
+                          label={`${label} (Target ${setStageTarget})`}
+                        />
                       </div>
-                      {soloTiming !== "today_only" && (
-                        <div className="mt-0.5 flex flex-wrap gap-x-2 text-[9.5px] text-sky-300">
-                          <span>
-                            Today: {team.todayPlayers} player{team.todayPlayers === 1 ? "" : "s"}, {team.todayProjected.toFixed(0)} pts • finish today:
-                          </span>
-                          {team.todayStepOdds.slice(0, 4).map((o) => (
-                            <span key={o.target}>
-                              {o.target}: {o.hitPct}%
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      <div className="mt-1 flex flex-wrap gap-x-2 text-[9.5px] text-slate-400">
-                        <span>Step odds:</span>
-                        {team.stepOdds.slice(0, 4).map((o) => (
-                          <span
-                            key={o.target}
-                            className={o.hitPct >= 60 ? "text-emerald-300" : o.hitPct >= 30 ? "text-amber-300" : ""}
+
+                      {/* 3-Column Stage Odds Strip (matches Pro visual hierarchy) */}
+                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                          <div className="truncate text-slate-400">Stage ≥{setStageTarget}</div>
+                          <div
+                            className={`font-bold ${
+                              (activeStepOdd?.hitPct ?? 0) >= 60
+                                ? "text-emerald-300"
+                                : (activeStepOdd?.hitPct ?? 0) >= 35
+                                  ? "text-amber-300"
+                                  : "text-rose-300"
+                            }`}
                           >
-                            {o.target}: {o.hitPct}%
-                          </span>
-                        ))}
+                            {activeStepOdd?.hitPct ?? 0}%
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                          <div className="truncate text-slate-400">
+                            {soloTiming !== "today_only"
+                              ? `Finish Today (${team.todayPlayers}/5)`
+                              : nextTarget > setStageTarget
+                                ? `Next ≥${nextTarget}`
+                                : "Floor (p10)"}
+                          </div>
+                          <div className="font-bold text-sky-300">
+                            {soloTiming !== "today_only"
+                              ? `${todayStepOdd?.hitPct ?? 0}%`
+                              : nextTarget > setStageTarget
+                                ? `${nextStepOdd?.hitPct ?? 0}%`
+                                : `${team.p10Floor.toFixed(0)} pts`}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                          <div className="truncate text-slate-400">Range (p10-p90)</div>
+                          <div className="font-bold text-slate-100 tabular-nums">
+                            {team.p10Floor.toFixed(0)}-{team.p90Ceiling.toFixed(0)}
+                          </div>
+                        </div>
                       </div>
+
+                      {/* Expandable Slot Breakdown + Lock / Exclude Controls */}
+                      <details className="mt-2 rounded-lg border border-white/6 bg-[#111726]/70">
+                        <summary className="cursor-pointer px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white">
+                          Slot breakdown, edition &amp; Lock / Exclude
+                        </summary>
+                        <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[10px]">
+                          {unweightedSlots.map(({ sl, isToday, realScore, edition, avgMin }) => {
+                            const slug = sl.evaluated.card.slug;
+                            const locked = setLockedSlugs.includes(slug);
+                            const boostPct =
+                              sl.evaluated.card.powerMultiplier > 1.005
+                                ? Math.round((sl.evaluated.card.powerMultiplier - 1) * 100)
+                                : 0;
+                            return (
+                              <div key={slug} className="flex items-center justify-between gap-2 py-1">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="truncate font-semibold text-slate-100">
+                                      {sl.evaluated.card.playerName}
+                                    </span>
+                                    <span className="text-[9.5px] font-semibold text-amber-300">
+                                      {sl.evaluated.card.starCost}★
+                                    </span>
+                                    {edition !== "standard" && (
+                                      <span className="rounded bg-set-500/25 px-1 text-[8.5px] font-bold uppercase text-set-200">
+                                        {edition}
+                                      </span>
+                                    )}
+                                    {boostPct > 0 && (
+                                      <span className="text-[9px] font-semibold text-sky-300">+{boostPct}%</span>
+                                    )}
+                                    {soloTiming !== "today_only" && (
+                                      <span className="text-[9px] text-slate-400">
+                                        {isToday ? "Today" : "Tomorrow"}
+                                      </span>
+                                    )}
+                                    {sl.evaluated.staleZeroProjActiveForm && (
+                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[8.5px] font-semibold text-amber-200">
+                                        RW 0 · Active L5?
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[9.5px] text-slate-400">
+                                    Proj {realScore.toFixed(1)} • L10 {sl.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
+                                    {sl.evaluated.card.l5?.toFixed(1) ?? "-"}
+                                    {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
+                                    {sl.evaluated.injuryStatus !== "ACTIVE" ? ` • ${sl.evaluated.injuryStatus}` : ""}
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSetLock(slug)}
+                                    title={locked ? "Unlock card" : "Lock (must-start) in Set builder"}
+                                    className={`cursor-pointer rounded-md border p-1 ${
+                                      locked
+                                        ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                                        : "border-white/10 bg-white/5 text-slate-400 hover:text-amber-200"
+                                    }`}
+                                  >
+                                    <Lock className="h-2.5 w-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSetExclude(slug)}
+                                    title="Exclude card from Set builder"
+                                    className="cursor-pointer rounded-md border border-white/10 bg-white/5 p-1 text-slate-400 hover:border-rose-400/50 hover:text-rose-300"
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </details>
                     </div>
                   );
                 })}
               </div>
             )}
 
+            {/* SQUAD MODE TEAM CARD */}
             {setAutoBuilt && setBuildMode === "squad" && (
-              <div className="space-y-2">
-                {setAutoBuilt.squadTeams.map((team) => {
+              <div className="space-y-2.5">
+                {setAutoBuilt.squadTeamSummaries.length === 0 && (
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
+                    Not enough eligible Common cards on today&apos;s slate for a 5-card Squad team under the 16★ cap.
+                  </div>
+                )}
+                {setAutoBuilt.squadTeamSummaries.map((squadTeam) => {
+                  const team = squadTeam.lineup;
                   const names = team.slots.map((s) => s.evaluated.card.playerName);
+                  const squadLabel = `Set Squad #${team.rank}`;
+                  const bench195 = squadTeam.contributionOdds.find((o) => o.target === 195);
                   return (
                     <div
                       key={team.rank}
-                      className="rounded-xl border border-white/8 bg-[#0b101b] p-2.5"
+                      className="rounded-xl border border-white/10 bg-[#0b101b] p-2.5 shadow-sm"
                     >
-                      <div className="mb-1.5 flex items-center justify-between text-xs">
-                        <span className="font-semibold text-emerald-300">
-                          Set Squad #{team.rank} • {team.totalScore.toFixed(1)}{" "}
-                          pts
-                        </span>
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-emerald-300">{squadLabel}</span>
+                          <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-200 tabular-nums">
+                            {squadTeam.projectedTotal.toFixed(1)} pts
+                          </span>
+                          <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums">
+                            {team.capLimit ? `${team.capUsed}/${team.capLimit}★` : `${team.totalStars}★`}
+                          </span>
+                          {squadTeam.avgBoostPct > 0 && (
+                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-set-200">
+                              +{squadTeam.avgBoostPct}% boost
+                            </span>
+                          )}
+                        </div>
                         <span className="flex items-center gap-1">
+                          {onSaveRoster && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSaveRoster({
+                                  id: `roster-set-squad-${Date.now()}-${team.rank}`,
+                                  name: squadLabel,
+                                  formatLabel: "Set Squad 16★",
+                                  cardSlugs: team.slots.map((s) => s.evaluated.card.slug),
+                                  playerNames: names,
+                                  projectedTotal: squadTeam.projectedTotal,
+                                  createdAtMs: Date.now(),
+                                })
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
+                              title="Save Set Squad roster preset"
+                            >
+                              <Bookmark className="h-2.5 w-2.5 text-amber-300" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
                               const shareKey = `squad-${team.rank}`;
                               void handleShareLineupCard(shareKey, {
-                                title: `Set Squad #${team.rank}`,
-                                subtitle: "Set Squad Mode",
+                                title: squadLabel,
+                                subtitle:
+                                  squadTeam.avgBoostPct > 0
+                                    ? `Set Squad 16★ • +${squadTeam.avgBoostPct}% boost`
+                                    : "Set Squad 16★",
                                 username: gallery?.username ?? null,
                                 rarity: "common",
-                                projectedTotal: team.totalScore,
+                                projectedTotal: squadTeam.projectedTotal,
                                 capLabel: team.capLimit ? `${team.capUsed}/${team.capLimit}★` : `${team.totalStars}★`,
                                 slots: team.slots.map((s) => ({
                                   playerName: s.evaluated.card.playerName,
@@ -2063,15 +2538,15 @@ export function LineupsTab({
                                     s.evaluated.card.powerMultiplier > 1.005
                                       ? Math.round((s.evaluated.card.powerMultiplier - 1) * 100)
                                       : null,
-                                  badge: s.isCaptainOrMvp ? "MVP" : null,
                                 })),
                                 stats: [
-                                  { label: "Total Stars", value: `${team.totalStars}★`, tone: "amber" },
-                                  { label: "Projected", value: `${team.totalScore.toFixed(1)}`, tone: "emerald" },
+                                  { label: "Cap Used", value: `${team.capUsed}/${team.capLimit ?? 16}★`, tone: "amber" },
+                                  { label: "Projected", value: `${squadTeam.projectedTotal.toFixed(1)}`, tone: "emerald" },
+                                  { label: "Ceiling p90", value: `${squadTeam.p90Ceiling.toFixed(0)}`, tone: "neutral" },
                                 ],
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
                             title="Copy or save a shareable 16:9 PNG lineup card"
                             aria-label="Share Set Squad lineup card PNG"
                           >
@@ -2092,15 +2567,15 @@ export function LineupsTab({
                             onClick={() =>
                               void applyLineupHighlight(
                                 names,
-                                `Set Squad #${team.rank}`,
-                                team.totalScore,
+                                squadLabel,
+                                squadTeam.projectedTotal,
                                 team.slots.map((s) => ({
                                   slotLabel: s.slotLabel,
                                   cardSlug: s.evaluated.card.slug,
                                   playerName: s.evaluated.card.playerName,
                                   rarity: s.evaluated.card.rarity,
                                   seasonYear: s.evaluated.card.seasonYear,
-                                  isCaptain: s.isCaptainOrMvp,
+                                  isCaptain: false,
                                   pictureUrl: s.evaluated.card.pictureUrl,
                                   starCost: s.evaluated.card.starCost,
                                   projectedPts: s.slotScore,
@@ -2108,7 +2583,7 @@ export function LineupsTab({
                                 })),
                               )
                             }
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
                           >
                             <Send className="h-2.5 w-2.5" />
                             Apply
@@ -2116,25 +2591,133 @@ export function LineupsTab({
                           <GoButton url={buildSetPlayUrl("squad")} title="Open Set Squad on Sorare" />
                         </span>
                       </div>
+
                       <LineupCardStrip
                         compact
                         starDisplayMode={starDisplayMode}
-                        cards={team.slots.map((s) => ({
-                          key: s.evaluated.card.slug,
-                          playerName: s.evaluated.card.playerName,
-                          teamSlug: s.evaluated.card.teamSlug,
-                          rarity: s.evaluated.card.rarity,
-                          pictureUrl: s.evaluated.card.pictureUrl,
-                          starCost: s.evaluated.card.starCost,
-                          projectedPts: s.slotScore,
-                          l10: s.evaluated.card.l10,
-                          l5: s.evaluated.card.l5,
-                          gamesInSlate: s.evaluated.gamesInSlate,
-                          powerMultiplier: s.evaluated.card.powerMultiplier,
-                          avgMinutes: dailyPool?.statsByName?.[normalizePlayerName(s.evaluated.card.playerName)]?.avgMinutes ?? null,
-                          isCaptain: s.isCaptainOrMvp,
-                        }))}
+                        cards={team.slots.map((s) => {
+                          const edition = extractSetEditionTier(s.evaluated.card);
+                          return {
+                            key: s.evaluated.card.slug,
+                            playerName: s.evaluated.card.playerName,
+                            teamSlug: s.evaluated.card.teamSlug,
+                            rarity: s.evaluated.card.rarity,
+                            pictureUrl: s.evaluated.card.pictureUrl,
+                            starCost: s.evaluated.card.starCost,
+                            projectedPts: s.slotScore,
+                            l10: s.evaluated.card.l10,
+                            l5: s.evaluated.card.l5,
+                            gamesInSlate: 1,
+                            powerMultiplier: s.evaluated.card.powerMultiplier,
+                            avgMinutes:
+                              dailyPool?.statsByName?.[normalizePlayerName(s.evaluated.card.playerName)]?.avgMinutes ??
+                              null,
+                            badge:
+                              edition === "legendary"
+                                ? "LEG"
+                                : edition === "holo"
+                                  ? "HOLO"
+                                  : edition === "shiny"
+                                    ? "SHINY"
+                                    : null,
+                            isCaptain: false,
+                          };
+                        })}
                       />
+
+                      <div className="mt-2">
+                        <LineupRangeBar
+                          p10={squadTeam.p10Floor}
+                          mean={squadTeam.projectedTotal}
+                          p90={squadTeam.p90Ceiling}
+                          cutLine={195}
+                          label={`${squadLabel} (195+ strong Squad pace)`}
+                        />
+                      </div>
+
+                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                          <div className="truncate text-slate-400">Floor (p10)</div>
+                          <div className="font-bold text-slate-100">{squadTeam.p10Floor.toFixed(0)} pts</div>
+                        </div>
+                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                          <div className="truncate text-slate-400">195+ Pace</div>
+                          <div className="font-bold text-emerald-300">{bench195?.hitPct ?? 0}%</div>
+                        </div>
+                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                          <div className="truncate text-slate-400">Ceiling (p90)</div>
+                          <div className="font-bold text-sky-300">{squadTeam.p90Ceiling.toFixed(0)} pts</div>
+                        </div>
+                      </div>
+
+                      <details className="mt-2 rounded-lg border border-white/6 bg-[#111726]/70">
+                        <summary className="cursor-pointer px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white">
+                          Slot breakdown, edition &amp; Lock / Exclude
+                        </summary>
+                        <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[10px]">
+                          {team.slots.map((s) => {
+                            const slug = s.evaluated.card.slug;
+                            const locked = setLockedSlugs.includes(slug);
+                            const edition = extractSetEditionTier(s.evaluated.card);
+                            const avgMin =
+                              dailyPool?.statsByName?.[normalizePlayerName(s.evaluated.card.playerName)]?.avgMinutes ??
+                              null;
+                            const boostPct =
+                              s.evaluated.card.powerMultiplier > 1.005
+                                ? Math.round((s.evaluated.card.powerMultiplier - 1) * 100)
+                                : 0;
+                            return (
+                              <div key={slug} className="flex items-center justify-between gap-2 py-1">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="truncate font-semibold text-slate-100">
+                                      {s.evaluated.card.playerName}
+                                    </span>
+                                    <span className="text-[9.5px] font-semibold text-amber-300">
+                                      {s.evaluated.card.starCost}★
+                                    </span>
+                                    {edition !== "standard" && (
+                                      <span className="rounded bg-set-500/25 px-1 text-[8.5px] font-bold uppercase text-set-200">
+                                        {edition}
+                                      </span>
+                                    )}
+                                    {boostPct > 0 && (
+                                      <span className="text-[9px] font-semibold text-sky-300">+{boostPct}%</span>
+                                    )}
+                                  </div>
+                                  <div className="text-[9.5px] text-slate-400">
+                                    Proj {s.slotScore.toFixed(1)} • L10 {s.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
+                                    {s.evaluated.card.l5?.toFixed(1) ?? "-"}
+                                    {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSetLock(slug)}
+                                    title={locked ? "Unlock card" : "Lock (must-start)"}
+                                    className={`cursor-pointer rounded-md border p-1 ${
+                                      locked
+                                        ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                                        : "border-white/10 bg-white/5 text-slate-400 hover:text-amber-200"
+                                    }`}
+                                  >
+                                    <Lock className="h-2.5 w-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSetExclude(slug)}
+                                    title="Exclude card"
+                                    className="cursor-pointer rounded-md border border-white/10 bg-white/5 p-1 text-slate-400 hover:border-rose-400/50 hover:text-rose-300"
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </details>
                     </div>
                   );
                 })}
@@ -2154,34 +2737,34 @@ export function LineupsTab({
 
               {/* Set Quests & Arcade Guide */}
               <details id="sec-set-guide" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
-            <summary className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
+            <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
-                <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
-                Set Daily Quests, Picker &amp; Arcade Guide
+                <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-set-400" />
+                <Sparkles className="h-3.5 w-3.5 text-set-400" />
+                Set Daily Quests, Solo &amp; Squad Rules Guide
               </span>
-              <span className="text-[10px] text-slate-400">Common Mode</span>
+              <span className="text-[10px] text-slate-400">Common 16★</span>
             </summary>
             <div className="space-y-1.5 border-t border-white/8 bg-[#0b101b] p-3 text-[10px] text-slate-300">
               <div>
-                <strong className="text-emerald-300">1. Daily Quests:</strong>{" "}
-                Open Daily Pack • Buy a Pack • Play Daily Picker • Collect ≥ 3★
-                player to stack Energy &amp; Set Essence.
+                <strong className="text-emerald-300">1. Daily Reset (07:00 UTC):</strong>{" "}
+                Claim Free Daily Pack, play Daily Picker, and submit Solo/Squad teams on today&apos;s NBA slate before tip-off.
               </div>
               <div>
                 <strong className="text-amber-300">2. Daily Picker:</strong>{" "}
                 Must score{" "}
                 <strong className="text-slate-100">
-                  both ≥ L10 + 7 pts AND ≥ 20 pts
+                  both ≥ L10 + 7 pts AND ≥ 20 fantasy pts
                 </strong>
-                . Ideal picks are healthy high-minute starters whose L10 is
-                temporarily dipped (e.g. L10 = 12-18, projected ≥ 24).
+                . Ideal picks are healthy starters with a dipped L10 (12-18) projecting 24+.
               </div>
               <div>
-                <strong className="text-sky-300">3. Solo vs Squad Mode:</strong>{" "}
-                Solo Arcade prioritizes your single highest-ceiling active
-                anchor per step; Squad Mode builds multiple Cap 120 + MVP teams
-                for leaderboard checkpoints.
+                <strong className="text-set-300">3. Solo Mode (16★ Cap, up to 4 teams):</strong>{" "}
+                5 Common cards under 16★ (no Captain/MVP, Collection Bonus applies). A stage completes immediately once your team reaches the step target (150-290).
+              </div>
+              <div>
+                <strong className="text-sky-300">4. Squad Mode (16★ Cap, 1 team/manager):</strong>{" "}
+                Each manager submits 1 Common 5-card team (16★ cap); your Squad&apos;s top 3 manager scores count toward each Squad checkpoint (450-800 pts).
               </div>
             </div>
           </details>
@@ -2805,23 +3388,36 @@ export function LineupsTab({
                 )}
               </div>
 
-              {/* Estimated Win Odds Strip + 2,000-Sample Peak-Game Monte Carlo */}
+              {/* Estimated Win Odds Strip + 2,000-Sample Peak-Game Monte Carlo (Display-Only Reference) */}
               {(() => {
                 const mc = simulateLineupMonteCarlo(
                   lineup.slots.map((s) => {
                     const ev = s.evaluated;
                     const mult = Math.max(1, ev.card.powerMultiplier || 1);
                     const games = Math.max(0, ev.gamesInSlate ?? 1);
-                    // Undo multi-game peak factor back to single-game mean so MC models max(G_1..G_k) honestly.
-                    const peakDiv = games >= 4 ? 1.24 : games === 3 ? 1.18 : games === 2 ? 1.11 : 1;
-                    const singleMean = Math.max(0, s.slotScore / mult / peakDiv);
+                    // Undo injuryFactor applied inside evaluateCardForLineup so playProbability doesn't double-discount GTD/Doubtful.
+                    const appliedInjFactor =
+                      projectionSource === "blended_smart" || projectionSource === "custom_csv"
+                        ? ev.injuryStatus === "DOUBTFUL"
+                          ? 0.25
+                          : ev.injuryStatus === "QUESTIONABLE" || ev.injuryStatus === "DAY_TO_DAY"
+                            ? 0.8
+                            : 1
+                        : 1;
+                    const healthyPeakBeforePower =
+                      appliedInjFactor > 0 ? Math.max(0, s.slotScore / mult / appliedInjFactor) : 0;
+                    const singleMean = calibrateSingleGameMeanForPeakMc(
+                      healthyPeakBeforePower,
+                      games,
+                      ev.cv,
+                    );
                     const playProb =
                       ev.injuryStatus === "OUT"
                         ? 0
                         : ev.injuryStatus === "DOUBTFUL"
                           ? 0.25
                           : ev.injuryStatus === "QUESTIONABLE" || ev.injuryStatus === "DAY_TO_DAY"
-                            ? 0.65
+                            ? 0.8
                             : 1;
                     return {
                       slug: ev.card.slug,
@@ -2873,13 +3469,14 @@ export function LineupsTab({
                     </div>
                     <div
                       className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg border border-indigo-400/20 bg-indigo-500/8 px-2 py-1 text-[9.5px] text-slate-300"
-                      title="2,000-sample deterministic Monte Carlo modeling Sorare NBA's best-of-N peak-game log-normal distribution with teammate correlation and GTD risk"
+                      title="Reference only (does not alter lineup ranking): 2,000-sample Peak-Game Monte Carlo simulating best-of-N NBA games with log-normal upside skew and teammate correlation"
                     >
                       <span className="font-semibold text-indigo-200">
-                        MC 2k Peak-Game
+                        MC 2k Ref
                       </span>
                       <span>
-                        p10 <strong className="text-slate-100">{mc.p10Floor.toFixed(0)}</strong> • p90{" "}
+                        p10 <strong className="text-slate-200">{mc.p10Floor.toFixed(0)}</strong> • med{" "}
+                        <strong className="text-white">{mc.p50Median.toFixed(0)}</strong> • p90{" "}
                         <strong className="text-sky-200">{mc.p90Ceiling.toFixed(0)}</strong> • p95{" "}
                         <strong className="text-amber-200">{mc.p95Moonshot.toFixed(0)}</strong>
                       </span>
