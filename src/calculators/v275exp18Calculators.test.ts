@@ -14,14 +14,20 @@ import {
   bucketChartPoints,
   buildHistoricalCostTimeline,
   buildPortfolioHoldingsCsv,
+  computeAccountActivityStats,
+  computeInitialChartViewport,
   computePortfolioHealth,
   computePortfolioPnl,
   computeRarityBreakdown,
   convertCardPriceCents,
   convertCurrencyCents,
   DEFAULT_EUR_TO_USD,
+  DEFAULT_MAX_VISIBLE_DOTS,
   filterPriceHistoryByRange,
+  formatHoverDateLabel,
+  formatTimeAxisTick,
   resolvePortfolioBucket,
+  selectSpacedAxisTicks,
   summarizePortfolioSeries,
   toUtcDateKey,
   toUtcHourKey,
@@ -633,6 +639,94 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     expect(usdSeries.points).toHaveLength(2);
     expect(usdSeries.points[0].totalFloorCents).toBe(11_000); // 10_000 EUR converted at 1.10
     expect(usdSeries.points[1].totalFloorCents).toBe(13_100); // native USD preferred over converted 12_000 EUR
+  });
+
+  it("computes capped initial viewports, unambiguous axis ticks, and account activity stats", () => {
+    expect(computeInitialChartViewport(10, "hour")).toEqual({ startIdx: 0, endIdx: 9 });
+    expect(computeInitialChartViewport(80, "hour")).toEqual({
+      startIdx: 80 - DEFAULT_MAX_VISIBLE_DOTS.hour,
+      endIdx: 79,
+    });
+    expect(computeInitialChartViewport(90, "day")).toEqual({
+      startIdx: 90 - DEFAULT_MAX_VISIBLE_DOTS.day,
+      endIdx: 89,
+    });
+
+    const ts = Date.UTC(2026, 10, 24, 20, 0);
+    expect(formatTimeAxisTick(ts, "hour", 12 * 3600_000)).toBe("20:00");
+    expect(formatTimeAxisTick(ts, "hour", 72 * 3600_000)).toBe("Nov 24 20h");
+    expect(formatTimeAxisTick(ts, "day", 400 * 86400_000)).toBe("Nov 24 '26");
+    expect(formatHoverDateLabel(ts, "hour")).toContain("Nov 24, 2026");
+
+    const spaced = selectSpacedAxisTicks(
+      [
+        { x: 52, timestampMs: ts },
+        { x: 75, timestampMs: ts + 3600_000 },
+        { x: 130, timestampMs: ts + 2 * 3600_000 },
+        { x: 250, timestampMs: ts + 3 * 3600_000 },
+      ],
+      "hour",
+      12 * 3600_000,
+      62,
+    );
+    expect(spaced.map((t) => t.x)).toEqual([52, 130, 250]);
+
+    const activity = computeAccountActivityStats([
+      {
+        id: "d1",
+        kind: "auction_win",
+        cardSlug: "c1",
+        playerName: "Player 1",
+        rarity: "limited",
+        cardCount: 1,
+        priceCents: 1500,
+        currency: "EUR",
+        occurredAtMs: ts - 10_000,
+      },
+      {
+        id: "d2",
+        kind: "primary_buy",
+        cardSlug: "c2",
+        playerName: "Player 2",
+        rarity: "limited",
+        cardCount: 1,
+        priceCents: 2000,
+        currency: "EUR",
+        occurredAtMs: ts - 5_000,
+      },
+      {
+        id: "d3",
+        kind: "sale",
+        cardSlug: "c3",
+        playerName: "Player 3",
+        rarity: "limited",
+        cardCount: 1,
+        priceCents: 4200,
+        currency: "EUR",
+        occurredAtMs: ts - 2_000,
+      },
+      {
+        id: "d4",
+        kind: "trade",
+        cardSlug: "c4",
+        playerName: "Player 4",
+        rarity: "limited",
+        cardCount: 2,
+        priceCents: 0,
+        currency: "EUR",
+        occurredAtMs: ts - 1_000,
+      },
+    ]);
+    expect(activity).toEqual({
+      totalBoughtCents: 3500,
+      boughtCount: 2,
+      auctionWonCents: 1500,
+      auctionWonCount: 1,
+      totalSoldCents: 4200,
+      soldCount: 1,
+      tradeCount: 1,
+      netMarketFlowCents: 700,
+    });
   });
 });
 

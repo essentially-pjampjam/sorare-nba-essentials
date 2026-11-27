@@ -13,6 +13,9 @@ import {
   SORARE_NBA_MARKET_URL,
 } from "../shared/constants";
 import type {
+  AccountCashFlowSummary,
+  AccountDealKind,
+  AccountDealRecord,
   BargainListing,
   BargainMode,
   CardCounts,
@@ -2857,6 +2860,7 @@ export class SorareClient {
    *    the user's biggest sale & total sales revenue without re-querying old records on every open.
    */
   async fetchWrappedAccountActivity(params: {
+    username?: string;
     cards: GalleryCard[];
     currency: Currency;
     knownCardSlugs?: Set<string>;
@@ -2864,9 +2868,10 @@ export class SorareClient {
   }): Promise<{
     acquisitions: CardOwnershipRecord[];
     sales: WrappedSaleRecord[];
+    deals: AccountDealRecord[];
     authMode: "oauth" | "api_key" | "public";
   }> {
-    const { cards, currency, knownCardSlugs = new Set<string>(), signal } = params;
+    const { username, cards, currency, knownCardSlugs = new Set<string>(), signal } = params;
     const authMode: "oauth" | "api_key" | "public" = this.hasApiKey()
       ? "api_key"
       : this.hasOAuthToken()
@@ -2890,17 +2895,27 @@ export class SorareClient {
       }
     }
 
-    const sales: WrappedSaleRecord[] = [];
+    let deals: AccountDealRecord[] = [];
+    const salesMap = new Map<string, WrappedSaleRecord>();
+    if (username?.trim()) {
+      const hist = await this.fetchUserNbaTradeHistory(username, currency, signal).catch(() => ({
+        deals: [] as AccountDealRecord[],
+        sales: [] as WrappedSaleRecord[],
+      }));
+      deals = hist.deals;
+      for (const s of hist.sales) {
+        salesMap.set(s.id, s);
+      }
+    }
+
     if (this.hasOAuthToken()) {
-      // Graceful OAuth-authenticated probe for accepted NBA sales (both SENT listings/offers
-      // and RECEIVED direct buyer cash offers accepted by the user). Depth <= 7, single HTTP call.
       const salesQuery = `
         query WrappedAcceptedSales($first: Int!) {
           currentUser {
             sentOffers: tokenOffers(
               sport: NBA
               direction: SENT
-              status: ACCEPTED
+              states: [ACCEPTED]
               first: $first
             ) {
               nodes {
@@ -2932,7 +2947,7 @@ export class SorareClient {
             receivedOffers: tokenOffers(
               sport: NBA
               direction: RECEIVED
-              status: ACCEPTED
+              states: [ACCEPTED]
               first: $first
             ) {
               nodes {
@@ -3000,7 +3015,6 @@ export class SorareClient {
         ) => {
           const soldNfts = soldSide?.nfts ?? [];
           const receivedNfts = paidSide?.nfts ?? [];
-          // Pure single-card cash sales only (exclude multi-card bundles and card-for-card trades)
           if (soldNfts.length !== 1 || receivedNfts.length > 0) return;
           const nft = soldNfts[0];
           const cents = convertAmountsToCurrencyCents(paidSide?.amounts, currency);
@@ -3016,21 +3030,23 @@ export class SorareClient {
             rawRarity === "common"
               ? rawRarity
               : "limited";
-          sales.push({
-            id: node.id,
-            cardSlug: nft.slug,
-            playerName:
-              nft.metadata?.playerDisplayName?.trim() ||
-              nft.slug
-                .replace(/-\d{4}-.*$/, "")
-                .split("-")
-                .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
-                .join(" "),
-            rarity,
-            priceCents: cents,
-            currency,
-            soldAtMs: soldTs,
-          });
+          if (!salesMap.has(node.id)) {
+            salesMap.set(node.id, {
+              id: node.id,
+              cardSlug: nft.slug,
+              playerName:
+                nft.metadata?.playerDisplayName?.trim() ||
+                nft.slug
+                  .replace(/-\d{4}-.*$/, "")
+                  .split("-")
+                  .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+                  .join(" "),
+              rarity,
+              priceCents: cents,
+              currency,
+              soldAtMs: soldTs,
+            });
+          }
         };
 
         const sentNodes =
@@ -3043,11 +3059,402 @@ export class SorareClient {
         }
       } catch (err) {
         if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
-        // Gracefully ignore if Sorare restricts tokenOffers for current auth tier
       }
     }
 
-    return { acquisitions, sales, authMode };
+    const sales = Array.from(salesMap.values());
+    return { acquisitions, sales, deals, authMode };
+  }
+
+  /**
+   * Fetches paginated public NBA marketplace deal history (`User.trades`) across
+   * accepted secondary offers/sales, auctions won, primary buys, and card trades.
+   * Works cleanly without OAuth and respects Sorare's 500 complexity / 7 depth caps.
+   */
+  async fetchUserNbaTradeHistory(
+    username: string,
+    currency: Currency,
+    signal?: AbortSignal,
+    maxPages?: number,
+  ): Promise<{ deals: AccountDealRecord[]; sales: WrappedSaleRecord[] }> {
+    const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
+    if (!cleanUser) return { deals: [], sales: [] };
+
+    const useFast = this.hasElevatedAuth();
+    const pageCap = maxPages ?? (useFast ? 12 : 5);
+    const pageSize = useFast ? 15 : 10;
+
+    const query = `
+      query UserNbaTradeHistory($slug: String!, $first: Int!, $after: String) {
+        user(slug: $slug) {
+          trades(first: $first, after: $after, sport: [NBA]) {
+            nodes {
+              __typename
+              ... on TokenOffer {
+                id
+                type
+                acceptedAt
+                transactionDate
+                userBuyer { slug }
+                userSeller { slug }
+                sender { ... on User { slug } }
+                receiver { ... on User { slug } }
+                senderSide {
+                  amounts { eurCents usdCents referenceCurrency }
+                  anyCards { slug rarityTyped anyPlayer { displayName } }
+                }
+                receiverSide {
+                  amounts { eurCents usdCents referenceCurrency }
+                  anyCards { slug rarityTyped anyPlayer { displayName } }
+                }
+              }
+              ... on TokenAuction {
+                id
+                endDate
+                bestBid { amounts { eurCents usdCents referenceCurrency } }
+                anyCards { slug rarityTyped anyPlayer { displayName } }
+              }
+              ... on TokenPrimaryOffer {
+                id
+                acceptedAt
+                transactionDate
+                price { eurCents usdCents referenceCurrency }
+                anyCards { slug rarityTyped anyPlayer { displayName } }
+              }
+            }
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+          }
+        }
+      }
+    `;
+
+    type RawCardRef = {
+      slug?: string | null;
+      rarityTyped?: string | null;
+      anyPlayer?: { displayName?: string | null } | null;
+    };
+    type RawTradeNode = {
+      __typename?: string | null;
+      id?: string | null;
+      type?: string | null;
+      acceptedAt?: string | null;
+      transactionDate?: string | null;
+      endDate?: string | null;
+      userBuyer?: { slug?: string | null } | null;
+      userSeller?: { slug?: string | null } | null;
+      sender?: { slug?: string | null } | null;
+      receiver?: { slug?: string | null } | null;
+      senderSide?: { amounts?: MonetaryAmountsRaw | null; anyCards?: RawCardRef[] | null } | null;
+      receiverSide?: { amounts?: MonetaryAmountsRaw | null; anyCards?: RawCardRef[] | null } | null;
+      bestBid?: { amounts?: MonetaryAmountsRaw | null } | null;
+      price?: MonetaryAmountsRaw | null;
+      anyCards?: RawCardRef[] | null;
+    };
+
+    const parseRarity = (raw?: string | null): CardRarity => {
+      const r = (raw ?? "limited").toLowerCase();
+      if (r === "rare" || r === "super_rare" || r === "unique" || r === "common") return r;
+      return "limited";
+    };
+
+    const nameFromCard = (c?: RawCardRef | null): string => {
+      const dn = c?.anyPlayer?.displayName?.trim();
+      if (dn) return dn;
+      if (!c?.slug) return "Unknown";
+      return c.slug
+        .replace(/-\d{4,}-.*$/, "")
+        .split("-")
+        .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+        .join(" ");
+    };
+
+    const dealsById = new Map<string, AccountDealRecord>();
+    const salesById = new Map<string, WrappedSaleRecord>();
+    let after: string | null = null;
+
+    for (let page = 0; page < pageCap; page += 1) {
+      let data: {
+        user?: {
+          trades?: {
+            nodes?: RawTradeNode[] | null;
+            pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
+          } | null;
+        } | null;
+      };
+      try {
+        data = await this.postGraphQL(
+          query,
+          { slug: cleanUser, first: pageSize, after },
+          `user_trades_${cleanUser}_${currency}_p${page}`,
+          signal,
+        );
+      } catch (err) {
+        if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+        break;
+      }
+
+      const nodes = data.user?.trades?.nodes ?? [];
+      for (const node of nodes) {
+        if (!node?.id) continue;
+        const tsIso = node.transactionDate ?? node.acceptedAt ?? node.endDate;
+        const occurredAtMs = tsIso ? Date.parse(tsIso) : NaN;
+        if (!Number.isFinite(occurredAtMs) || occurredAtMs <= 0) continue;
+
+        if (node.__typename === "TokenAuction") {
+          const card = (node.anyCards ?? [])[0];
+          const priceCents = convertAmountsToCurrencyCents(node.bestBid?.amounts, currency) ?? 0;
+          if (!card?.slug) continue;
+          dealsById.set(node.id, {
+            id: node.id,
+            kind: "auction_win",
+            cardSlug: card.slug,
+            playerName: nameFromCard(card),
+            rarity: parseRarity(card.rarityTyped),
+            cardCount: Math.max(1, node.anyCards?.length ?? 1),
+            priceCents,
+            currency,
+            occurredAtMs,
+          });
+          continue;
+        }
+
+        if (node.__typename === "TokenPrimaryOffer") {
+          const card = (node.anyCards ?? [])[0];
+          const priceCents = convertAmountsToCurrencyCents(node.price, currency) ?? 0;
+          if (!card?.slug) continue;
+          dealsById.set(node.id, {
+            id: node.id,
+            kind: "primary_buy",
+            cardSlug: card.slug,
+            playerName: nameFromCard(card),
+            rarity: parseRarity(card.rarityTyped),
+            cardCount: Math.max(1, node.anyCards?.length ?? 1),
+            priceCents,
+            currency,
+            occurredAtMs,
+          });
+          continue;
+        }
+
+        if (node.__typename === "TokenOffer") {
+          const sCards = node.senderSide?.anyCards ?? [];
+          const rCards = node.receiverSide?.anyCards ?? [];
+          const sCents = convertAmountsToCurrencyCents(node.senderSide?.amounts, currency) ?? 0;
+          const rCents = convertAmountsToCurrencyCents(node.receiverSide?.amounts, currency) ?? 0;
+
+          const sellerSlug = (node.userSeller?.slug ?? node.sender?.slug ?? "").toLowerCase();
+          const buyerSlug = (node.userBuyer?.slug ?? node.receiver?.slug ?? "").toLowerCase();
+          const isSeller = sellerSlug === cleanUser;
+          const isBuyer = buyerSlug === cleanUser;
+
+          let kind: AccountDealKind = "trade";
+          let primaryCard = sCards[0] ?? rCards[0];
+          let priceCents = Math.max(sCents, rCents);
+          let cardCount = Math.max(1, sCards.length + rCards.length);
+
+          if (sCards.length > 0 && rCards.length > 0) {
+            kind = "trade";
+            const mine = isSeller ? sCards : isBuyer ? rCards : sCards;
+            primaryCard = mine[0] ?? primaryCard;
+            priceCents = Math.abs(rCents - sCents);
+          } else if (sCards.length > 0 && rCards.length === 0) {
+            // Sender gave card(s), receiver paid cash
+            primaryCard = sCards[0];
+            cardCount = sCards.length;
+            priceCents = rCents > 0 ? rCents : sCents;
+            kind = isSeller ? "sale" : "secondary_buy";
+          } else if (rCards.length > 0 && sCards.length === 0) {
+            // Receiver gave card(s), sender paid cash
+            primaryCard = rCards[0];
+            cardCount = rCards.length;
+            priceCents = sCents > 0 ? sCents : rCents;
+            kind = isBuyer ? "secondary_buy" : isSeller ? "sale" : "secondary_buy";
+          }
+
+          if (!primaryCard?.slug) continue;
+          const rarity = parseRarity(primaryCard.rarityTyped);
+          const playerName = nameFromCard(primaryCard);
+          dealsById.set(node.id, {
+            id: node.id,
+            kind,
+            cardSlug: primaryCard.slug,
+            playerName,
+            rarity,
+            cardCount,
+            priceCents,
+            currency,
+            occurredAtMs,
+          });
+
+          if (kind === "sale" && cardCount === 1 && priceCents > 0) {
+            salesById.set(node.id, {
+              id: node.id,
+              cardSlug: primaryCard.slug,
+              playerName,
+              rarity,
+              priceCents,
+              currency,
+              soldAtMs: occurredAtMs,
+            });
+          }
+        }
+      }
+
+      const pageInfo = data.user?.trades?.pageInfo;
+      if (!pageInfo?.hasNextPage || !pageInfo.endCursor || nodes.length === 0) {
+        break;
+      }
+      after = pageInfo.endCursor;
+    }
+
+    return {
+      deals: Array.from(dealsById.values()).sort((a, b) => b.occurredAtMs - a.occurredAtMs),
+      sales: Array.from(salesById.values()).sort((a, b) => b.soldAtMs - a.soldAtMs),
+    };
+  }
+
+  /**
+   * Fetches Sorare wallet cash-flow ledger entries (deposits, withdrawals, cash rewards,
+   * payment/withdrawal/FX fees) via authenticated `currentUser.accountEntries`.
+   * Gracefully returns `null` when unauthenticated or when Sorare scopes restrict wallet ledger access.
+   */
+  async fetchCurrentUserCashFlow(
+    currency: Currency,
+    signal?: AbortSignal,
+    maxPages = 8,
+  ): Promise<AccountCashFlowSummary | null> {
+    if (!this.hasOAuthToken() && !this.hasApiKey()) return null;
+    const source: "oauth" | "api_key" = this.hasApiKey() ? "api_key" : "oauth";
+
+    const query = `
+      query CurrentUserAccountCashFlow($first: Int!, $after: String) {
+        currentUser {
+          accountEntries(
+            first: $first
+            after: $after
+            entryType: [DEPOSIT, WITHDRAWAL, REWARD, CREDIT_CARD_FEE, PAYMENT_FEE, FX_FEE, WITHDRAWAL_FEE]
+          ) {
+            nodes {
+              id
+              entryType
+              aasmState
+              provisional
+              amounts {
+                eurCents
+                usdCents
+                referenceCurrency
+              }
+            }
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+          }
+        }
+      }
+    `;
+
+    let depositedCents = 0;
+    let depositCount = 0;
+    let withdrawnCents = 0;
+    let withdrawalCount = 0;
+    let rewardsCents = 0;
+    let rewardCount = 0;
+    let feesCents = 0;
+    let feeCount = 0;
+    let sawAnyResponse = false;
+    let after: string | null = null;
+
+    for (let page = 0; page < maxPages; page += 1) {
+      let data: {
+        currentUser?: {
+          accountEntries?: {
+            nodes?: Array<{
+              id?: string | null;
+              entryType?: string | null;
+              aasmState?: string | null;
+              provisional?: boolean | null;
+              amounts?: MonetaryAmountsRaw | null;
+            }> | null;
+            pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
+          } | null;
+        } | null;
+      };
+      try {
+        data = await this.postGraphQL(
+          query,
+          { first: 50, after },
+          `acct_cashflow_${currency}_p${page}`,
+          signal,
+          true,
+        );
+      } catch (err) {
+        if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+        return null;
+      }
+
+      const conn = data.currentUser?.accountEntries;
+      if (!conn) break;
+      sawAnyResponse = true;
+
+      const nodes = conn.nodes ?? [];
+      for (const n of nodes) {
+        if (!n || n.provisional) continue;
+        if (n.aasmState && /cancel|fail|reject|void|expire/i.test(n.aasmState)) continue;
+        const cents = convertAmountsToCurrencyCents(n.amounts, currency);
+        if (cents === null) continue;
+        const absCents = Math.abs(cents);
+        if (absCents <= 0) continue;
+
+        switch (n.entryType) {
+          case "DEPOSIT":
+            depositedCents += absCents;
+            depositCount += 1;
+            break;
+          case "WITHDRAWAL":
+            withdrawnCents += absCents;
+            withdrawalCount += 1;
+            break;
+          case "REWARD":
+            rewardsCents += absCents;
+            rewardCount += 1;
+            break;
+          case "CREDIT_CARD_FEE":
+          case "PAYMENT_FEE":
+          case "FX_FEE":
+          case "WITHDRAWAL_FEE":
+            feesCents += absCents;
+            feeCount += 1;
+            break;
+          default:
+            break;
+        }
+      }
+
+      const pageInfo = conn.pageInfo;
+      if (!pageInfo?.hasNextPage || !pageInfo.endCursor || nodes.length === 0) {
+        break;
+      }
+      after = pageInfo.endCursor;
+    }
+
+    if (!sawAnyResponse) return null;
+    return {
+      depositedCents,
+      depositCount,
+      withdrawnCents,
+      withdrawalCount,
+      rewardsCents,
+      rewardCount,
+      feesCents,
+      feeCount,
+      currency,
+      source,
+      syncedAtMs: Date.now(),
+    };
   }
 
   /**

@@ -2,6 +2,17 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp20 (2026-11-27)
+
+Fixed:
+- Interactive Portfolio Chart Hover Offset & Ambiguous Time Ticks (`PortfolioTrackerSection.tsx`, `portfolioMath.ts`): fixed the horizontal cursor-to-dot offset caused by `viewBox="0 0 320 100"` letterboxing inside wider side-panel containers by measuring exact pixel width via `ResizeObserver` (`1:1` viewBox). Upgraded bottom X-axis labels (`selectSpacedAxisTicks`, `formatTimeAxisTick`) so multi-day `1H` plots show dates (`Nov 24 20h`) and never overlap.
+- Persistent Priced Floors & Portfolio History Survival Across Cache Expiry (`background/index.ts`, `wrappedHistoryStore.ts`): `fetchGalleryForLineups()` now carries forward `lowestAskCents` / `floorsCurrency` from previous gallery snapshots and `wrapped_activity_ledger_v1` instead of wiping `0/49 priced` after the 10-minute cache TTL. Clicking **`Sync Portfolio`** now prices missing Pro floors across all owned rarities, automatically records a `Live Value` dot, and hydrates cached P&L/deals immediately on reopen (`cacheOnly: true`).
+- Live Sales Query Compatibility (`sorareClient.ts`): replaced the broken `currentUser.tokenOffers(status: ACCEPTED)` argument with paginated `user.trades(sport: [NBA])` (`fetchUserNbaTradeHistory()`), capturing secondary sales, primary buys, auctions won, and P2P swaps even without OAuth.
+
+Added & Changed:
+- Click-and-Drag Region Zoom + Top History Brush Scrollbar (`PortfolioTrackerSection.tsx`, `portfolioMath.ts`): added a full-history top minimap brush track (`computeInitialChartViewport` caps dense `1H`/`1D` initial windows to recent activity while letting you drag/resize back in time), click-and-drag region zoom on the main plot with auto-scaled Y-axis, double-click / `Reset Zoom` pill, floating smart hover tooltip (Date + Value + Window Delta), Total Cost vs Net Invested toggle with dashed `Live Floor` reference line, and blurred first-run pre-sync gates.
+- **`Sync Portfolio`** & **Account Deals / Wallet Cash Flow** (`PortfolioTrackerSection.tsx`, `sorareClient.ts`, `wrappedHistoryStore.ts`, `types.ts`): renamed `Scan P&L` to **`Sync Portfolio`**, added persistent `AccountDealRecord[]` & OAuth/API-key `currentUser.accountEntries` wallet ledger summary (`Deposited`, `Withdrawn`, `Cash Rewards`, `Fees Paid`, `Net Cash Out`), and added a **`Holdings | Deals`** toggle inside the expandable Ledger.
+
 ## 3.0.1-exp19 (2026-11-24)
 
 Added & Changed:

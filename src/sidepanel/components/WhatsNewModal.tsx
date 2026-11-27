@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp20",
+    title: "v3.0.1-exp20: Zoomable Portfolio Brush, Exact Hover, Persistent Sync & Cash Flow",
+    items: [
+      "Fixed the Account History & Live Value chart hover offset (exact 1:1 ResizeObserver pixels), added floating Date + Value + Delta tooltips, added click-and-drag region zoom + double-click reset, and added a top History Brush scrollbar so dense 1H / 1D dots never crowd while you pan freely back to your Sorare join date.",
+      "Upgraded Scan P&L into Sync Portfolio: prices missing Pro rarity floors automatically (preserving them across 10m cache expiry), snaps a Live Value dot on scan, saves P&L & deals persistently in local storage for instant load on reopen, and shows a clean blurred teaser gate before your first sync.",
+      "Added Account Deals & Wallet Cash Flow cockpit + Holdings | Deals ledger: pulls public paginated Sorare NBA buys, auction wins, sales & P2P trades (zero OAuth required) plus OAuth/API-key Deposited, Withdrawn, Cash Rewards & Fees totals.",
+    ],
+  },
+  {
     version: "3.0.1-exp19",
     title: "v3.0.1-exp19: CS2-Standard Portfolio Charts, Live USD/EUR Toggle & Cross-Rarity Lineup Rules",
     items: [

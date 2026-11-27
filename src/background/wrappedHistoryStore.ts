@@ -1,4 +1,6 @@
 import type {
+  AccountCashFlowSummary,
+  AccountDealRecord,
   CardOwnershipRecord,
   CardRarity,
   GalleryCard,
@@ -12,6 +14,7 @@ import type {
 const WRAPPED_LEDGER_STORAGE_KEY = "wrapped_activity_ledger_v1";
 const MAX_ACQUISITIONS = 400;
 const MAX_SALES = 200;
+const MAX_DEALS = 500;
 const MAX_ESSENCE_EVENTS = 400;
 const MAX_XP_SNAPSHOTS = 400;
 const MAX_SQUAD_STAGES = 180;
@@ -41,6 +44,9 @@ export function createEmptyWrappedLedger(username: string): WrappedActivityLedge
     syncedWithAuth: "local",
     acquisitions: [],
     sales: [],
+    deals: [],
+    cashFlow: null,
+    accountCreatedAtMs: null,
     essenceEarnedEvents: [],
     lastEssenceByRarity: {},
     xpSnapshots: {},
@@ -77,6 +83,9 @@ export async function loadWrappedLedger(username: string): Promise<WrappedActivi
     username: key,
     acquisitions: Array.isArray(existing.acquisitions) ? existing.acquisitions : [],
     sales: Array.isArray(existing.sales) ? existing.sales : [],
+    deals: Array.isArray(existing.deals) ? existing.deals : [],
+    cashFlow: existing.cashFlow ?? null,
+    accountCreatedAtMs: existing.accountCreatedAtMs ?? null,
     essenceEarnedEvents: Array.isArray(existing.essenceEarnedEvents)
       ? existing.essenceEarnedEvents
       : [],
@@ -105,6 +114,7 @@ async function saveWrappedLedgerUnlocked(
     username: key,
     acquisitions: ledger.acquisitions.slice(0, MAX_ACQUISITIONS),
     sales: ledger.sales.slice(0, MAX_SALES),
+    deals: (ledger.deals ?? []).slice(0, MAX_DEALS),
     essenceEarnedEvents: ledger.essenceEarnedEvents.slice(-MAX_ESSENCE_EVENTS),
     squadStages: ledger.squadStages.slice(-MAX_SQUAD_STAGES),
     scrapEvents: ledger.scrapEvents.slice(-MAX_SCRAP_EVENTS),
@@ -195,6 +205,83 @@ export async function mergeWrappedSales(
     }
     ledger.sales = Array.from(byId.values()).sort((a, b) => b.soldAtMs - a.soldAtMs);
     if (authMode) ledger.syncedWithAuth = authMode;
+    return saveWrappedLedgerUnlocked(ledger);
+  });
+}
+
+export async function mergeWrappedPortfolioSync(
+  username: string,
+  patch: {
+    acquisitions?: CardOwnershipRecord[];
+    sales?: WrappedSaleRecord[];
+    deals?: AccountDealRecord[];
+    cashFlow?: AccountCashFlowSummary | null;
+    accountCreatedAtMs?: number | null;
+    authMode?: WrappedActivityLedger["syncedWithAuth"];
+    markSynced?: boolean;
+  },
+): Promise<WrappedActivityLedger> {
+  return enqueueLedgerMutation(async () => {
+    const ledger = await loadWrappedLedger(username);
+    if (!ledger.username) return ledger;
+
+    if (patch.acquisitions && patch.acquisitions.length > 0) {
+      const bySlug = new Map<string, CardOwnershipRecord>();
+      for (const existing of ledger.acquisitions) {
+        if (existing?.cardSlug) bySlug.set(existing.cardSlug, existing);
+      }
+      for (const next of patch.acquisitions) {
+        if (!next?.cardSlug) continue;
+        const prev = bySlug.get(next.cardSlug);
+        if (!prev) {
+          bySlug.set(next.cardSlug, next);
+        } else {
+          bySlug.set(next.cardSlug, {
+            ...prev,
+            ...next,
+            acquiredAtMs: next.acquiredAtMs ?? prev.acquiredAtMs,
+            acquiredPriceCents: next.acquiredPriceCents ?? prev.acquiredPriceCents,
+            acquisitionType:
+              next.acquisitionType !== "unknown" ? next.acquisitionType : prev.acquisitionType,
+            currentFloorCents: next.currentFloorCents ?? prev.currentFloorCents,
+          });
+        }
+      }
+      ledger.acquisitions = Array.from(bySlug.values()).sort(
+        (a, b) => (b.acquiredAtMs ?? 0) - (a.acquiredAtMs ?? 0),
+      );
+    }
+
+    if (patch.sales && patch.sales.length > 0) {
+      const byId = new Map<string, WrappedSaleRecord>();
+      for (const s of ledger.sales) {
+        if (s?.id) byId.set(s.id, s);
+      }
+      for (const s of patch.sales) {
+        if (s?.id && s.priceCents > 0) byId.set(s.id, s);
+      }
+      ledger.sales = Array.from(byId.values()).sort((a, b) => b.soldAtMs - a.soldAtMs);
+    }
+
+    if (patch.deals && patch.deals.length > 0) {
+      const byDealId = new Map<string, AccountDealRecord>();
+      for (const d of ledger.deals ?? []) {
+        if (d?.id) byDealId.set(d.id, d);
+      }
+      for (const d of patch.deals) {
+        if (d?.id) byDealId.set(d.id, d);
+      }
+      ledger.deals = Array.from(byDealId.values()).sort((a, b) => b.occurredAtMs - a.occurredAtMs);
+    }
+
+    if (patch.cashFlow) {
+      ledger.cashFlow = patch.cashFlow;
+    }
+    if (typeof patch.accountCreatedAtMs === "number" && patch.accountCreatedAtMs > 0) {
+      ledger.accountCreatedAtMs = patch.accountCreatedAtMs;
+    }
+    if (patch.authMode) ledger.syncedWithAuth = patch.authMode;
+    if (patch.markSynced) ledger.lastSyncedAtMs = Date.now();
     return saveWrappedLedgerUnlocked(ledger);
   });
 }

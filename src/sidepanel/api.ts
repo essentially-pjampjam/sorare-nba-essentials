@@ -461,6 +461,10 @@ export function fetchPortfolioPnl(
   rarity: PortfolioRarityScope,
   currency: Currency,
   forceRefresh = false,
+  options?: {
+    cacheOnly?: boolean;
+    priceAllFloors?: boolean;
+  },
 ): Promise<PortfolioPnlResult> {
   return sendBackground<PortfolioPnlResult>({
     type: "FETCH_PORTFOLIO_PNL",
@@ -468,6 +472,8 @@ export function fetchPortfolioPnl(
     rarity,
     currency,
     forceRefresh,
+    ...(options?.cacheOnly !== undefined ? { cacheOnly: options.cacheOnly } : {}),
+    ...(options?.priceAllFloors !== undefined ? { priceAllFloors: options.priceAllFloors } : {}),
   });
 }
 

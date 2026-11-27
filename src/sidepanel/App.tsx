@@ -2167,6 +2167,9 @@ export function App() {
               onPnlLoaded={(pnl: PortfolioPnlResult) => {
                 setPnlRecords(pnl.records);
               }}
+              onGalleryUpdated={(nextGallery: GalleryResult) => {
+                setGalleryResult(nextGallery);
+              }}
               onOpenWrapped={
                 isExperimentalBuild
                   ? () => {

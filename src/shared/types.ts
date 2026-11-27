@@ -998,6 +998,8 @@ export type BackgroundRequest =
       rarity: PortfolioRarityScope;
       currency: Currency;
       forceRefresh?: boolean;
+      cacheOnly?: boolean;
+      priceAllFloors?: boolean;
     }
   | {
       type: "FETCH_PLAYER_PRICE_HISTORY";
@@ -1240,6 +1242,39 @@ export interface PlayerPricePoint {
   source?: string;
 }
 
+export type AccountDealKind =
+  | "sale"
+  | "secondary_buy"
+  | "primary_buy"
+  | "auction_win"
+  | "trade";
+
+export interface AccountDealRecord {
+  id: string;
+  kind: AccountDealKind;
+  cardSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  cardCount: number;
+  priceCents: number;
+  currency: Currency;
+  occurredAtMs: number;
+}
+
+export interface AccountCashFlowSummary {
+  depositedCents: number;
+  depositCount: number;
+  withdrawnCents: number;
+  withdrawalCount: number;
+  rewardsCents: number;
+  rewardCount: number;
+  feesCents: number;
+  feeCount: number;
+  currency: Currency;
+  source: "oauth" | "api_key" | "unavailable";
+  syncedAtMs: number;
+}
+
 export interface PortfolioPnlResult {
   username: string;
   rarity: PortfolioRarityScope;
@@ -1249,6 +1284,11 @@ export interface PortfolioPnlResult {
   totalGalleryCardsInScope?: number;
   accountCreatedAtMs?: number | null;
   sales?: WrappedSaleRecord[];
+  deals?: AccountDealRecord[];
+  cashFlow?: AccountCashFlowSummary | null;
+  updatedGallery?: GalleryResult | null;
+  hasSyncedHistory?: boolean;
+  lastSyncedAtMs?: number | null;
   fxEurToUsd?: number;
   fetchedAtMs: number;
 }
@@ -1314,6 +1354,9 @@ export interface WrappedActivityLedger {
   syncedWithAuth: "oauth" | "api_key" | "public" | "local";
   acquisitions: CardOwnershipRecord[];
   sales: WrappedSaleRecord[];
+  deals?: AccountDealRecord[];
+  cashFlow?: AccountCashFlowSummary | null;
+  accountCreatedAtMs?: number | null;
   essenceEarnedEvents: WrappedEssenceDeltaEvent[];
   lastEssenceByRarity?: Partial<Record<CardRarity, number>>;
   xpSnapshots: Record<string, WrappedXpSnapshot>;

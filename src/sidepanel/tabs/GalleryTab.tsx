@@ -104,6 +104,7 @@ interface GalleryTabProps {
   cardTags?: Record<string, CardTag>;
   onSetCardTag?: (cardSlug: string, tag: CardTag | null) => void;
   onPnlLoaded?: (pnl: PortfolioPnlResult) => void;
+  onGalleryUpdated?: (gallery: GalleryResult) => void;
   onOpenWrapped?: () => void;
   starDisplayMode?: StarDisplayMode;
 }
@@ -140,6 +141,7 @@ export function GalleryTab({
   cardTags = {},
   onSetCardTag,
   onPnlLoaded,
+  onGalleryUpdated,
   onOpenWrapped,
   starDisplayMode = "vertical",
 }: GalleryTabProps) {
@@ -639,6 +641,7 @@ export function GalleryTab({
             fxEurToUsd={gallery.fxEurToUsd}
             selectedPricePlayer={selectedPricePlayer}
             onPnlLoaded={onPnlLoaded}
+            onGalleryUpdated={onGalleryUpdated}
           />
         </div>
       )}

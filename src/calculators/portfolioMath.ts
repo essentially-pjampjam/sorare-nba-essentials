@@ -1,4 +1,5 @@
 import type {
+  AccountDealRecord,
   CardOwnershipRecord,
   Currency,
   GalleryCard,
@@ -383,6 +384,113 @@ export function formatBucketTickLabel(
   return String(d.getUTCFullYear());
 }
 
+/**
+ * Default maximum number of visible dots displayed in the interactive chart viewport
+ * before the user scrolls back via the top history brush or zooms into a custom range.
+ */
+export const DEFAULT_MAX_VISIBLE_DOTS: Record<ResolvedPortfolioBucket, number> = {
+  hour: 48,
+  day: 45,
+  week: 52,
+  month: 36,
+  year: 20,
+};
+
+/** Computes the initial `[startIdx, endIdx]` viewport window capped per bucket granularity. */
+export function computeInitialChartViewport(
+  totalPoints: number,
+  bucket: ResolvedPortfolioBucket,
+): { startIdx: number; endIdx: number } {
+  if (totalPoints <= 1) {
+    return { startIdx: 0, endIdx: Math.max(0, totalPoints - 1) };
+  }
+  const cap = DEFAULT_MAX_VISIBLE_DOTS[bucket];
+  if (totalPoints <= cap) {
+    return { startIdx: 0, endIdx: totalPoints - 1 };
+  }
+  return { startIdx: totalPoints - cap, endIdx: totalPoints - 1 };
+}
+
+/** Formats unambiguous axis tick labels adapted to the visible span and dot bucket. */
+export function formatTimeAxisTick(
+  tsMs: number,
+  bucket: ResolvedPortfolioBucket,
+  visibleSpanMs: number = 0,
+): string {
+  const d = new Date(tsMs);
+  const mon = SHORT_MONTHS[d.getUTCMonth()];
+  const day = d.getUTCDate();
+  const yy = String(d.getUTCFullYear()).slice(-2);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+
+  if (bucket === "hour") {
+    return visibleSpanMs > 36 * HOUR_MS ? `${mon} ${day} ${hh}h` : `${hh}:00`;
+  }
+  if (bucket === "day") {
+    return visibleSpanMs > 300 * DAY_MS ? `${mon} ${day} '${yy}` : `${mon} ${day}`;
+  }
+  if (bucket === "week") {
+    return visibleSpanMs > 180 * DAY_MS ? `W${getUtcIsoWeekNumber(tsMs)} '${yy}` : `${mon} ${day}`;
+  }
+  if (bucket === "month") {
+    return `${mon} '${yy}`;
+  }
+  return String(d.getUTCFullYear());
+}
+
+/** Formats crisp date/time header copy inside the floating dot hover tooltip. */
+export function formatHoverDateLabel(
+  tsMs: number,
+  bucket: ResolvedPortfolioBucket,
+): string {
+  const d = new Date(tsMs);
+  const mon = SHORT_MONTHS[d.getUTCMonth()];
+  const day = d.getUTCDate();
+  const yyyy = d.getUTCFullYear();
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  if (bucket === "hour") return `${mon} ${day}, ${yyyy} • ${hh}:00 UTC`;
+  if (bucket === "day") return `${mon} ${day}, ${yyyy}`;
+  if (bucket === "week") return `Week of ${mon} ${day}, ${yyyy}`;
+  if (bucket === "month") return `${mon} ${yyyy}`;
+  return String(yyyy);
+}
+
+/** Selects non-overlapping pixel-aligned X-axis ticks separated by at least `minGapPx`. */
+export function selectSpacedAxisTicks(
+  points: ReadonlyArray<{ x: number; timestampMs: number }>,
+  bucket: ResolvedPortfolioBucket,
+  visibleSpanMs: number,
+  minGapPx = 62,
+): Array<{ x: number; label: string }> {
+  if (points.length === 0) return [];
+  if (points.length === 1) {
+    return [{ x: points[0].x, label: formatTimeAxisTick(points[0].timestampMs, bucket, visibleSpanMs) }];
+  }
+  const first = points[0];
+  const last = points[points.length - 1];
+  const chosen: Array<{ x: number; label: string }> = [
+    { x: first.x, label: formatTimeAxisTick(first.timestampMs, bucket, visibleSpanMs) },
+  ];
+  let lastX = first.x;
+  const maxRightX = last.x - Math.max(36, minGapPx * 0.8);
+
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const pt = points[i];
+    if (pt.x - lastX >= minGapPx && pt.x <= maxRightX) {
+      const label = formatTimeAxisTick(pt.timestampMs, bucket, visibleSpanMs);
+      if (chosen[chosen.length - 1]?.label !== label) {
+        chosen.push({ x: pt.x, label });
+        lastX = pt.x;
+      }
+    }
+  }
+  if (last.x - first.x >= 32) {
+    const lastLabel = formatTimeAxisTick(last.timestampMs, bucket, visibleSpanMs);
+    chosen.push({ x: last.x, label: lastLabel });
+  }
+  return chosen;
+}
+
 function resolveTimeBucketKey(tsMs: number, bucket: ResolvedPortfolioBucket): string {
   const d = new Date(tsMs);
   if (bucket === "hour") return toUtcHourKey(tsMs);
@@ -649,9 +757,63 @@ export interface HistoricalTimelinePoint {
   label: string;
 }
 
+export interface AccountActivityStats {
+  totalBoughtCents: number;
+  boughtCount: number;
+  auctionWonCents: number;
+  auctionWonCount: number;
+  totalSoldCents: number;
+  soldCount: number;
+  tradeCount: number;
+  netMarketFlowCents: number;
+}
+
+/** Summarizes NBA buys, auction wins, sales, P2P trades, and net market flow from synced deals. */
+export function computeAccountActivityStats(
+  deals: ReadonlyArray<AccountDealRecord>,
+): AccountActivityStats {
+  let totalBoughtCents = 0;
+  let boughtCount = 0;
+  let auctionWonCents = 0;
+  let auctionWonCount = 0;
+  let totalSoldCents = 0;
+  let soldCount = 0;
+  let tradeCount = 0;
+
+  for (const d of deals) {
+    if (!d || d.rarity === "common") continue;
+    const amt = Math.max(0, Math.round(d.priceCents || 0));
+    if (d.kind === "sale") {
+      soldCount += 1;
+      totalSoldCents += amt;
+    } else if (d.kind === "auction_win") {
+      auctionWonCount += 1;
+      auctionWonCents += amt;
+      boughtCount += 1;
+      totalBoughtCents += amt;
+    } else if (d.kind === "secondary_buy" || d.kind === "primary_buy") {
+      boughtCount += 1;
+      totalBoughtCents += amt;
+    } else if (d.kind === "trade") {
+      tradeCount += 1;
+    }
+  }
+
+  return {
+    totalBoughtCents,
+    boughtCount,
+    auctionWonCents,
+    auctionWonCount,
+    totalSoldCents,
+    soldCount,
+    tradeCount,
+    netMarketFlowCents: totalSoldCents - totalBoughtCents,
+  };
+}
+
 /**
  * Reconstructs a chronological historical timeline from earliest account creation / card acquisition
- * to Today, tracking cumulative acquisition cost basis vs. Today's live floor anchor.
+ * & deal history to Today, tracking cumulative cost basis & net invested capital.
  */
 export function buildHistoricalCostTimeline(
   records: CardOwnershipRecord[],
@@ -659,6 +821,7 @@ export function buildHistoricalCostTimeline(
   currentTotalFloorCents: number,
   accountCreatedAtMs?: number | null,
   nowMs: number = Date.now(),
+  deals: ReadonlyArray<AccountDealRecord> = [],
 ): HistoricalTimelinePoint[] {
   const datedAcq = records
     .filter((r) => typeof r.acquiredAtMs === "number" && Number.isFinite(r.acquiredAtMs) && (r.acquiredAtMs as number) > 0)
@@ -671,15 +834,30 @@ export function buildHistoricalCostTimeline(
       cardDelta: 1,
     }));
 
-  const datedSales = sales
-    .filter((s) => Number.isFinite(s.soldAtMs) && s.soldAtMs > 0 && s.priceCents > 0)
-    .map((s) => ({
+  const seenSaleIds = new Set<string>();
+  const datedSales: Array<{ ts: number; date: string; costDelta: number; salesDelta: number; cardDelta: number }> = [];
+  for (const s of sales) {
+    if (!Number.isFinite(s.soldAtMs) || s.soldAtMs <= 0 || !(s.priceCents > 0)) continue;
+    seenSaleIds.add(s.id);
+    datedSales.push({
       ts: s.soldAtMs,
       date: toUtcDateKey(s.soldAtMs),
       costDelta: 0,
       salesDelta: s.priceCents,
       cardDelta: 0,
-    }));
+    });
+  }
+  for (const d of deals) {
+    if (d.kind !== "sale" || seenSaleIds.has(d.id) || !(d.priceCents > 0)) continue;
+    seenSaleIds.add(d.id);
+    datedSales.push({
+      ts: d.occurredAtMs,
+      date: toUtcDateKey(d.occurredAtMs),
+      costDelta: 0,
+      salesDelta: d.priceCents,
+      cardDelta: 0,
+    });
+  }
 
   const events = [...datedAcq, ...datedSales].sort((a, b) => a.ts - b.ts);
   if (events.length === 0 && !accountCreatedAtMs && currentTotalFloorCents <= 0) {
@@ -739,11 +917,11 @@ export function buildHistoricalCostTimeline(
     out.push({
       date: todayKey,
       timestampMs: nowMs,
-      cumulativeCostCents: currentTotalFloorCents,
+      cumulativeCostCents: runningCost,
       netInvestedCents: Math.max(0, runningCost - runningSold),
       cardCount: Math.max(runningCards, records.length),
       liveAnchorCents: currentTotalFloorCents,
-      label: `${todayKey} (Live Floor)`,
+      label: `${todayKey} (Today)`,
     });
   }
   return out;

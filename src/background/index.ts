@@ -38,6 +38,8 @@ import {
   isAllowedSorareUrl as isVerifiedSorareNavUrl,
 } from "../shared/routes";
 import type {
+  AccountCashFlowSummary,
+  AccountDealRecord,
   BackgroundRequest,
   BackgroundResponse,
   BargainListing,
@@ -54,6 +56,8 @@ import type {
   GalleryCard,
   GalleryResult,
   MissingSlot,
+  PortfolioPnlResult,
+  PortfolioRarityScope,
   Rarity,
   ScanProgress,
   ScanResult,
@@ -63,6 +67,7 @@ import type {
   SetPackAdvisorData,
   ProProgressRecord,
   LeaderboardBenchmark,
+  WrappedActivityLedger,
 } from "../shared/types";
 import { clearAllCache, getCached, setCached } from "./cache";
 import {
@@ -80,8 +85,7 @@ import { getLiveEurToUsdRate, SorareClient } from "./sorareClient";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
-  mergeWrappedAcquisitions,
-  mergeWrappedSales,
+  mergeWrappedPortfolioSync,
   recordEssenceBalancesToLedger,
   recordGalleryXpToLedger,
   recordScrapEventToLedger,
@@ -1251,8 +1255,9 @@ async function fetchGalleryForLineups(
   }
 
   const cacheKey = `gallery_v7:${cleanUser}`;
+  const staleFloorSnapshot = await getCached<GalleryResult>(cacheKey).catch(() => null);
   if (!forceRefresh) {
-    const cached = await getCached<GalleryResult>(cacheKey);
+    const cached = staleFloorSnapshot;
     if (cached) {
       void syncOverlayLookup(cached.value.cards, cached.value.commonCards ?? [], cached.value.username);
       const [domLineups, , pageLineups] = await Promise.all([
@@ -1302,18 +1307,21 @@ async function fetchGalleryForLineups(
       message: `Loading ${cleanUser}'s NBA gallery (Pro + Common), live cutoffs & ESPN injuries...`,
     });
 
-    // Run independent non-Sorare work (ESPN season stats + local tab readers) in parallel with Sorare GraphQL.
+    // Run independent non-Sorare work (ESPN season stats + local tab readers + persisted ledger) in parallel with Sorare GraphQL.
     const [
       { cards, commonCards, fixtures, currentLineups, leaderboardBenchmarks },
       domLineups,
       pageLineups,
       seasonStats,
+      ,
+      persistedLedger,
     ] = await Promise.all([
       sorareClient.fetchUserGalleryAndFixtures(cleanUser, controller.signal),
       readStoredDomLineups(),
       syncLineupsFromOpenTabs(cleanUser),
       fetchPlayerSeasonStats().catch(() => ({})),
       syncSealedStatesFromOpenTabs().catch(() => undefined),
+      loadWrappedLedger(cleanUser).catch(() => null),
     ]);
     // Count ESPN games inside the opened Game Week (cutoff -> end), not a rolling window.
     const openGw = selectOpenGameWeek(fixtures, Date.now());
@@ -1321,10 +1329,47 @@ async function fetchGalleryForLineups(
       openGw ? { startIso: openGw.fixture.cutOffDate, endIso: openGw.fixture.endDate } : null,
     );
 
+    const prevCardBySlug = new Map<string, GalleryCard>(
+      (staleFloorSnapshot?.value.cards ?? []).map((c) => [c.slug, c] as const),
+    );
+    const ledgerAcqBySlug = new Map(
+      (persistedLedger?.acquisitions ?? []).map((a) => [a.cardSlug, a] as const),
+    );
+    const mergedFloorCards = cards.map((card) => {
+      const prev = prevCardBySlug.get(card.slug);
+      if (prev && (typeof prev.lowestAskCents === "number" || typeof prev.auctionBidCents === "number")) {
+        return {
+          ...card,
+          lowestAskCents: prev.lowestAskCents ?? card.lowestAskCents ?? null,
+          lowestAskCurrency:
+            prev.lowestAskCurrency ??
+            (typeof prev.lowestAskCents === "number"
+              ? staleFloorSnapshot?.value.floorsCurrency
+              : undefined),
+          lowestAskCardSlug: prev.lowestAskCardSlug ?? card.lowestAskCardSlug ?? null,
+          auctionBidCents: prev.auctionBidCents ?? card.auctionBidCents ?? null,
+          auctionBidCurrency:
+            prev.auctionBidCurrency ??
+            (typeof prev.auctionBidCents === "number"
+              ? staleFloorSnapshot?.value.floorsCurrency
+              : undefined),
+        };
+      }
+      const acq = ledgerAcqBySlug.get(card.slug);
+      if (acq && typeof acq.currentFloorCents === "number" && acq.currentFloorCents > 0) {
+        return {
+          ...card,
+          lowestAskCents: acq.currentFloorCents,
+          lowestAskCurrency: acq.currency,
+        };
+      }
+      return card;
+    });
+
     const fetchedAt = Date.now();
     // Players with no NBA game this season (L10 from last season) are never suggested or "hot".
     const annotatedProCards = await applySealedOverrides(
-      annotateSeasonActivity(cards, seasonStats),
+      annotateSeasonActivity(mergedFloorCards, seasonStats),
       fetchedAt,
     );
     const result: GalleryResult = {
@@ -1341,6 +1386,12 @@ async function fetchGalleryForLineups(
       injuriesByName: external.injuriesByName,
       gamesPerTeam: external.gamesPerTeam,
       scheduleByTeam: external.scheduleByTeam,
+      ...(staleFloorSnapshot?.value.floorsCurrency
+        ? { floorsCurrency: staleFloorSnapshot.value.floorsCurrency }
+        : {}),
+      ...(staleFloorSnapshot?.value.fxEurToUsd
+        ? { fxEurToUsd: staleFloorSnapshot.value.fxEurToUsd }
+        : {}),
       fetchedAt,
       fromCache: false,
     };
@@ -1384,6 +1435,199 @@ async function fetchGalleryForLineups(
   };
   task.then(cleanup, cleanup);
   return task;
+}
+
+/**
+ * Prices the specified Pro rarities on `gallery`, caches the updated gallery (preserving existing
+ * floor values across all other rarities), and records intraday + daily portfolio snapshots.
+ */
+async function priceGalleryRaritiesAndRecordSnapshots(
+  gallery: GalleryResult,
+  cleanUser: string,
+  rarities: Rarity[],
+  currency: Currency,
+  signal?: AbortSignal,
+): Promise<{ updatedGallery: GalleryResult }> {
+  let workingCards = gallery.cards;
+  for (const targetRarity of rarities) {
+    if (signal?.aborted) break;
+    const priceMap = await sorareClient.priceGalleryCards(
+      workingCards,
+      targetRarity,
+      currency,
+      signal,
+    );
+    workingCards = workingCards.map((card) => {
+      if (card.rarity !== targetRarity) return card;
+      const exactKey = buildMarketPriceKey(card.playerSlug, targetRarity, card.seasonYear);
+      const anyKey = buildMarketPriceKey(card.playerSlug, targetRarity, null);
+      const mp = priceMap[exactKey] ?? priceMap[anyKey];
+      if (!mp) return card;
+      const hasAsk = mp.instantBuyCents !== null && mp.instantBuyCents !== undefined;
+      const hasBid = mp.auctionBidCents !== null && mp.auctionBidCents !== undefined;
+      return {
+        ...card,
+        lowestAskCents: hasAsk ? mp.instantBuyCents : card.lowestAskCents ?? null,
+        lowestAskCurrency: hasAsk ? currency : card.lowestAskCurrency,
+        lowestAskCardSlug: mp.instantBuyCardSlug ?? card.lowestAskCardSlug ?? null,
+        auctionBidCents: hasBid ? mp.auctionBidCents : card.auctionBidCents ?? null,
+        auctionBidCurrency: hasBid ? currency : card.auctionBidCurrency,
+      };
+    });
+  }
+
+  const fxRate = getLiveEurToUsdRate();
+  const updatedGallery: GalleryResult = {
+    ...gallery,
+    cards: workingCards,
+    floorsCurrency: currency,
+    fxEurToUsd: fxRate,
+    fetchedAt: Date.now(),
+    fromCache: false,
+  };
+  if (!signal?.aborted) {
+    await setCached(`gallery_v7:${cleanUser}`, updatedGallery);
+    await recordGalleryPortfolioSnapshots(workingCards, currency);
+  }
+  return { updatedGallery };
+}
+
+/** Projects a persisted `WrappedActivityLedger` + gallery floors into `PortfolioPnlResult`. */
+function buildPortfolioPnlResultFromLedger(args: {
+  cleanUser: string;
+  rarity: PortfolioRarityScope;
+  currency: Currency;
+  gallery: GalleryResult | null;
+  ledger: WrappedActivityLedger;
+  fxRate: number;
+  updatedGallery: GalleryResult | null;
+}): PortfolioPnlResult {
+  const { cleanUser, rarity, currency, gallery, ledger, fxRate, updatedGallery } = args;
+  const galleryCards = gallery?.cards ?? [];
+  const targetCards =
+    rarity === "all"
+      ? galleryCards.filter((c) => c.rarity !== "common")
+      : galleryCards.filter((c) => c.rarity === rarity);
+
+  const floorBySlug = new Map<string, number>();
+  for (const c of targetCards) {
+    const convertedFloor = convertCardPriceCents(
+      c.lowestAskCents,
+      c.lowestAskCurrency ?? gallery?.floorsCurrency,
+      currency,
+      fxRate,
+    );
+    if (convertedFloor !== null && convertedFloor > 0) {
+      floorBySlug.set(c.slug, convertedFloor);
+    }
+  }
+
+  const mergedBySlug = new Map(ledger.acquisitions.map((a) => [a.cardSlug, a] as const));
+  const sourceAcqList =
+    targetCards.length > 0
+      ? targetCards
+          .map((c) => mergedBySlug.get(c.slug))
+          .filter((r): r is NonNullable<typeof r> => Boolean(r))
+      : ledger.acquisitions.filter((r) =>
+          rarity === "all" ? r.rarity !== "common" : r.rarity === rarity,
+        );
+
+  const scopedRecords = sourceAcqList.map((r) => {
+    const liveFloor = floorBySlug.get(r.cardSlug);
+    const acquiredPriceCents = convertCardPriceCents(
+      r.acquiredPriceCents,
+      r.currency,
+      currency,
+      fxRate,
+    );
+    const fallbackFloor = convertCardPriceCents(
+      r.currentFloorCents,
+      r.currency,
+      currency,
+      fxRate,
+    );
+    return {
+      ...r,
+      acquiredPriceCents,
+      currentFloorCents: liveFloor !== undefined ? liveFloor : fallbackFloor,
+      currency,
+    };
+  });
+
+  const scopedSales = (
+    rarity === "all"
+      ? (ledger.sales ?? []).filter((s) => s.rarity !== "common")
+      : (ledger.sales ?? []).filter((s) => s.rarity === rarity)
+  ).map((s) => ({
+    ...s,
+    priceCents: convertCurrencyCents(s.priceCents, s.currency, currency, fxRate),
+    currency,
+  }));
+
+  const scopedDeals: AccountDealRecord[] = (
+    rarity === "all"
+      ? (ledger.deals ?? []).filter((d) => d.rarity !== "common")
+      : (ledger.deals ?? []).filter((d) => d.rarity === rarity)
+  ).map((d) => ({
+    ...d,
+    priceCents: convertCurrencyCents(d.priceCents, d.currency, currency, fxRate),
+    currency,
+  }));
+
+  const cashFlow: AccountCashFlowSummary | null = ledger.cashFlow
+    ? {
+        ...ledger.cashFlow,
+        depositedCents: convertCurrencyCents(
+          ledger.cashFlow.depositedCents,
+          ledger.cashFlow.currency,
+          currency,
+          fxRate,
+        ),
+        withdrawnCents: convertCurrencyCents(
+          ledger.cashFlow.withdrawnCents,
+          ledger.cashFlow.currency,
+          currency,
+          fxRate,
+        ),
+        rewardsCents: convertCurrencyCents(
+          ledger.cashFlow.rewardsCents,
+          ledger.cashFlow.currency,
+          currency,
+          fxRate,
+        ),
+        feesCents: convertCurrencyCents(
+          ledger.cashFlow.feesCents,
+          ledger.cashFlow.currency,
+          currency,
+          fxRate,
+        ),
+        currency,
+      }
+    : null;
+
+  const hasSyncedHistory = Boolean(
+    ledger.lastSyncedAtMs ||
+      ledger.acquisitions.length > 0 ||
+      (ledger.deals?.length ?? 0) > 0,
+  );
+
+  return {
+    username: cleanUser,
+    rarity,
+    currency,
+    records: scopedRecords,
+    scannedCards: scopedRecords.length,
+    totalGalleryCardsInScope: targetCards.length,
+    accountCreatedAtMs: ledger.accountCreatedAtMs ?? null,
+    sales: scopedSales,
+    deals: scopedDeals,
+    cashFlow,
+    updatedGallery,
+    hasSyncedHistory,
+    lastSyncedAtMs: ledger.lastSyncedAtMs ?? null,
+    fxEurToUsd: fxRate,
+    fetchedAtMs: Date.now(),
+  };
 }
 
 interface RarityOverlayBucket {
@@ -2007,48 +2251,14 @@ async function handleMessage(
           message: `Pricing ${cleanUser}'s ${msg.rarity} cards (lowest floor & active auctions)...`,
         });
 
-        const priceMap = await sorareClient.priceGalleryCards(
-          gallery.cards,
-          msg.rarity,
+        const { updatedGallery } = await priceGalleryRaritiesAndRecordSnapshots(
+          gallery,
+          cleanUser,
+          [msg.rarity],
           msg.currency,
           controller.signal,
         );
-
-        const fxRate = getLiveEurToUsdRate();
-        const updatedCards = gallery.cards.map((card) => {
-          if (card.rarity !== msg.rarity) return card;
-          const exactKey = buildMarketPriceKey(
-            card.playerSlug,
-            msg.rarity,
-            card.seasonYear,
-          );
-          const anyKey = buildMarketPriceKey(card.playerSlug, msg.rarity, null);
-          const mp = priceMap[exactKey] ?? priceMap[anyKey];
-          if (!mp) return card;
-          const hasAsk = mp.instantBuyCents !== null && mp.instantBuyCents !== undefined;
-          const hasBid = mp.auctionBidCents !== null && mp.auctionBidCents !== undefined;
-          return {
-            ...card,
-            lowestAskCents: hasAsk ? mp.instantBuyCents : card.lowestAskCents ?? null,
-            lowestAskCurrency: hasAsk ? msg.currency : card.lowestAskCurrency,
-            lowestAskCardSlug:
-              mp.instantBuyCardSlug ?? card.lowestAskCardSlug ?? null,
-            auctionBidCents: hasBid ? mp.auctionBidCents : card.auctionBidCents ?? null,
-            auctionBidCurrency: hasBid ? msg.currency : card.auctionBidCurrency,
-          };
-        });
-
-        const updatedGallery: GalleryResult = {
-          ...gallery,
-          cards: updatedCards,
-          floorsCurrency: msg.currency,
-          fxEurToUsd: fxRate,
-          fetchedAt: Date.now(),
-          fromCache: false,
-        };
         if (!controller.signal.aborted) {
-          await setCached(`gallery_v7:${cleanUser}`, updatedGallery);
-          await recordGalleryPortfolioSnapshots(updatedCards, msg.currency);
           broadcastProgress({
             phase: "done",
             completed: 1,
@@ -2278,19 +2488,61 @@ async function handleMessage(
         if (!cleanUser) {
           throw new Error("Enter a Sorare username or slug first.");
         }
+        if (msg.cacheOnly) {
+          const cachedGallery = await fetchGalleryForLineups(cleanUser, false, true);
+          const ledger = await loadWrappedLedger(cleanUser);
+          const fxRate = cachedGallery?.fxEurToUsd ?? getLiveEurToUsdRate();
+          const result = buildPortfolioPnlResultFromLedger({
+            cleanUser,
+            rarity: msg.rarity,
+            currency: msg.currency,
+            gallery: cachedGallery,
+            ledger,
+            fxRate,
+            updatedGallery: null,
+          });
+          return { ok: true, data: result };
+        }
+
         const cacheKey = `portfolio_pnl_v2:${cleanUser}:${msg.rarity}:${msg.currency}`;
         if (!msg.forceRefresh) {
-          const cached = await getCached(cacheKey);
+          const cached = await getCached<PortfolioPnlResult>(cacheKey);
           if (cached) return { ok: true, data: cached.value };
         }
-        const gallery =
+        let gallery =
           (await fetchGalleryForLineups(cleanUser, false, true)) ??
           (await fetchGalleryForLineups(cleanUser, false, false));
         if (!gallery) {
-          throw new Error("Load your Gallery first before scanning P&L history.");
+          throw new Error("Load your Gallery first before syncing Portfolio & P&L.");
         }
         await loadSettings();
         await assertNoCooldown();
+
+        let updatedGallery: GalleryResult | null = null;
+        if (msg.priceAllFloors !== false) {
+          const raritiesToPrice = Array.from(
+            new Set(
+              gallery.cards
+                .filter((c) => c.rarity !== "common")
+                .filter((c) => msg.forceRefresh || typeof c.lowestAskCents !== "number")
+                .map((c) => c.rarity as Rarity),
+            ),
+          );
+          if (raritiesToPrice.length > 0) {
+            const priced = await priceGalleryRaritiesAndRecordSnapshots(
+              gallery,
+              cleanUser,
+              raritiesToPrice,
+              msg.currency,
+            );
+            gallery = priced.updatedGallery;
+            updatedGallery = priced.updatedGallery;
+          } else {
+            // Even if floors were already present in memory, snap a fresh Live Value dot on sync.
+            await recordGalleryPortfolioSnapshots(gallery.cards, msg.currency);
+          }
+        }
+
         const targetCards =
           msg.rarity === "all"
             ? gallery.cards.filter((c) => c.rarity !== "common")
@@ -2300,98 +2552,70 @@ async function handleMessage(
           existingLedger.acquisitions.map((a) => [a.cardSlug, a] as const),
         );
         const missingCards = targetCards.filter((c) => !existingBySlug.has(c.slug));
-        const maxFetch =
-          msg.rarity === "all" && sorareClient.hasElevatedAuth()
-            ? 120
-            : sorareClient.hasElevatedAuth()
-              ? 60
-              : 30;
-        const [newlyFetched, accountCreatedAtMs] = await Promise.all([
+        const maxFetch = Math.max(missingCards.length, 250);
+        const [newlyFetched, fetchedCreatedAtMs, tradeHistory, cashFlow] = await Promise.all([
           missingCards.length > 0
             ? sorareClient.fetchCardAcquisitionHistory(missingCards, msg.currency, undefined, maxFetch)
             : Promise.resolve([]),
-          sorareClient.fetchUserCreatedAtMs(cleanUser),
+          existingLedger.accountCreatedAtMs
+            ? Promise.resolve(existingLedger.accountCreatedAtMs)
+            : sorareClient.fetchUserCreatedAtMs(cleanUser),
+          sorareClient
+            .fetchUserNbaTradeHistory(cleanUser, msg.currency)
+            .catch(() => ({ deals: [] as AccountDealRecord[], sales: [] })),
+          sorareClient.fetchCurrentUserCashFlow(msg.currency).catch(() => null),
         ]);
-        let nextLedger = existingLedger;
-        if (newlyFetched.length > 0) {
-          nextLedger = await mergeWrappedAcquisitions(cleanUser, newlyFetched);
-        }
-        let salesList = nextLedger.sales ?? [];
-        if (sorareClient.hasOAuthToken() && (msg.forceRefresh || salesList.length === 0)) {
-          try {
-            const act = await sorareClient.fetchWrappedAccountActivity({
-              cards: [],
-              currency: msg.currency,
-            });
-            if (act.sales.length > 0) {
-              nextLedger = await mergeWrappedSales(cleanUser, act.sales, act.authMode);
-              salesList = nextLedger.sales;
-            }
-          } catch {
-            // Non-fatal OAuth sales fallback
-          }
-        }
-        const mergedBySlug = new Map(
-          nextLedger.acquisitions.map((a) => [a.cardSlug, a] as const),
-        );
+
         const fxRate = getLiveEurToUsdRate();
-        const floorBySlug = new Map<string, number>();
-        for (const c of targetCards) {
-          const convertedFloor = convertCardPriceCents(
-            c.lowestAskCents,
-            c.lowestAskCurrency ?? gallery.floorsCurrency,
-            msg.currency,
-            fxRate,
-          );
-          if (convertedFloor !== null && convertedFloor > 0) {
-            floorBySlug.set(c.slug, convertedFloor);
-          }
-        }
-        const scopedRecords = targetCards
-          .map((c) => mergedBySlug.get(c.slug))
-          .filter((r): r is NonNullable<typeof r> => Boolean(r))
-          .map((r) => {
-            const liveFloor = floorBySlug.get(r.cardSlug);
-            const acquiredPriceCents = convertCardPriceCents(
-              r.acquiredPriceCents,
-              r.currency,
-              msg.currency,
-              fxRate,
-            );
-            const fallbackFloor = convertCardPriceCents(
-              r.currentFloorCents,
-              r.currency,
-              msg.currency,
-              fxRate,
-            );
-            return {
-              ...r,
-              acquiredPriceCents,
-              currentFloorCents: liveFloor !== undefined ? liveFloor : fallbackFloor,
-              currency: msg.currency,
-            };
-          });
-        const scopedSales = (
-          msg.rarity === "all"
-            ? salesList.filter((s) => s.rarity !== "common")
-            : salesList.filter((s) => s.rarity === msg.rarity)
-        ).map((s) => ({
-          ...s,
-          priceCents: convertCurrencyCents(s.priceCents, s.currency, msg.currency, fxRate),
-          currency: msg.currency,
-        }));
-        const result = {
-          username: cleanUser,
+        // Also refresh stored floors on existing acquisitions so they persist past 10m cache expiry.
+        const floorUpdatedAcq = existingLedger.acquisitions.map((a) => {
+          const matchingCard = gallery!.cards.find((c) => c.slug === a.cardSlug);
+          const convertedFloor = matchingCard
+            ? convertCardPriceCents(
+                matchingCard.lowestAskCents,
+                matchingCard.lowestAskCurrency ?? gallery!.floorsCurrency,
+                msg.currency,
+                fxRate,
+              )
+            : null;
+          return convertedFloor !== null && convertedFloor > 0
+            ? {
+                ...a,
+                acquiredPriceCents: convertCardPriceCents(
+                  a.acquiredPriceCents,
+                  a.currency,
+                  msg.currency,
+                  fxRate,
+                ),
+                currentFloorCents: convertedFloor,
+                currency: msg.currency,
+              }
+            : a;
+        });
+
+        const nextLedger = await mergeWrappedPortfolioSync(cleanUser, {
+          acquisitions: [...floorUpdatedAcq, ...newlyFetched],
+          sales: tradeHistory.sales,
+          deals: tradeHistory.deals,
+          cashFlow,
+          accountCreatedAtMs: fetchedCreatedAtMs ?? existingLedger.accountCreatedAtMs ?? null,
+          authMode: sorareClient.hasApiKey()
+            ? "api_key"
+            : sorareClient.hasOAuthToken()
+              ? "oauth"
+              : "public",
+          markSynced: true,
+        });
+
+        const result = buildPortfolioPnlResultFromLedger({
+          cleanUser,
           rarity: msg.rarity,
           currency: msg.currency,
-          records: scopedRecords,
-          scannedCards: scopedRecords.length,
-          totalGalleryCardsInScope: targetCards.length,
-          accountCreatedAtMs,
-          sales: scopedSales,
-          fxEurToUsd: fxRate,
-          fetchedAtMs: Date.now(),
-        };
+          gallery,
+          ledger: nextLedger,
+          fxRate,
+          updatedGallery,
+        });
         await setCached(cacheKey, result);
         return { ok: true, data: result };
       }
@@ -2735,19 +2959,18 @@ async function handleMessage(
         if (needsGraphqlSync && gallery) {
           await assertNoCooldown();
           const fetched = await sorareClient.fetchWrappedAccountActivity({
+            username: cleanUser,
             cards: gallery.cards,
             currency: msg.currency,
             knownCardSlugs: alreadyKnown,
           });
-          ledger = await mergeWrappedAcquisitions(
-            cleanUser,
-            fetched.acquisitions,
-            fetched.authMode,
-            true,
-          );
-          if (fetched.sales.length > 0) {
-            ledger = await mergeWrappedSales(cleanUser, fetched.sales, fetched.authMode);
-          }
+          ledger = await mergeWrappedPortfolioSync(cleanUser, {
+            acquisitions: fetched.acquisitions,
+            sales: fetched.sales,
+            deals: fetched.deals,
+            authMode: fetched.authMode,
+            markSynced: true,
+          });
         }
         return { ok: true, data: ledger };
       }

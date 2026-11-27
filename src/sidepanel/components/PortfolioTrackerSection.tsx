@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowLeftRight,
   Award,
   Camera,
   ChevronDown,
@@ -9,15 +10,20 @@ import {
   Layers,
   LineChart,
   RefreshCw,
+  RotateCcw,
   Shield,
+  Sparkles,
   TrendingDown,
   TrendingUp,
+  Wallet,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   bucketChartPoints,
   buildHistoricalCostTimeline,
   buildPortfolioHoldingsCsv,
+  computeAccountActivityStats,
+  computeInitialChartViewport,
   computePortfolioHealth,
   computePortfolioPnl,
   computeRarityBreakdown,
@@ -25,16 +31,20 @@ import {
   convertCurrencyCents,
   DEFAULT_EUR_TO_USD,
   filterPriceHistoryByRange,
+  formatHoverDateLabel,
   resolvePortfolioBucket,
+  selectSpacedAxisTicks,
   summarizePortfolioSeries,
   type BucketedChartPoint,
   type ResolvedPortfolioBucket,
 } from "../../calculators/portfolioMath";
 import { getActiveNbaSeasonYear } from "../../shared/constants";
 import type {
+  AccountDealKind,
   CardAcquisitionType,
   Currency,
   GalleryCard,
+  GalleryResult,
   PlayerPricePoint,
   PortfolioBucketGranularity,
   PortfolioPnlResult,
@@ -60,6 +70,7 @@ interface PortfolioTrackerSectionProps {
   fxEurToUsd?: number;
   selectedPricePlayer?: { playerSlug: string; playerName: string } | null;
   onPnlLoaded?: (pnl: PortfolioPnlResult) => void;
+  onGalleryUpdated?: (gallery: GalleryResult) => void;
 }
 
 const RARITY_STYLES: Record<
@@ -105,6 +116,37 @@ const ACQ_LABELS: Record<CardAcquisitionType, string> = {
   unknown: "Unknown",
 };
 
+const DEAL_KIND_META: Record<
+  AccountDealKind,
+  { label: string; badgeClass: string; prefix: "+" | "-" | "" }
+> = {
+  sale: {
+    label: "Sale",
+    badgeClass: "border-emerald-400/35 bg-emerald-500/15 text-emerald-200",
+    prefix: "+",
+  },
+  secondary_buy: {
+    label: "Buy",
+    badgeClass: "border-sky-400/35 bg-sky-500/15 text-sky-200",
+    prefix: "-",
+  },
+  primary_buy: {
+    label: "Primary",
+    badgeClass: "border-violet-400/35 bg-violet-500/15 text-violet-200",
+    prefix: "-",
+  },
+  auction_win: {
+    label: "Auction",
+    badgeClass: "border-amber-400/35 bg-amber-500/15 text-amber-200",
+    prefix: "-",
+  },
+  trade: {
+    label: "Trade",
+    badgeClass: "border-slate-400/35 bg-white/10 text-slate-200",
+    prefix: "",
+  },
+};
+
 const BUCKET_LABELS: Record<ResolvedPortfolioBucket, string> = {
   hour: "Hourly",
   day: "Daily",
@@ -124,92 +166,218 @@ function formatShortDate(ms: number): string {
   }
 }
 
+function formatShortDayDate(ms: number): string {
+  try {
+    return new Date(ms).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function formatSyncedAge(ms: number): string {
+  const diffMin = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
+  if (diffMin < 1) return "just now";
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const h = Math.floor(diffMin / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
+}
+
+type BrushDragMode =
+  | { kind: "pan"; startClientX: number; initStart: number; initEnd: number }
+  | { kind: "left"; startClientX: number; initStart: number; initEnd: number }
+  | { kind: "right"; startClientX: number; initStart: number; initEnd: number };
+
 function SvgTimeSeriesChart({
   points,
   currency,
+  bucket,
+  resetKey,
   strokeColor = "#34d399",
   gradientTopColor = "rgba(52, 211, 153, 0.34)",
   gradientBottomColor = "rgba(52, 211, 153, 0.02)",
+  referenceValueCents = null,
+  referenceLabel = "Live Floor",
   ariaLabel = "Portfolio value chart",
 }: {
   points: BucketedChartPoint[];
   currency: Currency;
+  bucket: ResolvedPortfolioBucket;
+  resetKey?: string;
   strokeColor?: string;
   gradientTopColor?: string;
   gradientBottomColor?: string;
+  referenceValueCents?: number | null;
+  referenceLabel?: string;
   ariaLabel?: string;
 }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const brushRef = useRef<SVGSVGElement | null>(null);
   const gradId = useId().replace(/:/g, "_");
+
+  const [chartWidth, setChartWidth] = useState(420);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [viewport, setViewport] = useState<{ startIdx: number; endIdx: number }>(() =>
+    computeInitialChartViewport(points.length, bucket),
+  );
+  const [dragZoom, setDragZoom] = useState<{ anchorX: number; curX: number } | null>(null);
+  const [brushDrag, setBrushDrag] = useState<BrushDragMode | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w >= 180) setChartWidth(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Reset viewport cleanly whenever series/bucket changes.
+  useEffect(() => {
+    setViewport(computeInitialChartViewport(points.length, bucket));
+    setHoverIdx(null);
+    setDragZoom(null);
+  }, [points.length, bucket, resetKey]);
 
   if (points.length === 0) {
     return (
-      <div className="flex h-24 items-center justify-center rounded-xl border border-white/6 bg-[#090d16] text-[10.5px] text-slate-500">
+      <div className="flex h-32 items-center justify-center rounded-xl border border-white/6 bg-[#090d16] text-[10.5px] text-slate-500">
         No chart points recorded yet.
       </div>
     );
   }
 
-  const w = 320;
-  const h = 100;
-  const padX = 12;
-  const padY = 12;
-  const values = points.map((p) => p.valueCents);
-  const minVal = Math.min(...values);
-  const maxVal = Math.max(...values);
-  const valSpan = Math.max(1, maxVal - minVal);
+  const maxIdx = points.length - 1;
+  const startIdx = Math.max(0, Math.min(viewport.startIdx, maxIdx));
+  const endIdx = Math.max(startIdx, Math.min(viewport.endIdx, maxIdx));
+  const visiblePoints = points.slice(startIdx, endIdx + 1);
+  const defaultVp = computeInitialChartViewport(points.length, bucket);
+  const isZoomedOrPanned =
+    startIdx !== defaultVp.startIdx || endIdx !== defaultVp.endIdx;
+  const showBrush = points.length > 6;
 
-  const minTs = points[0].timestampMs;
-  const maxTs = points[points.length - 1].timestampMs;
+  // 1:1 exact pixel SVG coordinate space -> 0px mouse hover offset.
+  const w = Math.max(220, chartWidth);
+  const h = 152;
+  const padLeft = 52;
+  const padRight = 14;
+  const padTop = 14;
+  const padBottom = 24;
+  const plotW = Math.max(40, w - padLeft - padRight);
+  const plotH = Math.max(30, h - padTop - padBottom);
+
+  const visibleValues = visiblePoints.map((p) => p.valueCents);
+  const hasRef =
+    typeof referenceValueCents === "number" &&
+    Number.isFinite(referenceValueCents) &&
+    referenceValueCents > 0;
+  const allValsForScale = hasRef
+    ? [...visibleValues, referenceValueCents as number]
+    : visibleValues;
+  const rawMinVal = Math.min(...allValsForScale);
+  const rawMaxVal = Math.max(...allValsForScale);
+  const spread = rawMaxVal - rawMinVal;
+  const padVal = spread === 0 ? Math.max(100, Math.round(rawMaxVal * 0.08)) : Math.round(spread * 0.08);
+  const scaleMin = Math.max(0, rawMinVal - padVal);
+  const scaleMax = rawMaxVal + padVal;
+  const valSpan = Math.max(1, scaleMax - scaleMin);
+
+  const minTs = visiblePoints[0].timestampMs;
+  const maxTs = visiblePoints[visiblePoints.length - 1].timestampMs;
   const tsSpan = Math.max(0, maxTs - minTs);
 
-  const pts = points.map((p, i) => {
+  const pts = visiblePoints.map((p, i) => {
     const xRatio =
-      points.length === 1
+      visiblePoints.length === 1
         ? 0.5
         : tsSpan > 0
           ? (p.timestampMs - minTs) / tsSpan
-          : i / (points.length - 1);
-    const x = padX + xRatio * (w - padX * 2);
-    const y = h - padY - ((p.valueCents - minVal) / valSpan) * (h - padY * 2);
-    return { ...p, x, y };
+          : i / (visiblePoints.length - 1);
+    const x = padLeft + xRatio * plotW;
+    const y = padTop + plotH - ((p.valueCents - scaleMin) / valSpan) * plotH;
+    return { ...p, x, y, globalIdx: startIdx + i };
   });
 
   const linePath = pts
     .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
     .join(" ");
-  const areaPath = `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${(h - padY).toFixed(1)} L${pts[0].x.toFixed(1)},${(h - padY).toFixed(1)} Z`;
+  const baselineY = padTop + plotH;
+  const areaPath = `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${baselineY.toFixed(1)} L${pts[0].x.toFixed(1)},${baselineY.toFixed(1)} Z`;
 
-  const activeIdx =
-    hoverIdx !== null && hoverIdx < pts.length ? hoverIdx : pts.length - 1;
-  const activePt = pts[activeIdx];
-  const midY = padY + (h - padY * 2) / 2;
+  const refLineY = hasRef
+    ? padTop + plotH - (((referenceValueCents as number) - scaleMin) / valSpan) * plotH
+    : null;
 
-  // Build up to 4 non-overlapping X-axis tick labels.
-  const xTicks: Array<{ idx: number; label: string }> = [];
-  if (pts.length === 1) {
-    xTicks.push({ idx: 0, label: pts[0].tickLabel });
-  } else if (pts.length <= 4) {
-    pts.forEach((p, idx) => xTicks.push({ idx, label: p.tickLabel }));
-  } else {
-    const step = (pts.length - 1) / 3;
-    const picks = [0, Math.round(step), Math.round(step * 2), pts.length - 1];
-    const seen = new Set<number>();
-    for (const idx of picks) {
-      if (!seen.has(idx)) {
-        seen.add(idx);
-        xTicks.push({ idx, label: pts[idx].tickLabel });
-      }
-    }
-  }
+  const activeLocalIdx =
+    hoverIdx !== null && hoverIdx >= 0 && hoverIdx < pts.length ? hoverIdx : null;
+  const displayIdx = activeLocalIdx ?? pts.length - 1;
+  const activePt = pts[displayIdx];
+  const windowFirst = pts[0];
+  const activeDeltaCents = activePt ? activePt.valueCents - windowFirst.valueCents : 0;
+  const activeDeltaPct =
+    windowFirst && windowFirst.valueCents > 0
+      ? Math.round((activeDeltaCents / windowFirst.valueCents) * 1000) / 10
+      : null;
 
-  const handleSvgMouseMove = (ev: React.MouseEvent<SVGSVGElement>) => {
+  const midVal = Math.round((scaleMin + scaleMax) / 2);
+  const yLabels = [
+    { y: padTop + 4, label: formatMoney(scaleMax, currency) },
+    { y: padTop + plotH / 2 + 3, label: formatMoney(midVal, currency) },
+    { y: padTop + plotH + 2, label: formatMoney(scaleMin, currency) },
+  ];
+
+  const xTicks = selectSpacedAxisTicks(
+    pts.map((p) => ({ x: p.x, timestampMs: p.timestampMs })),
+    bucket,
+    tsSpan,
+    62,
+  );
+
+  // Brush coordinates across ALL `points`
+  const brushW = Math.max(160, w - 16);
+  const brushH = 26;
+  const allMinTs = points[0].timestampMs;
+  const allMaxTs = points[points.length - 1].timestampMs;
+  const allTsSpan = Math.max(1, allMaxTs - allMinTs);
+  const allVals = points.map((p) => p.valueCents);
+  const bMinVal = Math.min(...allVals);
+  const bMaxVal = Math.max(...allVals);
+  const bValSpan = Math.max(1, bMaxVal - bMinVal);
+  const brushPts = points.map((p, i) => {
+    const xr =
+      points.length === 1
+        ? 0.5
+        : allMaxTs > allMinTs
+          ? (p.timestampMs - allMinTs) / allTsSpan
+          : i / (points.length - 1);
+    const x = xr * brushW;
+    const y = brushH - 3 - ((p.valueCents - bMinVal) / bValSpan) * (brushH - 6);
+    return { x, y };
+  });
+  const brushLinePath = brushPts
+    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
+  const thumbLeft = points.length > 1 ? brushPts[startIdx].x : 0;
+  const thumbRight = points.length > 1 ? Math.max(thumbLeft + 14, brushPts[endIdx].x) : brushW;
+  const clampedThumbRight = Math.min(brushW, thumbRight);
+  const clampedThumbLeft = Math.max(0, Math.min(thumbLeft, clampedThumbRight - 14));
+
+  const resolveLocalIdxFromClientX = (clientX: number): number | null => {
     const svg = svgRef.current;
-    if (!svg || pts.length <= 1) return;
+    if (!svg || pts.length === 0) return null;
     const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const svgX = ((ev.clientX - rect.left) / rect.width) * w;
+    if (rect.width <= 0) return null;
+    const svgX = ((clientX - rect.left) / rect.width) * w;
     let bestIdx = 0;
     let bestDist = Infinity;
     for (let i = 0; i < pts.length; i += 1) {
@@ -219,26 +387,220 @@ function SvgTimeSeriesChart({
         bestIdx = i;
       }
     }
-    setHoverIdx(bestIdx);
+    return bestIdx;
   };
 
+  const resolveSvgX = (clientX: number): number => {
+    const svg = svgRef.current;
+    if (!svg) return padLeft;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return padLeft;
+    const raw = ((clientX - rect.left) / rect.width) * w;
+    return Math.max(padLeft, Math.min(padLeft + plotW, raw));
+  };
+
+  const handleMainPointerDown = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (ev.button !== 0 || pts.length <= 2) return;
+    ev.currentTarget.setPointerCapture?.(ev.pointerId);
+    const x = resolveSvgX(ev.clientX);
+    setDragZoom({ anchorX: x, curX: x });
+  };
+
+  const handleMainPointerMove = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (dragZoom) {
+      const curX = resolveSvgX(ev.clientX);
+      setDragZoom((prev) => (prev ? { ...prev, curX } : null));
+      return;
+    }
+    const idx = resolveLocalIdxFromClientX(ev.clientX);
+    if (idx !== null) setHoverIdx(idx);
+  };
+
+  const handleMainPointerUp = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!dragZoom) return;
+    ev.currentTarget.releasePointerCapture?.(ev.pointerId);
+    const leftX = Math.min(dragZoom.anchorX, dragZoom.curX);
+    const rightX = Math.max(dragZoom.anchorX, dragZoom.curX);
+    setDragZoom(null);
+    if (rightX - leftX < 10) return;
+    const inRange = pts.filter((p) => p.x >= leftX - 4 && p.x <= rightX + 4);
+    if (inRange.length >= 2) {
+      setViewport({
+        startIdx: inRange[0].globalIdx,
+        endIdx: inRange[inRange.length - 1].globalIdx,
+      });
+      setHoverIdx(null);
+    }
+  };
+
+  const handleBrushPointerDown = (
+    mode: BrushDragMode["kind"],
+    ev: React.PointerEvent<SVGElement>,
+  ) => {
+    ev.stopPropagation();
+    brushRef.current?.setPointerCapture?.(ev.pointerId);
+    setBrushDrag({
+      kind: mode,
+      startClientX: ev.clientX,
+      initStart: startIdx,
+      initEnd: endIdx,
+    });
+  };
+
+  const handleBrushPointerMove = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!brushDrag || points.length <= 1) return;
+    const deltaPx = ev.clientX - brushDrag.startClientX;
+    const deltaIdx = Math.round((deltaPx / brushW) * (points.length - 1));
+    const span = brushDrag.initEnd - brushDrag.initStart;
+    if (brushDrag.kind === "pan") {
+      const nextStart = Math.max(0, Math.min(maxIdx - span, brushDrag.initStart + deltaIdx));
+      setViewport({ startIdx: nextStart, endIdx: nextStart + span });
+    } else if (brushDrag.kind === "left") {
+      const nextStart = Math.max(0, Math.min(brushDrag.initEnd - 2, brushDrag.initStart + deltaIdx));
+      setViewport({ startIdx: nextStart, endIdx: brushDrag.initEnd });
+    } else {
+      const nextEnd = Math.min(maxIdx, Math.max(brushDrag.initStart + 2, brushDrag.initEnd + deltaIdx));
+      setViewport({ startIdx: brushDrag.initStart, endIdx: nextEnd });
+    }
+  };
+
+  const handleBrushPointerUp = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!brushDrag) return;
+    brushRef.current?.releasePointerCapture?.(ev.pointerId);
+    setBrushDrag(null);
+  };
+
+  const resetZoom = () => {
+    setViewport({ startIdx: 0, endIdx: maxIdx });
+    setHoverIdx(null);
+  };
+
+  const lowVis = Math.min(...visibleValues);
+  const highVis = Math.max(...visibleValues);
+  const dragLeft = dragZoom ? Math.min(dragZoom.anchorX, dragZoom.curX) : 0;
+  const dragWidth = dragZoom ? Math.abs(dragZoom.curX - dragZoom.anchorX) : 0;
+  const flipTooltipLeft = activePt ? activePt.x > w * 0.58 : false;
+
   return (
-    <div className="rounded-xl border border-white/8 bg-[#090d16] p-2.5">
-      <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
-        <span className="truncate text-slate-400">{activePt?.tooltipLabel}</span>
-        <span className="shrink-0 font-semibold tabular-nums text-slate-100">
-          {activePt ? formatMoney(activePt.valueCents, currency) : "--"}
+    <div ref={containerRef} className="rounded-xl border border-white/8 bg-[#090d16] p-2">
+      {/* Top status strip: Active Hover Value + Reset Zoom */}
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px]">
+        <span className="truncate text-slate-400">
+          {activePt ? formatHoverDateLabel(activePt.timestampMs, bucket) : ""}
+          {activePt?.tooltipLabel && activePt.tooltipLabel.includes("•")
+            ? ` • ${activePt.tooltipLabel.split("•").slice(1).join("•").trim()}`
+            : ""}
         </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {isZoomedOrPanned && (
+            <button
+              type="button"
+              onClick={resetZoom}
+              title="Show full range (or double-click chart)"
+              className="inline-flex items-center gap-0.5 rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-px text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              Reset Zoom
+            </button>
+          )}
+          <span className="font-semibold tabular-nums text-slate-100">
+            {activePt ? formatMoney(activePt.valueCents, currency) : "--"}
+          </span>
+        </div>
       </div>
-      <div className="relative">
+
+      {/* Top History Minimap / Brush Scrollbar (pan back in time or drag handles) */}
+      {showBrush && (
+        <div className="mb-1.5 select-none rounded-lg border border-white/6 bg-[#070a12] px-2 py-1">
+          <svg
+            ref={brushRef}
+            viewBox={`0 0 ${brushW} ${brushH}`}
+            style={{ width: "100%", height: `${brushH}px` }}
+            className="block touch-none overflow-visible"
+            onPointerMove={handleBrushPointerMove}
+            onPointerUp={handleBrushPointerUp}
+            onPointerCancel={handleBrushPointerUp}
+          >
+            <path d={brushLinePath} fill="none" stroke={strokeColor} strokeOpacity={0.45} strokeWidth="1.2" />
+            {/* Left & Right dimmed outside masks */}
+            <rect x={0} y={0} width={clampedThumbLeft} height={brushH} fill="rgba(2,6,23,0.7)" />
+            <rect
+              x={clampedThumbRight}
+              y={0}
+              width={Math.max(0, brushW - clampedThumbRight)}
+              height={brushH}
+              fill="rgba(2,6,23,0.7)"
+            />
+            {/* Active draggable brush viewport thumb */}
+            <rect
+              x={clampedThumbLeft}
+              y={1}
+              width={Math.max(14, clampedThumbRight - clampedThumbLeft)}
+              height={brushH - 2}
+              rx={3}
+              fill="rgba(56,189,248,0.14)"
+              stroke="rgba(125,211,252,0.55)"
+              strokeWidth={1}
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => handleBrushPointerDown("pan", e)}
+            />
+            {/* Wide-hitbox Left & Right resize handles */}
+            <rect
+              x={Math.max(0, clampedThumbLeft - 5)}
+              y={0}
+              width={10}
+              height={brushH}
+              fill="transparent"
+              className="cursor-ew-resize"
+              onPointerDown={(e) => handleBrushPointerDown("left", e)}
+            />
+            <rect
+              x={clampedThumbLeft - 1.5}
+              y={5}
+              width={3}
+              height={brushH - 10}
+              rx={1.5}
+              fill="#7dd3fc"
+              className="pointer-events-none"
+            />
+            <rect
+              x={Math.min(brushW - 10, clampedThumbRight - 5)}
+              y={0}
+              width={10}
+              height={brushH}
+              fill="transparent"
+              className="cursor-ew-resize"
+              onPointerDown={(e) => handleBrushPointerDown("right", e)}
+            />
+            <rect
+              x={clampedThumbRight - 1.5}
+              y={5}
+              width={3}
+              height={brushH - 10}
+              rx={1.5}
+              fill="#7dd3fc"
+              className="pointer-events-none"
+            />
+          </svg>
+        </div>
+      )}
+
+      {/* Main 1:1 Pixel-Aligned Interactive SVG Chart */}
+      <div className="relative select-none">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${w} ${h}`}
-          className="h-24 w-full cursor-crosshair overflow-visible"
+          style={{ width: "100%", height: `${h}px` }}
+          className="block cursor-crosshair touch-none overflow-visible"
           role="img"
           aria-label={ariaLabel}
-          onMouseMove={handleSvgMouseMove}
-          onMouseLeave={() => setHoverIdx(null)}
+          onPointerDown={handleMainPointerDown}
+          onPointerMove={handleMainPointerMove}
+          onPointerUp={handleMainPointerUp}
+          onPointerLeave={() => {
+            if (!dragZoom) setHoverIdx(null);
+          }}
+          onDoubleClick={resetZoom}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -246,40 +608,68 @@ function SvgTimeSeriesChart({
               <stop offset="100%" stopColor={gradientBottomColor} />
             </linearGradient>
           </defs>
-          <line
-            x1={padX}
-            y1={padY}
-            x2={w - padX}
-            y2={padY}
-            stroke="rgba(148,163,184,0.12)"
-            strokeDasharray="3 3"
-          />
-          <line
-            x1={padX}
-            y1={midY}
-            x2={w - padX}
-            y2={midY}
-            stroke="rgba(148,163,184,0.08)"
-            strokeDasharray="3 3"
-          />
-          <line
-            x1={padX}
-            y1={h - padY}
-            x2={w - padX}
-            y2={h - padY}
-            stroke="rgba(148,163,184,0.12)"
-            strokeDasharray="3 3"
-          />
-          {activePt && (
+
+          {/* Horizontal Y-grid & left currency labels */}
+          {[padTop, padTop + plotH / 2, padTop + plotH].map((yPos, idx) => (
+            <g key={yPos}>
+              <line
+                x1={padLeft}
+                y1={yPos}
+                x2={w - padRight}
+                y2={yPos}
+                stroke={idx === 1 ? "rgba(148,163,184,0.08)" : "rgba(148,163,184,0.14)"}
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padLeft - 6}
+                y={yLabels[idx].y}
+                textAnchor="end"
+                fill="rgba(148,163,184,0.75)"
+                fontSize="8.5"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {yLabels[idx].label}
+              </text>
+            </g>
+          ))}
+
+          {/* Optional Today Live Floor dashed reference line (Account History) */}
+          {refLineY !== null && (
+            <g>
+              <line
+                x1={padLeft}
+                y1={refLineY}
+                x2={w - padRight}
+                y2={refLineY}
+                stroke="rgba(52,211,153,0.55)"
+                strokeDasharray="4 3"
+                strokeWidth="1.1"
+              />
+              <text
+                x={w - padRight}
+                y={Math.max(padTop + 9, refLineY - 3)}
+                textAnchor="end"
+                fill="#6ee7b7"
+                fontSize="8"
+                fontWeight="600"
+              >
+                {referenceLabel} {formatMoney(referenceValueCents as number, currency)}
+              </text>
+            </g>
+          )}
+
+          {/* Hover vertical crosshair */}
+          {activeLocalIdx !== null && activePt && (
             <line
               x1={activePt.x}
-              y1={padY}
+              y1={padTop}
               x2={activePt.x}
-              y2={h - padY}
-              stroke="rgba(226,232,240,0.24)"
+              y2={baselineY}
+              stroke="rgba(226,232,240,0.28)"
               strokeDasharray="2 2"
             />
           )}
+
           <path d={areaPath} fill={`url(#${gradId})`} />
           <path
             d={linePath}
@@ -289,9 +679,24 @@ function SvgTimeSeriesChart({
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+
+          {/* Click-and-drag region zoom box */}
+          {dragZoom && dragWidth >= 4 && (
+            <rect
+              x={dragLeft}
+              y={padTop}
+              width={dragWidth}
+              height={plotH}
+              fill="rgba(56,189,248,0.16)"
+              stroke="rgba(125,211,252,0.75)"
+              strokeWidth={1}
+            />
+          )}
+
+          {/* Data dots */}
           {pts.map((p, idx) => (
             <g key={`${p.bucketKey}-${idx}`}>
-              {activeIdx === idx && (
+              {(activeLocalIdx === idx || (activeLocalIdx === null && idx === pts.length - 1)) && (
                 <circle
                   cx={p.x}
                   cy={p.y}
@@ -305,27 +710,78 @@ function SvgTimeSeriesChart({
               <circle
                 cx={p.x}
                 cy={p.y}
-                r={hoverIdx === idx ? 4 : pts.length <= 16 ? 2.8 : 2}
-                fill={hoverIdx === idx ? "#f8fafc" : strokeColor}
-                className="pointer-events-none transition-all"
+                r={activeLocalIdx === idx ? 4 : pts.length <= 18 ? 3 : 2.1}
+                fill={activeLocalIdx === idx ? "#f8fafc" : strokeColor}
+                className="pointer-events-none"
               />
             </g>
           ))}
+
+          {/* Exact pixel-aligned bottom X-axis ticks */}
+          {xTicks.map((t, i) => {
+            const anchor = i === 0 ? "start" : i === xTicks.length - 1 ? "end" : "middle";
+            return (
+              <text
+                key={`${t.x}-${t.label}-${i}`}
+                x={t.x}
+                y={h - 6}
+                textAnchor={anchor}
+                fill="rgba(148,163,184,0.8)"
+                fontSize="8.5"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {t.label}
+              </text>
+            );
+          })}
         </svg>
-        <div className="mt-1 flex items-center justify-between gap-1 text-[8.5px] tabular-nums text-slate-500">
-          {xTicks.map((t) => (
-            <span key={`${t.idx}-${t.label}`} className="truncate">
-              {t.label}
-            </span>
-          ))}
-        </div>
-        <div className="mt-0.5 flex items-center justify-between text-[9px] tabular-nums text-slate-500">
-          <span>Low {formatMoney(minVal, currency)}</span>
-          <span>
-            {points.length} dot{points.length === 1 ? "" : "s"}
-          </span>
-          <span>High {formatMoney(maxVal, currency)}</span>
-        </div>
+
+        {/* Smart Floating Tooltip on Hover (Date + Value + Window Delta) */}
+        {activeLocalIdx !== null && activePt && !dragZoom && (
+          <div
+            style={{
+              left: flipTooltipLeft
+                ? Math.max(padLeft, activePt.x - 154)
+                : Math.min(w - 156, activePt.x + 10),
+              top: Math.max(4, Math.min(h - 68, activePt.y - 26)),
+            }}
+            className="pointer-events-none absolute z-20 w-[146px] rounded-lg border border-white/15 bg-[#0f172a]/95 px-2 py-1.5 shadow-xl backdrop-blur-sm"
+          >
+            <div className="truncate text-[8.5px] font-medium text-slate-400">
+              {formatHoverDateLabel(activePt.timestampMs, bucket)}
+            </div>
+            <div className="mt-0.5 flex items-baseline justify-between gap-1">
+              <span className="text-[11px] font-bold tabular-nums text-white">
+                {formatMoney(activePt.valueCents, currency)}
+              </span>
+              {pts.length > 1 && (
+                <span
+                  className={`text-[8.5px] font-semibold tabular-nums ${
+                    activeDeltaCents >= 0 ? "text-emerald-300" : "text-rose-300"
+                  }`}
+                >
+                  {activeDeltaCents >= 0 ? "+" : ""}
+                  {activeDeltaPct !== null ? `${activeDeltaPct}%` : formatMoney(activeDeltaCents, currency)}
+                </span>
+              )}
+            </div>
+            {activePt.tooltipLabel && activePt.tooltipLabel.includes("•") && (
+              <div className="mt-0.5 truncate text-[8px] text-slate-400">
+                {activePt.tooltipLabel.split("•").slice(1).join("•").trim()}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-1 flex items-center justify-between text-[9px] tabular-nums text-slate-500">
+        <span>Low {formatMoney(lowVis, currency)}</span>
+        <span>
+          {pts.length}
+          {points.length > pts.length ? ` / ${points.length}` : ""} dot
+          {pts.length === 1 ? "" : "s"} • Drag plot to zoom
+        </span>
+        <span>High {formatMoney(highVis, currency)}</span>
       </div>
     </div>
   );
@@ -340,9 +796,11 @@ export function PortfolioTrackerSection({
   fxEurToUsd,
   selectedPricePlayer,
   onPnlLoaded,
+  onGalleryUpdated,
 }: PortfolioTrackerSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [chartMode, setChartMode] = useState<"live" | "history">("live");
+  const [historyMetric, setHistoryMetric] = useState<"cost" | "net">("cost");
   const [range, setRange] = useState<PortfolioTimeRange>("week");
   const [bucketGranularity, setBucketGranularity] =
     useState<PortfolioBucketGranularity>("auto");
@@ -353,6 +811,19 @@ export function PortfolioTrackerSection({
   const [pnlLoading, setPnlLoading] = useState(false);
   const [pnlError, setPnlError] = useState<string | null>(null);
   const [excludeCurrentSeason, setExcludeCurrentSeason] = useState(false);
+
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledgerTab, setLedgerTab] = useState<"holdings" | "deals">("holdings");
+  const [ledgerSort, setLedgerSort] = useState<"pnl" | "roi" | "floor" | "cost">("pnl");
+
+  const [priceRange, setPriceRange] = useState<PortfolioTimeRange>("month");
+  const [activePlayer, setActivePlayer] = useState<{
+    playerSlug: string;
+    playerName: string;
+    rarity?: Rarity;
+  } | null>(null);
+  const [pricePoints, setPricePoints] = useState<PlayerPricePoint[]>([]);
+  const [priceLoading, setPriceLoading] = useState(false);
 
   const effectiveFx = pnlResult?.fxEurToUsd ?? fxEurToUsd ?? DEFAULT_EUR_TO_USD;
   const convertedCards = useMemo(
@@ -404,18 +875,6 @@ export function PortfolioTrackerSection({
     }
   }, [rarity, rarityBreakdown.activeRarityCount, scopeTouched]);
 
-  const [ledgerOpen, setLedgerOpen] = useState(false);
-  const [ledgerSort, setLedgerSort] = useState<"pnl" | "roi" | "floor" | "cost">("pnl");
-
-  const [priceRange, setPriceRange] = useState<PortfolioTimeRange>("month");
-  const [activePlayer, setActivePlayer] = useState<{
-    playerSlug: string;
-    playerName: string;
-    rarity?: Rarity;
-  } | null>(null);
-  const [pricePoints, setPricePoints] = useState<PlayerPricePoint[]>([]);
-  const [priceLoading, setPriceLoading] = useState(false);
-
   const activeSeasonYear = getActiveNbaSeasonYear();
   const matchingCards = useMemo(
     () =>
@@ -443,11 +902,33 @@ export function PortfolioTrackerSection({
     [matchingCards],
   );
 
+  // Hydrate snapshots & persisted account history immediately on mount (0 network calls).
   useEffect(() => {
     getPortfolioSnapshots()
       .then(setSnapshots)
       .catch(() => {});
   }, [scope, currency, liveFloorStats.totalFloorCents, liveFloorStats.pricedCardCount]);
+
+  useEffect(() => {
+    const clean = username.trim();
+    if (!clean) return;
+    let cancelled = false;
+    fetchPortfolioPnl(clean, scope, currency, false, { cacheOnly: true })
+      .then((res) => {
+        if (cancelled) return;
+        if (
+          res &&
+          (res.hasSyncedHistory || res.records.length > 0 || (res.deals?.length ?? 0) > 0)
+        ) {
+          setPnlResult(res);
+          onPnlLoaded?.(res);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [username, scope, currency]);
 
   useEffect(() => {
     if (selectedPricePlayer) {
@@ -525,6 +1006,38 @@ export function PortfolioTrackerSection({
     }));
   }, [pnlResult?.sales, scope, currency, effectiveFx]);
 
+  const scopedDeals = useMemo(() => {
+    const allDeals = pnlResult?.deals ?? [];
+    const inScope =
+      scope === "all"
+        ? allDeals.filter((d) => d.rarity !== "common")
+        : allDeals.filter((d) => d.rarity === scope);
+    return inScope.map((d) => ({
+      ...d,
+      priceCents: convertCurrencyCents(d.priceCents, d.currency, currency, effectiveFx),
+      currency,
+    }));
+  }, [pnlResult?.deals, scope, currency, effectiveFx]);
+
+  const activityStats = useMemo(
+    () => computeAccountActivityStats(scopedDeals),
+    [scopedDeals],
+  );
+
+  const convertedCashFlow = useMemo(() => {
+    const cf = pnlResult?.cashFlow;
+    if (!cf) return null;
+    if (cf.currency === currency) return cf;
+    return {
+      ...cf,
+      depositedCents: convertCurrencyCents(cf.depositedCents, cf.currency, currency, effectiveFx),
+      withdrawnCents: convertCurrencyCents(cf.withdrawnCents, cf.currency, currency, effectiveFx),
+      rewardsCents: convertCurrencyCents(cf.rewardsCents, cf.currency, currency, effectiveFx),
+      feesCents: convertCurrencyCents(cf.feesCents, cf.currency, currency, effectiveFx),
+      currency,
+    };
+  }, [pnlResult?.cashFlow, currency, effectiveFx]);
+
   const pnlSummary = useMemo(
     () =>
       scopedPnlRecords
@@ -545,9 +1058,17 @@ export function PortfolioTrackerSection({
             scopedSales,
             liveFloorStats.totalFloorCents,
             pnlResult?.accountCreatedAtMs,
+            undefined,
+            scopedDeals,
           )
         : [],
-    [scopedPnlRecords, scopedSales, liveFloorStats.totalFloorCents, pnlResult?.accountCreatedAtMs],
+    [
+      scopedPnlRecords,
+      scopedSales,
+      liveFloorStats.totalFloorCents,
+      pnlResult?.accountCreatedAtMs,
+      scopedDeals,
+    ],
   );
 
   const resolvedBucket = useMemo(() => {
@@ -585,17 +1106,20 @@ export function PortfolioTrackerSection({
   const bucketedHistoryPoints = useMemo(() => {
     const raw = historicalTimeline.map((p) => ({
       timestampMs: p.timestampMs,
-      valueCents: p.cumulativeCostCents,
+      valueCents:
+        historyMetric === "net" ? p.netInvestedCents : p.cumulativeCostCents,
       cardCount: p.cardCount,
       label: p.label,
       isLiveAnchor: Boolean(p.liveAnchorCents),
     }));
     return bucketChartPoints(raw, resolvedBucket, (item) => ({
       cardCount: item.cardCount,
-      suffix: item.isLiveAnchor ? "Live Floor" : `${item.cardCount} cards cost`,
+      suffix: item.isLiveAnchor
+        ? `${historyMetric === "net" ? "Net Invested" : "Total Cost"}`
+        : `${item.cardCount}c ${historyMetric === "net" ? "net" : "cost"}`,
       isLiveAnchor: item.isLiveAnchor,
     }));
-  }, [historicalTimeline, resolvedBucket]);
+  }, [historicalTimeline, resolvedBucket, historyMetric]);
 
   const filteredPricePoints = useMemo(
     () => filterPriceHistoryByRange(pricePoints, priceRange),
@@ -609,15 +1133,18 @@ export function PortfolioTrackerSection({
           filteredPricePoints[0].timestampMs
         : 0;
     const playerBucket = resolvePortfolioBucket(priceRange, "auto", span);
-    return bucketChartPoints(
-      filteredPricePoints.map((p) => ({
-        timestampMs: p.timestampMs,
-        valueCents: p.priceCents,
-        source: p.source,
-      })),
-      playerBucket,
-      (item) => ({ suffix: item.source }),
-    );
+    return {
+      bucket: playerBucket,
+      points: bucketChartPoints(
+        filteredPricePoints.map((p) => ({
+          timestampMs: p.timestampMs,
+          valueCents: p.priceCents,
+          source: p.source,
+        })),
+        playerBucket,
+        (item) => ({ suffix: item.source }),
+      ),
+    };
   }, [filteredPricePoints, priceRange]);
 
   const sortedLedgerRows = useMemo(() => {
@@ -658,16 +1185,23 @@ export function PortfolioTrackerSection({
     }
   };
 
-  const handleScanPnl = async () => {
+  const handleSyncPortfolio = async () => {
     if (!username.trim()) return;
     setPnlLoading(true);
     setPnlError(null);
     try {
-      const res = await fetchPortfolioPnl(username, scope, currency, true);
+      const res = await fetchPortfolioPnl(username, scope, currency, true, {
+        priceAllFloors: true,
+      });
       setPnlResult(res);
       onPnlLoaded?.(res);
+      if (res.updatedGallery) {
+        onGalleryUpdated?.(res.updatedGallery);
+      }
+      const nextSnaps = await getPortfolioSnapshots().catch(() => null);
+      if (nextSnaps) setSnapshots(nextSnaps);
     } catch (err) {
-      setPnlError(err instanceof Error ? err.message : "Failed to scan P&L history.");
+      setPnlError(err instanceof Error ? err.message : "Failed to sync portfolio history.");
     } finally {
       setPnlLoading(false);
     }
@@ -705,12 +1239,27 @@ export function PortfolioTrackerSection({
     { id: "year", label: "1Y" },
   ];
 
+  const hasSynced = Boolean(
+    pnlResult?.hasSyncedHistory ||
+      (pnlResult?.records?.length ?? 0) > 0 ||
+      (pnlResult?.deals?.length ?? 0) > 0,
+  );
+  const needsPreScanBlur =
+    (chartMode === "live" && series.points.length === 0 && !hasSynced) ||
+    (chartMode === "history" && !hasSynced);
+
   const memberSinceLabel = pnlResult?.accountCreatedAtMs
     ? formatShortDate(pnlResult.accountCreatedAtMs)
     : null;
   const earliestAcqLabel = pnlSummary?.earliestAcquiredAtMs
     ? formatShortDate(pnlSummary.earliestAcquiredAtMs)
     : null;
+  const headerBadgeText =
+    liveFloorStats.pricedCardCount > 0
+      ? formatMoney(liveFloorStats.totalFloorCents, currency)
+      : series.latestValueCents > 0
+        ? `Last ${formatMoney(series.latestValueCents, currency)}`
+        : `${liveFloorStats.cardCount} cards`;
 
   return (
     <section className="rounded-2xl border border-white/8 bg-[#111726] p-3">
@@ -722,13 +1271,16 @@ export function PortfolioTrackerSection({
         >
           <LineChart className="h-3.5 w-3.5 text-emerald-300" />
           <span className="text-xs font-semibold text-slate-100">
-            Portfolio Value &amp; P&amp;L
+            Portfolio Value &amp; History
           </span>
           <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-px text-[9.5px] font-semibold tabular-nums text-emerald-300">
-            {liveFloorStats.pricedCardCount > 0
-              ? formatMoney(liveFloorStats.totalFloorCents, currency)
-              : `${liveFloorStats.cardCount} cards`}
+            {headerBadgeText}
           </span>
+          {pnlResult?.lastSyncedAtMs && (
+            <span className="hidden text-[9px] text-slate-500 sm:inline">
+              Synced {formatSyncedAge(pnlResult.lastSyncedAtMs)}
+            </span>
+          )}
           {expanded ? (
             <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
           ) : (
@@ -741,7 +1293,7 @@ export function PortfolioTrackerSection({
             <button
               type="button"
               onClick={handleExportCsv}
-              title="Export scanned holdings & P&L to CSV"
+              title="Export synced holdings & P&L to CSV"
               className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-emerald-400/40"
             >
               <Download className="h-3 w-3 text-emerald-300" />
@@ -752,7 +1304,7 @@ export function PortfolioTrackerSection({
             type="button"
             onClick={() => void handleSnapshotNow()}
             disabled={snapshotting || liveFloorStats.pricedCardCount === 0}
-            title="Save an intraday portfolio floor dot locally"
+            title="Save a manual Live Value dot right now"
             className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-emerald-400/40 disabled:opacity-40"
           >
             <Camera className="h-3 w-3 text-emerald-300" />
@@ -760,13 +1312,13 @@ export function PortfolioTrackerSection({
           </button>
           <button
             type="button"
-            onClick={() => void handleScanPnl()}
+            onClick={() => void handleSyncPortfolio()}
             disabled={pnlLoading || !username.trim()}
-            title="Scan Sorare ownership, auction, trade & account history for P&L"
-            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-300 disabled:opacity-40"
+            title="Price all Pro floors, snap Live Value dot, and sync buys, auctions, sales, trades & wallet cash flow"
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-sky-100 hover:border-sky-300 disabled:opacity-40"
           >
             <RefreshCw className={`h-3 w-3 ${pnlLoading ? "animate-spin" : ""}`} />
-            Scan P&amp;L
+            {pnlLoading ? "Syncing..." : "Sync Portfolio"}
           </button>
         </div>
       </div>
@@ -916,6 +1468,33 @@ export function PortfolioTrackerSection({
                       : ""}
                   </span>
                 )}
+
+                {chartMode === "history" && (
+                  <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-[#0b101b] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryMetric("cost")}
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                        historyMetric === "cost"
+                          ? "bg-sky-500/20 text-sky-200"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Total Cost
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryMetric("net")}
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                        historyMetric === "net"
+                          ? "bg-sky-500/20 text-sky-200"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Net Invested
+                    </button>
+                  </div>
+                )}
               </div>
 
               {chartMode === "live" && (
@@ -962,7 +1541,10 @@ export function PortfolioTrackerSection({
                 </div>
               </div>
               <span className="text-slate-500">
-                Bucket: <span className="font-semibold text-slate-300">{BUCKET_LABELS[resolvedBucket]}</span>
+                Bucket:{" "}
+                <span className="font-semibold text-slate-300">
+                  {BUCKET_LABELS[resolvedBucket]}
+                </span>
                 {chartMode === "live" &&
                   series.highValueCents > 0 &&
                   series.drawdownFromHighPct !== null && (
@@ -977,34 +1559,72 @@ export function PortfolioTrackerSection({
               </span>
             </div>
 
-            {chartMode === "live" ? (
-              <>
-                <SvgTimeSeriesChart
-                  points={bucketedLivePoints}
-                  currency={currency}
-                />
-                {series.points.length === 0 && (
-                  <p className="mt-1 text-[10px] text-slate-500">
-                    Click &quot;Load Live Floors&quot; then &quot;Snap&quot; (or let the hourly background tracker record from cache) to build your 1H/1D/1W/1M/1Y curve.
+            {/* Chart Area or Blurred Pre-Scan Teaser Gate */}
+            {needsPreScanBlur ? (
+              <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#090d16] p-3">
+                <svg
+                  viewBox="0 0 360 110"
+                  className="h-28 w-full select-none blur-[4px] opacity-55"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M8,88 C65,78 95,46 145,54 C195,62 240,26 300,32 C328,35 344,18 352,14"
+                    fill="none"
+                    stroke={chartMode === "live" ? "#34d399" : "#38bdf8"}
+                    strokeWidth="2.5"
+                  />
+                  <path
+                    d="M8,88 C65,78 95,46 145,54 C195,62 240,26 300,32 C328,35 344,18 352,14 L352,102 L8,102 Z"
+                    fill={
+                      chartMode === "live"
+                        ? "rgba(52,211,153,0.18)"
+                        : "rgba(56,189,248,0.18)"
+                    }
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#090d16]/55 px-4 text-center backdrop-blur-[2px]">
+                  <Sparkles className="mb-1 h-4 w-4 text-sky-300" />
+                  <div className="text-[11px] font-semibold text-slate-100">
+                    {chartMode === "live"
+                      ? "First Sync Needed to Start Live Value Curve"
+                      : `Unlock Full Account History (${memberSinceLabel ?? "Since Join"})`}
+                  </div>
+                  <p className="mt-0.5 max-w-[290px] text-[9.5px] text-slate-400">
+                    Prices every Pro rarity floor, snaps a Live Value dot, and imports card cost basis, auctions, sales &amp; trades.
                   </p>
-                )}
-              </>
+                  <button
+                    type="button"
+                    disabled={pnlLoading || !username.trim()}
+                    onClick={() => void handleSyncPortfolio()}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-sky-200/60 jam-btn-primary px-3 py-1 text-[10.5px] font-semibold text-slate-950 shadow hover:brightness-110 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${pnlLoading ? "animate-spin" : ""}`} />
+                    {pnlLoading ? "Syncing Portfolio..." : "Sync Portfolio History"}
+                  </button>
+                </div>
+              </div>
+            ) : chartMode === "live" ? (
+              <SvgTimeSeriesChart
+                points={bucketedLivePoints}
+                currency={currency}
+                bucket={resolvedBucket}
+                resetKey={`live-${scope}-${range}-${bucketGranularity}-${currency}`}
+              />
             ) : (
-              <>
-                <SvgTimeSeriesChart
-                  points={bucketedHistoryPoints}
-                  currency={currency}
-                  strokeColor="#38bdf8"
-                  gradientTopColor="rgba(56, 189, 248, 0.34)"
-                  gradientBottomColor="rgba(56, 189, 248, 0.02)"
-                  ariaLabel="Historical cost basis timeline"
-                />
-                {historicalTimeline.length === 0 && (
-                  <p className="mt-1 text-[10px] text-slate-400">
-                    Click <span className="font-semibold text-sky-200">Scan P&amp;L</span> to reconstruct your cumulative cost &amp; acquisition timeline back to {memberSinceLabel ?? "account creation"}.
-                  </p>
-                )}
-              </>
+              <SvgTimeSeriesChart
+                points={bucketedHistoryPoints}
+                currency={currency}
+                bucket={resolvedBucket}
+                resetKey={`hist-${scope}-${historyMetric}-${bucketGranularity}-${currency}`}
+                strokeColor="#38bdf8"
+                gradientTopColor="rgba(56, 189, 248, 0.34)"
+                gradientBottomColor="rgba(56, 189, 248, 0.02)"
+                referenceValueCents={
+                  liveFloorStats.totalFloorCents > 0 ? liveFloorStats.totalFloorCents : null
+                }
+                referenceLabel="Live Floor"
+                ariaLabel="Historical cost basis timeline"
+              />
             )}
           </div>
 
@@ -1034,28 +1654,136 @@ export function PortfolioTrackerSection({
                 <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
                   <div className="text-slate-500">Tradable</div>
                   <div className="font-semibold tabular-nums text-slate-100">
-                    {healthSummary.liquidCount}c ({formatMoney(healthSummary.liquidFloorCents, currency)})
+                    {healthSummary.liquidCount}c (
+                    {formatMoney(healthSummary.liquidFloorCents, currency)})
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
                   <div className="text-violet-300">Vault (Sealed)</div>
                   <div className="font-semibold tabular-nums text-slate-100">
-                    {healthSummary.vaultCount}c ({formatMoney(healthSummary.vaultFloorCents, currency)})
+                    {healthSummary.vaultCount}c (
+                    {formatMoney(healthSummary.vaultFloorCents, currency)})
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
                   <div className="text-sky-300">In Lineups</div>
                   <div className="font-semibold tabular-nums text-slate-100">
-                    {healthSummary.inLineupCount}c ({formatMoney(healthSummary.inLineupFloorCents, currency)})
+                    {healthSummary.inLineupCount}c (
+                    {formatMoney(healthSummary.inLineupFloorCents, currency)})
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
                   <div className="text-amber-300">0G Stagnant</div>
                   <div className="font-semibold tabular-nums text-slate-100">
-                    {healthSummary.stagnantCount}c ({formatMoney(healthSummary.stagnantFloorCents, currency)})
+                    {healthSummary.stagnantCount}c (
+                    {formatMoney(healthSummary.stagnantFloorCents, currency)})
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Account Activity & Wallet Cash Flow (Deals, Sales, Deposits, Withdrawals) */}
+          {(hasSynced || scopedDeals.length > 0 || convertedCashFlow) && (
+            <div className="rounded-xl border border-white/6 bg-[#0b101b] p-2.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-200">
+                  <ArrowLeftRight className="h-3 w-3 text-emerald-300" />
+                  Account Deals &amp; Wallet Cash Flow
+                </span>
+                <span className="text-[9px] text-slate-500">
+                  {scopedDeals.length} NBA deal{scopedDeals.length === 1 ? "" : "s"} synced
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 text-[9.5px] sm:grid-cols-4">
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-slate-500">Total Bought ({activityStats.boughtCount})</div>
+                  <div className="font-semibold tabular-nums text-sky-200">
+                    {formatMoney(activityStats.totalBoughtCents, currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-slate-500">Total Sold ({activityStats.soldCount})</div>
+                  <div className="font-semibold tabular-nums text-emerald-300">
+                    {formatMoney(activityStats.totalSoldCents, currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-slate-500">Auctions Won</div>
+                  <div className="font-semibold tabular-nums text-amber-200">
+                    {activityStats.auctionWonCount} ({formatMoney(activityStats.auctionWonCents, currency)})
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                  <div className="text-slate-500">P2P Trades / Net</div>
+                  <div
+                    className={`font-semibold tabular-nums ${
+                      activityStats.netMarketFlowCents >= 0 ? "text-emerald-300" : "text-rose-300"
+                    }`}
+                  >
+                    {activityStats.tradeCount} tr • {activityStats.netMarketFlowCents >= 0 ? "+" : ""}
+                    {formatMoney(activityStats.netMarketFlowCents, currency)}
+                  </div>
+                </div>
+              </div>
+
+              {convertedCashFlow ? (
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 text-[9.5px] sm:grid-cols-4">
+                  <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                    <div className="flex items-center gap-1 text-slate-500">
+                      <Wallet className="h-2.5 w-2.5 text-sky-300" />
+                      Deposited ({convertedCashFlow.depositCount})
+                    </div>
+                    <div className="font-semibold tabular-nums text-slate-100">
+                      {formatMoney(convertedCashFlow.depositedCents, currency)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                    <div className="text-slate-500">
+                      Withdrawn ({convertedCashFlow.withdrawalCount})
+                    </div>
+                    <div className="font-semibold tabular-nums text-emerald-300">
+                      {formatMoney(convertedCashFlow.withdrawnCents, currency)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                    <div className="text-slate-500">
+                      Cash Rewards ({convertedCashFlow.rewardCount})
+                    </div>
+                    <div className="font-semibold tabular-nums text-amber-300">
+                      {formatMoney(convertedCashFlow.rewardsCents, currency)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
+                    <div className="text-slate-500">
+                      Fees ({convertedCashFlow.feeCount}) / Net Out
+                    </div>
+                    <div className="font-semibold tabular-nums text-slate-200">
+                      {formatMoney(convertedCashFlow.feesCents, currency)} |{" "}
+                      <span
+                        className={
+                          convertedCashFlow.withdrawnCents - convertedCashFlow.depositedCents >= 0
+                            ? "text-emerald-300"
+                            : "text-rose-300"
+                        }
+                      >
+                        {convertedCashFlow.withdrawnCents - convertedCashFlow.depositedCents >= 0
+                          ? "+"
+                          : ""}
+                        {formatMoney(
+                          convertedCashFlow.withdrawnCents - convertedCashFlow.depositedCents,
+                          currency,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-1.5 text-[9.5px] text-slate-500">
+                  Sign in with Sorare OAuth (header button) to also unlock total Deposited, Withdrawn, Cash Rewards &amp; Fee totals.
+                </div>
+              )}
             </div>
           )}
 
@@ -1149,8 +1877,8 @@ export function PortfolioTrackerSection({
                     </div>
                     <div className="text-[8.5px] text-slate-500">
                       {pnlSummary.realizedSalesCount > 0
-                        ? `${pnlSummary.realizedSalesCount} recent sales`
-                        : "Sign in for sales"}
+                        ? `${pnlSummary.realizedSalesCount} NBA sale${pnlSummary.realizedSalesCount === 1 ? "" : "s"}`
+                        : "0 sales found"}
                     </div>
                   </div>
                 </div>
@@ -1269,8 +1997,8 @@ export function PortfolioTrackerSection({
                     })}
                 </div>
 
-                {/* Expandable Item-Level Holdings Ledger */}
-                {sortedLedgerRows.length > 0 && (
+                {/* Expandable Dual Ledger: Holdings P&L + Deals & Sales History */}
+                {(sortedLedgerRows.length > 0 || scopedDeals.length > 0) && (
                   <div className="rounded-lg border border-white/6 bg-[#111726] p-2">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <button
@@ -1283,39 +2011,67 @@ export function PortfolioTrackerSection({
                         ) : (
                           <ChevronDown className="h-3 w-3 text-slate-400" />
                         )}
-                        Holdings Ledger ({sortedLedgerRows.length} cards)
+                        Ledger ({sortedLedgerRows.length} cards • {scopedDeals.length} deals)
                       </button>
 
                       {ledgerOpen && (
-                        <div className="flex items-center gap-0.5 rounded-md border border-white/8 bg-[#0b101b] p-0.5">
-                          {(
-                            [
-                              { id: "pnl", label: "P&L" },
-                              { id: "roi", label: "ROI%" },
-                              { id: "floor", label: "Floor" },
-                              { id: "cost", label: "Cost" },
-                            ] as const
-                          ).map((opt) => (
+                        <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-0.5 rounded-md border border-white/8 bg-[#0b101b] p-0.5">
                             <button
-                              key={opt.id}
                               type="button"
-                              onClick={() => setLedgerSort(opt.id)}
+                              onClick={() => setLedgerTab("holdings")}
                               className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
-                                ledgerSort === opt.id
+                                ledgerTab === "holdings"
+                                  ? "bg-emerald-500/20 text-emerald-200"
+                                  : "text-slate-400 hover:text-slate-200"
+                              }`}
+                            >
+                              Holdings ({sortedLedgerRows.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLedgerTab("deals")}
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                ledgerTab === "deals"
                                   ? "bg-sky-500/20 text-sky-200"
                                   : "text-slate-400 hover:text-slate-200"
                               }`}
                             >
-                              {opt.label}
+                              Deals ({scopedDeals.length})
                             </button>
-                          ))}
+                          </div>
+                          {ledgerTab === "holdings" && (
+                            <div className="flex items-center gap-0.5 rounded-md border border-white/8 bg-[#0b101b] p-0.5">
+                              {(
+                                [
+                                  { id: "pnl", label: "P&L" },
+                                  { id: "roi", label: "ROI%" },
+                                  { id: "floor", label: "Floor" },
+                                  { id: "cost", label: "Cost" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setLedgerSort(opt.id)}
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                    ledgerSort === opt.id
+                                      ? "bg-sky-500/20 text-sky-200"
+                                      : "text-slate-400 hover:text-slate-200"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
 
-                    {ledgerOpen && (
+                    {ledgerOpen && ledgerTab === "holdings" && (
                       <div className="mt-2 max-h-52 space-y-1 overflow-y-auto pr-1">
-                        {sortedLedgerRows.slice(0, 50).map((row) => {
+                        {sortedLedgerRows.slice(0, 80).map((row) => {
                           const dotClass =
                             row.rarity !== "common"
                               ? RARITY_STYLES[row.rarity].dot
@@ -1348,7 +2104,7 @@ export function PortfolioTrackerSection({
                                 <span className="text-slate-400">
                                   {row.acquiredPriceCents > 0
                                     ? formatMoney(row.acquiredPriceCents, currency)
-                                    : "$0"}
+                                    : formatMoney(0, currency)}
                                   {" -> "}
                                   {row.currentFloorCents !== null
                                     ? formatMoney(row.currentFloorCents, currency)
@@ -1376,6 +2132,63 @@ export function PortfolioTrackerSection({
                         })}
                       </div>
                     )}
+
+                    {ledgerOpen && ledgerTab === "deals" && (
+                      <div className="mt-2 max-h-52 space-y-1 overflow-y-auto pr-1">
+                        {scopedDeals.length === 0 ? (
+                          <div className="py-3 text-center text-[10px] text-slate-500">
+                            No NBA deals recorded in this scope yet. Click Sync Portfolio to fetch history.
+                          </div>
+                        ) : (
+                          scopedDeals.slice(0, 80).map((d) => {
+                            const meta = DEAL_KIND_META[d.kind];
+                            const dotClass =
+                              d.rarity !== "common"
+                                ? RARITY_STYLES[d.rarity].dot
+                                : "bg-slate-400";
+                            return (
+                              <div
+                                key={d.id}
+                                className="flex items-center justify-between gap-2 rounded-md border border-white/5 bg-[#0b101b] px-2 py-1 text-[10px]"
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+                                  />
+                                  <span
+                                    className={`shrink-0 rounded border px-1 text-[8.5px] font-semibold ${meta.badgeClass}`}
+                                  >
+                                    {meta.label}
+                                  </span>
+                                  <span className="truncate font-medium text-slate-200">
+                                    {d.playerName}
+                                    {d.cardCount > 1 ? ` (+${d.cardCount - 1})` : ""}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                                  <span className="text-[9px] text-slate-500">
+                                    {formatShortDayDate(d.occurredAtMs)}
+                                  </span>
+                                  <span
+                                    className={`font-semibold ${
+                                      d.kind === "sale"
+                                        ? "text-emerald-300"
+                                        : d.kind === "trade"
+                                          ? "text-slate-300"
+                                          : "text-sky-200"
+                                    }`}
+                                  >
+                                    {d.priceCents > 0
+                                      ? `${meta.prefix}${formatMoney(d.priceCents, currency)}`
+                                      : "Swap"}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1388,13 +2201,13 @@ export function PortfolioTrackerSection({
                 {pnlResult?.totalGalleryCardsInScope &&
                   pnlSummary.includedCards < pnlResult.totalGalleryCardsInScope && (
                     <div className="text-[9.5px] text-amber-300/90">
-                      Showing {pnlSummary.includedCards} of {pnlResult.totalGalleryCardsInScope} cards in this scope (click Scan P&amp;L again or add an API key to hydrate more).
+                      Showing {pnlSummary.includedCards} of {pnlResult.totalGalleryCardsInScope} cards in this scope (click Sync Portfolio to hydrate more).
                     </div>
                   )}
               </div>
             ) : (
               <p className="text-[10px] text-slate-400">
-                Click <span className="font-semibold text-sky-200">Scan P&amp;L</span> to fetch your Sorare ownership, auction, trade &amp; account history (rate-limited safely in background).
+                Click <span className="font-semibold text-sky-200">Sync Portfolio</span> to price all Pro floors, save a Live Value dot, and import your Sorare cost basis, buys, sales &amp; wallet cash flow.
               </p>
             )}
 
@@ -1402,7 +2215,7 @@ export function PortfolioTrackerSection({
             <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-400/20 bg-amber-500/5 px-2 py-1.5 text-[9.5px] leading-snug text-slate-400">
               <Info className="mt-0.5 h-3 w-3 shrink-0 text-amber-300" />
               <span>
-                Historical P&amp;L notice: reconstructed from Sorare ownership transfers &amp; single-card cash sales. Multi-card bundles, card-for-card trades, legacy ETH/SOL rate swings, marketplace fees, crafts/rewards (0 direct cost), and unpriced cards can make historical totals approximate. Live floor uses lowest Instant Buy asks, and Net Cash applies a 5% secondary sale fee estimate.
+                Historical P&amp;L notice: reconstructed from Sorare ownership transfers, NBA marketplace trades, and wallet entries. Multi-card bundles, card-for-card swaps, ETH/SOL rate swings, marketplace fees, $0 crafts/rewards, and unpriced cards can make historical totals approximate. Live floor uses lowest Instant Buy asks, and Net Cash applies a 5% secondary sale fee estimate.
               </span>
             </div>
           </div>
@@ -1451,8 +2264,10 @@ export function PortfolioTrackerSection({
                 </div>
               ) : (
                 <SvgTimeSeriesChart
-                  points={bucketedPricePoints}
+                  points={bucketedPricePoints.points}
                   currency={currency}
+                  bucket={bucketedPricePoints.bucket}
+                  resetKey={`player-${activePlayer.playerSlug}-${priceRange}-${currency}`}
                   strokeColor="#38bdf8"
                   gradientTopColor="rgba(56, 189, 248, 0.32)"
                   gradientBottomColor="rgba(56, 189, 248, 0.02)"
