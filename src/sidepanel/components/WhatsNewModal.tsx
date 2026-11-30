@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.0-exp1",
+    title: "v3.1.0-exp1: Bargains Quest Sniper Tags, Guides & Release Candidate Polish",
+    items: [
+      "Populated questLabels on all scanned Market & Deal listings so Non-Playoffs and Conf Finals Sniper Watchlist alerts and Lineup Buy Synergy badges fire accurately.",
+      "Updated Guides & Strategy Hub (Set Shiny +10% / Holo +20%, Minutes & Usage math transparency, accurate Local-First Privacy FAQ), Settings, Lineups empty states, and Chrome Web Store metadata.",
+    ],
+  },
+  {
     version: "3.0.1-exp21",
     title: "v3.0.1-exp21: Accurate Collect Quests, Smarter Minutes/Usage Odds & Set GW Timing",
     items: [

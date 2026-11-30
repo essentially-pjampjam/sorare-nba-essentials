@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildTeamOutStarMap, evaluateLeagueQuests } from "./questOptimizerMath";
+import {
+  buildTeamOutStarMap,
+  classifyListingQuestLabels,
+  evaluateLeagueQuests,
+} from "./questOptimizerMath";
 import { computeStarCost } from "./lineupOptimizerMath";
 import type {
   BargainListing,
@@ -390,5 +394,20 @@ describe("questOptimizerMath", () => {
     expect(nonPlay?.target).toBe(35);
     // Sold historical 1st-owner player must NOT be recommended again in Draft 26'
     expect(draft?.cheapestBuys.some((b) => b.playerSlug === "cooper-flagg")).toBe(false);
+  });
+
+  it("classifies active-season BargainListings into canonical quest labels", () => {
+    expect(
+      classifyListingQuestLabels("dailyn-swain-20050715", "dallas-mavericks", 2026, true, 2026),
+    ).toEqual(["Draft 26'", "26' Non-Playoffs"]);
+    expect(
+      classifyListingQuestLabels("shai-gilgeous-alexander", "oklahoma-city-thunder", 2026, true, 2026),
+    ).toEqual(["26' Conf Finals"]);
+    expect(classifyListingQuestLabels("paolo-banchero", "orlando-magic", 2026, true, 2026)).toEqual([
+      "26' Playoffs",
+    ]);
+    expect(
+      classifyListingQuestLabels("dailyn-swain-20050715", "dallas-mavericks", 2024, false, 2026),
+    ).toEqual([]);
   });
 });

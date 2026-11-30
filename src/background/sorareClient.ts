@@ -1,6 +1,7 @@
 import { scoreBargainListing } from "../calculators/bargainHunterMath";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
+import { classifyListingQuestLabels } from "../calculators/questOptimizerMath";
 import { summarizeRewardTiers, type RawRankReward } from "../calculators/rewardTiersMath";
 import { buildTierStarMap, resolveStarRating } from "../calculators/starRatings";
 import {
@@ -2379,6 +2380,13 @@ export class SorareClient {
         cardEditionName: c.cardEditionName ?? null,
         isPrimaryOffer,
         isFirstOwnerEligible,
+        questLabels: classifyListingQuestLabels(
+          c.anyPlayer.slug,
+          c.anyTeam?.slug ?? null,
+          c.seasonYear,
+          c.inSeasonEligible,
+          activeSeasonNum,
+        ),
         positions,
         rarity: c.rarityTyped,
         seasonYear: c.seasonYear,

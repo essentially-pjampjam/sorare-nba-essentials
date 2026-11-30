@@ -83,6 +83,9 @@ describe("alertTrackerMath", () => {
       createdAt: 0,
     } as const;
     expect(doesListingMatchWatchRule(listing, rule)).toBe(true);
+    expect(
+      doesListingMatchWatchRule({ ...listing, questLabels: ["26' Non Playoffs"] }, rule),
+    ).toBe(true);
     expect(doesListingMatchWatchRule({ ...listing, priceCents: 301 }, rule)).toBe(false);
   });
 });

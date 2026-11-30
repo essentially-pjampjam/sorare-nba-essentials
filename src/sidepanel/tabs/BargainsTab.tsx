@@ -117,13 +117,13 @@ export function BargainsTab({
             (rule.kind === "quest_draft_26" &&
               item.isFirstOwnerEligible &&
               (item.cardEditionName === "rookie" ||
-                item.questLabels?.includes("Draft 26'"))) ||
+                item.questLabels?.some((l) => /draft\s*26/i.test(l)))) ||
             (rule.kind === "quest_non_playoffs" &&
               item.isFirstOwnerEligible &&
-              item.questLabels?.includes("26' Non-Playoffs")) ||
+              item.questLabels?.some((l) => /non[\s-]*playoffs/i.test(l))) ||
             (rule.kind === "quest_conf_finals" &&
               item.isFirstOwnerEligible &&
-              item.questLabels?.includes("26' Conf Finals")) ||
+              item.questLabels?.some((l) => /conf(?:erence)?[\s-]*finals/i.test(l))) ||
             (rule.kind === "any_first_owner" && Boolean(item.isFirstOwnerEligible));
           if (match) {
             bySlug.set(item.cardSlug, {

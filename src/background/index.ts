@@ -1884,12 +1884,12 @@ function doesListingMatchRule(
     case "quest_non_playoffs":
       return Boolean(
         listing.isFirstOwnerEligible &&
-          listing.questLabels?.includes("26' Non-Playoffs"),
+          listing.questLabels?.some((l) => /non[\s-]*playoffs/i.test(l)),
       );
     case "quest_conf_finals":
       return Boolean(
         listing.isFirstOwnerEligible &&
-          listing.questLabels?.includes("26' Conf Finals"),
+          listing.questLabels?.some((l) => /conf(?:erence)?[\s-]*finals/i.test(l)),
       );
     case "any_first_owner":
       return Boolean(listing.isFirstOwnerEligible);

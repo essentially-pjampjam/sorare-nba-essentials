@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.0-exp1 (2026-12-01)
+
+Fixed:
+- Bargains & Watchlist Quest Tags (`questOptimizerMath.ts`, `sorareClient.ts`, `alertTrackerMath.ts`, `background/index.ts`, `BargainsTab.tsx`): added `classifyListingQuestLabels()` in `fetchNbaBargains()` so every scanned market listing populates `questLabels` (`Draft 26'`, `26' Conf Finals`, `26' Playoffs`, `26' Non-Playoffs`), activating `+ Non-Playoffs` / `+ Conf Finals` Sniper Watchlist rules, background alerts, and Lineup Buy Quest Synergy chips. Normalized `Non-Playoffs` / `Non Playoffs` matching everywhere.
+- Guides, Settings & Store Metadata Accuracy (`GuidesModal.tsx`, `SettingsModal.tsx`, `LineupsTab.tsx`, `public/manifest.json`, `PRIVACY.md`, `README.md`, `CHROMEWEBSTORE.md`, `INPUT_NEEDED.md`): aligned GuidesModal Privacy FAQ with `PRIVACY.md`, fixed Set edition bonuses to `Shiny (+10%) / Holo (+20%)`, replaced stale `Prioritize today` / `(M5)` / `Wrapped` UI references, updated `manifest.json` description to cover all v3.1 tools, and added optional `--cws` key-stripping mode to `scripts/pack-webstore.mjs`.
+
 ## 3.0.1-exp21 (2026-12-01)
 
 Fixed:

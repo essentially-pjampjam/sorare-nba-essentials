@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const rootDir = resolve(import.meta.dirname, "..");
 const distDir = resolve(rootDir, "dist");
 const manifestPath = resolve(distDir, "manifest.json");
+const stripKeyForCws = process.argv.includes("--cws");
 
 if (!existsSync(manifestPath)) {
   console.error("Missing dist/manifest.json. Run `npm run build` first.");
@@ -21,29 +23,50 @@ if (/-exp/i.test(String(manifest.version_name ?? "")) && !process.argv.includes(
 const releasesDir = resolve(rootDir, "releases");
 mkdirSync(releasesDir, { recursive: true });
 
+const suffix = stripKeyForCws ? "-cws" : "";
 const outZip = resolve(
   releasesDir,
-  `pjampjams-sorare-nba-essentials-v${version}.zip`,
+  `pjampjams-sorare-nba-essentials-v${version}${suffix}.zip`,
 );
 if (existsSync(outZip)) {
   rmSync(outZip, { force: true });
 }
 
-if (process.platform === "win32") {
-  execFileSync(
-    "powershell",
-    [
-      "-NoProfile",
-      "-Command",
-      `Compress-Archive -Path '${distDir}\\*' -DestinationPath '${outZip}' -CompressionLevel Optimal`,
-    ],
-    { stdio: "inherit" },
-  );
-} else {
-  execFileSync("zip", ["-r", outZip, "."], {
-    cwd: distDir,
-    stdio: "inherit",
-  });
+let sourceDir = distDir;
+let tempStageDir = null;
+if (stripKeyForCws) {
+  tempStageDir = mkdtempSync(join(tmpdir(), "sorare-ext-cws-"));
+  cpSync(distDir, tempStageDir, { recursive: true });
+  const stageManifestPath = join(tempStageDir, "manifest.json");
+  const cwsManifest = JSON.parse(readFileSync(stageManifestPath, "utf8"));
+  delete cwsManifest.key;
+  writeFileSync(stageManifestPath, `${JSON.stringify(cwsManifest, null, 2)}\n`, "utf8");
+  sourceDir = tempStageDir;
 }
 
-console.log(`Created Chrome Web Store package: ${outZip}`);
+try {
+  if (process.platform === "win32") {
+    execFileSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-Command",
+        `Compress-Archive -Path '${sourceDir}\\*' -DestinationPath '${outZip}' -CompressionLevel Optimal`,
+      ],
+      { stdio: "inherit" },
+    );
+  } else {
+    execFileSync("zip", ["-r", outZip, "."], {
+      cwd: sourceDir,
+      stdio: "inherit",
+    });
+  }
+} finally {
+  if (tempStageDir) {
+    rmSync(tempStageDir, { recursive: true, force: true });
+  }
+}
+
+console.log(
+  `Created ${stripKeyForCws ? "Chrome Web Store (manifest key stripped)" : "GitHub Release (pinned extension key preserved)"} package: ${outZip}`,
+);

@@ -796,7 +796,7 @@ export function SettingsModal({
           <div className="mb-1 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-slate-200">
               <Cloud className="h-3.5 w-3.5 text-sky-300" />
-              Sorare Account &amp; Cloud Sync (M5)
+              Sorare Account &amp; Cloud Sync
             </div>
             {settings.cloudSyncUsername && (
               <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-px text-[10px] font-semibold text-emerald-200">
@@ -806,7 +806,7 @@ export function SettingsModal({
           </div>
           <p className="mb-2 text-[10.5px] text-slate-400">
             Sign in with Sorare OAuth2 to sync card tags (Keep / Sell / Core / Trade), theme &amp;
-            UI preferences, saved rosters, and Wrapped progress across devices. Personal API keys
+            UI preferences, saved rosters, and Pro GW history across devices. Personal API keys
             stay strictly local.
           </p>
 

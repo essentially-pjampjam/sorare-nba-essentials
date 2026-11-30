@@ -2214,7 +2214,7 @@ export function LineupsTab({
               <div className="space-y-2.5">
                 {setAutoBuilt.soloTeams.length === 0 && (
                   <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
-                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Prioritize today&quot; or clearing Lock/Exclude filters.
+                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;All days (GW)&quot;, or clearing Lock/Exclude filters.
                   </div>
                 )}
                 {setAutoBuilt.soloTeams.map((team, idx) => {

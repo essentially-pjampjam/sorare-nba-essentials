@@ -138,8 +138,8 @@ import type {
     const candidate = raw.trim().toLowerCase();
     return Boolean(
       candidate &&
-        !RESERVED_SEGMENTS.has(candidate) &&
-        /^[a-z0-9_-]{2,40}$/i.test(candidate),
+      !RESERVED_SEGMENTS.has(candidate) &&
+      /^[a-z0-9_-]{2,40}$/i.test(candidate),
     );
   }
 
@@ -863,12 +863,12 @@ import type {
       viewportWidth: vw,
       headerRect: headerRect
         ? {
-            left: headerRect.left,
-            right: headerRect.right,
-            top: headerRect.top,
-            bottom: headerRect.bottom,
-            height: headerRect.height,
-          }
+          left: headerRect.left,
+          right: headerRect.right,
+          top: headerRect.top,
+          bottom: headerRect.bottom,
+          height: headerRect.height,
+        }
         : null,
       obstacles,
       launcherWidth,
@@ -2106,13 +2106,13 @@ import type {
       chrome.storage.local.get("jamassist_pending_lineup_hud", (raw) => {
         const pending = raw?.jamassist_pending_lineup_hud as
           | {
-              playerNames?: string[];
-              slots?: LineupHighlightSlot[];
-              formatLabel?: string;
-              projectedTotal?: number;
-              autoHighlightFirst?: boolean;
-              createdAt?: number;
-            }
+            playerNames?: string[];
+            slots?: LineupHighlightSlot[];
+            formatLabel?: string;
+            projectedTotal?: number;
+            autoHighlightFirst?: boolean;
+            createdAt?: number;
+          }
           | undefined;
         if (
           pending &&
@@ -2141,12 +2141,12 @@ import type {
       chrome.storage.local.get("jamassist_pending_scrap_hud", (raw) => {
         const pending = raw?.jamassist_pending_scrap_hud as
           | {
-              targets?: ScrapTargetPlayer[];
-              totalCards?: number;
-              totalEssence?: number;
-              hasEstimates?: boolean;
-              createdAt?: number;
-            }
+            targets?: ScrapTargetPlayer[];
+            totalCards?: number;
+            totalEssence?: number;
+            hasEstimates?: boolean;
+            createdAt?: number;
+          }
           | undefined;
         if (
           pending &&
@@ -2221,9 +2221,9 @@ import type {
           cell.getAttribute("data-jamassist-card-slug") ??
           extractCardSlugFromTextOrHref(
             node.getAttribute("data-card-slug") ??
-              node.getAttribute("href") ??
-              node.getAttribute("src") ??
-              "",
+            node.getAttribute("href") ??
+            node.getAttribute("src") ??
+            "",
           );
         if (slug && isValidContentCardSlug(slug)) {
           found[slug.toLowerCase()] = ess;
@@ -2232,7 +2232,7 @@ import type {
       if (Object.keys(found).length > 0 && isContextValid()) {
         chrome.runtime
           .sendMessage({ type: "DETECTED_SCRAP_ESSENCE_FROM_CONTENT", entries: found })
-          .catch(() => {});
+          .catch(() => { });
       }
       return found;
     } catch {
@@ -3350,7 +3350,7 @@ import type {
           const ariaNorm = normalizeNameForMatch(node.getAttribute("aria-label") ?? "");
           const matchesPlayerSlug = Boolean(
             playerSlug &&
-              (src.includes(playerSlug) || href.includes(playerSlug) || dataSlug.startsWith(playerSlug)),
+            (src.includes(playerSlug) || href.includes(playerSlug) || dataSlug.startsWith(playerSlug)),
           );
           const matchesAltOrAria = Boolean(
             normName && (altNorm.includes(normName) || ariaNorm.includes(normName)),
@@ -3432,13 +3432,13 @@ import type {
       incomingSlots && incomingSlots.length > 0
         ? incomingSlots
         : playerNames.map((name, idx) => ({
-            slotLabel: `S${idx + 1}`,
-            cardSlug: "",
-            playerName: name,
-            rarity: "",
-            seasonYear: 0,
-            isCaptain: false,
-          }));
+          slotLabel: `S${idx + 1}`,
+          cardSlug: "",
+          playerName: name,
+          rarity: "",
+          seasonYear: 0,
+          isCaptain: false,
+        }));
     if (!document.body || resolvedSlots.length === 0) return;
 
     const host = document.createElement("div");
@@ -3710,9 +3710,9 @@ import type {
       const currentInputNorm = searchInput ? normalizeNameForMatch(searchInput.value) : "";
       const hasStaleFilter = Boolean(
         searchInput &&
-          currentInputNorm.length > 0 &&
-          currentInputNorm !== targetNorm &&
-          !targetNorm.includes(currentInputNorm),
+        currentInputNorm.length > 0 &&
+        currentInputNorm !== targetNorm &&
+        !targetNorm.includes(currentInputNorm),
       );
 
       // Only accept an immediate match when the drawer is not actively loading and does not hold
@@ -5401,18 +5401,18 @@ import type {
         );
         const safeSlots: LineupHighlightSlot[] = Array.isArray(msg.slots)
           ? msg.slots.filter((item): item is LineupHighlightSlot => {
-              if (!item || typeof item !== "object") return false;
-              const rec = item as Record<string, unknown>;
-              return (
-                typeof rec.playerName === "string" &&
-                typeof rec.slotLabel === "string" &&
-                typeof rec.cardSlug === "string"
-              );
-            })
+            if (!item || typeof item !== "object") return false;
+            const rec = item as Record<string, unknown>;
+            return (
+              typeof rec.playerName === "string" &&
+              typeof rec.slotLabel === "string" &&
+              typeof rec.cardSlug === "string"
+            );
+          })
           : [];
         const safeTotal =
           typeof msg.projectedTotal === "number" &&
-          Number.isFinite(msg.projectedTotal)
+            Number.isFinite(msg.projectedTotal)
             ? msg.projectedTotal
             : 0;
         showLineupChecklist(

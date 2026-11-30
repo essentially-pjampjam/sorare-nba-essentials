@@ -500,13 +500,13 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                     <strong className="text-slate-100">Daily Routine (07:00 UTC reset):</strong> Claim your free Daily Pack, submit Daily Picker / stat pickers, and finish Bronze+ shop pack missions.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Set Solo (Arcade):</strong> Build up to 4 teams under the 16★ cap (4 Lives). Use <em>Prioritize today</em> timing to clear Hot Streak stages (150-290 pts) faster.
+                    <strong className="text-slate-100">Set Solo (Arcade):</strong> Build up to 4 teams under the 16★ cap (4 Lives). Switch between <em>Only today</em>, <em>Today + tomorrow</em>, or <em>All days (GW)</em> to clear Hot Streak stages (150-290 pts).
                   </li>
                   <li>
                     <strong className="text-slate-100">Set Squad:</strong> Submit 1 team (16★ cap) in a 10-manager squad. The best 3 teams count toward each stage target; failing resets the squad to stage 1.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Packs &amp; Scrapping:</strong> Keep 2 copies of core starters, protect Shiny (+5%) / Holo (+10%) editions, and scrap surplus base duplicates for Set Essence (Bronze pack = 1,000E).
+                    <strong className="text-slate-100">Packs &amp; Scrapping:</strong> Keep 2 copies of core starters, protect Shiny (+10%) / Holo (+20%) editions, and scrap surplus base duplicates for Set Essence (Bronze pack = 1,000E).
                   </li>
                   <li>
                     <strong className="text-slate-100">Divination &amp; Pro Transition:</strong> Seasonal Set editions reset on Divination cycles. Convert Arena/Pro rewards and League Collect Essence into a 4 In-Season + 1 Classic Limited Contender 11★ lineup.
@@ -578,10 +578,10 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 <div className="font-bold text-slate-100">Math Transparency</div>
                 <ul className="list-disc space-y-1 pl-4 text-[10.5px]">
                   <li>
-                    <strong className="text-slate-100">Player Distributions:</strong> Right-skewed log-normal model with unified NBA CV = 0.35 (widened for bench &lt; 15 L10, GTD, B2B, and blowout spreads &gt;= 10).
+                    <strong className="text-slate-100">Player Distributions &amp; Minutes/Usage:</strong> Right-skewed log-normal model with unified NBA CV = 0.35 (tightened for 32+ MPG starters; widened for bench &lt;18 MPG, low L10 &lt;15, GTD, B2B, and blowout spreads &gt;= 10) plus conservative OUT-star usage bumps (+5%/+8% for active rotation teammates).
                   </li>
                   <li>
-                    <strong className="text-slate-100">NBA Correlation:</strong> Teammates use rho = -0.05 (shared shot/usage pool), while same-game opponents use rho = +0.06 (pace / overtime shootout lift).
+                    <strong className="text-slate-100">NBA Correlation &amp; Lobby Rules:</strong> Teammates use rho = -0.05 (shared shot/usage pool), while same-game opponents use rho = +0.06 (pace / shootout lift). Super Rare lobbies allow mixing Super Rare + Unique (0-5 each) while Limited, Rare, and Unique enforce strict 5/5 lobbies.
                   </li>
                   <li>
                     <strong className="text-slate-100">Direct Floor / Ceiling DFS:</strong> Safe floor (p10) and High ceiling (p90) optimize totalScore - 1.2816*sd and totalScore + 1.2816*sd directly inside branch-and-bound search.
@@ -595,11 +595,9 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 </ul>
               </div>
               <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-2.5 space-y-1">
-                <div className="font-bold text-emerald-200">Local-Only Privacy FAQ</div>
+                <div className="font-bold text-emerald-200">Local-First Privacy FAQ</div>
                 <p className="text-[10.5px] text-slate-300">
-                  100% local in your browser. No external backend, no analytics, no tracking pixels.
-                  Requests go only from your browser to Sorare GraphQL and ESPN public endpoints.
-                  Your optional Sorare API key is encrypted on this device and never leaves it.
+                  Local-first by default with zero analytics or tracking pixels. Core data flows directly between your browser and Sorare GraphQL, ESPN public endpoints, and a read-only GitHub release check. Only if you explicitly click Sign in with Sorare (OAuth2) do your card tags, preferences, saved rosters, and GW history sync via the Cloudflare Worker; personal Sorare API keys are encrypted on your device and never leave it.
                 </p>
               </div>
             </div>

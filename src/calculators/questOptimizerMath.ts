@@ -111,6 +111,34 @@ function classifyPlayerQuests(
 }
 
 /**
+ * Classifies an active-season BargainListing into Sorare NBA League Collect quest labels
+ * (`"Draft 26'"`, `"26' Conf Finals"`, `"26' Playoffs"`, `"26' Non-Playoffs"`).
+ */
+export function classifyListingQuestLabels(
+  playerSlug: string,
+  teamSlug: string | null,
+  seasonYear: number,
+  inSeasonEligible: boolean,
+  activeSeason: number = getActiveNbaSeasonYear(),
+): string[] {
+  if (!inSeasonEligible && seasonYear < activeSeason) return [];
+  const labels: string[] = [];
+  if (NBA_26_DRAFT_TOP_30_SLUGS.has(playerSlug)) {
+    labels.push("Draft 26'");
+  }
+  if (teamSlug) {
+    if (NBA_26_CONF_FINALS_TEAMS.has(teamSlug)) {
+      labels.push("26' Conf Finals");
+    } else if (NBA_26_PLAYOFF_TEAMS.has(teamSlug)) {
+      labels.push("26' Playoffs");
+    } else {
+      labels.push("26' Non-Playoffs");
+    }
+  }
+  return labels;
+}
+
+/**
  * Evaluates live progress, marginal Essence ROI, and cheapest eligible shopping candidates
  * across the 5 NBA League Collect Quests using 2026 first-owner cards, team collections,
  * and scanned market deals.

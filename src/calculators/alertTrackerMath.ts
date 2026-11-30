@@ -36,11 +36,12 @@ function normalizeName(name: string): string {
     .trim();
 }
 
-/** Quest labels come as "26' Non-Playoffs"; match on the label without the season prefix. */
+/** Quest labels come as "26' Non-Playoffs" or "26' Non Playoffs"; match flexibly. */
 function hasQuestLabel(listing: BargainListing, label: string): boolean {
-  return (listing.questLabels ?? []).some(
-    (l) => l.replace(/^\d+'\s*/, "").trim().toLowerCase() === label.toLowerCase(),
-  );
+  const norm = (s: string) =>
+    s.replace(/^\d+'\s*/, "").replace(/[-\s]+/g, " ").trim().toLowerCase();
+  const target = norm(label);
+  return (listing.questLabels ?? []).some((l) => norm(l) === target);
 }
 
 /** Pure watchlist / sniper rule matcher (Instant Buy price within the rule's max). */
