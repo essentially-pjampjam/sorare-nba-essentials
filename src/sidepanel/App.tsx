@@ -77,9 +77,7 @@ import {
 } from "./api";
 import { LoadingStage } from "./components/LoadingStage";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
-import { SupportModal } from "./components/SupportModal";
 import { EssenceTubeBar } from "./components/EssenceTubeBar";
-import { TierEditorModal } from "./components/TierEditorModal";
 import { CollectionsTab } from "./tabs/CollectionsTab";
 import { formatRelativeAge } from "./utils/format";
 
@@ -107,6 +105,12 @@ const SettingsModal = lazy(() =>
 );
 const WhatsNewModal = lazy(() =>
   import("./components/WhatsNewModal").then((m) => ({ default: m.WhatsNewModal })),
+);
+const SupportModal = lazy(() =>
+  import("./components/SupportModal").then((m) => ({ default: m.SupportModal })),
+);
+const TierEditorModal = lazy(() =>
+  import("./components/TierEditorModal").then((m) => ({ default: m.TierEditorModal })),
 );
 
 type ActiveTab = "collections" | "craft" | "lineups" | "bargains" | "gallery";
@@ -2216,10 +2220,10 @@ export function App() {
         </ChunkErrorBoundary>
       </main>
 
-      {showSupport && <SupportModal onClose={() => setShowSupport(false)} />}
-
       <ChunkErrorBoundary>
       <Suspense fallback={null}>
+        {showSupport && <SupportModal onClose={() => setShowSupport(false)} />}
+
         {showWhatsNew && (
           <WhatsNewModal
             version={version}
@@ -2264,7 +2268,12 @@ export function App() {
                 // Ignore
               }
             }}
-            onClearCache={() => void clearCache()}
+            onClearCache={() => clearCache().then(() => undefined)}
+            onHistoryReset={() =>
+              setGalleryResult((prev) =>
+                prev ? { ...prev, pageLineups: undefined } : prev,
+              )
+            }
             onReloadExtension={() => void reloadExtension()}
             onClose={() => {
               setFocusApiKeyInSettings(false);
@@ -2273,17 +2282,17 @@ export function App() {
             }}
           />
         )}
+
+        {showTierEditor && (
+          <TierEditorModal
+            rarity={activeRarity}
+            rules={settings.milestoneRulesByRarity[activeRarity] ?? []}
+            onSave={handleSaveTiers}
+            onClose={() => setShowTierEditor(false)}
+          />
+        )}
       </Suspense>
       </ChunkErrorBoundary>
-
-      {showTierEditor && (
-        <TierEditorModal
-          rarity={activeRarity}
-          rules={settings.milestoneRulesByRarity[activeRarity] ?? []}
-          onSave={handleSaveTiers}
-          onClose={() => setShowTierEditor(false)}
-        />
-      )}
 
       <footer className="px-3 pb-4 pt-1 text-center text-[10px] text-slate-500">
         <button

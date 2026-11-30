@@ -73,7 +73,7 @@ import type {
   LeaderboardBenchmark,
   WrappedActivityLedger,
 } from "../shared/types";
-import { clearAllCache, getCached, setCached } from "./cache";
+import { clearAllCache, getCached, pruneExpiredCache, setCached } from "./cache";
 import {
   fetchDailySlateGames,
   fetchExternalNbaContext,
@@ -326,14 +326,25 @@ chrome.runtime.onInstalled.addListener(() => {
   ensureWatchlistAlarm();
   ensureUpdateCheckAlarm();
   ensurePortfolioSnapshotAlarm();
+  void pruneExpiredCache().catch(() => {});
   void chrome.sidePanel
     .setPanelBehavior({ openPanelOnActionClick: true })
     .catch(() => {});
 });
 
+if (chrome.runtime?.onStartup) {
+  chrome.runtime.onStartup.addListener(() => {
+    ensureWatchlistAlarm();
+    ensureUpdateCheckAlarm();
+    ensurePortfolioSnapshotAlarm();
+    void pruneExpiredCache().catch(() => {});
+  });
+}
+
 ensureWatchlistAlarm();
 ensureUpdateCheckAlarm();
 ensurePortfolioSnapshotAlarm();
+void pruneExpiredCache().catch(() => {});
 
 async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
   const settings = await loadSettings();

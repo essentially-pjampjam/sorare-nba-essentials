@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.0-exp3",
+    title: "v3.1.0-exp3: Startup Cache Auto-Prune, Lazy Modals & Storage Sync Polish",
+    items: [
+      "Automatically prunes expired 10m cache entries on background worker boot, install, and browser startup to keep local storage lean.",
+      "Lazy-loaded Support and Tier Editor modals out of the eager Side Panel entry bundle and wired async storage-bar refresh on Clear 10m Cache & Reset Local History.",
+    ],
+  },
+  {
     version: "3.1.0-exp2",
     title: "v3.1.0-exp2: Live Standings Pill, Portfolio Gap Lines & Storage Controls",
     items: [

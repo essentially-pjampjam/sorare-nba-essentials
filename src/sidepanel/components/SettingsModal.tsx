@@ -73,7 +73,7 @@ interface SettingsModalProps {
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onOpenTierEditor: () => void;
   onOpenWhatsNew?: () => void;
-  onClearCache: () => void;
+  onClearCache: () => Promise<void> | void;
   onHistoryReset?: () => void;
   onReloadExtension: () => void;
   onClose: () => void;
@@ -1199,11 +1199,15 @@ export function SettingsModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
           <button
             type="button"
-            onClick={() => {
-              onClearCache();
-              void getStorageUsage()
-                .then(setStorageUsage)
-                .catch(() => {});
+            onClick={async () => {
+              try {
+                await onClearCache();
+                const nextUsage = await getStorageUsage().catch(() => null);
+                if (nextUsage) setStorageUsage(nextUsage);
+                setResetStatus("10m cache cleared.");
+              } catch {
+                setResetStatus("Failed to clear 10m cache.");
+              }
             }}
             className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
           >

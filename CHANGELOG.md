@@ -2,6 +2,13 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.0-exp3 (2026-12-01)
+
+Added & Improved:
+- Background Cache Auto-Pruning (`background/index.ts`, `cache.ts`): invokes `pruneExpiredCache()` on extension boot, `chrome.runtime.onInstalled`, and `chrome.runtime.onStartup` so stale expired cache entries never accumulate in `chrome.storage.local`.
+- Lazy Rare Modals & Accurate Cache/History Reset Refresh (`App.tsx`, `SettingsModal.tsx`): lazy-loads `SupportModal` and `TierEditorModal` into the Side Panel `<Suspense>` chunk boundary to trim eager startup JS, awaits `onClearCache()` before re-measuring Local Storage usage with a toast status, and passes `onHistoryReset` to clear stale `pageLineups` state cleanly.
+- Git & Chrome Web Store Release Hygiene (`.gitattributes`, `package.json`, `INPUT_NEEDED.md`): added `.gitattributes` (`eol=lf` for text/code, binary markers for images/archives), added `npm run zip:cws` (`pack-webstore.mjs --cws`), and updated `INPUT_NEEDED.md` release target text.
+
 ## 3.1.0-exp2 (2026-12-01)
 
 Added & Improved:
