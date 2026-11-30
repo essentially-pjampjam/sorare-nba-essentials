@@ -30,12 +30,15 @@ import type {
   ProjectionSource,
   Rarity,
   StarDisplayMode,
+  StorageUsageInfo,
   UserSettings,
 } from "../../shared/types";
 import {
   cloudLogout,
   cloudOAuthLogin,
   cloudSyncNow,
+  getStorageUsage,
+  resetLocalHistory,
   startCloudAuth,
   verifyCloudAuth,
 } from "../api";
@@ -71,6 +74,7 @@ interface SettingsModalProps {
   onOpenTierEditor: () => void;
   onOpenWhatsNew?: () => void;
   onClearCache: () => void;
+  onHistoryReset?: () => void;
   onReloadExtension: () => void;
   onClose: () => void;
 }
@@ -84,6 +88,7 @@ export function SettingsModal({
   onOpenTierEditor,
   onOpenWhatsNew,
   onClearCache,
+  onHistoryReset,
   onReloadExtension,
   onClose,
 }: SettingsModalProps) {
@@ -114,6 +119,23 @@ export function SettingsModal({
   const [showKey, setShowKey] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageInfo | null>(null);
+  const [resetArmed, setResetArmed] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetStatus, setResetStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== "data") return;
+    let cancelled = false;
+    void getStorageUsage()
+      .then((info) => {
+        if (!cancelled) setStorageUsage(info);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1081,6 +1103,81 @@ export function SettingsModal({
           )}
         </div>
 
+        {/* Local Storage Usage & History Reset */}
+        <div className="rounded-xl border border-white/8 bg-[#0b101b] p-2.5 text-[11px]">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-200">Local Storage</span>
+            {storageUsage && (
+              <span className="text-[10px] tabular-nums text-slate-400">
+                {Math.round(storageUsage.bytesInUse / 1024)} KB /{" "}
+                {Math.round(storageUsage.quotaBytes / (1024 * 1024))} MB
+              </span>
+            )}
+          </div>
+          {storageUsage && (() => {
+            const pct = Math.min(
+              100,
+              Math.round((storageUsage.bytesInUse / Math.max(1, storageUsage.quotaBytes)) * 1000) / 10,
+            );
+            const barColor =
+              pct >= 80 ? "bg-rose-400" : pct >= 50 ? "bg-amber-400" : "bg-emerald-400";
+            return (
+              <div className="mb-2 space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className={`h-full transition-all ${barColor}`}
+                    style={{ width: `${Math.max(2, pct)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[9.5px] tabular-nums text-slate-500">
+                  <span>History: {Math.round(storageUsage.historyBytes / 1024)} KB</span>
+                  <span>10m Cache: {Math.round(storageUsage.cacheBytes / 1024)} KB</span>
+                </div>
+              </div>
+            );
+          })()}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[9.5px] text-slate-400">
+              Clears local chart snapshots &amp; ledgers. Keeps settings, keys, tags &amp; rosters.
+            </span>
+            <button
+              type="button"
+              disabled={resetBusy}
+              onClick={async () => {
+                if (!resetArmed) {
+                  setResetArmed(true);
+                  window.setTimeout(() => setResetArmed(false), 4000);
+                  return;
+                }
+                setResetArmed(false);
+                setResetBusy(true);
+                try {
+                  await resetLocalHistory();
+                  const nextUsage = await getStorageUsage().catch(() => null);
+                  if (nextUsage) setStorageUsage(nextUsage);
+                  setResetStatus("Local history cleared (settings, tags & rosters preserved).");
+                  onHistoryReset?.();
+                } catch {
+                  setResetStatus("Failed to clear local history.");
+                } finally {
+                  setResetBusy(false);
+                }
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[10.5px] font-medium transition disabled:opacity-50 ${
+                resetArmed
+                  ? "border-rose-400 bg-rose-500/20 text-rose-200"
+                  : "border-white/10 bg-[#141c2f] text-slate-200 hover:border-rose-400/40"
+              }`}
+            >
+              <Trash2 className="h-3 w-3 text-rose-400" />
+              {resetArmed ? "Confirm Reset History" : "Reset Local History"}
+            </button>
+          </div>
+          {resetStatus && (
+            <div className="mt-1 text-[10px] text-emerald-300">{resetStatus}</div>
+          )}
+        </div>
+
         {/* Disclaimers, Privacy & MIT License */}
         <div className="rounded-xl border border-white/8 bg-[#0b101b] p-2.5 text-[10px] leading-relaxed text-slate-400">
           <div className="mb-1 flex items-center gap-1 font-semibold text-slate-300">
@@ -1102,7 +1199,12 @@ export function SettingsModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
           <button
             type="button"
-            onClick={onClearCache}
+            onClick={() => {
+              onClearCache();
+              void getStorageUsage()
+                .then(setStorageUsage)
+                .catch(() => {});
+            }}
             className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
           >
             <Trash2 className="h-3.5 w-3.5 text-rose-400" />

@@ -1465,6 +1465,16 @@ export function LineupsTab({
                           Live Synced
                         </span>
                       )}
+                      {cmp.entry.rank && cmp.entry.rank > 0 ? (
+                        <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[8.5px] font-bold tabular-nums text-sky-200">
+                          #{cmp.entry.rank.toLocaleString()}
+                        </span>
+                      ) : null}
+                      {typeof cmp.entry.score === "number" && cmp.entry.score > 0 ? (
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-bold tabular-nums text-emerald-200">
+                          {cmp.entry.score.toFixed(1)} pts
+                        </span>
+                      ) : null}
                       {cmp.entry.draft && (
                         <span className="rounded bg-amber-500/20 px-1 text-[9px] text-amber-300">
                           DRAFT

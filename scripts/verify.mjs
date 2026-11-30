@@ -79,8 +79,18 @@ const routeViolations = srcFiles.filter((f) => {
 });
 check("No prohibited 404 routes (/nba/arena, /nba/set)", routeViolations.length === 0, routeViolations.join(", "));
 
-// 6. Text hygiene: no em-dash (U+2014) in src or workflow docs.
-const docFiles = ["CHANGELOG.md", "INPUT_NEEDED.md", "TESTING.md", "ROADMAP.md", "README.md", ".agents/skills/ship-update/SKILL.md"]
+// 6. Text hygiene: no em-dash (U+2014) in src or workflow/public docs.
+const docFiles = [
+  "CHANGELOG.md",
+  "INPUT_NEEDED.md",
+  "TESTING.md",
+  "ROADMAP.md",
+  "README.md",
+  "PRIVACY.md",
+  "DISCLAIMER.md",
+  "CHROMEWEBSTORE.md",
+  ".agents/skills/ship-update/SKILL.md",
+]
   .filter((f) => existsSync(join(ROOT, f)));
 const dashFiles = [...walk("src"), ...docFiles].filter((f) => read(f).includes("—"));
 check("No em-dash (U+2014) in src and workflow docs", dashFiles.length === 0, dashFiles.join(", "));
@@ -89,6 +99,18 @@ check("No em-dash (U+2014) in src and workflow docs", dashFiles.length === 0, da
 for (const perm of ["sidePanel", "storage", "alarms", "notifications", "scripting", "identity"]) {
   check(`manifest permission "${perm}"`, (manifest.permissions ?? []).includes(perm));
 }
+
+// 8. Security sink hygiene: no unsafe DOM HTML sinks or dynamic eval in production src.
+const sinkViolations = srcFiles.filter((f) =>
+  /\.(innerHTML|outerHTML)\b|dangerouslySetInnerHTML|insertAdjacentHTML|document\.write\s*\(|\beval\s*\(|new\s+Function\s*\(/.test(
+    read(f),
+  ),
+);
+check(
+  "No unsafe HTML/eval sinks in src/",
+  sinkViolations.length === 0,
+  sinkViolations.join(", "),
+);
 
 let failed = 0;
 for (const r of results) {

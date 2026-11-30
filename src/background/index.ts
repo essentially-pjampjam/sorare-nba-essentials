@@ -64,6 +64,7 @@ import type {
   Rarity,
   ScanProgress,
   ScanResult,
+  StorageUsageInfo,
   UserSettings,
   WatchlistAlert,
   WatchlistEntry,
@@ -141,6 +142,14 @@ const QUEST_HIGHWATER_CARDS_KEY = "jamassist_quest_first_owner_history_v1";
 const OVERLAY_LOOKUP_KEY = "jamassist_overlay_lookup_v1";
 const WATCHLIST_ALARM_NAME = "jamassist-watchlist-sniper";
 const COOLDOWN_KEY = "jamassist_cooldown_until";
+const LOCAL_HISTORY_STORAGE_KEYS = [
+  "wrapped_activity_ledger_v1",
+  "jamassist_portfolio_snapshots_v1",
+  "jamassist_quest_first_owner_history_v1",
+  "jamassist_collect_quest_progress_v1",
+  "pro_progress_history_v1",
+  "page_lineups_v1",
+];
 const SLUG_REGEX = /^[a-z0-9_-]{2,40}$/i;
 
 function isValidUsernameSlug(slug: string): boolean {
@@ -291,6 +300,7 @@ async function syncOAuthBearerToClient(settings: UserSettings): Promise<void> {
     onInvalidated: () => {
       void saveSorareOAuthTokens(null);
       applyQueueLimitsFromClient();
+      broadcastMessage({ type: "OAUTH_SESSION_EXPIRED" });
     },
   });
   applyQueueLimitsFromClient();
@@ -1743,6 +1753,7 @@ function buildPortfolioPnlResultFromLedger(args: {
     accountCreatedAtMs: ledger.accountCreatedAtMs ?? null,
     sales: scopedSales,
     deals: scopedDeals,
+    tradesTruncated: Boolean(ledger.tradesTruncated),
     cashFlow,
     updatedGallery,
     hasSyncedHistory,
@@ -2488,6 +2499,51 @@ async function handleMessage(
         await clearAllCache();
         return { ok: true, data: true };
       }
+      case "GET_STORAGE_USAGE": {
+        const allData = await chrome.storage.local.get(null);
+        const jsonBytes = (val: unknown): number => {
+          try {
+            return new TextEncoder().encode(JSON.stringify(val ?? null)).length;
+          } catch {
+            return 0;
+          }
+        };
+        let historyBytes = 0;
+        let cacheBytes = 0;
+        let fallbackTotalBytes = 0;
+        for (const [k, v] of Object.entries(allData)) {
+          const size = jsonBytes(v);
+          fallbackTotalBytes += size;
+          if (LOCAL_HISTORY_STORAGE_KEYS.includes(k)) historyBytes += size;
+          else if (k.startsWith("jamassist_cache:")) cacheBytes += size;
+        }
+        let bytesInUse = fallbackTotalBytes;
+        if (typeof chrome.storage.local.getBytesInUse === "function") {
+          try {
+            bytesInUse = await chrome.storage.local.getBytesInUse(null);
+          } catch {
+            bytesInUse = fallbackTotalBytes;
+          }
+        }
+        const quotaBytes =
+          typeof chrome.storage.local.QUOTA_BYTES === "number" &&
+          chrome.storage.local.QUOTA_BYTES > 0
+            ? chrome.storage.local.QUOTA_BYTES
+            : 10 * 1024 * 1024;
+        return {
+          ok: true,
+          data: {
+            bytesInUse,
+            quotaBytes,
+            historyBytes,
+            cacheBytes,
+          } satisfies StorageUsageInfo,
+        };
+      }
+      case "RESET_LOCAL_HISTORY": {
+        await chrome.storage.local.remove(LOCAL_HISTORY_STORAGE_KEYS);
+        return { ok: true, data: true };
+      }
       case "RUN_WATCHLIST_CHECK": {
         const alerts = await runWatchlistCheck(true);
         return { ok: true, data: alerts };
@@ -2695,7 +2751,11 @@ async function handleMessage(
             : sorareClient.fetchUserCreatedAtMs(cleanUser),
           sorareClient
             .fetchUserNbaTradeHistory(cleanUser, msg.currency)
-            .catch(() => ({ deals: [] as AccountDealRecord[], sales: [] })),
+            .catch(() => ({
+              deals: [] as AccountDealRecord[],
+              sales: [],
+              tradesTruncated: false,
+            })),
           sorareClient.fetchCurrentUserCashFlow(msg.currency).catch(() => null),
         ]);
 
@@ -2730,6 +2790,7 @@ async function handleMessage(
           acquisitions: [...floorUpdatedAcq, ...newlyFetched],
           sales: tradeHistory.sales,
           deals: tradeHistory.deals,
+          tradesTruncated: tradeHistory.tradesTruncated,
           cashFlow,
           accountCreatedAtMs: fetchedCreatedAtMs ?? existingLedger.accountCreatedAtMs ?? null,
           authMode: sorareClient.hasApiKey()

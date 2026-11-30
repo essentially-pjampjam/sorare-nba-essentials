@@ -248,6 +248,7 @@ export function App() {
   const [focusApiKeyInSettings, setFocusApiKeyInSettings] =
     useState<boolean>(false);
   const [isHeaderOAuthBusy, setIsHeaderOAuthBusy] = useState<boolean>(false);
+  const [oauthExpired, setOAuthExpired] = useState<boolean>(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "appearance" | "gameplay" | "account" | "data" | undefined
   >(undefined);
@@ -578,6 +579,9 @@ export function App() {
             : prev,
         );
       },
+      () => {
+        setOAuthExpired(true);
+      },
     );
 
     void getUpdateStatus()
@@ -646,7 +650,7 @@ export function App() {
         }
         await Promise.race([
           Promise.allSettled(cacheHydrationTasks),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 800)),
         ]);
         setInitialized(true);
       } catch (err) {
@@ -1128,6 +1132,25 @@ export function App() {
       bargainsResult.rarity === activeRarity &&
       bargainsResult.currency === settings.currency,
   );
+
+  const liveLineupBadge = useMemo(() => {
+    const lineups = galleryResult?.pageLineups?.lineups ?? [];
+    const live = lineups.filter(
+      (l) => l.fixtureState === "started" && (l.score !== null || (l.rank !== null && l.rank > 0)),
+    );
+    if (live.length === 0) return null;
+    const sorted = [...live].sort((a, b) => {
+      const ra = a.rank && a.rank > 0 ? a.rank : Number.MAX_SAFE_INTEGER;
+      const rb = b.rank && b.rank > 0 ? b.rank : Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      return (b.score ?? 0) - (a.score ?? 0);
+    });
+    return {
+      rank: sorted[0].rank,
+      score: sorted[0].score,
+      count: live.length,
+    };
+  }, [galleryResult?.pageLineups?.lineups]);
 
   const isActiveTabInitialLoading =
     !initialized ||
@@ -1691,6 +1714,18 @@ export function App() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 pr-1">
+              {liveLineupBadge && (
+                <button
+                  type="button"
+                  onClick={() => navigateTab("lineups", "pro", "overview")}
+                  title={`Live Game Week (${liveLineupBadge.count} lineup${liveLineupBadge.count === 1 ? "" : "s"}): open Current Pro Progress`}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                  {liveLineupBadge.rank ? `#${liveLineupBadge.rank.toLocaleString()}` : "LIVE"}
+                  {typeof liveLineupBadge.score === "number" ? ` • ${liveLineupBadge.score.toFixed(1)}` : ""}
+                </button>
+              )}
               {scanResult && activeTab === "collections" && (
                 <span className="text-[10px] text-slate-400">
                   {formatRelativeAge(scanResult.fetchedAt)}
@@ -1730,6 +1765,39 @@ export function App() {
                   );
                   void dismissUpdate(v);
                 }}
+                className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+        {oauthExpired && (
+          <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-100">
+            <div className="min-w-0 truncate">
+              <span className="font-semibold text-amber-300">
+                Sorare session expired.
+              </span>{" "}
+              <span className="text-slate-300">
+                Reconnect OAuth to keep Fast Mode &amp; wallet sync active.
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setOAuthExpired(false);
+                  setSettingsInitialTab("account");
+                  setShowSettings(true);
+                }}
+                className="rounded-lg border border-amber-400/50 bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/30"
+              >
+                Reconnect Sorare
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss OAuth expiry banner"
+                onClick={() => setOAuthExpired(false)}
                 className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
               >
                 <X className="h-3.5 w-3.5" />

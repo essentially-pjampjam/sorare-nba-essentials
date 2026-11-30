@@ -3,7 +3,7 @@ import type { PageLineup, PageLineupSnapshot } from "../shared/types";
 import { DEFAULT_SETTINGS } from "../shared/constants";
 import { findPreLockLineupRisks } from "../calculators/alertTrackerMath";
 import { runAlertTracker } from "./alertTracker";
-import { isFullLineupsOverviewUrl, mergePageLineups, openPageLineupsAsEntries } from "./lineupScanner";
+import { isFullLineupsOverviewUrl, mergePageLineups, openPageLineupsAsEntries, readLineupsFromPage } from "./lineupScanner";
 import { isEncryptedSecret } from "./secretStore";
 import { isSpecialPackSlug } from "./shopScanner";
 
@@ -33,9 +33,91 @@ describe("lineupScanner mergePageLineups & URL classification", () => {
   it("recognizes full /nba/lineups overview URLs vs partial board URLs", () => {
     expect(isFullLineupsOverviewUrl("https://sorare.com/nba/lineups")).toBe(true);
     expect(isFullLineupsOverviewUrl("https://sorare.com/nba/lineups/arena/nba-21-23-nov-2026")).toBe(true);
+    expect(isFullLineupsOverviewUrl("https://sorare.com/fr/nba/lineups")).toBe(true);
+    expect(isFullLineupsOverviewUrl("https://sorare.com/en-us/nba/lineups/arena/nba-21-23-nov-2026")).toBe(true);
     expect(isFullLineupsOverviewUrl("https://sorare.com/nba/play/boards/arena/cash/nba-21-23-nov-2026")).toBe(false);
     expect(isFullLineupsOverviewUrl("https://sorare.com/nba/series/play")).toBe(false);
     expect(isFullLineupsOverviewUrl(undefined)).toBe(false);
+  });
+
+  it("extracts Apollo fallback rank, projectedRanking, totalScore, entriesCount, and direct lineup fields", () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    try {
+      const apolloCache: Record<string, Record<string, unknown>> = {
+        "CurrentUser:me": { slug: "pjampjam" },
+        "User:pjampjam": { slug: "pjampjam" },
+        "So5Fixture:gw-live": {
+          slug: "nba-gw-live",
+          displayName: "GW Live",
+          aasmState: "started",
+          cutOffDate: "2026-11-30T23:00:00Z",
+          endDate: "2026-12-03T06:00:00Z",
+        },
+        "So5Leaderboard:lb-champ": {
+          slug: "nba-champion-limited",
+          displayName: "Limited Champion",
+          entriesCount: 1420,
+          so5Fixture: { __ref: "So5Fixture:gw-live" },
+        },
+        "So5Appearance:app-1": {
+          anyCard: { __ref: "Card:c1" },
+          anyPlayer: { __ref: "Player:p1" },
+        },
+        "Card:c1": { slug: "luka-doncic-2026-limited-1", name: "Luka Doncic" },
+        "Player:p1": { displayName: "Luka Doncic" },
+        "So5Lineup:lu-ranking-fallback": {
+          name: "Alpha Champ",
+          user: { __ref: "User:pjampjam" },
+          so5Leaderboard: { __ref: "So5Leaderboard:lb-champ" },
+          so5Appearances: [{ __ref: "So5Appearance:app-1" }],
+          canEdit: false,
+        },
+        "So5Ranking:rk-1": {
+          rank: 14,
+          projectedRanking: 9,
+          totalScore: 268.4,
+          so5Lineup: { __ref: "So5Lineup:lu-ranking-fallback" },
+          so5Leaderboard: { __ref: "So5Leaderboard:lb-champ" },
+        },
+        "So5Lineup:lu-direct-fallback": {
+          name: "Direct Fallback",
+          user: { __ref: "User:pjampjam" },
+          so5Leaderboard: { __ref: "So5Leaderboard:lb-champ" },
+          so5Appearances: [{ __ref: "So5Appearance:app-1" }],
+          ranking: 52,
+          score: 211.75,
+          updatable: true,
+        },
+      };
+      (globalThis as { window?: unknown }).window = {
+        __APOLLO_CLIENT__: { cache: { extract: () => apolloCache } },
+      };
+
+      const res = readLineupsFromPage();
+      expect("lineups" in res).toBe(true);
+      if (!("lineups" in res)) return;
+      expect(res.userSlug).toBe("pjampjam");
+      expect(res.lineups).toHaveLength(2);
+
+      const first = res.lineups.find((l) => l.id === "So5Lineup:lu-ranking-fallback");
+      expect(first).toMatchObject({
+        rank: 14,
+        liveProjectedRank: 9,
+        score: 268.4,
+        totalEntries: 1420,
+        fixtureState: "started",
+      });
+
+      const second = res.lineups.find((l) => l.id === "So5Lineup:lu-direct-fallback");
+      expect(second).toMatchObject({
+        rank: 52,
+        score: 211.75,
+        totalEntries: 1420,
+        canEdit: true,
+      });
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
   });
 
   it("replaces the whole Game Week on full overview pages so deleted lineups disappear", () => {

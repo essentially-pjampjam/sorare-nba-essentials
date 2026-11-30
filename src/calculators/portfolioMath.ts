@@ -1172,6 +1172,38 @@ function escapeCsvCell(val: string | number | null | undefined): string {
 }
 
 /** Exports scanned portfolio holdings & P&L rows to an RFC-4180 CSV spreadsheet string. */
+export interface ChartPointSegment<T extends { timestampMs: number }> {
+  points: T[];
+  dashedBridgeFromPrev?: { from: T; to: T };
+}
+
+/**
+ * Splits ordered points into contiguous segments whenever consecutive timestamps
+ * are separated by more than `gapThresholdMs`, emitting optional dashed bridges.
+ */
+export function splitChartSegmentsByGap<T extends { timestampMs: number }>(
+  pts: T[],
+  gapThresholdMs: number = 36 * 3600_000,
+): ChartPointSegment<T>[] {
+  if (pts.length === 0) return [];
+  const threshold =
+    Number.isFinite(gapThresholdMs) && gapThresholdMs > 0 ? gapThresholdMs : 36 * 3600_000;
+  const segments: ChartPointSegment<T>[] = [{ points: [pts[0]] }];
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    if (curr.timestampMs - prev.timestampMs > threshold) {
+      segments.push({
+        points: [curr],
+        dashedBridgeFromPrev: { from: prev, to: curr },
+      });
+    } else {
+      segments[segments.length - 1].points.push(curr);
+    }
+  }
+  return segments;
+}
+
 export function buildPortfolioHoldingsCsv(
   records: CardOwnershipRecord[],
   currency: Currency,

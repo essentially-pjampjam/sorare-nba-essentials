@@ -2,6 +2,14 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.0-exp2 (2026-12-01)
+
+Added & Improved:
+- Live Lineup Standings & Rank Badges (`lineupScanner.ts`, `ProProgressCard.tsx`, `LineupsTab.tsx`, `App.tsx`): added Apollo fallback extraction for `ranking.rank`, `ranking.projectedRanking`, `ranking.totalScore`, `entriesCount`, and locale-prefixed `/[lang]/nba/lineups` routes; added a clickable header `LIVE #rank • pts` pill jumping to Lineups > Pro > Overview, a Live Standings summary banner with paying-spot count in `ProProgressCard`, and rank/score pills in `Upcoming Lineups & Upgrade Swaps`.
+- Portfolio Transparency & Offline Gap Rendering (`sorareClient.ts`, `wrappedHistoryStore.ts`, `portfolioMath.ts`, `PortfolioTrackerSection.tsx`, `types.ts`): added `tradesTruncated` notice in Deals Ledger when `user.trades` hits pagination caps, and added `splitChartSegmentsByGap()` (>36h gap detection) so Live Value charts render subtle dashed bridges across offline snapshot gaps instead of interpolating solid curves.
+- Local Storage Inspector, Safe History Reset & OAuth Expiry Alert (`background/index.ts`, `api.ts`, `SettingsModal.tsx`, `App.tsx`): added `GET_STORAGE_USAGE` (`X KB / 10 MB` quota bar with History vs 10m Cache breakdown), 2-step `Reset Local History` in Settings > Data (preserving settings, API keys, tags, watchlist, and rosters), and a dismissible `Sorare session expired` Reconnect banner when OAuth refresh fails.
+- Faster Cold Startup & Workspace/CI Hygiene (`App.tsx`, `.gitignore`, `scripts/verify.mjs`): reduced cold-start cache hydration wait from `2500ms` to `800ms`, ignored local scratch images/drafts (`/logo4.png`, `/logo4-oauth-512.png`, `/tweet-drafts.txt`), expanded em-dash checks to `PRIVACY.md` / `DISCLAIMER.md` / `CHROMEWEBSTORE.md`, and added Check 8 (`No unsafe HTML/eval sinks in src/`).
+
 ## 3.1.0-exp1 (2026-12-01)
 
 Fixed:

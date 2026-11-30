@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.0-exp2",
+    title: "v3.1.0-exp2: Live Standings Pill, Portfolio Gap Lines & Storage Controls",
+    items: [
+      "Live Lineups now surface #rank and score directly in a clickable top-bar LIVE pill, Upcoming Lineup headers, and a Live Standings summary bar inside Pro Progress (with paying-spot tracking and Apollo/locale URL fallbacks).",
+      "Portfolio charts now show subtle dashed lines across >36h offline snapshot gaps and clearly flag when trade history is capped at recent pages.",
+      "Added Local Storage usage tracking & safe Reset Local History (Settings -> Data), a one-click Reconnect Sorare banner when OAuth sessions expire, and faster cold Side Panel startup (800ms hydration timeout).",
+    ],
+  },
+  {
     version: "3.1.0-exp1",
     title: "v3.1.0-exp1: Bargains Quest Sniper Tags, Guides & Release Candidate Polish",
     items: [

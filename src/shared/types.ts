@@ -1104,7 +1104,16 @@ export type BackgroundRequest =
       count: number;
       essence: number;
     }
-  | { type: "STAMP_SCRAP_GALLERY_CELLS" };
+  | { type: "STAMP_SCRAP_GALLERY_CELLS" }
+  | { type: "GET_STORAGE_USAGE" }
+  | { type: "RESET_LOCAL_HISTORY" };
+
+export interface StorageUsageInfo {
+  bytesInUse: number;
+  quotaBytes: number;
+  historyBytes: number;
+  cacheBytes: number;
+}
 
 export interface ScrapTargetPlayer {
   playerSlug: string;
@@ -1311,6 +1320,7 @@ export interface PortfolioPnlResult {
   accountCreatedAtMs?: number | null;
   sales?: WrappedSaleRecord[];
   deals?: AccountDealRecord[];
+  tradesTruncated?: boolean;
   cashFlow?: AccountCashFlowSummary | null;
   updatedGallery?: GalleryResult | null;
   hasSyncedHistory?: boolean;
@@ -1381,6 +1391,7 @@ export interface WrappedActivityLedger {
   acquisitions: CardOwnershipRecord[];
   sales: WrappedSaleRecord[];
   deals?: AccountDealRecord[];
+  tradesTruncated?: boolean;
   cashFlow?: AccountCashFlowSummary | null;
   accountCreatedAtMs?: number | null;
   essenceEarnedEvents: WrappedEssenceDeltaEvent[];

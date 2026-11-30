@@ -162,6 +162,40 @@ export function ProProgressCard({
         </div>
       ) : (
         <div className="space-y-2">
+          {(() => {
+            const liveRows = groups
+              .filter((g) => g.phase === "live")
+              .flatMap((g) => g.rows);
+            if (liveRows.length === 0) return null;
+            const rankedLive = liveRows.filter((r) => r.rank && r.rank > 0);
+            const bestRank = rankedLive.length > 0 ? Math.min(...rankedLive.map((r) => r.rank!)) : null;
+            const scoredLive = liveRows.filter((r) => r.score !== null);
+            const bestScore = scoredLive.length > 0 ? Math.max(...scoredLive.map((r) => r.score!)) : null;
+            const rewardedCount = liveRows.filter((r) => r.status === "cash" || r.status === "rewarded").length;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[10.5px]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-rose-200">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                  Live Standings ({liveRows.length})
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5 font-bold tabular-nums">
+                  {bestRank !== null && (
+                    <span className="rounded-md border border-sky-400/35 bg-sky-500/15 px-1.5 py-px text-sky-200">
+                      Best #{bestRank.toLocaleString()}
+                    </span>
+                  )}
+                  {bestScore !== null && (
+                    <span className="rounded-md border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px text-emerald-200">
+                      Top {bestScore.toFixed(1)} pts
+                    </span>
+                  )}
+                  <span className="text-[10px] font-semibold text-slate-300">
+                    {rewardedCount}/{liveRows.length} paying
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
           {groups.map((g) => (
             <div key={g.fixtureSlug}>
               <div className="mb-1 flex items-center gap-1.5 text-[10px]">
@@ -173,18 +207,34 @@ export function ProProgressCard({
               </div>
               <ul className="space-y-1 text-[10.5px]">
                 {g.rows.map((p) => (
-                  <li key={p.lineupId} className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <li key={p.lineupId} className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1.5">
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-slate-100">{p.leaderboardName}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {p.rank ? `#${p.rank.toLocaleString()}` : g.phase === "upcoming" ? "Ranks start at cutoff" : "--"}
-                        {p.rank && p.totalEntries ? ` of ${p.totalEntries.toLocaleString()}` : ""}
-                        {p.topPct !== null ? ` (top ${p.topPct}%)` : ""}
-                        {p.score !== null && g.phase !== "upcoming" ? ` • ${p.score} pts` : ""}
-                        {p.liveProjectedRank ? ` • proj. #${p.liveProjectedRank.toLocaleString()}` : ""}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums text-slate-400">
+                        {p.rank ? (
+                          <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-px font-bold text-sky-200">
+                            #{p.rank.toLocaleString()}
+                            {p.totalEntries ? ` / ${p.totalEntries.toLocaleString()}` : ""}
+                          </span>
+                        ) : g.phase === "upcoming" ? (
+                          <span>Ranks start at cutoff</span>
+                        ) : (
+                          <span>#--</span>
+                        )}
+                        {p.score !== null && g.phase !== "upcoming" && (
+                          <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px font-bold text-emerald-200">
+                            {p.score.toFixed(1)} pts
+                          </span>
+                        )}
+                        {p.topPct !== null && (
+                          <span className="font-medium text-slate-300">top {p.topPct}%</span>
+                        )}
+                        {p.liveProjectedRank ? (
+                          <span className="text-slate-400">proj. #{p.liveProjectedRank.toLocaleString()}</span>
+                        ) : null}
                       </div>
                       {p.status === "outside" && p.ranksToReward ? (
-                        <div className="text-[10px] text-amber-300/80">{p.ranksToReward.toLocaleString()} ranks to rewards (est.)</div>
+                        <div className="mt-0.5 text-[10px] text-amber-300/80">{p.ranksToReward.toLocaleString()} ranks to rewards (est.)</div>
                       ) : null}
                       {g.phase === "upcoming" && p.playerNames.length > 0 && (
                         <div className="truncate text-[10px] text-slate-500">{p.playerNames.join(", ")}</div>
@@ -199,8 +249,12 @@ export function ProProgressCard({
             </div>
           ))}
           {apiRows.map((p) => (
-            <div key={p.lineupId} className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1 text-[10.5px] text-slate-200">
-              {p.leaderboardName} {p.rank ? `#${p.rank.toLocaleString()}` : ""}
+            <div key={p.lineupId} className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1 text-[10.5px] text-slate-200">
+              <span className="truncate font-semibold">{p.leaderboardName}</span>
+              <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-[10px]">
+                {p.rank ? <span className="font-bold text-sky-200">#{p.rank.toLocaleString()}</span> : null}
+                {p.score !== null ? <span className="font-bold text-emerald-200">{p.score.toFixed(1)} pts</span> : null}
+              </span>
             </div>
           ))}
           {groups.some((g) => g.phase === "live") && (

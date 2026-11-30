@@ -13,6 +13,7 @@ import {
   parsePickerMission,
 } from "./dailyPicksMath";
 import { calibrateSingleGameMeanForPeakMc, simulateLineupMonteCarlo } from "./monteCarloMath";
+import { splitChartSegmentsByGap } from "./portfolioMath";
 import {
   areNbaRivals,
   buildFinalsVerdict,
@@ -602,5 +603,38 @@ describe("v3.0.1-exp13 Wrapped Overhaul (Palettes, Jan 1-5 Window, Finals/Rivalr
       statsByName: {},
     });
     expect(cappedIdeas.map((i) => i.card.playerName)).toEqual(["Bench Spark"]);
+  });
+});
+
+describe("portfolioMath splitChartSegmentsByGap", () => {
+  it("returns empty array for empty input", () => {
+    expect(splitChartSegmentsByGap([])).toEqual([]);
+  });
+
+  it("keeps contiguous points within 36h in a single solid segment", () => {
+    const base = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const pts = [
+      { timestampMs: base, v: 100 },
+      { timestampMs: base + 12 * 3600_000, v: 110 },
+      { timestampMs: base + 36 * 3600_000, v: 120 },
+    ];
+    const segs = splitChartSegmentsByGap(pts);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]?.points).toHaveLength(3);
+    expect(segs[0]?.dashedBridgeFromPrev).toBeUndefined();
+  });
+
+  it("splits points separated by >36h and attaches dashedBridgeFromPrev connectors", () => {
+    const base = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const p1 = { timestampMs: base, v: 100 };
+    const p2 = { timestampMs: base + 6 * 3600_000, v: 105 };
+    const p3 = { timestampMs: base + 54 * 3600_000, v: 140 };
+    const p4 = { timestampMs: base + 60 * 3600_000, v: 150 };
+    const segs = splitChartSegmentsByGap([p1, p2, p3, p4]);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]?.points).toEqual([p1, p2]);
+    expect(segs[0]?.dashedBridgeFromPrev).toBeUndefined();
+    expect(segs[1]?.points).toEqual([p3, p4]);
+    expect(segs[1]?.dashedBridgeFromPrev).toEqual({ from: p2, to: p3 });
   });
 });

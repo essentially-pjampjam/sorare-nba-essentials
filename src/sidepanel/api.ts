@@ -32,6 +32,7 @@ import type {
   PortfolioSnapshot,
   ScanProgress,
   ScanResult,
+  StorageUsageInfo,
   UpdateCheckState,
   UserSettings,
   WalletBalanceInfo,
@@ -258,6 +259,14 @@ export function clearCache(): Promise<boolean> {
   return sendBackground<boolean>({ type: "CLEAR_CACHE" });
 }
 
+export function getStorageUsage(): Promise<StorageUsageInfo> {
+  return sendBackground<StorageUsageInfo>({ type: "GET_STORAGE_USAGE" });
+}
+
+export function resetLocalHistory(): Promise<boolean> {
+  return sendBackground<boolean>({ type: "RESET_LOCAL_HISTORY" });
+}
+
 export function runWatchlistCheck(): Promise<WatchlistAlert[]> {
   return sendBackground<WatchlistAlert[]>({ type: "RUN_WATCHLIST_CHECK" });
 }
@@ -284,6 +293,7 @@ export function connectProgressPort(
   onLineupsUpdated?: (lineups: CurrentLineupEntry[]) => void,
   onPageLineups?: (snapshot: PageLineupSnapshot) => void,
   onCollectQuestsUpdated?: (progress: LiveCollectQuestProgress) => void,
+  onOAuthExpired?: () => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -346,6 +356,8 @@ export function connectProgressPort(
       onLineupsUpdated(msg.lineups);
     } else if (msg.type === "PAGE_LINEUPS_UPDATED" && msg.snapshot && onPageLineups) {
       onPageLineups(msg.snapshot);
+    } else if (msg.type === "OAUTH_SESSION_EXPIRED" && onOAuthExpired) {
+      onOAuthExpired();
     }
   };
 

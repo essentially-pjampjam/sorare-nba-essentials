@@ -84,6 +84,7 @@ export async function loadWrappedLedger(username: string): Promise<WrappedActivi
     acquisitions: Array.isArray(existing.acquisitions) ? existing.acquisitions : [],
     sales: Array.isArray(existing.sales) ? existing.sales : [],
     deals: Array.isArray(existing.deals) ? existing.deals : [],
+    tradesTruncated: Boolean(existing.tradesTruncated),
     cashFlow: existing.cashFlow ?? null,
     accountCreatedAtMs: existing.accountCreatedAtMs ?? null,
     essenceEarnedEvents: Array.isArray(existing.essenceEarnedEvents)
@@ -215,6 +216,7 @@ export async function mergeWrappedPortfolioSync(
     acquisitions?: CardOwnershipRecord[];
     sales?: WrappedSaleRecord[];
     deals?: AccountDealRecord[];
+    tradesTruncated?: boolean;
     cashFlow?: AccountCashFlowSummary | null;
     accountCreatedAtMs?: number | null;
     authMode?: WrappedActivityLedger["syncedWithAuth"];
@@ -274,6 +276,9 @@ export async function mergeWrappedPortfolioSync(
       ledger.deals = Array.from(byDealId.values()).sort((a, b) => b.occurredAtMs - a.occurredAtMs);
     }
 
+    if (typeof patch.tradesTruncated === "boolean") {
+      ledger.tradesTruncated = patch.tradesTruncated;
+    }
     if (patch.cashFlow) {
       ledger.cashFlow = patch.cashFlow;
     }

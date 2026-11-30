@@ -34,6 +34,7 @@ import {
   formatHoverDateLabel,
   resolvePortfolioBucket,
   selectSpacedAxisTicks,
+  splitChartSegmentsByGap,
   summarizePortfolioSeries,
   type BucketedChartPoint,
   type ResolvedPortfolioBucket,
@@ -203,6 +204,7 @@ function SvgTimeSeriesChart({
   gradientBottomColor = "rgba(52, 211, 153, 0.02)",
   referenceValueCents = null,
   referenceLabel = "Live Floor",
+  markOfflineGaps = false,
   ariaLabel = "Portfolio value chart",
 }: {
   points: BucketedChartPoint[];
@@ -214,6 +216,7 @@ function SvgTimeSeriesChart({
   gradientBottomColor?: string;
   referenceValueCents?: number | null;
   referenceLabel?: string;
+  markOfflineGaps?: boolean;
   ariaLabel?: string;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -308,11 +311,8 @@ function SvgTimeSeriesChart({
     return { ...p, x, y, globalIdx: startIdx + i };
   });
 
-  const linePath = pts
-    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-    .join(" ");
+  const segments = markOfflineGaps ? splitChartSegmentsByGap(pts) : [{ points: pts }];
   const baselineY = padTop + plotH;
-  const areaPath = `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${baselineY.toFixed(1)} L${pts[0].x.toFixed(1)},${baselineY.toFixed(1)} Z`;
 
   const refLineY = hasRef
     ? padTop + plotH - (((referenceValueCents as number) - scaleMin) / valSpan) * plotH
@@ -670,15 +670,43 @@ function SvgTimeSeriesChart({
             />
           )}
 
-          <path d={areaPath} fill={`url(#${gradId})`} />
-          <path
-            d={linePath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+          {segments.map((seg, segIdx) => {
+            const bridge = seg.dashedBridgeFromPrev;
+            const segLine = seg.points
+              .map((pt, i) => `${i === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+              .join(" ");
+            const segArea =
+              seg.points.length >= 2
+                ? `${segLine} L${seg.points[seg.points.length - 1].x.toFixed(1)},${baselineY.toFixed(1)} L${seg.points[0].x.toFixed(1)},${baselineY.toFixed(1)} Z`
+                : "";
+            return (
+              <g key={`seg-${segIdx}`}>
+                {bridge && (
+                  <line
+                    x1={bridge.from.x}
+                    y1={bridge.from.y}
+                    x2={bridge.to.x}
+                    y2={bridge.to.y}
+                    stroke={strokeColor}
+                    strokeWidth="1.5"
+                    strokeDasharray="3 3"
+                    strokeOpacity="0.55"
+                  />
+                )}
+                {segArea && <path d={segArea} fill={`url(#${gradId})`} />}
+                {seg.points.length >= 2 && (
+                  <path
+                    d={segLine}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
+              </g>
+            );
+          })}
 
           {/* Click-and-drag region zoom box */}
           {dragZoom && dragWidth >= 4 && (
@@ -1608,6 +1636,7 @@ export function PortfolioTrackerSection({
                 points={bucketedLivePoints}
                 currency={currency}
                 bucket={resolvedBucket}
+                markOfflineGaps
                 resetKey={`live-${scope}-${range}-${bucketGranularity}-${currency}`}
               />
             ) : (
@@ -2135,6 +2164,14 @@ export function PortfolioTrackerSection({
 
                     {ledgerOpen && ledgerTab === "deals" && (
                       <div className="mt-2 max-h-52 space-y-1 overflow-y-auto pr-1">
+                        {pnlResult?.tradesTruncated && (
+                          <div className="mb-1 flex items-center gap-1 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[9.5px] text-amber-200">
+                            <Info className="h-3 w-3 shrink-0 text-amber-300" />
+                            <span>
+                              Recent {pnlResult.deals?.length ?? scopedDeals.length} NBA trades synced (older history capped by API page limit).
+                            </span>
+                          </div>
+                        )}
                         {scopedDeals.length === 0 ? (
                           <div className="py-3 text-center text-[10px] text-slate-500">
                             No NBA deals recorded in this scope yet. Click Sync Portfolio to fetch history.

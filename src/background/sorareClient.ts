@@ -3084,9 +3084,13 @@ export class SorareClient {
     currency: Currency,
     signal?: AbortSignal,
     maxPages?: number,
-  ): Promise<{ deals: AccountDealRecord[]; sales: WrappedSaleRecord[] }> {
+  ): Promise<{
+    deals: AccountDealRecord[];
+    sales: WrappedSaleRecord[];
+    tradesTruncated: boolean;
+  }> {
     const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
-    if (!cleanUser) return { deals: [], sales: [] };
+    if (!cleanUser) return { deals: [], sales: [], tradesTruncated: false };
 
     const useFast = this.hasElevatedAuth();
     const pageCap = maxPages ?? (useFast ? 12 : 5);
@@ -3182,6 +3186,7 @@ export class SorareClient {
     const dealsById = new Map<string, AccountDealRecord>();
     const salesById = new Map<string, WrappedSaleRecord>();
     let after: string | null = null;
+    let tradesTruncated = false;
 
     for (let page = 0; page < pageCap; page += 1) {
       let data: {
@@ -3315,12 +3320,17 @@ export class SorareClient {
       if (!pageInfo?.hasNextPage || !pageInfo.endCursor || nodes.length === 0) {
         break;
       }
+      if (page === pageCap - 1) {
+        tradesTruncated = true;
+        break;
+      }
       after = pageInfo.endCursor;
     }
 
     return {
       deals: Array.from(dealsById.values()).sort((a, b) => b.occurredAtMs - a.occurredAtMs),
       sales: Array.from(salesById.values()).sort((a, b) => b.soldAtMs - a.soldAtMs),
+      tradesTruncated,
     };
   }
 
