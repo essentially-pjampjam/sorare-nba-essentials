@@ -17,6 +17,7 @@ import type {
   PageLineupSnapshot,
   EssenceBalances,
   GalleryResult,
+  LiveCollectQuestProgress,
   Rarity,
   BargainListing,
   CardTag,
@@ -282,6 +283,7 @@ export function connectProgressPort(
   onWatchlistAlerts?: (alerts: WatchlistAlert[]) => void,
   onLineupsUpdated?: (lineups: CurrentLineupEntry[]) => void,
   onPageLineups?: (snapshot: PageLineupSnapshot) => void,
+  onCollectQuestsUpdated?: (progress: LiveCollectQuestProgress) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -289,7 +291,7 @@ export function connectProgressPort(
 
   const listener = (msg: {
     type?: string;
-    progress?: ScanProgress;
+    progress?: ScanProgress | LiveCollectQuestProgress;
     result?: ScanResult;
     tab?: "collections" | "craft" | "lineups" | "bargains" | "gallery";
     mode?: "pro" | "set";
@@ -301,8 +303,15 @@ export function connectProgressPort(
     lineups?: CurrentLineupEntry[];
     snapshot?: PageLineupSnapshot;
   }) => {
-    if (msg.type === "SCAN_PROGRESS" && msg.progress) {
+    if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
+    } else if (
+      msg.type === "COLLECT_QUESTS_UPDATED" &&
+      msg.progress &&
+      "quests" in msg.progress &&
+      onCollectQuestsUpdated
+    ) {
+      onCollectQuestsUpdated(msg.progress);
     } else if (
       msg.type === "SCAN_PARTIAL_RESULT" &&
       msg.result &&

@@ -157,14 +157,20 @@ describe("set solo timing", () => {
     expect(r.soloTeams[0].lineup.slots.every((s) => s.evaluated.card.teamSlug?.startsWith("today-team"))).toBe(true);
   });
 
-  it("any_day takes the higher projections from tomorrow", () => {
-    const r = buildSetTeams(cards, { ...base, soloTiming: "any_day" });
+  it("all_days / any_day stretches across upcoming games and takes higher tomorrow projections", () => {
+    const r = buildSetTeams(cards, { ...base, soloTiming: "all_days" });
     expect(r.soloTeams[0].lineup.slots.every((s) => s.evaluated.card.teamSlug?.startsWith("later-team"))).toBe(true);
     expect(r.soloTeams[0].todayPlayers).toBe(0);
+    const rLegacy = buildSetTeams(cards, { ...base, soloTiming: "any_day" });
+    expect(rLegacy.soloTeams[0].lineup.slots.every((s) => s.evaluated.card.teamSlug?.startsWith("later-team"))).toBe(true);
   });
 
-  it("today_first prefers today's players (34 * 0.8 < 30) and reports real totals", () => {
-    const r = buildSetTeams(cards, { ...base, soloTiming: "today_first" });
+  it("today_tomorrow uses gentle tie-break favoring today on near-ties without sacrificing big tomorrow stars", () => {
+    const closeTomorrowCards = [
+      ...["a", "b", "c", "d", "e"].map((s, i) => mk(`t-${s}`, i < 3 ? "today-team-1" : "today-team-2", 30)),
+      ...["a", "b", "c", "d", "e"].map((s, i) => mk(`l-${s}`, i < 3 ? "later-team-1" : "later-team-2", 30.8)),
+    ];
+    const r = buildSetTeams(closeTomorrowCards, { ...base, soloTiming: "today_tomorrow" });
     const t = r.soloTeams[0];
     expect(t.todayPlayers).toBe(5);
     expect(t.projectedTotal).toBeCloseTo(t.todayProjected, 1);

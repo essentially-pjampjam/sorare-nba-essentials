@@ -31,6 +31,7 @@ import type {
   Currency,
   GalleryCard,
   InjuryReportEntry,
+  LiveCollectQuestProgress,
   QuestCardSummary,
   Rarity,
   WalletBalanceInfo,
@@ -131,6 +132,8 @@ interface CollectionsTabProps {
   summary: PortfolioSummary;
   cardCounts: CardCounts | null;
   questCards?: QuestCardSummary[];
+  soldFirstOwnerQuestCards?: QuestCardSummary[];
+  liveCollectProgress?: LiveCollectQuestProgress | null;
   walletBalance?: WalletBalanceInfo;
   bargains?: BargainsResult | null;
   allScannedBargains?: BargainsResult["listings"];
@@ -190,6 +193,8 @@ export function CollectionsTab({
   summary,
   cardCounts,
   questCards = [],
+  soldFirstOwnerQuestCards = [],
+  liveCollectProgress = null,
   walletBalance,
   bargains = null,
   allScannedBargains = [],
@@ -294,8 +299,22 @@ export function CollectionsTab({
       allScannedBargains.length > 0
         ? allScannedBargains
         : (bargains?.listings ?? []);
-    return evaluateLeagueQuests(questCards, analyses, rarity, listings);
-  }, [allScannedBargains, analyses, bargains, questCards, rarity]);
+    return evaluateLeagueQuests(questCards, analyses, rarity, listings, {
+      historicalFirstOwnerCards: soldFirstOwnerQuestCards,
+      liveProgress:
+        liveCollectProgress && liveCollectProgress.rarity === rarity
+          ? liveCollectProgress.quests
+          : null,
+    });
+  }, [
+    allScannedBargains,
+    analyses,
+    bargains,
+    liveCollectProgress,
+    questCards,
+    rarity,
+    soldFirstOwnerQuestCards,
+  ]);
 
   const topQuest = questEval.quests[0] ?? null;
 
@@ -699,10 +718,20 @@ export function CollectionsTab({
             <Zap className="h-3.5 w-3.5 text-emerald-400" />
             Real Essence Quests (Quick Finder)
           </span>
-          <span className="text-[10px] text-emerald-300">
-            {questCards.length > 0
-              ? `${questCards.length} cards tracked`
-              : `${LEAGUE_ESSENCE_MISSIONS.length} quests`}
+          <span className="inline-flex items-center gap-1.5 text-[10px] text-emerald-300">
+            {questEval.syncedFromSorare && (
+              <span
+                className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200"
+                title="Exact progress synced from your open Sorare Collect modal (keeps credit for sold 1st-owner cards)"
+              >
+                Synced from Collect
+              </span>
+            )}
+            <span>
+              {questCards.length > 0
+                ? `${questCards.length} cards tracked`
+                : `${LEAGUE_ESSENCE_MISSIONS.length} quests`}
+            </span>
           </span>
         </summary>
 
@@ -711,6 +740,11 @@ export function CollectionsTab({
             <strong className="text-amber-300">Best Move:</strong>{" "}
             {questEval.bestOverallSummary}
           </div>
+          {!questEval.syncedFromSorare && (
+            <div className="rounded-lg border border-white/6 bg-[#111726]/70 px-2.5 py-1 text-[9.5px] text-slate-400">
+              Tip: sold 1st-owner cards keep counting on Sorare Collect. Open Sorare&apos;s Collect modal once on any tab to auto-sync exact quest progress.
+            </div>
+          )}
 
           {(walletBalance?.cashAmount !== null ||
             walletBalance?.ethAmount !== null) && (

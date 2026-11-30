@@ -2424,3 +2424,128 @@ export function extractBoostBonusPctFromText(text: string): number {
   }
   return best;
 }
+
+/**
+ * Returns true on Sorare routes showing the manager's OWN cards or lineups
+ * (`/nba/my-cards`, `/nba/series/my-cards`, `/nba/play`, `/nba/series/play`, `/club/<own>`),
+ * where a redundant "OWNED" pill obscures card art/stars and adds no new signal.
+ * Market, Auctions, Collections, Craft, and other managers' clubs return false.
+ */
+export function isOwnCardsOrLineupsRoute(
+  urlHref: string,
+  ownUsername: string | null,
+): boolean {
+  const path = getPathname(urlHref).toLowerCase().replace(/\/+$/, "");
+  if (!path) return false;
+  if (
+    path.includes("/market") ||
+    path.includes("/auctions") ||
+    path.includes("/collections") ||
+    isCraftRoute(urlHref)
+  ) {
+    return false;
+  }
+  if (
+    path.includes("/nba/my-cards") ||
+    path.includes("/nba/series/my-cards") ||
+    path.includes("/nba/series/cards") ||
+    path === "/nba/play" ||
+    path.startsWith("/nba/play/") ||
+    path === "/nba/series/play" ||
+    path.startsWith("/nba/series/play/") ||
+    path.includes("/lineups") ||
+    path.includes("/compose") ||
+    path.includes("/training")
+  ) {
+    return true;
+  }
+  const visited = extractVisitedClubUsernameFromUrl(urlHref);
+  if (visited && ownUsername && visited.toLowerCase() === ownUsername.trim().toLowerCase()) {
+    return true;
+  }
+  return false;
+}
+
+function extractVisitedClubUsernameFromUrl(urlHref: string): string | null {
+  const segs = getPathname(urlHref)
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (let i = 0; i < segs.length; i += 1) {
+    const s = segs[i]?.toLowerCase();
+    if ((s === "club" || s === "u" || s === "gallery") && segs[i + 1]) {
+      return segs[i + 1].toLowerCase();
+    }
+  }
+  return null;
+}
+
+export interface ParsedCollectModalRow {
+  questId: "draft-26" | "non-playoffs-26" | "playoffs-26" | "conf-finals-26" | "full-collection";
+  label: string;
+  current: number;
+  target: number;
+  rewardEssence?: number;
+}
+
+/**
+ * Classifies one NBA League Collect modal row/card into its canonical quest id + progress.
+ * Careful with descriptions that mention other quests (e.g. "did not qualify for the 26' NBA
+ * Playoffs" in Non-Playoffs, and "(26' Conference Finals: excl.)" in 26' Playoffs).
+ */
+export function parseCollectQuestRowText(rawText: string): ParsedCollectModalRow | null {
+  const clean = rawText.replace(/[\u00a0\s]+/g, " ").trim();
+  if (!clean || clean.length > 320) return null;
+
+  // Strip explanatory parentheticals/clauses that mention another tier's name.
+  const headingWindow = clean
+    .replace(/\([^)]*excl\.?[^)]*\)/gi, " ")
+    .replace(/did not qualify for[^.]*\./gi, " ")
+    .trim();
+
+  let questId: ParsedCollectModalRow["questId"] | null = null;
+  let label = "";
+  if (/\bdraft\s*26['’]?\b/i.test(headingWindow)) {
+    questId = "draft-26";
+    label = "Draft 26'";
+  } else if (/\b(?:26['’]?\s*)?non[\s-]*playoffs(?:\s*teams)?\b/i.test(headingWindow)) {
+    questId = "non-playoffs-26";
+    label = "26' Non Playoffs";
+  } else if (/\b(?:26['’]?\s*)?conf(?:erence)?\s*finals\b/i.test(headingWindow)) {
+    questId = "conf-finals-26";
+    label = "26' Conference Finals";
+  } else if (/\b26['’]?\s*playoffs\b/i.test(headingWindow)) {
+    questId = "playoffs-26";
+    label = "26' Playoffs";
+  } else if (/\bfull\s*collection\b/i.test(headingWindow)) {
+    questId = "full-collection";
+    label = "Full Collection";
+  }
+  if (!questId) return null;
+
+  // Match progress fraction `16 / 18` or `20/35`, avoiding false date/year tokens.
+  const fracMatch = clean.match(/\b(\d{1,3})\s*\/\s*(\d{1,3})\b/);
+  if (!fracMatch) return null;
+  const current = Number(fracMatch[1]);
+  const target = Number(fracMatch[2]);
+  if (!Number.isFinite(current) || !Number.isFinite(target) || target <= 0 || current < 0 || current > 500) {
+    return null;
+  }
+
+  // Optional trailing Essence reward badge (e.g. `500`, `1,000`, `2,000`).
+  const afterFrac = clean.slice((fracMatch.index ?? 0) + fracMatch[0].length);
+  const rewardMatch = afterFrac.match(/\b(\d{1,2},?\d{3}|\d{3})\b/);
+  const rewardRaw = rewardMatch ? Number(rewardMatch[1].replace(/,/g, "")) : NaN;
+  const rewardEssence =
+    Number.isFinite(rewardRaw) && rewardRaw >= 100 && rewardRaw <= 25_000
+      ? rewardRaw
+      : undefined;
+
+  return {
+    questId,
+    label,
+    current,
+    target,
+    ...(rewardEssence !== undefined ? { rewardEssence } : {}),
+  };
+}

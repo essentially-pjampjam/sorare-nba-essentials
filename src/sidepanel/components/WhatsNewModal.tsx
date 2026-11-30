@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.0.1-exp21",
+    title: "v3.0.1-exp21: Accurate Collect Quests, Smarter Minutes/Usage Odds & Set GW Timing",
+    items: [
+      "Collect Essence Quests now keep credit after selling 1st-owner cards (high-water tracking + live Synced from Collect modal/Apollo sync) so targets never regress and sold players aren't re-recommended.",
+      "Minutes & Teammate-OUT Usage Calibration: NBA minutes per game (32+ MPG starter stability vs <18 MPG variance) and OUT-star usage bumps (+5%/+8%) now refine Pro & Set projections, CV spread, and Reward/Cash odds.",
+      "Reworked Set Game Days into 3 clear choices for both Solo & Squad (Only today | Today + tomorrow | All days (GW)), fixed duplicate Common copies crowding out 16-star anchors in DFS, removed fake Daily Boost checklist items, sped up Essence counter detection, suppressed redundant OWNED pills on your own Gallery/Lineups pages, and hid Wrapped buttons ahead of release.",
+    ],
+  },
+  {
     version: "3.0.1-exp20",
     title: "v3.0.1-exp20: Zoomable Portfolio Brush, Exact Hover, Persistent Sync & Cash Flow",
     items: [

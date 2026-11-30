@@ -96,6 +96,16 @@ export function isDailyMissionDone(mission: RawDailyMissionSnapshot): boolean {
   return false;
 }
 
+const UNSUPPORTED_BOOST_MISSION_RE =
+  /\b(?:daily[\s_-]*boost|card[\s_-]*boost|xp[\s_-]*boost|boost[\s_-]*(?:a[\s_-]*)?card|use[\s_-]*boost)\b/i;
+
+/** Sorare NBA has no Daily Boost quest for Limited or Set; suppress any stray boost task nodes. */
+export function isUnsupportedDailyBoostMission(
+  m: Pick<RawDailyMissionSnapshot, "slug" | "title" | "description">,
+): boolean {
+  return UNSUPPORTED_BOOST_MISSION_RE.test(`${m.slug} ${m.title} ${m.description}`);
+}
+
 /** Extracts today's manual completion overrides, automatically dropping stale pre-reset entries. */
 export function resolveManualCompletions(
   raw: unknown,
@@ -233,7 +243,9 @@ export function buildDailyChecklistItems(args: {
 
   const setSnap = args.pickerMissions.set;
   const setFresh = Boolean(setSnap && setSnap.scannedAt >= resetMs);
-  const setDailyMissions = setFresh && Array.isArray(setSnap?.dailyMissions) ? setSnap.dailyMissions : [];
+  const setDailyMissions = (setFresh && Array.isArray(setSnap?.dailyMissions) ? setSnap.dailyMissions : []).filter(
+    (m) => !isUnsupportedDailyBoostMission(m),
+  );
 
   // 1. Set Free Daily Pack (inside Play -> Daily Solo on Sorare, not Shop/Packs)
   const shopFresh = Boolean(args.shopStatus && args.shopStatus.scannedAt >= resetMs);
@@ -301,7 +313,9 @@ export function buildDailyChecklistItems(args: {
   );
 
   // 3. Set Daily Pickers (deduplicated + backed up by non-picker Daily Picker mission if present)
-  const setPickers = dedupePickerTasks(setFresh && Array.isArray(setSnap?.tasks) ? setSnap.tasks : []);
+  const setPickers = dedupePickerTasks(setFresh && Array.isArray(setSnap?.tasks) ? setSnap.tasks : []).filter(
+    (t) => !isUnsupportedDailyBoostMission({ slug: t.slug, title: t.title, description: "" }),
+  );
   const setPickerBackupMission = setDailyMissions.find(isDailyPickerMission);
   const setPickerBackupDone = Boolean(setPickerBackupMission && isDailyMissionDone(setPickerBackupMission));
   if (setPickers.length > 0) {
@@ -383,7 +397,9 @@ export function buildDailyChecklistItems(args: {
   // 5. Pro Daily Pickers (Limited+)
   const proSnap = args.pickerMissions.pro;
   const proFresh = Boolean(proSnap && proSnap.scannedAt >= resetMs);
-  const proPickers = dedupePickerTasks(proFresh && Array.isArray(proSnap?.tasks) ? proSnap.tasks : []);
+  const proPickers = dedupePickerTasks(proFresh && Array.isArray(proSnap?.tasks) ? proSnap.tasks : []).filter(
+    (t) => !isUnsupportedDailyBoostMission({ slug: t.slug, title: t.title, description: "" }),
+  );
   if (proPickers.length > 0) {
     for (const t of proPickers) {
       const done = isPickerTaskDone(t);
@@ -431,7 +447,9 @@ export function buildDailyChecklistItems(args: {
   }
 
   // 6. Pro Daily Missions (non-picker)
-  const proDailyMissions = proFresh && Array.isArray(proSnap?.dailyMissions) ? proSnap.dailyMissions : [];
+  const proDailyMissions = (proFresh && Array.isArray(proSnap?.dailyMissions) ? proSnap.dailyMissions : []).filter(
+    (m) => !isUnsupportedDailyBoostMission(m),
+  );
   for (const m of proDailyMissions) {
     const done = isDailyMissionDone(m);
     items.push(

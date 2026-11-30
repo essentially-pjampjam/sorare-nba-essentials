@@ -1,4 +1,4 @@
-import { ImageDown, RefreshCw, Sparkles, TrendingUp } from "lucide-react";
+import { ImageDown, RefreshCw, TrendingUp } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { selectOpenGameWeek } from "../../calculators/countdownMath";
 import {
@@ -34,10 +34,8 @@ const PHASE: Record<PageGameWeekGroup["phase"], { label: string; cls: string }> 
 /** Current Pro Progress: the manager's live and upcoming Pro lineups with rank, plus local history. */
 export function ProProgressCard({
   gallery,
-  onOpenWrapped,
 }: {
   gallery: GalleryResult | null;
-  onOpenWrapped?: () => void;
 }) {
   const [history, setHistory] = useState<ProProgressRecord[]>([]);
   const [snap, setSnap] = useState<PageLineupSnapshot | null>(gallery?.pageLineups ?? null);
@@ -124,17 +122,6 @@ export function ProProgressCard({
             >
               <ImageDown className="h-3 w-3" />
               {recapStatus ?? "Recap"}
-            </button>
-          )}
-          {onOpenWrapped && (
-            <button
-              type="button"
-              onClick={onOpenWrapped}
-              title="Open Sorare NBA Wrapped (Regular Season / Playoffs / Year-End)"
-              className="inline-flex items-center gap-1 rounded-lg border border-violet-400/40 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200 hover:border-violet-300"
-            >
-              <Sparkles className="h-3 w-3" />
-              Wrapped
             </button>
           )}
           <button

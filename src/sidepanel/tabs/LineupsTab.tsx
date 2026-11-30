@@ -50,6 +50,7 @@ import {
   buildSetTeams,
   extractSetEditionTier,
   listAvailableSetSlugs,
+  normalizeSetSoloTiming,
   SET_SOLO_LATER_WEIGHT,
   SET_SOLO_MAX_TEAMS,
   SET_SOLO_STEP_TARGETS,
@@ -141,7 +142,6 @@ interface LineupsTabProps {
   savedRosters?: SavedRosterPreset[];
   onSaveRoster?: (preset: SavedRosterPreset) => void;
   onDeleteRoster?: (id: string) => void;
-  onOpenWrapped?: () => void;
   energyBalance?: number | null;
   onUpdateEnergyBalance?: (next: number | null) => void;
   starDisplayMode?: StarDisplayMode;
@@ -252,7 +252,6 @@ export function LineupsTab({
   savedRosters = [],
   onSaveRoster,
   onDeleteRoster,
-  onOpenWrapped,
   energyBalance,
   onUpdateEnergyBalance,
   starDisplayMode = "vertical",
@@ -430,6 +429,29 @@ export function LineupsTab({
   const benchmarkSeasonScope: "in_season" | "classic" =
     seasonRule === "any_season" ? "classic" : "in_season";
 
+  // Live Daily Picker slate (today's games before the next 07:00 UTC reset + their rosters).
+  const [dailyPool, setDailyPool] = useState<DailyPickerPool | null>(null);
+
+  const avgMinutesByName = useMemo(() => {
+    const out: Record<string, number> = {};
+    if (dailyPool?.statsByName) {
+      for (const [k, st] of Object.entries(dailyPool.statsByName)) {
+        if (typeof st.avgMinutes === "number" && Number.isFinite(st.avgMinutes)) {
+          out[k] = st.avgMinutes;
+        }
+      }
+    }
+    if (gallery) {
+      for (const c of [...gallery.cards, ...(gallery.commonCards ?? [])]) {
+        if (typeof c.avgMinutes === "number" && Number.isFinite(c.avgMinutes)) {
+          const norm = normalizePlayerName(c.playerName);
+          if (out[norm] === undefined) out[norm] = c.avgMinutes;
+        }
+      }
+    }
+    return out;
+  }, [dailyPool?.statsByName, gallery]);
+
   const formatRec = useMemo(() => {
     if (!gallery) return null;
     return recommendBestFormat(gallery.cards, {
@@ -440,6 +462,7 @@ export function LineupsTab({
       injuriesByName: gallery.injuriesByName,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -452,6 +475,7 @@ export function LineupsTab({
     });
   }, [
     ageFilter,
+    avgMinutesByName,
     benchmarkSeasonScope,
     customProjectionsRaw,
     disjointLineups,
@@ -482,6 +506,7 @@ export function LineupsTab({
       injuriesByName: gallery.injuriesByName,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -524,6 +549,7 @@ export function LineupsTab({
       injuriesByName: gallery.injuriesByName,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -549,8 +575,6 @@ export function LineupsTab({
 
   const commonPool = gallery?.commonCards ?? [];
 
-  // Live Daily Picker slate (today's games before the next 07:00 UTC reset + their rosters).
-  const [dailyPool, setDailyPool] = useState<DailyPickerPool | null>(null);
   const injuryImpacts = useMemo(() => {
     if (!gallery) return [];
     return evaluateInjuryBeneficiaries(gallery.cards, gallery.injuriesByName, {
@@ -577,11 +601,10 @@ export function LineupsTab({
   }, [gallery, loadDailyPool]);
 
 
-  // Solo stages finish as soon as the scores reach the target: "today first" can finish today.
+  // Game days timing applies to Set Solo & Squad: today only, today + tomorrow, or full GW slate.
   const [soloTiming, setSoloTiming] = useState<SetSoloTiming>(() => {
     try {
-      const v = localStorage.getItem("setSoloTiming");
-      return v === "today_first" || v === "any_day" ? v : "today_only";
+      return normalizeSetSoloTiming(localStorage.getItem("setSoloTiming"));
     } catch {
       return "today_only";
     }
@@ -632,11 +655,14 @@ export function LineupsTab({
       strategy: setStrategy,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
-      // Set lineups are played on the daily slate: only teams with a game before the next reset.
+      // Set daily slate defaults to today's teams; all_days stretches across full gallery.gamesPerTeam.
       gamesPerTeam:
         dailyPool && dailyPool.window.teamSlugs.length > 0
           ? Object.fromEntries(dailyPool.window.teamSlugs.map((t) => [t, 1]))
           : gallery.gamesPerTeam,
+      allGamesPerTeam: gallery.gamesPerTeam,
+      scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
       excludeOut,
       excludeQuestionable: setSkipGtd,
       disjointAcrossTeams: disjointLineups,
@@ -648,6 +674,7 @@ export function LineupsTab({
       laterTeamSlugs: dailyPool?.laterTeamSlugs ?? [],
     });
   }, [
+    avgMinutesByName,
     buildSeed,
     commonPool,
     dailyPool,
@@ -690,6 +717,7 @@ export function LineupsTab({
       injuriesByName: gallery.injuriesByName,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -706,6 +734,7 @@ export function LineupsTab({
     });
   }, [
     ageFilter,
+    avgMinutesByName,
     benchmarkSeasonScope,
     buildSeed,
     customProjectionsRaw,
@@ -797,6 +826,7 @@ export function LineupsTab({
     );
   }, [
     ageFilter,
+    avgMinutesByName,
     benchmarkSeasonScope,
     customProjectionsRaw,
     effectiveExcludedCardSlugs,
@@ -856,6 +886,7 @@ export function LineupsTab({
       injuriesByName: gallery.injuriesByName,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -1143,7 +1174,7 @@ export function LineupsTab({
           className={proSubTab === "overview" ? "jam-panel-enter space-y-3" : "hidden"}
         >
           <div id="sec-progress">
-            <ProProgressCard gallery={gallery} onOpenWrapped={onOpenWrapped} />
+            <ProProgressCard gallery={gallery} />
           </div>
 
           {savedRosters.some((p) => !/^Set\s/i.test(p.formatLabel)) && (
@@ -2013,41 +2044,45 @@ export function LineupsTab({
               </div>
             )}
 
-            {/* Solo-specific Game Days & Stage Target */}
-            {setBuildMode === "solo" && (
-              <div className="space-y-1.5 rounded-xl border border-white/6 bg-[#0b101b]/70 p-2 text-[10px]">
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-slate-400">Game days:</span>
-                  {(
+            {/* Game Days (Solo & Squad) & Solo Stage Target */}
+            <div className="space-y-1.5 rounded-xl border border-white/6 bg-[#0b101b]/70 p-2 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-slate-400">Game days:</span>
+                {(
+                  [
+                    ["today_only", "Only today", "Only teams playing before the next 07:00 UTC reset"],
                     [
-                      ["today_only", "Only today", "Only players with a game today (before the 07:00 UTC reset)"],
-                      [
-                        "today_first",
-                        "Prioritize today (fast finish)",
-                        "A Solo stage completes as soon as your players' scores reach the target, even if others play later. Ranks today's players first and fills with tomorrow's.",
-                      ],
-                      ["any_day", "Today + tomorrow", "Highest projection across today's and tomorrow's games, no preference"],
-                    ] as Array<[SetSoloTiming, string, string]>
-                  ).map(([id, label, hint]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      title={hint}
-                      onClick={() => chooseSoloTiming(id)}
-                      className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
-                        soloTiming === id
-                          ? "border-set-400/50 bg-set-500/20 text-set-100"
-                          : "border-white/10 text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  {soloTiming !== "today_only" && (dailyPool?.laterTeamSlugs?.length ?? 0) === 0 && (
-                    <span className="text-amber-300">Tomorrow&apos;s slate not loaded yet: using today only.</span>
-                  )}
-                </div>
+                      "today_tomorrow",
+                      "Today + tomorrow",
+                      "Include today's and tomorrow's games (Solo applies a light tie-break to finish earlier)",
+                    ],
+                    [
+                      "all_days",
+                      "All days (GW)",
+                      "Stretch across all upcoming games in the active Game Week slate",
+                    ],
+                  ] as Array<[SetSoloTiming, string, string]>
+                ).map(([id, label, hint]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    title={hint}
+                    onClick={() => chooseSoloTiming(id)}
+                    className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                      soloTiming === id
+                        ? "border-set-400/50 bg-set-500/20 text-set-100"
+                        : "border-white/10 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {soloTiming === "today_tomorrow" && (dailyPool?.laterTeamSlugs?.length ?? 0) === 0 && (
+                  <span className="text-amber-300">Tomorrow&apos;s slate not loaded yet: using today only.</span>
+                )}
+              </div>
 
+              {setBuildMode === "solo" && (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-slate-400">Stage target:</span>
                   {SET_SOLO_STEP_TARGETS.map((step) => (
@@ -2065,8 +2100,8 @@ export function LineupsTab({
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Toggles & Active Lock/Exclude Chips */}
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
@@ -2201,15 +2236,18 @@ export function LineupsTab({
                   const unweightedSlots = lu.slots.map((sl) => {
                     const t = sl.evaluated.card.teamSlug;
                     const isToday = !dailyPool || (t !== null && dailyPool.window.teamSlugs.includes(t));
-                    const w = soloTiming === "today_first" && !isToday ? SET_SOLO_LATER_WEIGHT : 1;
+                    const isTomorrow = Boolean(t && dailyPool?.laterTeamSlugs?.includes(t));
+                    const w = soloTiming === "today_tomorrow" && !isToday ? SET_SOLO_LATER_WEIGHT : 1;
                     const edition = extractSetEditionTier(sl.evaluated.card);
                     return {
                       sl,
                       isToday,
+                      isTomorrow,
                       realScore: sl.slotScore / w,
                       edition,
                       avgMin:
                         dailyPool?.statsByName?.[normalizePlayerName(sl.evaluated.card.playerName)]?.avgMinutes ??
+                        sl.evaluated.card.avgMinutes ??
                         null,
                     };
                   });
@@ -2225,7 +2263,10 @@ export function LineupsTab({
                           <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-200 tabular-nums">
                             {team.projectedTotal.toFixed(1)} pts
                           </span>
-                          <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums">
+                          <span
+                            title={team.capSlackNote ?? undefined}
+                            className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums"
+                          >
                             {lu.capLimit ? `${lu.capUsed}/${lu.capLimit}★` : `${lu.totalStars}★`}
                           </span>
                           {team.avgBoostPct > 0 && (
@@ -2338,7 +2379,7 @@ export function LineupsTab({
                       <LineupCardStrip
                         compact
                         starDisplayMode={starDisplayMode}
-                        cards={unweightedSlots.map(({ sl, isToday, realScore, edition, avgMin }) => ({
+                        cards={unweightedSlots.map(({ sl, isToday, isTomorrow, realScore, edition, avgMin }) => ({
                           key: sl.evaluated.card.slug,
                           playerName: sl.evaluated.card.playerName,
                           teamSlug: sl.evaluated.card.teamSlug,
@@ -2355,7 +2396,9 @@ export function LineupsTab({
                             soloTiming !== "today_only"
                               ? isToday
                                 ? "TODAY"
-                                : "TMRW"
+                                : isTomorrow
+                                  ? "TMRW"
+                                  : "GW"
                               : edition === "legendary"
                                 ? "LEG"
                                 : edition === "holo"
@@ -2524,7 +2567,10 @@ export function LineupsTab({
                           <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-200 tabular-nums">
                             {squadTeam.projectedTotal.toFixed(1)} pts
                           </span>
-                          <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums">
+                          <span
+                            title={squadTeam.capSlackNote ?? undefined}
+                            className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums"
+                          >
                             {team.capLimit ? `${team.capUsed}/${team.capLimit}★` : `${team.totalStars}★`}
                           </span>
                           {squadTeam.avgBoostPct > 0 && (

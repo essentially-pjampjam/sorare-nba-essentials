@@ -341,4 +341,48 @@ describe("dailyChecklistMath", () => {
     expect(setPickers[0]?.done).toBe(true);
     expect(items.find((i) => i.id === "set_mission_play-the-daily-picker")).toBeUndefined();
   });
+
+  it("filters out non-existent Daily Boost quests for both Limited and Set modes", () => {
+    const items = buildDailyChecklistItems({
+      shopStatus: null,
+      pickerMissions: {
+        set: {
+          mode: "set",
+          scannedAt: NOW - 10_000,
+          tasks: [],
+          dailyMissions: [
+            {
+              title: "Daily Boost",
+              description: "Boost a Set card",
+              slug: "set-daily-boost",
+              state: "OPEN",
+              progress: 0,
+              target: 1,
+              completed: false,
+            },
+          ],
+        },
+        pro: {
+          mode: "pro",
+          scannedAt: NOW - 10_000,
+          tasks: [],
+          dailyMissions: [
+            {
+              title: "Limited Daily Boost",
+              description: "Use a Limited XP boost",
+              slug: "limited-daily-boost",
+              state: "OPEN",
+              progress: 0,
+              target: 1,
+              completed: false,
+            },
+          ],
+        },
+      },
+      nowMs: NOW,
+    });
+
+    expect(items.some((i) => /boost/i.test(i.title))).toBe(false);
+    expect(items.some((i) => /boost/i.test(i.id))).toBe(false);
+  });
 });

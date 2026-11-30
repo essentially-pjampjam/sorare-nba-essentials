@@ -11,6 +11,7 @@ import type {
   CollectionAnalysis,
   GalleryCard,
   InjuryReportEntry,
+  LiveCollectQuestEntry,
   QuestCardSummary,
   QuestShoppingCandidate,
 } from "../shared/types";
@@ -31,7 +32,16 @@ export interface QuestProgressItem {
   closestTeamCostCents?: number | null;
   marketFilterUrl: string;
   isTopOptimal: boolean;
+  /** True when live Sorare Collect progress pushed count/target ahead of owned cards alone */
+  syncedFromSorare?: boolean;
   cheapestBuys: QuestShoppingCandidate[];
+}
+
+export interface EvaluateLeagueQuestsOptions {
+  /** Historical 1st-owner active-season cards previously held before a sale (still count on Sorare Collect) */
+  historicalFirstOwnerCards?: QuestCardSummary[];
+  /** Live Collect progress keyed by canonical quest id ("draft-26", "non-playoffs-26", etc.) */
+  liveProgress?: Record<string, LiveCollectQuestEntry> | null;
 }
 
 type QuestStep = { target: number; reward: number };
@@ -110,21 +120,25 @@ export function evaluateLeagueQuests(
   collectionAnalyses: CollectionAnalysis[],
   rarity: string,
   bargainListings: BargainListing[] = [],
+  options: EvaluateLeagueQuestsOptions = {},
 ): {
   quests: QuestProgressItem[];
   bestOverallSummary: string;
   totalLiveQuestEssence: number;
   topQuestInstantCostCents: number | null;
+  syncedFromSorare: boolean;
 } {
+  const historicalCards = options.historicalFirstOwnerCards ?? [];
+  const allKnownCards = historicalCards.length > 0 ? [...questCards, ...historicalCards] : questCards;
   const activeSeason = Math.max(
     getActiveNbaSeasonYear(),
-    ...questCards.map((c) => c.seasonYear),
+    ...allKnownCards.map((c) => c.seasonYear),
   );
-  const firstOwner2026 = questCards.filter(
+  const firstOwner2026 = allKnownCards.filter(
     (c) => c.seasonYear >= activeSeason && c.isFirstOwner,
   );
 
-  // Deduplicate by playerSlug so multiple prints of the same player count cleanly once
+  // Deduplicate by playerSlug so multiple prints (or sold + re-tracked copies) count cleanly once
   const uniqueFirstOwners = new Map<string, QuestCardSummary>();
   for (const c of firstOwner2026) {
     if (!uniqueFirstOwners.has(c.playerSlug)) {
@@ -132,6 +146,7 @@ export function evaluateLeagueQuests(
     }
   }
   const pool = Array.from(uniqueFirstOwners.values());
+  const liveProgress = options.liveProgress ?? null;
 
   let confFinalsCount = 0;
   let playoffsCount = 0;
@@ -321,53 +336,76 @@ export function evaluateLeagueQuests(
     let target = m.nextStepTarget;
     let essenceReward = m.essenceReward;
     let remaining = target;
+    let syncedFromSorare = false;
     let closestTeamName: string | undefined;
     let closestTeamCostCents: number | null | undefined;
     let marketFilterUrl = `https://sorare.com/nba/market?rarity=${encodeURIComponent(rarity)}`;
+    const liveEntry = liveProgress?.[m.id];
+
+    const applyLiveFloor = (computed: number): { current: number; target: number; reward: number } => {
+      const hasLive = liveEntry && Number.isFinite(liveEntry.current);
+      const effectiveCurrent = hasLive ? Math.max(computed, liveEntry.current) : computed;
+      if (hasLive && liveEntry.current > computed) {
+        syncedFromSorare = true;
+      }
+      const step = resolveNextQuestStep(m.id, effectiveCurrent);
+      let nextTarget = step.target;
+      let nextReward = step.reward;
+      if (hasLive && typeof liveEntry.target === "number" && liveEntry.target > effectiveCurrent) {
+        if (liveEntry.target !== nextTarget) {
+          syncedFromSorare = true;
+        }
+        nextTarget = liveEntry.target;
+      }
+      if (hasLive && typeof liveEntry.rewardEssence === "number" && liveEntry.rewardEssence > 0) {
+        nextReward = liveEntry.rewardEssence;
+      }
+      return { current: effectiveCurrent, target: nextTarget, reward: nextReward };
+    };
 
     switch (m.id) {
       case "conf-finals-26": {
-        rawCurrent = confFinalsCount;
-        const step = resolveNextQuestStep(m.id, rawCurrent);
-        target = step.target;
-        essenceReward = step.reward;
+        const res = applyLiveFloor(confFinalsCount);
+        rawCurrent = res.current;
+        target = res.target;
+        essenceReward = res.reward;
         remaining = Math.max(0, target - rawCurrent);
         marketFilterUrl = `https://sorare.com/nba/market/auctions?rarity=${encodeURIComponent(rarity)}`;
         break;
       }
       case "playoffs-26": {
-        rawCurrent = playoffsCount;
-        const step = resolveNextQuestStep(m.id, rawCurrent);
-        target = step.target;
-        essenceReward = step.reward;
+        const res = applyLiveFloor(playoffsCount);
+        rawCurrent = res.current;
+        target = res.target;
+        essenceReward = res.reward;
         remaining = Math.max(0, target - rawCurrent);
         marketFilterUrl = `https://sorare.com/nba/market/auctions?rarity=${encodeURIComponent(rarity)}`;
         break;
       }
       case "non-playoffs-26": {
-        rawCurrent = nonPlayoffsCount;
-        const step = resolveNextQuestStep(m.id, rawCurrent);
-        target = step.target;
-        essenceReward = step.reward;
+        const res = applyLiveFloor(nonPlayoffsCount);
+        rawCurrent = res.current;
+        target = res.target;
+        essenceReward = res.reward;
         remaining = Math.max(0, target - rawCurrent);
         marketFilterUrl = `https://sorare.com/nba/market/auctions?rarity=${encodeURIComponent(rarity)}`;
         break;
       }
       case "draft-26": {
-        rawCurrent = draftCandidateCount;
-        const step = resolveNextQuestStep(m.id, rawCurrent);
-        target = step.target;
-        essenceReward = step.reward;
+        const res = applyLiveFloor(draftCandidateCount);
+        rawCurrent = res.current;
+        target = res.target;
+        essenceReward = res.reward;
         remaining = Math.max(0, target - rawCurrent);
         marketFilterUrl = `https://sorare.com/nba/market/auctions?rarity=${encodeURIComponent(rarity)}`;
         break;
       }
       case "full-collection":
       default: {
-        rawCurrent = completeTeamsCount;
-        const step = resolveNextQuestStep("full-collection", rawCurrent);
-        target = step.target;
-        essenceReward = step.reward;
+        const res = applyLiveFloor(completeTeamsCount);
+        rawCurrent = res.current;
+        target = res.target;
+        essenceReward = res.reward;
         const teamMissing = closestFullTeam
           ? Math.max(
               1,
@@ -447,6 +485,7 @@ export function evaluateLeagueQuests(
       closestTeamCostCents,
       marketFilterUrl,
       isTopOptimal: false,
+      ...(syncedFromSorare ? { syncedFromSorare: true } : {}),
       cheapestBuys,
     };
   });
@@ -500,6 +539,7 @@ export function evaluateLeagueQuests(
     bestOverallSummary,
     totalLiveQuestEssence,
     topQuestInstantCostCents,
+    syncedFromSorare: Boolean(liveProgress && Object.keys(liveProgress).length > 0),
   };
 }
 

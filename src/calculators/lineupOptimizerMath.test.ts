@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  annotateSeasonActivity,
   buildBudgetLineups,
   compareCurrentVsOptimalLineups,
   computeStarCost,
+  computeTeamOutUsageBoostMap,
   evaluateCardForLineup,
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
@@ -1264,5 +1266,71 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     });
     expect(exclusiveBuilt.lineups).toHaveLength(1);
     expect(exclusiveBuilt.lineups[0].slots.some((s) => s.evaluated.card.rarity === "unique")).toBe(false);
+  });
+
+  it("incorporates starter vs bench minutes reliability and teammate-OUT usage boost into projections and CV", () => {
+    const starter = makeCard("starter-1", "Heavy Minutes Starter", 30, 30, {
+      starCost: 3.0,
+      teamSlug: "oklahoma-city-thunder",
+      avgMinutes: 35,
+    });
+    const bench = makeCard("bench-1", "Low Minutes Bench", 30, 30, {
+      starCost: 3.0,
+      teamSlug: "oklahoma-city-thunder",
+      avgMinutes: 14,
+    });
+    const outStar = makeCard("out-star", "Star Out", 45, 45, {
+      starCost: 4.5,
+      teamSlug: "oklahoma-city-thunder",
+      avgMinutes: 36,
+    });
+    const injuries: Record<string, InjuryReportEntry> = {
+      "star out": {
+        playerName: "Star Out",
+        normalizedName: "star out",
+        teamName: "Oklahoma City Thunder",
+        status: "OUT",
+        rawStatus: "Out",
+        comment: "Rest",
+      },
+    };
+
+    const usageMap = computeTeamOutUsageBoostMap([starter, bench, outStar], injuries);
+    expect(usageMap["oklahoma-city-thunder"]).toBe(0.05);
+
+    const starterEval = evaluateCardForLineup(
+      starter,
+      "blended_smart",
+      new Map(),
+      injuries,
+      {},
+      undefined,
+      { usageBoostPctByTeam: usageMap },
+    );
+    const benchEval = evaluateCardForLineup(
+      bench,
+      "blended_smart",
+      new Map(),
+      injuries,
+      {},
+      undefined,
+      { usageBoostPctByTeam: usageMap },
+    );
+
+    expect(starterEval.effectiveScore).toBeGreaterThan(benchEval.effectiveScore);
+    expect(starterEval.cv).toBeLessThan(benchEval.cv);
+    expect(starterEval.upsideTags.some((t) => t.includes("Usage +5%"))).toBe(true);
+    expect(benchEval.riskTags.some((t) => t.includes("Low MPG"))).toBe(true);
+
+    // Annotate attaches avgMinutes onto cards when full season stats (>200 entries) are supplied
+    const largeStats: Record<string, { gamesPlayed: number; avgMinutes: number }> = {
+      "heavy minutes starter": { gamesPlayed: 42, avgMinutes: 34.8 },
+    };
+    for (let i = 0; i < 205; i += 1) {
+      largeStats[`filler player ${i}`] = { gamesPlayed: 30, avgMinutes: 22 };
+    }
+    const annotated = annotateSeasonActivity([starter], largeStats);
+    expect(annotated[0].avgMinutes).toBe(34.8);
+    expect(annotated[0].seasonGamesPlayed).toBe(42);
   });
 });

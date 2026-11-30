@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildSetTeams, rankDailyPickerCandidates } from "./commonSetMath";
+import {
+  buildSetTeams,
+  normalizeSetSoloTiming,
+  rankDailyPickerCandidates,
+} from "./commonSetMath";
 import { computeStarCost } from "./lineupOptimizerMath";
 import type { GalleryCard, InjuryReportEntry } from "../shared/types";
 
@@ -121,5 +125,58 @@ describe("commonSetMath", () => {
       disjointAcrossTeams: true,
     });
     expect(squad8.squadTeams).toHaveLength(8);
+  });
+
+  it("normalizes legacy timing keys, stretches all_days across GW teams, and protects 16-star anchors from duplicate copies", () => {
+    expect(normalizeSetSoloTiming("today_first")).toBe("today_tomorrow");
+    expect(normalizeSetSoloTiming("any_day")).toBe("all_days");
+    expect(normalizeSetSoloTiming("all_days")).toBe("all_days");
+
+    const star45 = makeCommon("anchor-gw", "GW Anchor", 43, 45, 48);
+    star45.teamSlug = "denver-nuggets";
+    star45.starCost = 4.5;
+    const star40 = makeCommon("coanchor-gw", "GW CoAnchor", 38, 40, 42);
+    star40.teamSlug = "dallas-mavericks";
+    star40.starCost = 4.0;
+
+    // 40 duplicate copies of low-star today players + strong GW players on later teams
+    const dups: GalleryCard[] = Array.from({ length: 40 }, (_, idx) => ({
+      ...makeCommon("dup-low", "Dup Low", 16, 17, 21),
+      slug: `dup-low-${idx}`,
+      teamSlug: "boston-celtics",
+      starCost: 1.5,
+    }));
+    const todayStarters: GalleryCard[] = [
+      { ...makeCommon("t1", "Today One", 22, 23, 24), teamSlug: "boston-celtics", starCost: 2.5 },
+      { ...makeCommon("t2", "Today Two", 22, 23, 24), teamSlug: "miami-heat", starCost: 2.5 },
+      { ...makeCommon("t3", "Today Three", 22, 23, 24), teamSlug: "phoenix-suns", starCost: 2.5 },
+      { ...makeCommon("t4", "Today Four", 22, 23, 24), teamSlug: "miami-heat", starCost: 2.5 },
+    ];
+
+    const gwRes = buildSetTeams([star45, star40, ...dups, ...todayStarters], {
+      mode: "solo",
+      teamCount: 2,
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: { "boston-celtics": 1, "miami-heat": 1, "phoenix-suns": 1 },
+      allGamesPerTeam: {
+        "boston-celtics": 1,
+        "miami-heat": 1,
+        "phoenix-suns": 1,
+        "denver-nuggets": 1,
+        "dallas-mavericks": 1,
+      },
+      excludeOut: true,
+      disjointAcrossTeams: true,
+      soloTiming: "all_days",
+      todayTeamSlugs: ["boston-celtics", "miami-heat", "phoenix-suns"],
+      laterTeamSlugs: [],
+    });
+
+    const topSlugs = gwRes.soloTeams[0]?.lineup.slots.map((s) => s.evaluated.card.playerSlug) ?? [];
+    expect(topSlugs).toContain("anchor-gw");
+    expect(topSlugs).toContain("coanchor-gw");
+    expect(gwRes.soloTeams[0]?.lineup.totalStars).toBeGreaterThanOrEqual(15);
   });
 });

@@ -114,7 +114,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
             <tr className="text-left text-slate-500">
               <th className="font-medium">Pack</th>
               <th className="font-medium">Price</th>
-              <th className="font-medium" title="Chance of at least one 3★+ card (Daily Boost: collect a 3-stars player)">
+              <th className="font-medium" title="Chance of at least one 3★+ card from this pack">
                 3★+
               </th>
               <th className="font-medium">4★+</th>

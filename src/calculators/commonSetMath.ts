@@ -3,8 +3,10 @@ import type {
   InjuryReportEntry,
   InjuryStatus,
   ProjectionSource,
+  TeamSlateSchedule,
 } from "../shared/types";
 import {
+  computeTeamOutUsageBoostMap,
   evaluateCardForLineup,
   generateTopLineups,
   normalCdf,
@@ -65,10 +67,30 @@ export interface SetTeamStepOdds {
   hitPct: number;
 }
 
-/** When Solo players should play: a stage finishes as soon as the scores reach its target. */
-export type SetSoloTiming = "today_only" | "today_first" | "any_day";
-/** Ranking weight for players who play after today in "today first" mode. */
-export const SET_SOLO_LATER_WEIGHT = 0.8;
+/** When Set lineups should play: today only, today + tomorrow, or stretched across all GW days (`today_first` / `any_day` kept as legacy aliases). */
+export type SetSoloTiming =
+  | "today_only"
+  | "today_tomorrow"
+  | "all_days"
+  | "today_first"
+  | "any_day";
+/** Gentle tie-break weight for tomorrow players in "today_tomorrow" mode without sacrificing strong starters. */
+export const SET_SOLO_LATER_WEIGHT = 0.96;
+
+/** Migrates legacy saved timing preferences (`today_first` -> `today_tomorrow`, `any_day` -> `all_days`). */
+export function normalizeSetSoloTiming(raw: string | null | undefined): SetSoloTiming {
+  if (raw === "today_only") return "today_only";
+  if (raw === "today_tomorrow" || raw === "today_first") return "today_tomorrow";
+  if (raw === "all_days" || raw === "any_day") return "all_days";
+  return "today_only";
+}
+
+function buildCapSlackNote(lineup: SuggestedLineup): string | null {
+  if (!lineup.capLimit || lineup.capUsed >= lineup.capLimit) return null;
+  const left = Math.round((lineup.capLimit - lineup.capUsed) * 10) / 10;
+  if (left <= 0) return null;
+  return `Optimal under ${lineup.capLimit}★: unused ${left}★ did not beat this lineup projection`;
+}
 
 export interface SetSoloTeam {
   lineup: SuggestedLineup;
@@ -86,6 +108,7 @@ export interface SetSoloTeam {
   /** Average card power bonus across the 5 cards (%). */
   avgBoostPct: number;
   stepOdds: SetTeamStepOdds[];
+  capSlackNote?: string | null;
 }
 
 export interface SetSquadTeam {
@@ -96,6 +119,7 @@ export interface SetSquadTeam {
   p90Ceiling: number;
   avgBoostPct: number;
   contributionOdds: SetTeamStepOdds[];
+  capSlackNote?: string | null;
 }
 
 export interface DailyPickerOptions {
@@ -250,6 +274,7 @@ function toSoloTeam(
       target,
       hitPct: Math.round(probabilityAtLeast(projectedTotal, sd, target)),
     })),
+    capSlackNote: buildCapSlackNote(lineup),
   };
 }
 
@@ -272,6 +297,7 @@ function toSquadTeam(lineup: SuggestedLineup): SetSquadTeam {
       target,
       hitPct: Math.round(probabilityAtLeast(projectedTotal, sd, target)),
     })),
+    capSlackNote: buildCapSlackNote(lineup),
   };
 }
 
@@ -290,6 +316,14 @@ export function buildSetTeams(
     customProjectionsRaw: string;
     injuriesByName: Record<string, InjuryReportEntry>;
     gamesPerTeam: Record<string, number>;
+    /** Full Game Week schedule counts per team, used when timing is `all_days`. */
+    allGamesPerTeam?: Record<string, number>;
+    /** Schedule metadata per team (Vegas ITT, B2B, opponents) for Set projections & variance. */
+    scheduleByTeam?: Record<string, TeamSlateSchedule>;
+    /** Season average minutes per normalized player name. */
+    avgMinutesByName?: Record<string, number>;
+    /** Teammate-OUT usage boost pct per team slug. */
+    usageBoostPctByTeam?: Record<string, number>;
     excludeOut: boolean;
     excludeQuestionable?: boolean;
     disjointAcrossTeams: boolean;
@@ -297,11 +331,11 @@ export function buildSetTeams(
     excludedCardSlugs?: string[];
     /** Optional Set slug filter (e.g. "divination") to restrict cards to a specific Set. */
     setSlugFilter?: string | null;
-    /** Solo timing (default today_only): which game days count and how they rank. */
+    /** Game days timing (default today_only): today_only, today_tomorrow, or all_days (GW stretch). */
     soloTiming?: SetSoloTiming;
     /** Teams with a game today (before the next 07:00 UTC reset). */
     todayTeamSlugs?: string[];
-    /** Teams with a game in the next daily window (tomorrow), for today_first / any_day. */
+    /** Teams with a game in the next daily window (tomorrow), for today_tomorrow / all_days. */
     laterTeamSlugs?: string[];
   },
 ): SetAutoBuildResult {
@@ -311,19 +345,42 @@ export function buildSetTeams(
     ? commonCards.filter((c) => extractSetSlugFromCard(c) === cleanSetFilter)
     : commonCards;
 
-  if (options.mode === "solo") {
-    const timing = options.soloTiming ?? "today_only";
-    const today = options.todayTeamSlugs ?? [];
-    const later = options.laterTeamSlugs ?? [];
-    const todaySet = today.length > 0 ? new Set(today) : null;
-    let soloGames = options.gamesPerTeam;
-    let weights: Record<string, number> | undefined;
-    if (timing !== "today_only" && (today.length > 0 || later.length > 0)) {
-      soloGames = Object.fromEntries([...today, ...later].map((t) => [t, 1]));
-      if (timing === "today_first") {
-        weights = Object.fromEntries(later.filter((t) => !todaySet?.has(t)).map((t) => [t, SET_SOLO_LATER_WEIGHT]));
-      }
+  const timing = normalizeSetSoloTiming(options.soloTiming);
+  const today = options.todayTeamSlugs ?? [];
+  const later = options.laterTeamSlugs ?? [];
+  const todaySet = today.length > 0 ? new Set(today) : null;
+
+  let activeGames: Record<string, number> = options.gamesPerTeam;
+  let weights: Record<string, number> | undefined;
+
+  if (timing === "all_days") {
+    const mergedAll: Record<string, number> = {
+      ...(options.allGamesPerTeam ?? options.gamesPerTeam),
+    };
+    for (const t of [...today, ...later]) {
+      if ((mergedAll[t] ?? 0) < 1) mergedAll[t] = 1;
     }
+    if (Object.keys(mergedAll).length > 0) {
+      activeGames = mergedAll;
+    }
+  } else if (timing === "today_tomorrow" && (today.length > 0 || later.length > 0)) {
+    activeGames = Object.fromEntries([...today, ...later].map((t) => [t, 1]));
+    if (options.mode === "solo") {
+      weights = Object.fromEntries(
+        later.filter((t) => !todaySet?.has(t)).map((t) => [t, SET_SOLO_LATER_WEIGHT]),
+      );
+    }
+  }
+
+  const usageBoostPctByTeam =
+    options.usageBoostPctByTeam ??
+    computeTeamOutUsageBoostMap(filteredPool, options.injuriesByName);
+  const evalExtra = {
+    avgMinutesByName: options.avgMinutesByName,
+    usageBoostPctByTeam,
+  };
+
+  if (options.mode === "solo") {
     const excludedSet = new Set(options.excludedCardSlugs ?? []);
     const customMap = parseCustomProjections(options.customProjectionsRaw);
     const evaluatedPool = filteredPool
@@ -334,7 +391,9 @@ export function buildSetTeams(
           options.projectionSource,
           customMap,
           options.injuriesByName,
-          soloGames,
+          activeGames,
+          options.scheduleByTeam,
+          evalExtra,
         ),
       )
       .filter(
@@ -367,7 +426,10 @@ export function buildSetTeams(
       projectionSource: options.projectionSource,
       customProjectionsRaw: options.customProjectionsRaw,
       injuriesByName: options.injuriesByName,
-      gamesPerTeam: soloGames,
+      gamesPerTeam: activeGames,
+      scheduleByTeam: options.scheduleByTeam,
+      avgMinutesByName: options.avgMinutesByName,
+      usageBoostPctByTeam,
       scoreWeightByTeam: weights,
       excludeOut: options.excludeOut,
       excludeQuestionable: Boolean(options.excludeQuestionable),
@@ -388,7 +450,9 @@ export function buildSetTeams(
       soloTeams: teamsRes.lineups
         .map((l) => toSoloTeam(l, todaySet, weights))
         .sort((x, y) =>
-          timing === "today_first" ? y.todayProjected - x.todayProjected || y.projectedTotal - x.projectedTotal : y.projectedTotal - x.projectedTotal,
+          timing === "today_tomorrow"
+            ? y.projectedTotal - x.projectedTotal || y.todayProjected - x.todayProjected
+            : y.projectedTotal - x.projectedTotal,
         ),
       activePoolCount: evaluatedPool.length,
     };
@@ -403,7 +467,10 @@ export function buildSetTeams(
     projectionSource: options.projectionSource,
     customProjectionsRaw: options.customProjectionsRaw,
     injuriesByName: options.injuriesByName,
-    gamesPerTeam: options.gamesPerTeam,
+    gamesPerTeam: activeGames,
+    scheduleByTeam: options.scheduleByTeam,
+    avgMinutesByName: options.avgMinutesByName,
+    usageBoostPctByTeam,
     excludeOut: options.excludeOut,
     excludeQuestionable: Boolean(options.excludeQuestionable),
     inSeasonOnly: false,

@@ -270,6 +270,10 @@ export interface AutoBuildOptions {
   benchmarkSeasonScope?: "in_season" | "classic" | "arena";
   /** Per-team slate schedule (games, B2B) for edit-focus notes. */
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
+  /** Optional season avg NBA minutes per normalized player name for role reliability & variance. */
+  avgMinutesByName?: Record<string, number>;
+  /** Optional teammate-OUT usage boost pct per NBA team slug (auto-derived if omitted). */
+  usageBoostPctByTeam?: Record<string, number>;
   /** Live Instant Buy / auction listings for buy-target notes. */
   marketListings?: BargainListing[];
   targets?: {
@@ -329,10 +333,50 @@ export function isInactiveThisSeason(card: Pick<GalleryCard, "seasonGamesPlayed"
  */
 export function annotateSeasonActivity<T extends GalleryCard>(
   cards: T[],
-  gamesByName: Record<string, { gamesPlayed: number }>,
+  gamesByName: Record<string, { gamesPlayed: number; avgMinutes?: number | null }>,
 ): T[] {
   if (Object.keys(gamesByName).length < 200) return cards;
-  return cards.map((c) => ({ ...c, seasonGamesPlayed: gamesByName[normalizePlayerName(c.playerName)]?.gamesPlayed ?? 0 }));
+  return cards.map((c) => {
+    const entry = gamesByName[normalizePlayerName(c.playerName)];
+    return {
+      ...c,
+      seasonGamesPlayed: entry?.gamesPlayed ?? 0,
+      ...(typeof entry?.avgMinutes === "number" && Number.isFinite(entry.avgMinutes)
+        ? { avgMinutes: entry.avgMinutes }
+        : {}),
+    };
+  });
+}
+
+/**
+ * Computes conservative teammate-OUT usage redistribution boost (0.05 for 1 OUT star, 0.08 for 2+)
+ * per NBA team slug so healthy starters playing increased role get sharper projections.
+ */
+export function computeTeamOutUsageBoostMap(
+  cards: GalleryCard[],
+  injuriesByName: Record<string, InjuryReportEntry>,
+): Record<string, number> {
+  const outStarsByTeam = new Map<string, Set<string>>();
+  for (const c of cards) {
+    if (!c.teamSlug) continue;
+    const norm = normalizePlayerName(c.playerName);
+    const inj = injuriesByName[norm];
+    if (inj?.status !== "OUT" && inj?.status !== "DOUBTFUL") continue;
+    const isHighUsage =
+      c.starCost >= 3.5 || (c.l10 ?? 0) >= 32 || (c.avgMinutes ?? 0) >= 30;
+    if (!isHighUsage) continue;
+    let set = outStarsByTeam.get(c.teamSlug);
+    if (!set) {
+      set = new Set<string>();
+      outStarsByTeam.set(c.teamSlug, set);
+    }
+    set.add(c.playerSlug);
+  }
+  const out: Record<string, number> = {};
+  for (const [team, players] of outStarsByTeam) {
+    out[team] = players.size >= 2 ? 0.08 : 0.05;
+  }
+  return out;
 }
 
 export function evaluateStarTierShift(
@@ -492,11 +536,27 @@ function buildCardAnalytics(args: {
   context: SlateContext;
   l5: number | null;
   l10: number | null;
+  avgMinutes?: number | null;
+  usageBoostPct?: number;
+  minutesHaircutApplied?: boolean;
 }): Pick<
   EvaluatedLineupCard,
   "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
 > {
-  const { card, effectiveScore, injuryStatus, gamesInSlate, noGame, staleZeroProjActiveForm, context, l5, l10 } = args;
+  const {
+    card,
+    effectiveScore,
+    injuryStatus,
+    gamesInSlate,
+    noGame,
+    staleZeroProjActiveForm,
+    context,
+    l5,
+    l10,
+    avgMinutes = null,
+    usageBoostPct = 0,
+    minutesHaircutApplied = false,
+  } = args;
   const riskTags: string[] = [];
   const upsideTags: string[] = [];
   if (noGame) riskTags.push("0G: no game this slate");
@@ -514,20 +574,31 @@ function buildCardAnalytics(args: {
   if (context.impliedTeamTotal !== null && context.impliedTeamTotal < LEAGUE_AVG_TEAM_TOTAL - 6) {
     riskTags.push(`Low implied team total (${context.impliedTeamTotal.toFixed(1)})`);
   }
+  if (minutesHaircutApplied && avgMinutes !== null) {
+    riskTags.push(`Low MPG (${avgMinutes.toFixed(0)}m)`);
+  }
   if (gamesInSlate >= 2) upsideTags.push(`${gamesInSlate}G slate`);
   if (context.impliedTeamTotal !== null && context.impliedTeamTotal > LEAGUE_AVG_TEAM_TOTAL + 6) {
     upsideTags.push(`High implied team total (${context.impliedTeamTotal.toFixed(1)})`);
   }
+  if (avgMinutes !== null && avgMinutes >= 32 && !noGame) {
+    upsideTags.push(`Starter ${Math.round(avgMinutes)}m`);
+  }
+  if (usageBoostPct > 0 && !noGame) {
+    upsideTags.push(`Usage +${Math.round(usageBoostPct * 100)}% (star OUT)`);
+  }
   if (l5 !== null && l10 !== null && l10 > 0 && l5 >= l10 * 1.15) upsideTags.push("Hot form (L5 > L10)");
 
-  // Bench / low-minute players and uncertain situations swing more.
+  // Bench / low-minute players swing more; heavy-minute starters (32+ MPG) hold steadier floors.
   let cv = BASE_PLAYER_CV;
   if ((l10 ?? 0) < 15) cv += 0.1;
+  if (avgMinutes !== null && avgMinutes >= 32) cv -= 0.04;
+  else if (avgMinutes !== null && avgMinutes > 0 && avgMinutes < 18) cv += 0.07;
   if (staleZeroProjActiveForm) cv += 0.15;
   if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
   if (context.backToBack) cv += 0.05;
   if (context.blowout) cv += 0.05;
-  cv = Math.round(cv * 100) / 100;
+  cv = Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
 
   let p10Floor = 0;
   let p50Median = 0;
@@ -601,6 +672,10 @@ export function evaluateCardForLineup(
   injuriesByName: Record<string, InjuryReportEntry>,
   gamesPerTeam: Record<string, number>,
   scheduleByTeam?: Record<string, TeamSlateSchedule>,
+  extra?: {
+    avgMinutesByName?: Record<string, number>;
+    usageBoostPctByTeam?: Record<string, number>;
+  },
 ): EvaluatedLineupCard {
   const normName = normalizePlayerName(card.playerName);
   const injury = injuriesByName[normName] ?? null;
@@ -712,8 +787,50 @@ export function evaluateCardForLineup(
   // When per-game order stats already folded Vegas/B2B into peakMult, avoid double-counting.
   const appliedVegasMult = usePerGameOrderStats ? 1 : context.vegasMultiplier;
   const appliedRestMult = usePerGameOrderStats ? 1 : context.restMultiplier;
+
+  const avgMinutes =
+    typeof card.avgMinutes === "number" && Number.isFinite(card.avgMinutes)
+      ? card.avgMinutes
+      : (extra?.avgMinutesByName?.[normName] ?? null);
+  let minutesMult = 1;
+  let minutesHaircutApplied = false;
+  let usageBoostPct = 0;
+
+  if (projectionSource === "blended_smart" && injuryAdjustedBase > 0) {
+    if (avgMinutes !== null && avgMinutes >= 32) {
+      minutesMult = 1.02;
+    } else if (
+      avgMinutes !== null &&
+      avgMinutes > 0 &&
+      avgMinutes < 18 &&
+      !(sorareProj !== null && l10 !== null && l10 > 0 && sorareProj >= l10 * 1.15)
+    ) {
+      minutesMult = 0.94;
+      minutesHaircutApplied = true;
+    }
+
+    const teamBoost = card.teamSlug ? (extra?.usageBoostPctByTeam?.[card.teamSlug] ?? 0) : 0;
+    const isRotationPlayer =
+      (avgMinutes !== null && avgMinutes >= 22) ||
+      card.starCost >= 2.0 ||
+      (l10 !== null && l10 >= 22);
+    if (
+      teamBoost > 0 &&
+      injuryStatus !== "OUT" &&
+      injuryStatus !== "DOUBTFUL" &&
+      isRotationPlayer
+    ) {
+      usageBoostPct = teamBoost;
+    }
+  }
+
   const effectiveScore =
-    injuryAdjustedBase * card.powerMultiplier * appliedVegasMult * appliedRestMult;
+    injuryAdjustedBase *
+    card.powerMultiplier *
+    appliedVegasMult *
+    appliedRestMult *
+    minutesMult *
+    (1 + usageBoostPct);
   const analytics = buildCardAnalytics({
     card,
     effectiveScore,
@@ -724,6 +841,9 @@ export function evaluateCardForLineup(
     context,
     l5,
     l10,
+    avgMinutes,
+    usageBoostPct,
+    minutesHaircutApplied,
   });
 
   return {
@@ -962,6 +1082,12 @@ export function generateTopLineups(
 
   const lockedSet = new Set(options.lockedCardSlugs ?? []);
   const excludedSet = new Set(options.excludedCardSlugs ?? []);
+  const effectiveUsageBoostByTeam =
+    options.usageBoostPctByTeam ?? computeTeamOutUsageBoostMap(cards, options.injuriesByName);
+  const evalExtra = {
+    avgMinutesByName: options.avgMinutesByName,
+    usageBoostPctByTeam: effectiveUsageBoostByTeam,
+  };
   const evaluatedPool = cards
     .filter((card) => {
       // Sealed (Vault) cards cannot be played on Sorare.
@@ -991,6 +1117,7 @@ export function generateTopLineups(
         options.injuriesByName,
         options.gamesPerTeam,
         options.scheduleByTeam,
+        evalExtra,
       ),
     )
     .map((ev) => {
@@ -1026,19 +1153,19 @@ export function generateTopLineups(
     ev.effectiveScore + 0.5 * Z90 * cardSigma(ev);
 
   const maxToFind = Math.max(1, Math.min(10, options.maxLineups));
-  const targetPoolSize = Math.max(40, maxToFind * 5 + 16);
+  const targetPoolSize = Math.min(68, Math.max(44, maxToFind * 6 + 22));
 
-  // Deduplicate by player when not stacking identical players, and keep low-star/L10
-  // enablers even if ranked outside the top raw-score slice so capped formats stay optimal.
-  let basePool = evaluatedPool;
-  if (!options.disjointAcrossLineups) {
-    const seenPlayers = new Set<string>();
-    basePool = evaluatedPool.filter((ev) => {
-      if (seenPlayers.has(ev.card.playerSlug)) return false;
-      seenPlayers.add(ev.card.playerSlug);
-      return true;
-    });
-  }
+  // Cap copies per player: 1 when reusing players across lineups, or at most `maxToFind` when
+  // disjoint across lineups so duplicate Common copies never crowd out star anchors in the DFS pool.
+  const copyLimit = options.disjointAcrossLineups ? maxToFind : 1;
+  const copyCounts = new Map<string, number>();
+  const basePool = evaluatedPool.filter((ev) => {
+    if (lockedSet.has(ev.card.slug)) return true;
+    const prev = copyCounts.get(ev.card.playerSlug) ?? 0;
+    if (prev >= copyLimit) return false;
+    copyCounts.set(ev.card.playerSlug, prev + 1);
+    return true;
+  });
 
   // Order candidate pool by the active strategy so DFS finds strong solutions first and
   // keeps strategy-relevant players inside targetPoolSize.
@@ -1051,14 +1178,32 @@ export function generateTopLineups(
 
   const head = strategyPool.slice(0, targetPoolSize);
   const headSlugs = new Set(head.map((ev) => ev.card.slug));
-  const lockedExtras = strategyPool.filter(
-    (ev) => lockedSet.has(ev.card.slug) && !headSlugs.has(ev.card.slug),
+  const addPoolExtras = (items: EvaluatedLineupCard[]) => {
+    const added: EvaluatedLineupCard[] = [];
+    for (const ev of items) {
+      if (headSlugs.has(ev.card.slug)) continue;
+      headSlugs.add(ev.card.slug);
+      added.push(ev);
+    }
+    return added;
+  };
+  const lockedExtras = addPoolExtras(strategyPool.filter((ev) => lockedSet.has(ev.card.slug)));
+  const budgetEnablers = addPoolExtras(
+    strategyPool.filter((ev) => ev.card.starCost <= 2.0).slice(0, 14),
   );
-  for (const ev of lockedExtras) headSlugs.add(ev.card.slug);
-  const budgetEnablers = strategyPool
-    .filter((ev) => !headSlugs.has(ev.card.slug) && ev.card.starCost <= 2.0)
-    .slice(0, 8);
-  const pool = [...head, ...lockedExtras, ...budgetEnablers];
+  const starAnchors = addPoolExtras(
+    strategyPool.filter((ev) => ev.card.starCost >= 3.5).slice(0, 12),
+  );
+  const valuePerStar = addPoolExtras(
+    [...strategyPool]
+      .sort(
+        (a, b) =>
+          b.effectiveScore / Math.max(1, b.card.starCost) -
+          a.effectiveScore / Math.max(1, a.card.starCost),
+      )
+      .slice(0, 10),
+  );
+  const pool = [...head, ...lockedExtras, ...budgetEnablers, ...starAnchors, ...valuePerStar];
 
   const buildSuffixExtremesSum = (vals: number[], takeLargest: boolean): Float64Array => {
     const len = vals.length;
@@ -1114,6 +1259,7 @@ export function generateTopLineups(
     }
 
     let bestObjective = Number.NEGATIVE_INFINITY;
+    let bestStars = -1;
     let bestCombo: EvaluatedLineupCard[] | null = null;
     const seenLineupSignatures = new Set(
       lineups.map((l) =>
@@ -1232,7 +1378,7 @@ export function generateTopLineups(
             Math.round(
               (currentScoreSum + chosenMaxEff * (captainBonusPct / 100)) * 10,
             ) / 10;
-          if (approxTotal <= bestObjective) return;
+          if (approxTotal < bestObjective - 0.15) return;
         }
 
         const sig = chosen
@@ -1250,8 +1396,14 @@ export function generateTopLineups(
           const sd = Math.sqrt(computeLineupVariance(built.slots, options.scheduleByTeam));
           objective = built.totalScore + Z90 * sd;
         }
-        if (objective > bestObjective) {
-          bestObjective = objective;
+        const betterObj = objective > bestObjective;
+        const nearTieHigherStars =
+          starCap !== null &&
+          objective >= bestObjective - 0.15 &&
+          built.totalStars > bestStars;
+        if (betterObj || nearTieHigherStars) {
+          bestObjective = Math.max(bestObjective, objective);
+          bestStars = built.totalStars;
           bestCombo = [...chosen];
         }
         return;
@@ -1263,7 +1415,7 @@ export function generateTopLineups(
       const maxEffPotential = Math.max(chosenMaxEff, topEffSum[suffixBase + 1]);
       const capBonusUpper = maxEffPotential * (captainBonusPct / 100);
       const maxTotalScore =
-        currentScoreSum + topEffSum[suffixBase + remainingNeed] + capBonusUpper + 0.05;
+        currentScoreSum + topEffSum[suffixBase + remainingNeed] + capBonusUpper + 0.2;
 
       if (strategy === "proj") {
         if (maxTotalScore <= bestObjective) return;

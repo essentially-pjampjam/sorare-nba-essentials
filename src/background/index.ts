@@ -22,6 +22,7 @@ import {
   DEFAULT_SETTINGS,
   FAST_MODE_REQUESTS_PER_MINUTE,
   FAST_MODE_SPACING_MS,
+  getActiveNbaSeasonYear,
   LEGACY_TEAM_PRESET_RULE_IDS,
   MAX_REQUESTS_PER_MINUTE,
   MIN_REQUEST_SPACING_MS,
@@ -55,9 +56,11 @@ import type {
   DailyPickerPool,
   GalleryCard,
   GalleryResult,
+  LiveCollectQuestProgress,
   MissingSlot,
   PortfolioPnlResult,
   PortfolioRarityScope,
+  QuestCardSummary,
   Rarity,
   ScanProgress,
   ScanResult,
@@ -133,6 +136,8 @@ const PENDING_TAB_KEY = "jamassist_pending_tab";
 const PENDING_LINEUP_HUD_KEY = "jamassist_pending_lineup_hud";
 const PENDING_SCRAP_HUD_KEY = "jamassist_pending_scrap_hud";
 const SCRAP_ESSENCE_CACHE_KEY = "jamassist_scrap_essence_cache_v1";
+const COLLECT_QUEST_PROGRESS_KEY = "jamassist_collect_quest_progress_v1";
+const QUEST_HIGHWATER_CARDS_KEY = "jamassist_quest_first_owner_history_v1";
 const OVERLAY_LOOKUP_KEY = "jamassist_overlay_lookup_v1";
 const WATCHLIST_ALARM_NAME = "jamassist-watchlist-sniper";
 const COOLDOWN_KEY = "jamassist_cooldown_until";
@@ -150,6 +155,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "SORARE_PAGE_CONTEXT",
   "SYNC_DAILIES_FROM_OPEN_TABS",
   "DETECTED_ESSENCE_FROM_CONTENT",
+  "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
   "DETECTED_WALLET_FROM_CONTENT",
   "DETECTED_LINEUPS_FROM_CONTENT",
   "CLOUD_FETCH_PUBLIC_TAGS",
@@ -771,6 +777,107 @@ function cancelActiveScan(): void {
   queue.clearPending("Superseded or cancelled by user");
 }
 
+async function getLiveCollectQuestProgress(
+  username: string,
+  rarity: Rarity,
+): Promise<LiveCollectQuestProgress | null> {
+  const key = `${username.trim().toLowerCase()}:${rarity}`;
+  try {
+    const raw = await chrome.storage.local.get(COLLECT_QUEST_PROGRESS_KEY);
+    const map =
+      (raw[COLLECT_QUEST_PROGRESS_KEY] as Record<string, LiveCollectQuestProgress> | undefined) ??
+      {};
+    return map[key] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function upsertLiveCollectQuestProgress(
+  incoming: LiveCollectQuestProgress,
+  fallbackUser?: string,
+): Promise<LiveCollectQuestProgress | null> {
+  const cleanUser = (incoming.username ?? fallbackUser ?? "").trim().toLowerCase();
+  if (!cleanUser || !incoming.quests || Object.keys(incoming.quests).length === 0) {
+    return null;
+  }
+  const key = `${cleanUser}:${incoming.rarity}`;
+  try {
+    const raw = await chrome.storage.local.get(COLLECT_QUEST_PROGRESS_KEY);
+    const map =
+      (raw[COLLECT_QUEST_PROGRESS_KEY] as Record<string, LiveCollectQuestProgress> | undefined) ??
+      {};
+    const prev = map[key];
+    const mergedQuests: LiveCollectQuestProgress["quests"] = { ...(prev?.quests ?? {}) };
+    for (const [qId, entry] of Object.entries(incoming.quests)) {
+      if (!entry || typeof entry.current !== "number" || !Number.isFinite(entry.current)) continue;
+      const oldEntry = mergedQuests[qId];
+      if (!oldEntry || entry.current >= oldEntry.current) {
+        mergedQuests[qId] = {
+          current: Math.max(0, Math.floor(entry.current)),
+          ...(typeof entry.target === "number" && entry.target > 0 ? { target: Math.floor(entry.target) } : {}),
+          ...(typeof entry.rewardEssence === "number" && entry.rewardEssence > 0 ? { rewardEssence: Math.floor(entry.rewardEssence) } : {}),
+          ...(entry.label ? { label: entry.label } : {}),
+        };
+      }
+    }
+    const next: LiveCollectQuestProgress = {
+      quests: mergedQuests,
+      rarity: incoming.rarity,
+      username: cleanUser,
+      syncedAt: incoming.syncedAt || Date.now(),
+      source: incoming.source,
+    };
+    map[key] = next;
+    await chrome.storage.local.set({ [COLLECT_QUEST_PROGRESS_KEY]: map });
+    return next;
+  } catch {
+    return null;
+  }
+}
+
+async function mergeHighWaterFirstOwnerCards(
+  username: string,
+  rarity: Rarity,
+  freshCards: QuestCardSummary[],
+): Promise<QuestCardSummary[]> {
+  const key = `${username.trim().toLowerCase()}:${rarity}`;
+  const activeSeason = Math.max(
+    getActiveNbaSeasonYear(),
+    ...freshCards.map((c) => c.seasonYear),
+  );
+  const ownedPlayerSlugs = new Set(
+    freshCards
+      .filter((c) => c.seasonYear >= activeSeason && c.isFirstOwner)
+      .map((c) => c.playerSlug),
+  );
+  try {
+    const raw = await chrome.storage.local.get(QUEST_HIGHWATER_CARDS_KEY);
+    const map =
+      (raw[QUEST_HIGHWATER_CARDS_KEY] as Record<string, QuestCardSummary[]> | undefined) ?? {};
+    const existing = Array.isArray(map[key]) ? map[key] : [];
+    const byPlayer = new Map<string, QuestCardSummary>();
+    for (const c of existing) {
+      if (c && c.seasonYear >= activeSeason && c.isFirstOwner && c.playerSlug) {
+        byPlayer.set(c.playerSlug, c);
+      }
+    }
+    for (const c of freshCards) {
+      if (c && c.seasonYear >= activeSeason && c.isFirstOwner && c.playerSlug) {
+        byPlayer.set(c.playerSlug, c);
+      }
+    }
+    const mergedList = Array.from(byPlayer.values());
+    if (mergedList.length > 0) {
+      map[key] = mergedList;
+      await chrome.storage.local.set({ [QUEST_HIGHWATER_CARDS_KEY]: map });
+    }
+    return mergedList.filter((c) => !ownedPlayerSlugs.has(c.playerSlug));
+  } catch {
+    return [];
+  }
+}
+
 async function scanUserCollections(
   username: string,
   rarity: Rarity,
@@ -789,13 +896,22 @@ async function scanUserCollections(
   if (!forceRefresh) {
     const cached = await getCached<ScanResult>(cacheKey);
     if (cached) {
+      const [liveCollectProgress, soldFirstOwnerQuestCards] = await Promise.all([
+        getLiveCollectQuestProgress(cleanUser, rarity),
+        mergeHighWaterFirstOwnerCards(cleanUser, rarity, cached.value.questCards ?? []),
+      ]);
       broadcastProgress({
         phase: "done",
         completed: 1,
         total: 1,
         message: "Loaded from 10-minute cache",
       });
-      return { ...cached.value, fromCache: true };
+      return {
+        ...cached.value,
+        liveCollectProgress,
+        soldFirstOwnerQuestCards,
+        fromCache: true,
+      };
     }
     if (cacheOnly) {
       return null;
@@ -859,6 +975,10 @@ async function scanUserCollections(
   const questCards = !signal.aborted
     ? await sorareClient.fetchUserQuestCards(cleanUser, rarity, signal).catch(() => [])
     : [];
+  const [soldFirstOwnerQuestCards, liveCollectProgress] = await Promise.all([
+    mergeHighWaterFirstOwnerCards(cleanUser, rarity, questCards),
+    getLiveCollectQuestProgress(cleanUser, rarity),
+  ]);
 
   const stage1Result: ScanResult = {
     username: cleanUser,
@@ -870,6 +990,8 @@ async function scanUserCollections(
     marketPrices,
     pricedCollectionSlugs: [],
     questCards,
+    soldFirstOwnerQuestCards,
+    liveCollectProgress,
     liveSessionSynced: false,
     fetchedAt: Date.now(),
     fromCache: false,
@@ -2090,6 +2212,17 @@ async function handleMessage(
           });
         }
         return { ok: true, data: nextBalances };
+      }
+      case "DETECTED_COLLECT_QUESTS_FROM_CONTENT": {
+        const current = await loadSettings();
+        const saved = await upsertLiveCollectQuestProgress(msg.progress, current.username);
+        if (saved) {
+          broadcastMessage({
+            type: "COLLECT_QUESTS_UPDATED",
+            progress: saved,
+          });
+        }
+        return { ok: true, data: saved };
       }
       case "DETECTED_LINEUPS_FROM_CONTENT": {
         const rawList = Array.isArray(msg.lineups) ? msg.lineups : [];

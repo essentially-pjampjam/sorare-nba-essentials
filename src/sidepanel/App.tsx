@@ -37,14 +37,11 @@ import type {
   BargainListing,
   BargainMode,
   BargainsResult,
-  CardOwnershipRecord,
   CardTag,
   CraftPoolResult,
   Currency,
   EssenceMilestoneRule,
   GalleryResult,
-  PortfolioPnlResult,
-  ProProgressRecord,
   ProjectionSource,
   Rarity,
   SavedRosterPreset,
@@ -64,7 +61,6 @@ import {
   fetchCraftPool,
   fetchGalleryForLineups,
   getDetectedUsername,
-  getProProgressHistory,
   getSetPackAdvisor,
   getSettings,
   getUpdateStatus,
@@ -112,9 +108,6 @@ const SettingsModal = lazy(() =>
 const WhatsNewModal = lazy(() =>
   import("./components/WhatsNewModal").then((m) => ({ default: m.WhatsNewModal })),
 );
-const WrappedModal = lazy(() =>
-  import("./components/WrappedModal").then((m) => ({ default: m.WrappedModal })),
-);
 
 type ActiveTab = "collections" | "craft" | "lineups" | "bargains" | "gallery";
 
@@ -131,9 +124,6 @@ function getExtensionVersion(): string {
 export function App() {
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [updateState, setUpdateState] = useState<UpdateCheckState | null>(null);
-  const [showWrapped, setShowWrapped] = useState(false);
-  const [wrappedHistory, setWrappedHistory] = useState<ProProgressRecord[]>([]);
-  const [pnlRecords, setPnlRecords] = useState<CardOwnershipRecord[]>([]);
   const [usernameDraft, setUsernameDraft] = useState<string>("");
   const [detectedUsername, setDetectedUsername] = useState<string | null>(null);
   // Global Set | Pro mode (mirrors Sorare's own Set / Pro switch). Per-device convenience.
@@ -579,6 +569,13 @@ export function App() {
       (pageLineups) => {
         setGalleryResult((prev) =>
           prev && (!prev.username || prev.username === pageLineups.userSlug) ? { ...prev, pageLineups } : prev,
+        );
+      },
+      (collectProgress) => {
+        setScanResult((prev) =>
+          prev && prev.rarity === collectProgress.rarity
+            ? { ...prev, liveCollectProgress: collectProgress }
+            : prev,
         );
       },
     );
@@ -1699,22 +1696,6 @@ export function App() {
                   {formatRelativeAge(scanResult.fetchedAt)}
                 </span>
               )}
-              {isExperimentalBuild && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void getProProgressHistory()
-                      .then(setWrappedHistory)
-                      .catch(() => {});
-                    setShowWrapped(true);
-                  }}
-                  className="jam-wrapped-sparkle cursor-pointer text-[11px] text-white transition"
-                  title="Open your seasonal Sorare NBA Wrapped recap (WIP preview)"
-                >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-fuchsia-100" />
-                  <span>Wrapped</span>
-                </button>
-              )}
             </div>
           </div>
         </header>
@@ -1883,6 +1864,8 @@ export function App() {
               summary={analysis.summary}
               cardCounts={scanResult?.cardCounts ?? null}
               questCards={scanResult?.questCards ?? []}
+              soldFirstOwnerQuestCards={scanResult?.soldFirstOwnerQuestCards ?? []}
+              liveCollectProgress={scanResult?.liveCollectProgress ?? null}
               walletBalance={settings.walletBalance}
               bargains={
                 bargainsResult &&
@@ -2066,16 +2049,6 @@ export function App() {
                 );
                 void updateSettings({ savedRosters: next });
               }}
-              onOpenWrapped={
-                isExperimentalBuild
-                  ? () => {
-                      void getProProgressHistory()
-                        .then(setWrappedHistory)
-                        .catch(() => {});
-                      setShowWrapped(true);
-                    }
-                  : undefined
-              }
               energyBalance={settings.energyBalance ?? null}
               onUpdateEnergyBalance={(next) =>
                 void updateSettings({ energyBalance: next })
@@ -2164,22 +2137,9 @@ export function App() {
                 const next = setCardTagInMap(settings.cardTags ?? {}, cardSlug, tag);
                 void updateSettings({ cardTags: next });
               }}
-              onPnlLoaded={(pnl: PortfolioPnlResult) => {
-                setPnlRecords(pnl.records);
-              }}
               onGalleryUpdated={(nextGallery: GalleryResult) => {
                 setGalleryResult(nextGallery);
               }}
-              onOpenWrapped={
-                isExperimentalBuild
-                  ? () => {
-                      void getProProgressHistory()
-                        .then(setWrappedHistory)
-                        .catch(() => {});
-                      setShowWrapped(true);
-                    }
-                  : undefined
-              }
               starDisplayMode={settings.starDisplayMode ?? "vertical"}
             />
           </div>
@@ -2196,27 +2156,6 @@ export function App() {
           <WhatsNewModal
             version={version}
             onClose={() => setShowWhatsNew(false)}
-          />
-        )}
-
-        {isExperimentalBuild && showWrapped && (
-          <WrappedModal
-            open={showWrapped}
-            onClose={() => setShowWrapped(false)}
-            username={settings.username || galleryResult?.username || null}
-            progressHistory={wrappedHistory}
-            galleryCards={[
-              ...(galleryResult?.cards ?? []),
-              ...(galleryResult?.commonCards ?? []),
-            ]}
-            ownershipRecords={pnlRecords}
-            essenceByRarity={settings.essenceByRarity}
-            commonEssence={settings.commonEssence}
-            currency={settings.currency}
-            favoriteTeamSlug={settings.favoriteNbaTeamSlug ?? null}
-            onChangeFavoriteTeam={(slug) => {
-              void updateSettings({ favoriteNbaTeamSlug: slug });
-            }}
           />
         )}
 

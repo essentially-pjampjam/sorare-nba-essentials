@@ -1,6 +1,8 @@
 import type {
+  LiveCollectQuestProgress,
   PickerMissionsByMode,
   PickerMissionsSnapshot,
+  Rarity,
   RawDailyMissionSnapshot,
   RawPickerTaskSnapshot,
 } from "../shared/types";
@@ -8,6 +10,7 @@ import { recordSoloProgressToLedger } from "./wrappedHistoryStore";
 
 const PICKER_MISSIONS_KEY = "picker_missions_v1";
 const CONTENT_FLAGS_KEY = "jamassist_content_flags_v1";
+const COLLECT_QUEST_PROGRESS_KEY = "jamassist_collect_quest_progress_v1";
 
 function lastDailyResetMs(nowMs = Date.now()): number {
   const d = new Date(nowMs);
@@ -27,6 +30,7 @@ export interface PageMissionsReadResult {
     highestTarget: number;
     stagesWon: number;
   } | null;
+  collectProgress?: LiveCollectQuestProgress | null;
 }
 
 /**
@@ -333,8 +337,11 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     const slug = String(t.taskConfigSlug ?? t.slug ?? "").trim();
     const combined = `${slug} ${title} ${description}`.toLowerCase();
 
-    // Exclude weekly/shop bronze+ counters and season-long collection tracks
-    if (/bought.?packs|bronze\+|league.?collect|full.?collection|draft\s*26|non.?playoff|conference\s*final/i.test(combined)) {
+    // Exclude weekly/shop bronze+ counters, non-existent Daily Boost prompts, and season-long collection tracks
+    if (
+      /bought.?packs|bronze\+|league.?collect|full.?collection|draft\s*26|non.?playoff|conference\s*final/i.test(combined) ||
+      /\b(?:daily[\s_-]*boost|card[\s_-]*boost|xp[\s_-]*boost|boost[\s_-]*(?:a[\s_-]*)?card|use[\s_-]*boost)\b/i.test(combined)
+    ) {
       continue;
     }
 
@@ -465,7 +472,95 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     }
   }
 
-  if (tasks.length === 0 && dailyMissions.length === 0 && setSoloSubmitted === null && !soloProgress) {
+  // Extract NBA League Collect track progress from Apollo entities (TasksTrack / TasksStep) if present
+  const collectQuests: LiveCollectQuestProgress["quests"] = {};
+  let collectRarity: Rarity = /super[_-]rare/i.test(location.href)
+    ? "super_rare"
+    : /unique/i.test(location.href)
+      ? "unique"
+      : /rare/i.test(location.href)
+        ? "rare"
+        : "limited";
+
+  for (const [, entity] of Object.entries(ex)) {
+    if (!entity || typeof entity !== "object") continue;
+    const tn = String(entity.__typename ?? "");
+    if (!/TasksTrack|Task/i.test(tn)) continue;
+    const rawSlug = String(entity.slug ?? entity.taskConfigSlug ?? "").toLowerCase();
+    const rawTitle = String(entity.title ?? entity.name ?? "").replace(/[\u00a0\s]+/g, " ").trim();
+    const combinedTrack = `${rawSlug} ${rawTitle}`.toLowerCase();
+    const cleanedHeading = combinedTrack
+      .replace(/\([^)]*excl\.?[^)]*\)/gi, " ")
+      .replace(/did not qualify for[^.]*\./gi, " ");
+    let qId: string | null = null;
+    if (/draft[\s_-]*26/.test(cleanedHeading)) qId = "draft-26";
+    else if (/non[\s_-]*playoffs?/.test(cleanedHeading)) qId = "non-playoffs-26";
+    else if (/conf(?:erence)?[\s_-]*finals?/.test(cleanedHeading)) qId = "conf-finals-26";
+    else if (/26['’]?\s*playoffs|playoffs[\s_-]*26/.test(cleanedHeading)) qId = "playoffs-26";
+    else if (/full[\s_-]*collection/.test(cleanedHeading)) qId = "full-collection";
+    if (!qId) continue;
+
+    const rRaw = String(entity.rarity ?? "").toLowerCase();
+    if (rRaw === "limited" || rRaw === "rare" || rRaw === "super_rare" || rRaw === "unique") {
+      collectRarity = rRaw;
+    }
+    const curRaw =
+      typeof entity.progress === "number"
+        ? entity.progress
+        : typeof entity.currentScore === "number"
+          ? entity.currentScore
+          : typeof entity.score === "number"
+            ? entity.score
+            : null;
+    const stepsRaw = Array.isArray(entity.steps) ? (entity.steps as unknown[]) : null;
+    let tgtRaw =
+      typeof entity.target === "number"
+        ? entity.target
+        : typeof entity.currentStepTarget === "number"
+          ? entity.currentStepTarget
+          : null;
+    if (tgtRaw === null && curRaw !== null && stepsRaw) {
+      const numericTargets = stepsRaw
+        .map((s) => {
+          const obj = deref(s);
+          const n = obj && typeof obj.target === "number" ? obj.target : NaN;
+          return Number.isFinite(n) ? n : NaN;
+        })
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .sort((a, b) => a - b);
+      if (numericTargets.length > 0) {
+        tgtRaw = numericTargets.find((n) => n > curRaw) ?? numericTargets[numericTargets.length - 1];
+      }
+    }
+    if (curRaw !== null && Number.isFinite(curRaw) && curRaw >= 0) {
+      const prev = collectQuests[qId];
+      if (!prev || curRaw > prev.current) {
+        collectQuests[qId] = {
+          current: curRaw,
+          ...(tgtRaw !== null && Number.isFinite(tgtRaw) && tgtRaw > 0 ? { target: tgtRaw } : {}),
+          ...(rawTitle ? { label: rawTitle } : {}),
+        };
+      }
+    }
+  }
+  const collectProgress: LiveCollectQuestProgress | null =
+    Object.keys(collectQuests).length > 0
+      ? {
+          quests: collectQuests,
+          rarity: collectRarity,
+          ...(myUserSlug ? { username: myUserSlug } : {}),
+          syncedAt: Date.now(),
+          source: "apollo",
+        }
+      : null;
+
+  if (
+    tasks.length === 0 &&
+    dailyMissions.length === 0 &&
+    setSoloSubmitted === null &&
+    !soloProgress &&
+    !collectProgress
+  ) {
     return { error: "No daily pickers or missions on this page. Open Sorare's Play missions." };
   }
   return {
@@ -475,6 +570,7 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     setSoloSubmitted,
     ...(myUserSlug ? { userSlug: myUserSlug } : {}),
     ...(soloProgress ? { soloProgress } : {}),
+    ...(collectProgress ? { collectProgress } : {}),
   };
 }
 
@@ -583,6 +679,37 @@ async function readTab(tabId: number): Promise<PickerMissionsSnapshot | null> {
   const all = await getSavedPickerMissions();
   const snapshot = mergeMissionSnapshots(all[data.mode], data, now);
   await chrome.storage.local.set({ [PICKER_MISSIONS_KEY]: { ...all, [data.mode]: snapshot } });
+
+  if (data.collectProgress && Object.keys(data.collectProgress.quests).length > 0) {
+    const cleanUser = (data.collectProgress.username ?? data.userSlug ?? "").trim().toLowerCase();
+    if (cleanUser) {
+      try {
+        const stored = await chrome.storage.local.get(COLLECT_QUEST_PROGRESS_KEY);
+        const map =
+          (stored[COLLECT_QUEST_PROGRESS_KEY] as Record<string, LiveCollectQuestProgress> | undefined) ??
+          {};
+        const key = `${cleanUser}:${data.collectProgress.rarity}`;
+        const prev = map[key];
+        const mergedQuests: LiveCollectQuestProgress["quests"] = { ...(prev?.quests ?? {}) };
+        for (const [qId, entry] of Object.entries(data.collectProgress.quests)) {
+          const oldEntry = mergedQuests[qId];
+          if (!oldEntry || entry.current >= oldEntry.current) {
+            mergedQuests[qId] = entry;
+          }
+        }
+        map[key] = {
+          quests: mergedQuests,
+          rarity: data.collectProgress.rarity,
+          username: cleanUser,
+          syncedAt: now,
+          source: data.collectProgress.source,
+        };
+        await chrome.storage.local.set({ [COLLECT_QUEST_PROGRESS_KEY]: map });
+      } catch {
+        // Ignore Collect quest persistence errors
+      }
+    }
+  }
   if (data.soloProgress && data.soloProgress.stagesWon > 0) {
     let targetUser = (data.userSlug ?? "").trim();
     if (!targetUser) {

@@ -168,6 +168,22 @@ export interface QuestShoppingCandidate {
   advancesTeamCollection: boolean;
 }
 
+export interface LiveCollectQuestEntry {
+  current: number;
+  target?: number;
+  rewardEssence?: number;
+  label?: string;
+}
+
+export interface LiveCollectQuestProgress {
+  /** Keyed by canonical quest id: "draft-26" | "non-playoffs-26" | "playoffs-26" | "conf-finals-26" | "full-collection" */
+  quests: Record<string, LiveCollectQuestEntry>;
+  rarity: Rarity;
+  username?: string;
+  syncedAt: number;
+  source: "collect_modal" | "apollo" | "trades";
+}
+
 export interface ScanResult {
   username: string;
   rarity: Rarity;
@@ -180,6 +196,10 @@ export interface ScanResult {
   pricedCollectionSlugs: string[];
   /** Lightweight first-owner/team summary for live NBA League Quest progress */
   questCards?: QuestCardSummary[];
+  /** Previously owned 1st-owner active-season cards recorded before a sale (still count on Sorare Collect) */
+  soldFirstOwnerQuestCards?: QuestCardSummary[];
+  /** Exact Collect modal / Apollo progress snapshot synced from open Sorare tabs */
+  liveCollectProgress?: LiveCollectQuestProgress | null;
   liveSessionSynced: boolean;
   liveEssenceBalances?: Partial<EssenceBalances>;
   fetchedAt: number;
@@ -308,6 +328,8 @@ export interface GalleryCard {
    * be last season's), null / undefined = unknown.
    */
   seasonGamesPlayed?: number | null;
+  /** Season average NBA minutes per game (ESPN season stats), used for minutes reliability & variance. */
+  avgMinutes?: number | null;
   teamName: string | null;
   teamSlug: string | null;
   playerSlug: string;
@@ -974,6 +996,10 @@ export type BackgroundRequest =
       type: "DETECTED_ESSENCE_FROM_CONTENT";
       /** `common` = Set Essence (read on /series/ pages), never stored as Limited. */
       balances: Partial<EssenceBalances> & { common?: number };
+    }
+  | {
+      type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT";
+      progress: LiveCollectQuestProgress;
     }
   | {
       type: "DETECTED_LINEUPS_FROM_CONTENT";

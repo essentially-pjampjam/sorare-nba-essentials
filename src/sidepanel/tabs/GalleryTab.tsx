@@ -11,7 +11,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Snowflake,
-  Sparkles,
   Tag,
   Target,
   TrendingUp,
@@ -105,7 +104,6 @@ interface GalleryTabProps {
   onSetCardTag?: (cardSlug: string, tag: CardTag | null) => void;
   onPnlLoaded?: (pnl: PortfolioPnlResult) => void;
   onGalleryUpdated?: (gallery: GalleryResult) => void;
-  onOpenWrapped?: () => void;
   starDisplayMode?: StarDisplayMode;
 }
 
@@ -142,7 +140,6 @@ export function GalleryTab({
   onSetCardTag,
   onPnlLoaded,
   onGalleryUpdated,
-  onOpenWrapped,
   starDisplayMode = "vertical",
 }: GalleryTabProps) {
   const [localPoolMode, setPoolMode] = useState<"pro" | "common">("pro");
@@ -685,17 +682,6 @@ export function GalleryTab({
           )}
 
           <div className="flex items-center gap-1">
-            {onOpenWrapped && (
-              <button
-                type="button"
-                onClick={onOpenWrapped}
-                title="Open Sorare NBA Wrapped"
-                className="inline-flex items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2 py-1 text-[10.5px] font-semibold text-violet-200 hover:bg-violet-500/25"
-              >
-                <Sparkles className="h-3 w-3" />
-                Wrapped
-              </button>
-            )}
             {poolMode === "pro" && (
               <button
                 type="button"

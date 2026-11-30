@@ -17,6 +17,7 @@ import {
   isCardDetailLocation,
   isCraftRoute as isCraftRouteUrl,
   isNbaSorareUrl,
+  isOwnCardsOrLineupsRoute,
   isPartialLineupPage,
   isPerCardScrapSelectButtonText,
   isSafeScrapTileMetadata,
@@ -25,6 +26,7 @@ import {
   isScrapSelectionBarText,
   isValidContentCardSlug,
   normalizeNameForMatch,
+  parseCollectQuestRowText,
   parseWalletButtonText,
   shouldHideUnselectedScrapCards,
   shouldTreatAncestorAsScrapConfirmBar,
@@ -38,7 +40,9 @@ import {
   type DailyManualCompletionState,
 } from "../calculators/dailyChecklistMath";
 import type {
+  LiveCollectQuestProgress,
   PickerMissionsByMode,
+  Rarity,
   ScrapTargetPlayer,
   SetShopStatus,
 } from "../shared/types";
@@ -109,6 +113,7 @@ import type {
   let lastSentUser = "";
   let lastCraftState: boolean | null = null;
   let lastSentEssenceSig = "";
+  let lastSentCollectSig = "";
   let lastSentWalletSig = "";
   let lastSentCooldownSig = "";
   let lastSentLineupsSig = "";
@@ -125,6 +130,7 @@ import type {
   let lastHref = window.location.href;
   let lastPathname = window.location.pathname;
   let observerTimer: number | null = null;
+  let essenceObserverTimer: number | null = null;
   let activeHighlightedTile: HTMLElement | null = null;
   let activeHighlightTimer: number | null = null;
 
@@ -145,11 +151,78 @@ import type {
     const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
-      if (text.includes("COLLECT") && (text.includes("Draft 26") || text.includes("Full Collection"))) {
+      if (
+        text.includes("COLLECT") &&
+        (text.includes("Draft 26") ||
+          text.includes("Full Collection") ||
+          text.includes("Non Playoffs") ||
+          text.includes("Conference Finals"))
+      ) {
         return true;
       }
     }
     return false;
+  }
+
+  function detectCollectModalRarity(dlg: HTMLElement): Rarity {
+    const routeRarity = detectRarityFromHrefOrRoute(null, window.location.href);
+    if (
+      routeRarity === "limited" ||
+      routeRarity === "rare" ||
+      routeRarity === "super_rare" ||
+      routeRarity === "unique"
+    ) {
+      return routeRarity;
+    }
+    const sel = dlg
+      .querySelector('[aria-selected="true"], [data-state="active"]')
+      ?.textContent?.toLowerCase() ?? "";
+    if (sel.includes("unique")) return "unique";
+    if (sel.includes("super")) return "super_rare";
+    if (sel.includes("rare")) return "rare";
+    return "limited";
+  }
+
+  function detectCollectModalProgress(): LiveCollectQuestProgress | null {
+    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    for (const dlg of dialogs) {
+      const text = dlg.textContent || "";
+      if (!text.includes("COLLECT")) continue;
+      if (
+        !text.includes("Draft 26") &&
+        !text.includes("Full Collection") &&
+        !text.includes("Non Playoffs")
+      ) {
+        continue;
+      }
+
+      const quests: LiveCollectQuestProgress["quests"] = {};
+      const rowNodes = dlg.querySelectorAll<HTMLElement>("button, a, li, div");
+      for (const el of rowNodes) {
+        const parsed = parseCollectQuestRowText(el.innerText || el.textContent || "");
+        if (!parsed) continue;
+        const prev = quests[parsed.questId];
+        if (!prev || parsed.current > prev.current) {
+          quests[parsed.questId] = {
+            current: parsed.current,
+            target: parsed.target,
+            ...(parsed.rewardEssence !== undefined ? { rewardEssence: parsed.rewardEssence } : {}),
+            label: parsed.label,
+          };
+        }
+      }
+
+      if (Object.keys(quests).length > 0) {
+        return {
+          quests,
+          rarity: detectCollectModalRarity(dlg),
+          ...(currentDetected ? { username: currentDetected } : {}),
+          syncedAt: Date.now(),
+          source: "collect_modal",
+        };
+      }
+    }
+    return null;
   }
 
   function classifySorareContext(
@@ -246,20 +319,24 @@ import type {
       }
     }
 
-    // 2. Explicit craft/aria-labeled essence counters
+    // 2. Explicit craft/aria-labeled essence counters (sidebar expanded/collapsed, header, or testids)
     const candidates = document.querySelectorAll<HTMLElement>(
-      'nav a[href*="/craft"], nav a[href*="/card-factory"], aside a[href*="/craft"], [aria-label*="essence" i], [data-testid*="essence" i], [title*="essence" i]',
+      'nav a[href*="/craft"], nav a[href*="/card-factory"], aside a[href*="/craft"], header a[href*="/craft"], header button, [aria-label*="essence" i], [data-testid*="essence" i], [title*="essence" i]',
     );
     for (const el of candidates) {
       const label = (
         el.getAttribute("aria-label") ||
         el.getAttribute("title") ||
         el.getAttribute("href") ||
+        el.getAttribute("data-testid") ||
         ""
       ).toLowerCase();
-      const rawText = (el.textContent || "").replace(/[\s,\u00a0]+/g, "");
+      if (!label.includes("essence") && !label.includes("craft")) continue;
+      const rawText = (el.textContent || "")
+        .replace(/\b(?:set\s+)?essence\b/gi, "")
+        .replace(/[\s,\u00a0]+/g, "");
       if (rawText.length > 24 || rawText.includes("/")) continue;
-      const m = rawText.match(/^(\d{1,5})$/);
+      const m = rawText.match(/^(\d{1,5})e?$/i);
       if (!m) continue;
       const num = Number(m[1]);
       if (!Number.isFinite(num) || num < 0 || num > 50000) continue;
@@ -530,6 +607,26 @@ import type {
           chrome.runtime.sendMessage({
             type: "DETECTED_ESSENCE_FROM_CONTENT",
             balances: essence,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+
+    const collectProgress = detectCollectModalProgress();
+    if (collectProgress) {
+      const collectSig = JSON.stringify({
+        r: collectProgress.rarity,
+        u: collectProgress.username ?? "",
+        q: collectProgress.quests,
+      });
+      if (collectSig !== lastSentCollectSig) {
+        lastSentCollectSig = collectSig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
+            progress: collectProgress,
           });
         } catch {
           // Ignore
@@ -2742,6 +2839,10 @@ import type {
       hasMoreAnchors = anchors.length > targets.length;
       const BATCH = 20;
       const canTagProCards = isOwnProGalleryRoute();
+      const onOwnCardsOrLineups = isOwnCardsOrLineupsRoute(
+        window.location.href,
+        overlayLookup.ownUsername,
+      );
       const ownedCardSlugs = Array.from(
         new Set([
           ...Object.keys(overlayLookup.byCardSlug),
@@ -2823,17 +2924,19 @@ import type {
               if (cardMeta?.sealed) {
                 tags.push("🔒 SEALED");
               }
-              if (cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug)) {
-                tags.push("✅ 1ST");
-              } else if (cardMeta || activeBucket.ownedSet.has(slug)) {
-                tags.push("✅ OWNED");
-              }
-              if (
-                !isCommonCard &&
-                DRAFT_26_SLUGS.has(slug) &&
-                !(cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug))
-              ) {
-                tags.push("🏆 Draft 26'");
+              if (!onOwnCardsOrLineups) {
+                if (cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug)) {
+                  tags.push("✅ 1ST");
+                } else if (cardMeta || activeBucket.ownedSet.has(slug)) {
+                  tags.push("✅ OWNED");
+                }
+                if (
+                  !isCommonCard &&
+                  DRAFT_26_SLUGS.has(slug) &&
+                  !(cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug))
+                ) {
+                  tags.push("🏆 Draft 26'");
+                }
               }
               const hotLabel = cardMeta?.hotLabel ?? activeBucket.hotMap[slug];
               if (hotLabel) {
@@ -3011,8 +3114,35 @@ import type {
     }
   };
 
+  function reportEssenceFast(): void {
+    const essence = detectEssenceBalances();
+    if (!essence) return;
+    const sig = JSON.stringify(essence);
+    if (sig === lastSentEssenceSig) return;
+    lastSentEssenceSig = sig;
+    try {
+      chrome.runtime.sendMessage({
+        type: "DETECTED_ESSENCE_FROM_CONTENT",
+        balances: essence,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
   window.addEventListener("popstate", handleSpaNavigation);
   window.addEventListener("hashchange", handleSpaNavigation);
+  window.addEventListener("focus", reportEssenceFast);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) reportEssenceFast();
+    });
+  }
+  if (typeof window.setInterval === "function") {
+    window.setInterval(() => {
+      if (!document.hidden) reportEssenceFast();
+    }, 1500);
+  }
   window.addEventListener("resize", () => applyLauncherPositionStyles());
   const navApi = (
     window as Window & {
@@ -3023,6 +3153,12 @@ import type {
 
   const observer = new MutationObserver(() => {
     syncBottomLauncherVisibility(false);
+    if (essenceObserverTimer === null) {
+      essenceObserverTimer = window.setTimeout(() => {
+        essenceObserverTimer = null;
+        reportEssenceFast();
+      }, 90);
+    }
     if (observerTimer !== null) return;
     observerTimer = window.setTimeout(() => {
       observerTimer = null;
@@ -3031,7 +3167,7 @@ import type {
   });
 
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
   interface LineupHighlightSlot {

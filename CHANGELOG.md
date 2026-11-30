@@ -2,6 +2,20 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.0.1-exp21 (2026-12-01)
+
+Fixed:
+- Collect Essence Quests Accuracy After Card Sales (`questOptimizerMath.ts`, `sorareDomParser.ts`, `sorareDetector.ts`, `missionScanner.ts`, `background/index.ts`, `CollectionsTab.tsx`): Sorare League Collect quests (`Draft 26'`, `26' Non Playoffs`, `26' Playoffs`, `26' Conference Finals`) retain credit when you sell 1st-owner cards. Added a persistent 1st-owner high-water ledger (`jamassist_quest_first_owner_history_v1`) plus automatic live syncing from Sorare's open Collect modal & Apollo `TasksTrack` (`Synced from Collect`) so counts match Sorare 1:1 and already-collected/sold players are excluded from buy recommendations.
+- Non-Existent `"Daily Boost"` Checklist Noise (`dailyChecklistMath.ts`, `missionScanner.ts`, `packAdvisorMath.tsx`, `PackAdvisorCard.tsx`): filtered out non-existent Limited & Set `"Daily Boost"` pseudo-missions from the on-page Dailies mini-bar and stale Pack Advisor copy.
+- Faster Limited & Set Essence Sync (`sorareDetector.ts`): added `characterData` DOM watching, `90ms` micro-debounce (`reportEssenceFast`), `focus`/`visibilitychange` checks, a `1500ms` visible-tab Essence watcher, and expanded expanded-sidebar/header selectors so Essence balance changes sync right away.
+- Clean Own Gallery & Own Lineups Overlays (`sorareDomParser.ts`, `sorareDetector.ts`): added `isOwnCardsOrLineupsRoute()` to suppress redundant `"✅ OWNED"` / `"✅ 1ST"` overlay pills on your own Gallery and Lineups pages while preserving them on Market, Auctions, Collections, and other managers' clubs.
+- Set 16-Star DFS Pool Coverage & Near-Tie Cap Utilization (`lineupOptimizerMath.ts`): prevented duplicate Common copies from crowding out high-star (`>= 3.5★`) anchors inside `generateTopLineups`, widened pool diversity (`targetPoolSize` + top anchors/value-per-star/budget enablers), and added a subtle `0.15`-pt tie-break preferring fuller star-cap use plus under-cap tooltips.
+
+Added & Changed:
+- Clear 3-Option Set Game Days (`Only today`, `Today + tomorrow`, `All days (GW)`) for Both Solo & Squad (`commonSetMath.ts`, `LineupsTab.tsx`): replaced confusing duplicate "today" wording with `Only today`, `Today + tomorrow` (gentle `0.96` Solo tie-break), and `All days (GW)` stretching across all upcoming games in the active Game Week slate (`allGamesPerTeam`), with legacy preference migration (`normalizeSetSoloTiming`).
+- Minutes Played & Teammate-OUT Usage Redistribution in Pro & Set Lineups (`lineupOptimizerMath.ts`, `commonSetMath.ts`, `LineupsTab.tsx`, `types.ts`): attached ESPN `avgMinutes` onto `GalleryCard` in `annotateSeasonActivity`, added `computeTeamOutUsageBoostMap` (`+5%` 1 OUT star / `+8%` 2+ OUT stars for active rotation teammates in `blended_smart`), tightened CV for `32+ MPG` starters (`-0.04`), widened CV + `0.94x` risk haircut for `<18 MPG` bench roles unless RW projects a surge, and folded `scheduleByTeam` + `avgMinutes` into Set builds.
+- Pre-Release UI Polish (`App.tsx`, `ProProgressCard.tsx`, `GalleryTab.tsx`, `LineupsTab.tsx`): temporarily hid Wrapped launcher buttons cleanly ahead of public release.
+
 ## 3.0.1-exp20 (2026-11-27)
 
 Fixed:
