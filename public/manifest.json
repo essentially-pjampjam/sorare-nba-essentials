@@ -2,8 +2,9 @@
   "manifest_version": 3,
   "name": "pjampjam's Sorare NBA Essentials",
   "short_name": "Sorare NBA",
-  "version": "3.0.0",
-  "description": "Sorare NBA Collect Helper, Craft Reveal & Probability EV Advisor, and Essence Optimizer by pjampjam.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAid55k96SFlfTPmk1skFaoqsq14TIRjCAEj/5YMP5YyycKRROMuIuZET24tTDSKl+6JOK+v1bxIxyha//StR51Zf4bbG/pxFdOVRABLIdQQxRpt5OIq5V8cZhyi6rI51MgvVGulrPQPWJx6rS8zNebAXvzsCxpT1fihhq5sOYvpZJxXA1DHhlpMDxwCYme96JUq1gqeHnqBqP43fLAFohnNAxTgQaKecaJpyhGfFw+VZTDn5IVVrZLIfRd68bv8/A1qh7eR76YjD6y+2AGdtmZwLQ8Gm3w/NEH89gH7j8ucdokMfiJJCUrWScU+72eQg6pdduSlCmZPvuLnOMUPSvZQIDAQAB",
+  "version": "3.1.0",
+  "description": "Sorare NBA Lineup Optimizer, CS2-style Portfolio Tracker, Collect Quest Sync, Craft EV & Set Tools by pjampjam.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -36,18 +37,35 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://sorare.com/*", "https://*.sorare.com/*"],
-      "js": ["content/sorareDetector.js"],
+      "matches": [
+        "https://sorare.com/*",
+        "https://*.sorare.com/*"
+      ],
+      "js": [
+        "content/sorareDetector.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["logo.png"],
-      "matches": ["https://sorare.com/*", "https://*.sorare.com/*"]
+      "resources": [
+        "logo.png"
+      ],
+      "matches": [
+        "https://sorare.com/*",
+        "https://*.sorare.com/*"
+      ]
     }
   ],
-  "permissions": ["sidePanel", "storage", "alarms", "notifications", "scripting"],
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "alarms",
+    "notifications",
+    "scripting",
+    "identity"
+  ],
   "host_permissions": [
     "https://api.sorare.com/*",
     "https://sorare.com/*",

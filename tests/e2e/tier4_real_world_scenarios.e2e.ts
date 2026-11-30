@@ -1391,7 +1391,7 @@ describe("Tier 4 — Real-World End-to-End Scenarios (1–9)", () => {
       const changelog = readRepoText("CHANGELOG.md");
       const whatsNew = readRepoText("src/sidepanel/components/WhatsNewModal.tsx");
 
-      expect(pkg.version).toMatch(/^2\.7\.\d+(-exp\d+)?$/);
+      expect(pkg.version).toMatch(/^(?:2\.7|3\.\d+)\.\d+(-exp\d+)?$/);
       expect(manifest.version).toBe(String(pkg.version).split("-")[0]);
       if (repoFileExists("PROJECT_STATE.md")) {
         const projectState = readRepoText("PROJECT_STATE.md");

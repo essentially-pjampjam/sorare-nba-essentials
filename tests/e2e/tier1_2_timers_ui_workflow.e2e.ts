@@ -1130,8 +1130,8 @@ describe("Feature 14: .0SR-Inspired Workflow Tooling, Invariant Checks & v2.7.0 
     };
     expect(
       pkg.version,
-      `[F14] package.json version must be a 2.7.x release or -exp build (got ${pkg.version})`,
-    ).toMatch(/^2\.7\.\d+(-exp\d+)?$/);
+      `[F14] package.json version must be a 2.7.x or 3.x release or -exp build (got ${pkg.version})`,
+    ).toMatch(/^(?:2\.7|3\.\d+)\.\d+(-exp\d+)?$/);
     const baseVersion = String(pkg.version).split("-")[0];
     expect(
       manifest.version,
@@ -1141,8 +1141,8 @@ describe("Feature 14: .0SR-Inspired Workflow Tooling, Invariant Checks & v2.7.0 
     if (repoFileExists("PROJECT_STATE.md")) {
       const projectState = readRepoText("PROJECT_STATE.md");
       expect(
-        /Status:[^\n]*2\.7\.\d/i.test(projectState),
-        "[F14] PROJECT_STATE.md status header must reference v2.7.x",
+        /Status:[^\n]*(?:2\.7|3\.\d+)\.\d/i.test(projectState),
+        "[F14] PROJECT_STATE.md status header must reference current release version",
       ).toBe(true);
     }
 

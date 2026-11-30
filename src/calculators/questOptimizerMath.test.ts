@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildTeamOutStarMap, evaluateLeagueQuests } from "./questOptimizerMath";
+import {
+  buildTeamOutStarMap,
+  classifyListingQuestLabels,
+  evaluateLeagueQuests,
+} from "./questOptimizerMath";
 import { computeStarCost } from "./lineupOptimizerMath";
 import type {
   BargainListing,
@@ -321,5 +325,89 @@ describe("questOptimizerMath", () => {
         (b) => b.saleType === "auction" && b.playerName === "Late Auction Guy",
       ),
     ).toBe(true);
+  });
+
+  it("preserves sold 1st-owner historical counts and syncs live Collect modal progress", () => {
+    const ownedNow: QuestCardSummary[] = [
+      {
+        slug: "owned-1",
+        seasonYear: 2026,
+        teamSlug: "chicago-bulls",
+        playerSlug: "josh-giddey",
+        playerName: "Josh Giddey",
+        age: 24,
+        isFirstOwner: true,
+      },
+    ];
+    const soldHistorical: QuestCardSummary[] = [
+      {
+        slug: "sold-rookie",
+        seasonYear: 2026,
+        teamSlug: "dallas-mavericks",
+        playerSlug: "cooper-flagg",
+        playerName: "Cooper Flagg",
+        age: 19,
+        isFirstOwner: true,
+      },
+    ];
+    const soldRookieListing: BargainListing = {
+      cardSlug: "flagg-primary",
+      assetId: "asset-flagg",
+      playerSlug: "cooper-flagg",
+      playerName: "Cooper Flagg",
+      teamName: "Dallas Mavericks",
+      teamSlug: "dallas-mavericks",
+      isPrimaryOffer: true,
+      isFirstOwnerEligible: true,
+      positions: ["basketball_forward"],
+      rarity: "limited",
+      seasonYear: 2026,
+      inSeasonEligible: true,
+      l10: 35,
+      l5: 38,
+      projected: 37,
+      starCost: 3.5,
+      saleType: "instant_buy",
+      priceCents: 2500,
+      currency: "EUR",
+      endDate: null,
+      bidsCount: null,
+      centsPerL10: 71,
+      valueScore: 40,
+      marketUrl: "https://sorare.com/nba/cards/flagg-primary",
+    };
+
+    const res = evaluateLeagueQuests(ownedNow, [], "limited", [soldRookieListing], {
+      historicalFirstOwnerCards: soldHistorical,
+      liveProgress: {
+        "draft-26": { current: 16, target: 18, rewardEssence: 500 },
+        "non-playoffs-26": { current: 20, target: 35, rewardEssence: 1000 },
+      },
+    });
+    expect(res.syncedFromSorare).toBe(true);
+    const draft = res.quests.find((q) => q.id === "draft-26");
+    const nonPlay = res.quests.find((q) => q.id === "non-playoffs-26");
+    expect(draft?.current).toBe(16);
+    expect(draft?.target).toBe(18);
+    expect(draft?.syncedFromSorare).toBe(true);
+    expect(nonPlay?.current).toBe(20);
+    expect(nonPlay?.target).toBe(35);
+    // Sold historical 1st-owner player must NOT be recommended again in Draft 26'
+    expect(draft?.cheapestBuys.some((b) => b.playerSlug === "cooper-flagg")).toBe(false);
+  });
+
+  it("classifies active-season BargainListings into canonical quest labels", () => {
+    expect(
+      classifyListingQuestLabels("dailyn-swain-20050715", "dallas-mavericks", 2026, true, 2026),
+    ).toEqual(["Draft 26'", "26' Non-Playoffs"]);
+    expect(
+      classifyListingQuestLabels("shai-gilgeous-alexander", "oklahoma-city-thunder", 2026, true, 2026),
+    ).toEqual(["26' Conf Finals"]);
+    expect(classifyListingQuestLabels("paolo-banchero", "orlando-magic", 2026, true, 2026)).toEqual([
+      "26' Playoffs",
+    ]);
+    expect(
+      classifyListingQuestLabels("dailyn-swain-20050715", "dallas-mavericks", 2024, false, 2026),
+    ).toEqual([]);
   });
 });

@@ -168,6 +168,22 @@ export interface QuestShoppingCandidate {
   advancesTeamCollection: boolean;
 }
 
+export interface LiveCollectQuestEntry {
+  current: number;
+  target?: number;
+  rewardEssence?: number;
+  label?: string;
+}
+
+export interface LiveCollectQuestProgress {
+  /** Keyed by canonical quest id: "draft-26" | "non-playoffs-26" | "playoffs-26" | "conf-finals-26" | "full-collection" */
+  quests: Record<string, LiveCollectQuestEntry>;
+  rarity: Rarity;
+  username?: string;
+  syncedAt: number;
+  source: "collect_modal" | "apollo" | "trades";
+}
+
 export interface ScanResult {
   username: string;
   rarity: Rarity;
@@ -180,6 +196,10 @@ export interface ScanResult {
   pricedCollectionSlugs: string[];
   /** Lightweight first-owner/team summary for live NBA League Quest progress */
   questCards?: QuestCardSummary[];
+  /** Previously owned 1st-owner active-season cards recorded before a sale (still count on Sorare Collect) */
+  soldFirstOwnerQuestCards?: QuestCardSummary[];
+  /** Exact Collect modal / Apollo progress snapshot synced from open Sorare tabs */
+  liveCollectProgress?: LiveCollectQuestProgress | null;
   liveSessionSynced: boolean;
   liveEssenceBalances?: Partial<EssenceBalances>;
   fetchedAt: number;
@@ -281,8 +301,10 @@ export interface GalleryCard {
   cardEditionName?: string | null;
   acquisitionType?: string | null;
   lowestAskCents?: number | null;
+  lowestAskCurrency?: Currency;
   lowestAskCardSlug?: string | null;
   auctionBidCents?: number | null;
+  auctionBidCurrency?: Currency;
   powerBreakdown?: {
     xp: number;
     season: number;
@@ -306,6 +328,8 @@ export interface GalleryCard {
    * be last season's), null / undefined = unknown.
    */
   seasonGamesPlayed?: number | null;
+  /** Season average NBA minutes per game (ESPN season stats), used for minutes reliability & variance. */
+  avgMinutes?: number | null;
   teamName: string | null;
   teamSlug: string | null;
   playerSlug: string;
@@ -316,6 +340,13 @@ export interface GalleryCard {
   sorareClassicProjected: number | null;
   sorareDailyProjected: number | null;
   starCost: number;
+  /** Live Sorare card XP & grade thresholds from Card GraphQL fields. */
+  xp?: number | null;
+  xpNeededForCurrentGrade?: number | null;
+  xpNeededForNextGrade?: number | null;
+  /** Live Sorare XP boost cooldown timestamp (ms) & display label (e.g. "6d 21h"). */
+  boostCooldownUntilMs?: number | null;
+  boostCooldownLabel?: string | null;
 }
 
 export interface CurrentLineupEntry {
@@ -465,6 +496,14 @@ export interface PlayerSeasonStats {
   avgAssists?: number;
   avgSteals?: number;
   avgBlocks?: number;
+  avgThreePointersMade?: number;
+  avgThreePointersAttempted?: number;
+  threePointPct?: number;
+  avgFreeThrowsMade?: number;
+  freeThrowPct?: number;
+  avgFieldGoalsMade?: number;
+  fieldGoalPct?: number;
+  avgTurnovers?: number;
   /** Season double-doubles / triple-doubles (ESPN `general.doubleDouble` / `tripleDouble`). */
   doubleDoubles?: number;
   tripleDoubles?: number;
@@ -540,6 +579,12 @@ export interface RawPickerTaskSnapshot {
   slug: string;
   picks: number;
   state: string;
+  /** Structured Sorare DecisivePlayerPickerTask decisive action keys when exposed in Apollo cache (e.g. ["three_pointers"], ["rebounds"]). */
+  decisiveActions?: string[];
+  /** Structured numeric stat threshold from DecisivePlayerPickerTask.target when present. */
+  statTarget?: number;
+  /** Structured overperformance delta from DecisivePlayerPickerTask.overperform.by (default 7). */
+  overperformBy?: number;
   /** Number of picks/appearances already submitted for this task (when present in Apollo cache). */
   pickedCount?: number;
   /** True when Apollo cache shows the task has submitted picks/lineup or a completed/claimed state. */
@@ -649,6 +694,8 @@ export interface GalleryResult {
   injuriesByName: Record<string, InjuryReportEntry>;
   gamesPerTeam: Record<string, number>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
+  floorsCurrency?: Currency;
+  fxEurToUsd?: number;
   fetchedAt: number;
   fromCache: boolean;
 }
@@ -720,6 +767,7 @@ export interface WalletBalanceInfo {
   cashSymbol: string | null;
   ethAmount: number | null;
   cluesCount: number | null;
+  energyAmount?: number | null;
   updatedAt: number | null;
 }
 
@@ -792,16 +840,30 @@ export interface UserSettings {
   cardTags?: Record<string, CardTag>;
   /** Saved 5-card roster presets in Lineups tab. */
   savedRosters?: SavedRosterPreset[];
-  /** Optional Cloudflare Worker base URL for public card tag sync. */
+  /** Optional Cloudflare Worker base URL for cross-device Cloud Sync. */
   cloudSyncWorkerUrl?: string;
   /** Verified Sorare username linked to cloud sync JWT. */
   cloudSyncUsername?: string;
+  /** Immutable Sorare user ID from OAuth2 (slug changes don't lose cloud data). */
+  cloudSyncUserId?: string;
+  /** ISO timestamp of the last successful Cloud Sync pull or push. */
+  cloudLastSyncedAtIso?: string;
   /** Latest GitHub release version dismissed by the user. */
   dismissedUpdateVersion?: string;
   /** Show subtle 25% / 50% / 75% etched milestone lines on the Essence progress tube (default false). */
   showEssenceMilestones?: boolean;
   /** Track daily tasks (Free Daily Pack, Daily Pickers, Set Solo & Daily Missions) in the on-page Dailies bar (default true). */
   trackDailyTasks?: boolean;
+  /** Available Energy / XP balance for the Pro Lineups Energy & Level-Up Boost Advisor. */
+  energyBalance?: number | null;
+  /** Star cost visual style across Lineup & Gallery cards (default "vertical"). */
+  starDisplayMode?: StarDisplayMode;
+  /** On-page floating launcher dock anchor on sorare.com (default "bottom_center"). */
+  launcherPosition?: LauncherPosition;
+  /** Render Sorare NBA Essentials overlay badges on sorare.com card tiles (default true). */
+  showCardOverlays?: boolean;
+  /** Optional profile favorite NBA team slug (e.g. "new-york-knicks") used in Wrapped Finals/rivalry verdicts. */
+  favoriteNbaTeamSlug?: string;
 }
 
 export type BackgroundRequest =
@@ -924,6 +986,7 @@ export type BackgroundRequest =
   | { type: "GET_SEAL_DEALS"; rarity: Rarity }
   | { type: "SCAN_PICKER_MISSIONS" }
   | { type: "GET_PRO_PROGRESS_HISTORY" }
+  | { type: "GET_NBA_FINALS_RESULT"; seasonEndYear: number }
   | { type: "GET_SET_PACK_ADVISOR"; refresh?: boolean }
   | { type: "SCAN_SET_SHOP_STATUS" }
   | { type: "GET_SQUAD_SNAPSHOT" }
@@ -933,6 +996,10 @@ export type BackgroundRequest =
       type: "DETECTED_ESSENCE_FROM_CONTENT";
       /** `common` = Set Essence (read on /series/ pages), never stored as Limited. */
       balances: Partial<EssenceBalances> & { common?: number };
+    }
+  | {
+      type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT";
+      progress: LiveCollectQuestProgress;
     }
   | {
       type: "DETECTED_LINEUPS_FROM_CONTENT";
@@ -948,15 +1015,17 @@ export type BackgroundRequest =
       totalFloorCents: number;
       cardCount: number;
       pricedCardCount: number;
-      rarity: Rarity;
+      rarity: PortfolioRarityScope;
       currency: Currency;
     }
   | {
       type: "FETCH_PORTFOLIO_PNL";
       username: string;
-      rarity: Rarity;
+      rarity: PortfolioRarityScope;
       currency: Currency;
       forceRefresh?: boolean;
+      cacheOnly?: boolean;
+      priceAllFloors?: boolean;
     }
   | {
       type: "FETCH_PLAYER_PRICE_HISTORY";
@@ -986,7 +1055,75 @@ export type BackgroundRequest =
       username: string;
       workerUrl?: string;
     }
-  | { type: "CLOUD_LOGOUT" };
+  | { type: "CLOUD_LOGOUT" }
+  | {
+      type: "CLOUD_OAUTH_LOGIN";
+      workerUrl?: string;
+    }
+  | {
+      type: "CLOUD_SYNC_NOW";
+      workerUrl?: string;
+    }
+  | {
+      type: "CLOUD_PULL_STATE";
+      workerUrl?: string;
+    }
+  | {
+      type: "SET_CARD_TAG_FROM_CONTENT";
+      cardSlug: string;
+      tag: CardTag | null;
+    }
+  | {
+      type: "DETECTED_BOOST_COOLDOWN_FROM_CONTENT";
+      cardSlug: string;
+      cooldownLabel: string;
+      expiresAtMs: number;
+    }
+  | {
+      type: "START_SET_SCRAP_HELPER";
+      targets: ScrapTargetPlayer[];
+      totalCards: number;
+      totalEssence: number;
+      hasEstimates: boolean;
+      targetUrl: string;
+    }
+  | { type: "GET_SCRAP_ESSENCE_CACHE" }
+  | {
+      type: "DETECTED_SCRAP_ESSENCE_FROM_CONTENT";
+      entries: Record<string, number>;
+    }
+  | { type: "GET_WRAPPED_ACTIVITY_LEDGER"; username?: string }
+  | {
+      type: "SYNC_WRAPPED_ACTIVITY";
+      username: string;
+      currency: Currency;
+      forceRefresh?: boolean;
+    }
+  | {
+      type: "RECORD_WRAPPED_SCRAP_EVENT";
+      count: number;
+      essence: number;
+    }
+  | { type: "STAMP_SCRAP_GALLERY_CELLS" }
+  | { type: "GET_STORAGE_USAGE" }
+  | { type: "RESET_LOCAL_HISTORY" };
+
+export interface StorageUsageInfo {
+  bytesInUse: number;
+  quotaBytes: number;
+  historyBytes: number;
+  cacheBytes: number;
+}
+
+export interface ScrapTargetPlayer {
+  playerSlug: string;
+  playerName: string;
+  count: number;
+  allowExcessShiny: boolean;
+  cardSlugs: string[];
+  estimatedEssence: number;
+  hasEstimates: boolean;
+}
 
 export type BackgroundResponse<T = unknown> =
   | { ok: true; data: T }
@@ -1093,15 +1230,19 @@ export interface UpdateCheckState {
   checkedAtMs: number | null;
 }
 
-export type PortfolioTimeRange = "day" | "week" | "month";
+export type PortfolioRarityScope = Rarity | "all";
+export type PortfolioTimeRange = "24h" | "day" | "week" | "month" | "year" | "all";
+export type PortfolioBucketGranularity = "auto" | "hour" | "day" | "week" | "month" | "year";
 
 export interface PortfolioSnapshot {
   /** YYYY-MM-DD (UTC) */
   date: string;
+  /** Optional intraday or period bucket key (e.g. YYYY-MM-DDTHH for hourly retention). */
+  bucketKey?: string;
   totalFloorCents: number;
   cardCount: number;
   pricedCardCount: number;
-  rarity: Rarity;
+  rarity: PortfolioRarityScope;
   currency: Currency;
   capturedAtMs: number;
 }
@@ -1136,18 +1277,148 @@ export interface PlayerPricePoint {
   source?: string;
 }
 
+export type AccountDealKind =
+  | "sale"
+  | "secondary_buy"
+  | "primary_buy"
+  | "auction_win"
+  | "trade";
+
+export interface AccountDealRecord {
+  id: string;
+  kind: AccountDealKind;
+  cardSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  cardCount: number;
+  priceCents: number;
+  currency: Currency;
+  occurredAtMs: number;
+}
+
+export interface AccountCashFlowSummary {
+  depositedCents: number;
+  depositCount: number;
+  withdrawnCents: number;
+  withdrawalCount: number;
+  rewardsCents: number;
+  rewardCount: number;
+  feesCents: number;
+  feeCount: number;
+  currency: Currency;
+  source: "oauth" | "api_key" | "unavailable";
+  syncedAtMs: number;
+}
+
 export interface PortfolioPnlResult {
   username: string;
-  rarity: Rarity;
+  rarity: PortfolioRarityScope;
   currency: Currency;
   records: CardOwnershipRecord[];
   scannedCards: number;
+  totalGalleryCardsInScope?: number;
+  accountCreatedAtMs?: number | null;
+  sales?: WrappedSaleRecord[];
+  deals?: AccountDealRecord[];
+  tradesTruncated?: boolean;
+  cashFlow?: AccountCashFlowSummary | null;
+  updatedGallery?: GalleryResult | null;
+  hasSyncedHistory?: boolean;
+  lastSyncedAtMs?: number | null;
+  fxEurToUsd?: number;
   fetchedAtMs: number;
 }
 
 export type WrappedMode = "regular_season" | "playoffs" | "year_end";
 
+export interface WrappedSaleRecord {
+  id: string;
+  cardSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  priceCents: number;
+  currency: Currency;
+  soldAtMs: number;
+}
+
+export interface WrappedEssenceDeltaEvent {
+  timestampMs: number;
+  rarity: CardRarity;
+  delta: number;
+  source: "balance_sync" | "scrap" | "reward" | "activity";
+}
+
+export interface WrappedXpSnapshot {
+  cardSlug: string;
+  playerSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  initialXp: number;
+  latestXp: number;
+  latestGrade: number;
+  firstSeenMs: number;
+  updatedAtMs: number;
+}
+
+export interface WrappedSquadStageRecord {
+  key: string;
+  squadName: string;
+  target: number;
+  state: string;
+  minimumLineups: number;
+  myRank: number | null;
+  carriedStage: boolean;
+  recordedAtMs: number;
+}
+
+export interface WrappedSoloRecord {
+  highestLevel: number;
+  highestTarget: number;
+  stagesWon: number;
+  updatedAtMs: number;
+}
+
+export interface WrappedScrapEvent {
+  timestampMs: number;
+  count: number;
+  essence: number;
+}
+
+export interface WrappedActivityLedger {
+  username: string;
+  lastSyncedAtMs: number | null;
+  syncedWithAuth: "oauth" | "api_key" | "public" | "local";
+  acquisitions: CardOwnershipRecord[];
+  sales: WrappedSaleRecord[];
+  deals?: AccountDealRecord[];
+  tradesTruncated?: boolean;
+  cashFlow?: AccountCashFlowSummary | null;
+  accountCreatedAtMs?: number | null;
+  essenceEarnedEvents: WrappedEssenceDeltaEvent[];
+  lastEssenceByRarity?: Partial<Record<CardRarity, number>>;
+  xpSnapshots: Record<string, WrappedXpSnapshot>;
+  squadStages: WrappedSquadStageRecord[];
+  soloRecord: WrappedSoloRecord | null;
+  scrapEvents: WrappedScrapEvent[];
+}
+
 export type CardTag = "keep" | "sell" | "core" | "trade";
+
+export type StarDisplayMode =
+  | "vertical"
+  | "constellation"
+  | "number_star"
+  | "both"
+  | "number_only";
+
+export type LauncherPosition =
+  | "bottom_left"
+  | "bottom_center"
+  | "bottom_right"
+  | "top_center"
+  | "middle_left"
+  | "middle_right"
+  | "top_bar";
 
 export interface SavedRosterPreset {
   id: string;
@@ -1174,4 +1445,42 @@ export interface CloudPublicTagsResult {
   username: string;
   tags: Record<string, CardTag>;
   updatedAtIso: string | null;
+}
+
+export interface CloudSyncPreferences {
+  theme?: AppTheme;
+  density?: "cozy" | "compact";
+  currency?: Currency;
+  starDisplayMode?: StarDisplayMode;
+  launcherPosition?: LauncherPosition;
+  showCardOverlays?: boolean;
+  showEssenceMilestones?: boolean;
+  trackDailyTasks?: boolean;
+  autoOpenOnCraft?: boolean;
+  autoOpenOnSorare?: boolean;
+  cutoffReminderEnabled?: boolean;
+  cutoffReminderMinutesBefore?: number;
+  alertsEnabled?: boolean;
+}
+
+export interface CloudSyncStatePayload {
+  username: string;
+  userId?: string;
+  tags: Record<string, CardTag>;
+  preferences: CloudSyncPreferences;
+  savedRosters: SavedRosterPreset[];
+  proProgressHistory: ProProgressRecord[];
+  updatedAtIso: string | null;
+}
+
+export interface CloudOAuthLoginResult {
+  username: string;
+  userId: string;
+  nickname?: string;
+  verified: boolean;
+  restored?: {
+    tags: number;
+    rosters: number;
+    progress: number;
+  };
 }

@@ -1773,3 +1773,779 @@ export function parseWalletButtonText(text: string): {
 
   return null;
 }
+
+const RESERVED_CARD_ROUTE_SEGMENTS = new Set([
+  "common",
+  "limited",
+  "rare",
+  "super_rare",
+  "super-rare",
+  "unique",
+  "all",
+  "pro",
+  "custom",
+  "sets",
+  "boost",
+  "new",
+  "sealed",
+  "vault",
+  "gallery",
+  "cards",
+  "players",
+  "market",
+  "auctions",
+  "offers",
+  "collection",
+  "collections",
+]);
+
+export function isReservedCardRouteSegment(seg: string): boolean {
+  return RESERVED_CARD_ROUTE_SEGMENTS.has(seg.trim().toLowerCase());
+}
+
+export function isValidContentCardSlug(slug: string): boolean {
+  const clean = slug.trim().toLowerCase();
+  if (!clean || clean.length > 140) return false;
+  if (RESERVED_CARD_ROUTE_SEGMENTS.has(clean)) return false;
+  return /^[a-z0-9][a-z0-9_-]*$/i.test(clean);
+}
+
+function isLikelyIndividualCardSlug(raw: string | null | undefined): string | null {
+  const clean = (raw ?? "").trim().toLowerCase();
+  if (!clean || clean.length > 140) return null;
+  if (RESERVED_CARD_ROUTE_SEGMENTS.has(clean)) return null;
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(clean)) return null;
+  // Real Sorare card slugs always contain a hyphen and at least one digit (e.g. player-2026-limited-42).
+  if (!clean.includes("-") || !/\d/.test(clean)) return null;
+  return clean;
+}
+
+/**
+ * Extracts a player slug from a Sorare card/player href while ignoring bare rarity route
+ * segments like `/nba/my-cards/cards/limited`.
+ */
+export function extractPlayerSlugFromHref(href: string): string | null {
+  const queryMatch = href.match(
+    /[?&](?:card|player)=([a-z0-9-]+?)(?:-\d{4}-(?:common|limited|rare|super_rare|unique)(?:-\d+)?)?(?:[&#]|$)/i,
+  );
+  if (queryMatch?.[1]) {
+    const candidate = queryMatch[1].toLowerCase();
+    if (!RESERVED_CARD_ROUTE_SEGMENTS.has(candidate)) return candidate;
+  }
+  const cardPathMatch = href.match(
+    /\/(?:nba\/)?cards\/(?:(?:common|limited|rare|super[_-]rare|unique|pro|all)\/)?([a-z0-9-]+?)(?:-\d{4}-(?:common|limited|rare|super_rare|unique)(?:-\d+)?)?(?:[/?#]|$)/i,
+  );
+  if (cardPathMatch?.[1]) {
+    const candidate = cardPathMatch[1].toLowerCase();
+    if (!RESERVED_CARD_ROUTE_SEGMENTS.has(candidate)) return candidate;
+  }
+  const playerPathMatch = href.match(/\/(?:nba\/)?players\/([a-z0-9-]+)(?:[/?#]|$)/i);
+  if (playerPathMatch?.[1]) {
+    const candidate = playerPathMatch[1].toLowerCase();
+    if (!RESERVED_CARD_ROUTE_SEGMENTS.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+function extractCardSlugFromSingleHref(rawHref: string): string | null {
+  // Always inspect explicit ?card=<slug> query parameter BEFORE /cards/<seg> path segments
+  // because Sorare gallery URLs use `/nba/my-cards/cards/limited?card=<card-slug>`.
+  const queryMatch = rawHref.match(/[?&]card=([^&#]+)/i);
+  if (queryMatch?.[1]) {
+    let decoded = queryMatch[1];
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      // Keep raw value if malformed percent-encoding
+    }
+    const fromQuery = isLikelyIndividualCardSlug(decoded);
+    if (fromQuery) return fromQuery;
+  }
+
+  const pathMatch = rawHref.match(
+    /\/(?:nba\/)?cards\/(?:(?:common|limited|rare|super[_-]rare|unique|pro|all)\/)?([a-z0-9_-]+)/i,
+  );
+  const fromPath = isLikelyIndividualCardSlug(pathMatch?.[1]);
+  if (fromPath) return fromPath;
+
+  return null;
+}
+
+export interface CardSlugExtractionCandidates {
+  dataCardSlug?: string | null;
+  nestedHrefs?: string[];
+  imgSrcs?: string[];
+  tileText?: string | null;
+  playerSlug?: string | null;
+  rarity?: string | null;
+  ownedCardSlugs?: string[];
+}
+
+/**
+ * Extracts an individual Sorare card slug for a gallery/market tile, never returning bare
+ * route keywords such as `"limited"` or `"rare"`.
+ */
+export function extractCardSlugFromTextOrHref(
+  href: string,
+  candidates?: CardSlugExtractionCandidates,
+): string | null {
+  const direct = extractCardSlugFromSingleHref(href);
+  if (direct) return direct;
+
+  const fromDataAttr = isLikelyIndividualCardSlug(candidates?.dataCardSlug);
+  if (fromDataAttr) return fromDataAttr;
+
+  if (candidates?.nestedHrefs) {
+    for (const nh of candidates.nestedHrefs) {
+      const matched = extractCardSlugFromSingleHref(nh);
+      if (matched) return matched;
+    }
+  }
+
+  if (candidates?.imgSrcs) {
+    for (const src of candidates.imgSrcs) {
+      const im = src.match(
+        /([a-z0-9-]+-\d{4}-(?:common|limited|rare|super_rare|unique)-\d+)/i,
+      );
+      const fromImg = isLikelyIndividualCardSlug(im?.[1]);
+      if (fromImg) return fromImg;
+    }
+  }
+
+  // Last-resort disambiguation from the manager's known owned slugs when the tile only links to a player.
+  const playerSlug = candidates?.playerSlug?.trim().toLowerCase();
+  const rarity = candidates?.rarity?.trim().toLowerCase();
+  const owned = candidates?.ownedCardSlugs;
+  if (playerSlug && owned && owned.length > 0) {
+    const prefix = `${playerSlug}-`;
+    const matches = owned
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => {
+        if (!s.startsWith(prefix)) return false;
+        if (rarity && !s.includes(`-${rarity}-`)) return false;
+        return Boolean(isLikelyIndividualCardSlug(s));
+      });
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1 && candidates?.tileText) {
+      const serialMatch =
+        candidates.tileText.match(/#\s*(\d{1,5})\b/) ??
+        candidates.tileText.match(/\b(\d{1,5})\s*\/\s*\d{2,5}\b/);
+      if (serialMatch?.[1]) {
+        const serialMatches = matches.filter((s) => s.endsWith(`-${serialMatch[1]}`));
+        if (serialMatches.length === 1) return serialMatches[0];
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface RectBoxLike {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  height?: number;
+}
+
+export interface TopBarDockPlacement {
+  top: number;
+  right: number;
+  popoverTop: number;
+  popoverRight: number;
+  belowHeader?: boolean;
+}
+
+/**
+ * Finds a clean, non-overlapping top-bar slot for the quick launcher to the left of Sorare's
+ * top-right utility buttons (shopping cart, notifications, wallet, avatar) while maintaining
+ * breathing space from left/center navigation items. When a narrow viewport leaves no gap in
+ * the header bar itself, drops cleanly below the header so it never overlaps the cart or nav.
+ */
+export function computeTopBarDockPlacement(params: {
+  viewportWidth: number;
+  headerRect: RectBoxLike | null;
+  obstacles: RectBoxLike[];
+  launcherWidth: number;
+  launcherHeight: number;
+  gapPx?: number;
+}): TopBarDockPlacement {
+  const vw = Math.max(320, Math.round(params.viewportWidth || 1280));
+  const w = Math.max(40, Math.round(params.launcherWidth || 148));
+  const h = Math.max(28, Math.round(params.launcherHeight || 38));
+  const gap = Math.max(8, Math.round(params.gapPx ?? 14));
+  const edgePad = 12;
+
+  const validObstacles = params.obstacles
+    .filter((o) => {
+      const ow = o.right - o.left;
+      const oh = o.bottom - o.top;
+      return (
+        Number.isFinite(o.left) &&
+        Number.isFinite(o.right) &&
+        ow >= 12 &&
+        ow <= vw * 0.52 &&
+        oh >= 12 &&
+        oh <= 84 &&
+        o.right > 0 &&
+        o.left < vw
+      );
+    })
+    .map((o) => ({
+      left: Math.max(0, o.left),
+      right: Math.min(vw, o.right),
+      top: o.top,
+      bottom: o.bottom,
+      centerY: (o.top + o.bottom) / 2,
+    }));
+
+  // Vertically center with actual top-bar buttons when available, else header box.
+  let centerY = 28;
+  let headerBottom = 64;
+  if (
+    params.headerRect &&
+    params.headerRect.bottom > params.headerRect.top &&
+    params.headerRect.bottom - params.headerRect.top <= 104
+  ) {
+    centerY = (params.headerRect.top + params.headerRect.bottom) / 2;
+    headerBottom = Math.round(params.headerRect.bottom);
+  }
+  if (validObstacles.length > 0) {
+    const ys = validObstacles.map((o) => o.centerY).sort((a, b) => a - b);
+    centerY = ys[Math.floor(ys.length / 2)];
+    const maxObsBottom = Math.max(...validObstacles.map((o) => o.bottom));
+    headerBottom = Math.max(headerBottom, Math.round(maxObsBottom + 6));
+  }
+  let top = Math.max(4, Math.round(centerY - h / 2));
+  let belowHeader = false;
+
+  // Merge overlapping or tightly grouped horizontal controls (flex gaps up to 24px keep
+  // Cart + Notifications + Wallet + Profile in one unified right-side utility cluster).
+  const sorted = [...validObstacles].sort((a, b) => a.left - b.left);
+  const clusters: Array<{ left: number; right: number }> = [];
+  for (const o of sorted) {
+    const prev = clusters[clusters.length - 1];
+    if (prev && o.left <= prev.right + 24) {
+      prev.right = Math.max(prev.right, o.right);
+    } else {
+      clusters.push({ left: o.left, right: o.right });
+    }
+  }
+
+  let right: number;
+  if (clusters.length === 0) {
+    // Fallback well clear of typical profile + wallet + bell + shopping cart width (~260px).
+    right = Math.min(Math.max(edgePad, vw - w - edgePad), 270);
+  } else {
+    // Build all free horizontal gaps between clusters within [edgePad, vw - edgePad].
+    const freeGaps: Array<{ start: number; end: number; boundedRightByObstacle: boolean }> = [];
+    let cursor = edgePad;
+    for (const c of clusters) {
+      if (c.left > cursor) {
+        freeGaps.push({
+          start: cursor,
+          end: c.left,
+          boundedRightByObstacle: true,
+        });
+      }
+      cursor = Math.max(cursor, c.right);
+    }
+    if (vw - edgePad > cursor) {
+      freeGaps.push({
+        start: cursor,
+        end: vw - edgePad,
+        boundedRightByObstacle: false,
+      });
+    }
+
+    // Prefer the rightmost free gap directly to the left of a right-side cluster that fits w + 2*gap.
+    const idealGap = [...freeGaps]
+      .reverse()
+      .find((g) => g.boundedRightByObstacle && g.end - g.start >= w + gap * 2);
+
+    if (idealGap) {
+      const desiredRightEdge = idealGap.end - gap;
+      right = Math.round(vw - desiredRightEdge);
+    } else {
+      // Next best: any free gap (with >= 4px clearance on both sides) to the left of the right cluster, widest first.
+      const leftSideGaps = freeGaps
+        .filter((g) => g.boundedRightByObstacle && g.end - g.start >= w + 8)
+        .sort((a, b) => b.end - b.start - (a.end - a.start));
+      if (leftSideGaps.length > 0) {
+        const chosen = leftSideGaps[0];
+        const pad = Math.min(gap, Math.floor((chosen.end - chosen.start - w) / 2));
+        right = Math.round(vw - (chosen.end - pad));
+      } else {
+        // Header is packed at this viewport width: drop cleanly just below the header bar
+        // so the launcher NEVER sits on top of the shopping cart or navigation buttons.
+        belowHeader = true;
+        top = Math.min(120, Math.max(headerBottom + 6, top + h + 8));
+        right = edgePad;
+      }
+    }
+
+    const maxRight = Math.max(edgePad, vw - w - edgePad);
+    right = Math.max(edgePad, Math.min(right, maxRight));
+  }
+
+  const popoverTop = top + h + 8;
+  const popoverRight = Math.max(edgePad, Math.min(right, Math.max(edgePad, vw - 310)));
+  return { top, right, popoverTop, popoverRight, belowHeader };
+}
+
+/**
+ * Computes the single-line hover scale factor so an overflowing card overlay pill scales
+ * down cleanly inside its safe left zone without ever crossing into right-side hover buttons
+ * or OUT/GTD badges.
+ */
+export function computeOverlayPillFitScale(
+  naturalWidth: number,
+  safeWidth: number,
+  minScale = 0.74,
+): number {
+  if (
+    !Number.isFinite(naturalWidth) ||
+    !Number.isFinite(safeWidth) ||
+    naturalWidth <= 0 ||
+    safeWidth <= 0 ||
+    naturalWidth <= safeWidth
+  ) {
+    return 1;
+  }
+  const raw = safeWidth / naturalWidth;
+  return Math.max(minScale, Math.min(1, Math.round(raw * 1000) / 1000));
+}
+
+/** Shared CSS rules for gallery overlay pills (downward multi-line wrap on hover, never shrinking) and tag popovers. */
+export const CARD_OVERLAY_STYLES_CSS = `
+      .jamassist-card-overlay-pill {
+        white-space: nowrap !important;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        border-radius: 10px;
+        max-width: var(--jam-safe-w, calc(100% - 62px));
+        will-change: max-height, padding;
+      }
+      .jamassist-card-overlay-host:hover > .jamassist-card-overlay-pill,
+      .jamassist-card-overlay-pill:hover {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        line-height: 1.28 !important;
+        padding: 3.5px 7.5px !important;
+        max-width: var(--jam-safe-w, calc(100% - 62px)) !important;
+        transform: none !important;
+        z-index: 34 !important;
+      }
+      .jamassist-card-tag-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+        backdrop-filter: blur(10px) saturate(140%);
+        -webkit-backdrop-filter: blur(10px) saturate(140%);
+      }
+      .jamassist-card-tag-btn:hover {
+        filter: brightness(1.14);
+      }
+      .jamassist-card-tag-btn:focus-visible,
+      .jamassist-tag-opt:focus-visible,
+      .jamassist-tag-clear:focus-visible {
+        outline: 2px solid #38bdf8;
+        outline-offset: 1px;
+      }
+      .jamassist-tag-opt {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding: 4px 8px;
+        border-radius: 7px;
+        border: 1px solid transparent;
+        background: transparent;
+        font-size: 10.5px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+        transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+      }
+      .jamassist-tag-opt:hover:not([data-active="true"]) {
+        background: rgba(255, 255, 255, 0.09);
+        color: #ffffff !important;
+      }
+      .jamassist-tag-clear {
+        width: 100%;
+        margin-top: 3px;
+        padding: 4px 8px;
+        border: none;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 0 0 6px 6px;
+        background: transparent;
+        color: #fda4af;
+        font-size: 10px;
+        font-weight: 600;
+        text-align: left;
+        cursor: pointer;
+        transition: background-color 130ms ease;
+      }
+      .jamassist-tag-clear:hover {
+        background: rgba(244, 63, 94, 0.16);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .jamassist-card-overlay-pill {
+          transition:
+            padding 160ms ease,
+            box-shadow 160ms ease;
+        }
+        .jamassist-card-tag-btn {
+          transition: filter 150ms ease, transform 150ms ease, border-color 150ms ease;
+        }
+        .jamassist-card-tag-btn:hover {
+          transform: translateY(-1px);
+        }
+      }
+    `;
+
+/**
+ * Pure safety gate for Set Semi-Auto Scrap selection:
+ * Rejects Holo, Legendary, Mythic, Sealed, Vault, In-Lineup, and Locked tiles.
+ * Rejects Shiny tiles unless `allowExcessShiny` is explicitly true.
+ */
+export function isSafeScrapTileMetadata(meta: {
+  text: string;
+  alt?: string;
+  ariaLabel?: string;
+  src?: string;
+  href?: string;
+  allowExcessShiny?: boolean;
+}): boolean {
+  const combined = `${meta.text} ${meta.alt ?? ""} ${meta.ariaLabel ?? ""} ${meta.src ?? ""} ${meta.href ?? ""}`.toLowerCase();
+  if (
+    /(?:^|[\s_-])(?:holo|holographic|legendary|mythic|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)(?:$|[\s_-])/.test(
+      combined,
+    )
+  ) {
+    return false;
+  }
+  if (!meta.allowExcessShiny && /\bshiny\b|_shiny_/.test(combined)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Strictly identifies a Set gallery toolbar "enter scrap selection mode" button label.
+ * NEVER matches per-card "Select to scrap" buttons (which select a specific card!)
+ * or confirmation buttons (e.g. "Confirm", "Scrap 5 cards", "Scrap for 250 Essence", "Yes").
+ */
+export function isScrapModeEntryButtonText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 26) return false;
+  if (/\d/.test(clean)) return false;
+  if (/\b(?:confirm|yes|submit|proceed|continue|essence|delete|burn|selected|ok|select)\b/.test(clean)) {
+    return false;
+  }
+  return /^(?:scrap cards|scrap duplicates)$/.test(clean);
+}
+
+/**
+ * Strictly identifies Sorare's batch/final Scrap confirmation button labels
+ * (e.g. "Scrap", "Scrap 5 cards", "Scrap (3)", "Scrap for 250 Essence", "Confirm Scrap", "Scrap all").
+ * Hard safety rule: our automation must NEVER click any element matching this predicate.
+ */
+export function isScrapConfirmationButtonText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 90) return false;
+  if (clean === "scrap") return true;
+  if (/\b(?:confirm|yes|submit|proceed|continue|delete|burn)\b/.test(clean)) return true;
+  if (/\bscrap\s+(?:all|selected)\b/.test(clean)) return true;
+  if (/\bscrap\s*\(\s*\d+\s*\)/.test(clean)) return true;
+  if (/\bscrap\s+\d+\s+cards?\b/.test(clean)) return true;
+  if (/\bscrap\s+(?:\d+\s+cards?\s+)?for\s+\+?\d+/.test(clean)) return true;
+  if (/^scrap\s+\+?\d+(?:\s*(?:set\s+)?(?:essence|e))?$/.test(clean)) return true;
+  return false;
+}
+
+/**
+ * Strictly identifies a per-card button/menuitem label that selects ONE gallery card for scrapping.
+ * NEVER matches bare "Scrap" or confirmation buttons (e.g. "Scrap 5 cards", "Confirm", "Scrap for 250 Essence")
+ * or deselection/sell/list actions.
+ */
+export function isPerCardScrapSelectButtonText(
+  rawText: string,
+  inMultiSelectMode: boolean,
+): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 42) return false;
+  if (isScrapConfirmationButtonText(clean)) return false;
+  if (
+    /\b(?:confirm|yes|submit|proceed|continue|delete|burn|selected|unselect|deselect|remove|cancel|clear|undo|list|sell|buy|trade|seal|boost|info|detail|view|open)\b/.test(
+      clean,
+    )
+  ) {
+    return false;
+  }
+  // Allow optional single-card "+45E" / "(+45 Essence)" suffix ONLY after an explicit select-to-scrap verb,
+  // while still rejecting "Scrap for 250 Essence" or any multi-card count.
+  const withoutPlusEssence = clean
+    .replace(/\s*[•·|/-]?\s*\(?\s*\+\s*\d{1,4}\s*(?:set\s+)?(?:essence|e)\s*\)?$/, "")
+    .trim();
+  if (/\d/.test(withoutPlusEssence) || /\bessence\b/.test(withoutPlusEssence)) {
+    return false;
+  }
+  if (
+    /^(?:select to scrap|select for scrap|select for scrapping|add to scrap|scrap card|scrap this card)$/.test(
+      withoutPlusEssence,
+    )
+  ) {
+    return true;
+  }
+  if (inMultiSelectMode && /^(?:select|select card|pick|add)$/.test(withoutPlusEssence)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detects Sorare's active multi-select scrap bar text (e.g. "Select Cards to scrap",
+ * "1 selected", "3 cards selected", "Scrap (2)", "Scrap 2 cards", "Scrap for 45 Essence",
+ * "Deselect all") proving the gallery is currently in scrap selection mode.
+ */
+export function isScrapSelectionBarText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean || clean.length > 90) return false;
+  return (
+    clean === "select cards to scrap" ||
+    /\b\d+\s+(?:cards?\s+)?selected\b/.test(clean) ||
+    /\bscrap\s*\(\s*\d+\s*\)/.test(clean) ||
+    /\bscrap\s+\d+\s+cards?\b/.test(clean) ||
+    /\bscrap\s+(?:\d+\s+cards?\s+)?for\s+\+?\d+(?:\s*(?:set\s+)?(?:essence|e))?\b/.test(clean) ||
+    /^scrap\s+\+?\d+(?:\s*(?:set\s+)?(?:essence|e))?$/.test(clean) ||
+    /\b(?:deselect|unselect)\s+all\b/.test(clean) ||
+    /\bclear\s+selection\b/.test(clean)
+  );
+}
+
+/**
+ * Matches Sorare's live Set selection-mode per-card footer button label: a purely numeric
+ * Essence integer up to 5 digits (e.g. "5", "250", "790", "1,200") mapped to 1..20000.
+ */
+export function isScrapFooterEssenceButtonText(rawText: string): boolean {
+  const clean = rawText.replace(/\s+/g, " ").trim();
+  if (!/^[\d,\s]+$/.test(clean)) return false;
+  const digits = clean.replace(/[\s,]+/g, "");
+  if (!digits || digits.length > 5) return false;
+  const n = Number(digits);
+  return Number.isFinite(n) && n >= 1 && n <= 25_000;
+}
+
+/**
+ * Classifies an ancestor container visited while checking whether a button sits inside
+ * Sorare's floating bottom-middle Scrap confirmation bar:
+ * - `"stop_grid"`: we exited the single card cell into a multi-card gallery/column wrapper.
+ * - `"continue"`: this ancestor still wraps gallery card artwork (or isn't the sticky bar).
+ * - `"confirm_bar"`: genuine sticky/fixed bar or iconX+Scrap bar with zero gallery cards inside.
+ */
+export function shouldTreatAncestorAsScrapConfirmBar(info: {
+  hasCardArtwork: boolean;
+  distinctCardsCount: number;
+  position: string;
+  hasIconXAndScrapSubmit: boolean;
+  childElementCount: number;
+  text: string;
+}): "confirm_bar" | "stop_grid" | "continue" {
+  if (info.distinctCardsCount > 1) return "stop_grid";
+  if (info.hasCardArtwork) return "continue";
+  if (info.position === "fixed" || info.position === "sticky") return "confirm_bar";
+  if (info.hasIconXAndScrapSubmit) return "confirm_bar";
+  if (
+    info.childElementCount <= 8 &&
+    info.text.length >= 6 &&
+    info.text.length <= 90 &&
+    isScrapSelectionBarText(info.text)
+  ) {
+    return "confirm_bar";
+  }
+  return "continue";
+}
+
+/**
+ * Only hides unselected Set cards when at least 1 selected card and 1 unselected card
+ * are visible on the current page, preventing a blank gallery when 0 selected cards match.
+ */
+export function shouldHideUnselectedScrapCards(
+  selectedCount: number,
+  unselectedCount: number,
+): boolean {
+  return selectedCount > 0 && unselectedCount > 0;
+}
+
+/**
+ * True when the current Sorare URL is viewing an individual card detail page or `?card=` drawer,
+ * where gallery-level "Select to scrap" controls do not exist.
+ */
+export function isCardDetailLocation(pathname: string, search: string): boolean {
+  if (/\/nba\/cards\/[^/?#]+/i.test(pathname)) return true;
+  if (/[?&]card=[^&]+/i.test(search)) return true;
+  return false;
+}
+
+/**
+ * Extracts a positive per-card Set Scrap Essence value from a card tile's text
+ * (e.g. "+45 Essence", "70 Essence", "+110 E", "45E"). Returns null when none found.
+ */
+export function extractScrapEssenceFromTileText(text: string): number | null {
+  if (!text) return null;
+  const match =
+    text.match(/\+?\s*(\d{1,4})\s*(?:set\s+)?essence\b/i) ??
+    text.match(/\+\s*(\d{1,4})\s*e\b/i);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n >= 5 && n <= 5000 ? Math.round(n) : null;
+}
+
+/**
+ * Extracts the highest positive percentage boost badge on a card tile (e.g. "+15%", "+12.5%")
+ * so Lineup Auto-Apply prefers the highest-boost owned copy when multiple copies match.
+ */
+export function extractBoostBonusPctFromText(text: string): number {
+  if (!text) return 0;
+  let best = 0;
+  const re = /\+\s*(\d{1,2}(?:\.\d)?)\s*%/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const val = Number(m[1]);
+    if (Number.isFinite(val) && val > best && val <= 60) {
+      best = val;
+    }
+  }
+  return best;
+}
+
+/**
+ * Returns true on Sorare routes showing the manager's OWN cards or lineups
+ * (`/nba/my-cards`, `/nba/series/my-cards`, `/nba/play`, `/nba/series/play`, `/club/<own>`),
+ * where a redundant "OWNED" pill obscures card art/stars and adds no new signal.
+ * Market, Auctions, Collections, Craft, and other managers' clubs return false.
+ */
+export function isOwnCardsOrLineupsRoute(
+  urlHref: string,
+  ownUsername: string | null,
+): boolean {
+  const path = getPathname(urlHref).toLowerCase().replace(/\/+$/, "");
+  if (!path) return false;
+  if (
+    path.includes("/market") ||
+    path.includes("/auctions") ||
+    path.includes("/collections") ||
+    isCraftRoute(urlHref)
+  ) {
+    return false;
+  }
+  if (
+    path.includes("/nba/my-cards") ||
+    path.includes("/nba/series/my-cards") ||
+    path.includes("/nba/series/cards") ||
+    path === "/nba/play" ||
+    path.startsWith("/nba/play/") ||
+    path === "/nba/series/play" ||
+    path.startsWith("/nba/series/play/") ||
+    path.includes("/lineups") ||
+    path.includes("/compose") ||
+    path.includes("/training")
+  ) {
+    return true;
+  }
+  const visited = extractVisitedClubUsernameFromUrl(urlHref);
+  if (visited && ownUsername && visited.toLowerCase() === ownUsername.trim().toLowerCase()) {
+    return true;
+  }
+  return false;
+}
+
+function extractVisitedClubUsernameFromUrl(urlHref: string): string | null {
+  const segs = getPathname(urlHref)
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (let i = 0; i < segs.length; i += 1) {
+    const s = segs[i]?.toLowerCase();
+    if ((s === "club" || s === "u" || s === "gallery") && segs[i + 1]) {
+      return segs[i + 1].toLowerCase();
+    }
+  }
+  return null;
+}
+
+export interface ParsedCollectModalRow {
+  questId: "draft-26" | "non-playoffs-26" | "playoffs-26" | "conf-finals-26" | "full-collection";
+  label: string;
+  current: number;
+  target: number;
+  rewardEssence?: number;
+}
+
+/**
+ * Classifies one NBA League Collect modal row/card into its canonical quest id + progress.
+ * Careful with descriptions that mention other quests (e.g. "did not qualify for the 26' NBA
+ * Playoffs" in Non-Playoffs, and "(26' Conference Finals: excl.)" in 26' Playoffs).
+ */
+export function parseCollectQuestRowText(rawText: string): ParsedCollectModalRow | null {
+  const clean = rawText.replace(/[\u00a0\s]+/g, " ").trim();
+  if (!clean || clean.length > 320) return null;
+
+  // Strip explanatory parentheticals/clauses that mention another tier's name.
+  const headingWindow = clean
+    .replace(/\([^)]*excl\.?[^)]*\)/gi, " ")
+    .replace(/did not qualify for[^.]*\./gi, " ")
+    .trim();
+
+  let questId: ParsedCollectModalRow["questId"] | null = null;
+  let label = "";
+  if (/\bdraft\s*26['’]?\b/i.test(headingWindow)) {
+    questId = "draft-26";
+    label = "Draft 26'";
+  } else if (/\b(?:26['’]?\s*)?non[\s-]*playoffs(?:\s*teams)?\b/i.test(headingWindow)) {
+    questId = "non-playoffs-26";
+    label = "26' Non Playoffs";
+  } else if (/\b(?:26['’]?\s*)?conf(?:erence)?\s*finals\b/i.test(headingWindow)) {
+    questId = "conf-finals-26";
+    label = "26' Conference Finals";
+  } else if (/\b26['’]?\s*playoffs\b/i.test(headingWindow)) {
+    questId = "playoffs-26";
+    label = "26' Playoffs";
+  } else if (/\bfull\s*collection\b/i.test(headingWindow)) {
+    questId = "full-collection";
+    label = "Full Collection";
+  }
+  if (!questId) return null;
+
+  // Match progress fraction `16 / 18` or `20/35`, avoiding false date/year tokens.
+  const fracMatch = clean.match(/\b(\d{1,3})\s*\/\s*(\d{1,3})\b/);
+  if (!fracMatch) return null;
+  const current = Number(fracMatch[1]);
+  const target = Number(fracMatch[2]);
+  if (!Number.isFinite(current) || !Number.isFinite(target) || target <= 0 || current < 0 || current > 500) {
+    return null;
+  }
+
+  // Optional trailing Essence reward badge (e.g. `500`, `1,000`, `2,000`).
+  const afterFrac = clean.slice((fracMatch.index ?? 0) + fracMatch[0].length);
+  const rewardMatch = afterFrac.match(/\b(\d{1,2},?\d{3}|\d{3})\b/);
+  const rewardRaw = rewardMatch ? Number(rewardMatch[1].replace(/,/g, "")) : NaN;
+  const rewardEssence =
+    Number.isFinite(rewardRaw) && rewardRaw >= 100 && rewardRaw <= 25_000
+      ? rewardRaw
+      : undefined;
+
+  return {
+    questId,
+    label,
+    current,
+    target,
+    ...(rewardEssence !== undefined ? { rewardEssence } : {}),
+  };
+}

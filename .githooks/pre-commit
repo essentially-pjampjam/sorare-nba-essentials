@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "[pre-commit] Running verify invariants + typecheck..."
+node scripts/verify.mjs && npm run typecheck

@@ -9,6 +9,9 @@ interface PlayerCardRowProps {
   rarity: CardRarity;
   pictureUrl?: string | null;
   leftBadge?: ReactNode;
+  afterPortrait?: ReactNode;
+  rightBadge?: ReactNode;
+  portraitBadge?: ReactNode;
   statusBadge?: ReactNode;
   subline: ReactNode;
   heroRight: ReactNode;
@@ -49,6 +52,9 @@ export function PlayerCardRow({
   rarity,
   pictureUrl,
   leftBadge,
+  afterPortrait,
+  rightBadge,
+  portraitBadge,
   statusBadge,
   subline,
   heroRight,
@@ -65,7 +71,7 @@ export function PlayerCardRow({
 
   return (
     <div
-      className="jam-card-container relative overflow-hidden rounded-xl border border-white/8 bg-[#0b101b]"
+      className="jam-card-container relative rounded-xl border border-white/8 bg-[#0b101b]"
       style={{ borderLeftWidth: "3px", borderLeftColor: accentColor }}
     >
       <div className="jam-card-inner text-xs">
@@ -79,24 +85,29 @@ export function PlayerCardRow({
         >
           {leftBadge && <div className="shrink-0">{leftBadge}</div>}
 
-          {/* 36x36 Sorare Portrait Thumbnail + Rarity Pip */}
-          <div className="jam-avatar-box relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-zinc-900">
-            {pictureUrl ? (
-              <img
-                src={pictureUrl}
-                alt={playerName}
-                loading="lazy"
-                className="h-full w-full object-cover object-top"
+          {/* 36x36 Sorare Portrait Thumbnail + Rarity Pip + Optional Overlapping Pill */}
+          <div className={`relative shrink-0 ${portraitBadge ? "mb-1" : ""}`}>
+            <div className="jam-avatar-box relative h-9 w-9 overflow-hidden rounded-lg border border-white/10 bg-zinc-900">
+              {pictureUrl ? (
+                <img
+                  src={pictureUrl}
+                  alt={playerName}
+                  loading="lazy"
+                  className="h-full w-full object-cover object-top"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-300">
+                  {teamMeta?.abbr ?? teamInitials(playerName)}
+                </div>
+              )}
+              <span
+                className={`absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full ring-1 ring-black/80 ${rarityPipColor(rarity)}`}
               />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-300">
-                {teamMeta?.abbr ?? teamInitials(playerName)}
-              </div>
-            )}
-            <span
-              className={`absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full ring-1 ring-black/80 ${rarityPipColor(rarity)}`}
-            />
+            </div>
+            {portraitBadge}
           </div>
+
+          {afterPortrait && <div className="shrink-0">{afterPortrait}</div>}
 
           {/* 2-Line Typography */}
           <div className="min-w-0 flex-1">
@@ -121,6 +132,7 @@ export function PlayerCardRow({
             )}
           </div>
           {actionRight}
+          {rightBadge && <div className="shrink-0 self-start">{rightBadge}</div>}
         </div>
       </div>
 

@@ -79,16 +79,38 @@ const routeViolations = srcFiles.filter((f) => {
 });
 check("No prohibited 404 routes (/nba/arena, /nba/set)", routeViolations.length === 0, routeViolations.join(", "));
 
-// 6. Text hygiene: no em-dash (U+2014) in src or workflow docs.
-const docFiles = ["CHANGELOG.md", "INPUT_NEEDED.md", "TESTING.md", "ROADMAP.md", "README.md", ".agents/skills/ship-update/SKILL.md"]
+// 6. Text hygiene: no em-dash (U+2014) in src or workflow/public docs.
+const docFiles = [
+  "CHANGELOG.md",
+  "INPUT_NEEDED.md",
+  "TESTING.md",
+  "ROADMAP.md",
+  "README.md",
+  "PRIVACY.md",
+  "DISCLAIMER.md",
+  "CHROMEWEBSTORE.md",
+  ".agents/skills/ship-update/SKILL.md",
+]
   .filter((f) => existsSync(join(ROOT, f)));
 const dashFiles = [...walk("src"), ...docFiles].filter((f) => read(f).includes("—"));
 check("No em-dash (U+2014) in src and workflow docs", dashFiles.length === 0, dashFiles.join(", "));
 
 // 7. Required permissions.
-for (const perm of ["sidePanel", "storage", "alarms", "notifications", "scripting"]) {
+for (const perm of ["sidePanel", "storage", "alarms", "notifications", "scripting", "identity"]) {
   check(`manifest permission "${perm}"`, (manifest.permissions ?? []).includes(perm));
 }
+
+// 8. Security sink hygiene: no unsafe DOM HTML sinks or dynamic eval in production src.
+const sinkViolations = srcFiles.filter((f) =>
+  /\.(innerHTML|outerHTML)\b|dangerouslySetInnerHTML|insertAdjacentHTML|document\.write\s*\(|\beval\s*\(|new\s+Function\s*\(/.test(
+    read(f),
+  ),
+);
+check(
+  "No unsafe HTML/eval sinks in src/",
+  sinkViolations.length === 0,
+  sinkViolations.join(", "),
+);
 
 let failed = 0;
 for (const r of results) {
@@ -98,12 +120,24 @@ for (const r of results) {
 
 if (failed === 0 && args.has("--full")) {
   console.log("\nRunning npm run check (typecheck, vitest, build)...");
-  const run = spawnSync("npm", ["run", "check"], { cwd: ROOT, stdio: "inherit", shell: true });
+  const run = spawnSync("npm run check", { cwd: ROOT, stdio: "inherit", shell: true });
   if (run.status !== 0) {
     console.log("FAIL  npm run check");
     failed += 1;
   } else {
     console.log("PASS  npm run check");
+    const contentBundlePath = join(ROOT, "dist/content/sorareDetector.js");
+    const contentBundle = existsSync(contentBundlePath) ? readFileSync(contentBundlePath, "utf8") : "";
+    const isClassicContentScript =
+      Boolean(contentBundle) && !/^\s*(?:import|export)\b/m.test(contentBundle);
+    if (!isClassicContentScript) {
+      console.log(
+        "FAIL  Content script bundle must be a classic script (no top-level ESM import/export in dist/content/sorareDetector.js)",
+      );
+      failed += 1;
+    } else {
+      console.log("PASS  Content script bundle is classic IIFE (no top-level ESM import/export)");
+    }
   }
 }
 

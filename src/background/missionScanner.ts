@@ -1,12 +1,16 @@
 import type {
+  LiveCollectQuestProgress,
   PickerMissionsByMode,
   PickerMissionsSnapshot,
+  Rarity,
   RawDailyMissionSnapshot,
   RawPickerTaskSnapshot,
 } from "../shared/types";
+import { recordSoloProgressToLedger } from "./wrappedHistoryStore";
 
 const PICKER_MISSIONS_KEY = "picker_missions_v1";
 const CONTENT_FLAGS_KEY = "jamassist_content_flags_v1";
+const COLLECT_QUEST_PROGRESS_KEY = "jamassist_collect_quest_progress_v1";
 
 function lastDailyResetMs(nowMs = Date.now()): number {
   const d = new Date(nowMs);
@@ -20,6 +24,13 @@ export interface PageMissionsReadResult {
   tasks: RawPickerTaskSnapshot[];
   dailyMissions: RawDailyMissionSnapshot[];
   setSoloSubmitted: boolean | null;
+  userSlug?: string;
+  soloProgress?: {
+    highestLevel: number;
+    highestTarget: number;
+    stagesWon: number;
+  } | null;
+  collectProgress?: LiveCollectQuestProgress | null;
 }
 
 /**
@@ -143,18 +154,31 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     return (
       /^(classic|in-season):/i.test(desc) ||
       /\b(xp|limited|rare|super\s*rare|unique)\b/i.test(desc) ||
-      /\b(classic|pro|limited|rare|playmaker|rebound|double|triple)\b/.test(slug) ||
-      /\b(playmaker|rebound|double[- ]double|triple[- ]double)\b/.test(title) ||
+      /\b(classic|pro|limited|rare|playmaker|rebound|double|triple|sharpshooter|three|3pt|3pm|scorer|steal|block|stock|defender|lockdown|rim|glass|dimer|free.?throw)\b/.test(slug) ||
+      /\b(playmaker|rebound|double[- ]double|triple[- ]double|sharpshooter|three[- ]pointer|scorer|defender|lockdown|rim\s*protector|pickpocket|thief|glass|dimer|stocks)\b/.test(title) ||
       t.picks > 1
     );
   };
 
-  const seenPickers = new Set<string>();
+  const normPickerTitle = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const seenPickersByTitle = new Map<string, { idx: number; endMs: number }>();
   const tasks: RawPickerTaskSnapshot[] = [];
+  const taskNowMs = Date.now();
 
   for (const [key, t] of Object.entries(ex)) {
     if (!t || typeof t !== "object") continue;
     if (t.__typename !== "DecisivePlayerPickerTask" || t.expired === true) continue;
+    const endRaw =
+      typeof t.endDate === "string"
+        ? t.endDate
+        : typeof t.expiresAt === "string"
+          ? t.expiresAt
+          : typeof t.endsAt === "string"
+            ? t.endsAt
+            : null;
+    const taskEndMs = endRaw ? Date.parse(endRaw) : NaN;
+    if (Number.isFinite(taskEndMs) && taskEndMs < taskNowMs - 60_000) continue;
+
     const title = String(t.title ?? "");
     if (!title) continue;
     const description = String(t.description ?? "");
@@ -165,10 +189,6 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
 
     const proTask = isProTask({ title, description, slug, mode, picks });
     if (pageMode === "pro" ? !proTask : proTask) continue;
-
-    const dedupeKey = (slug || `${title}::${description}`).toLowerCase();
-    if (seenPickers.has(dedupeKey)) continue;
-    seenPickers.add(dedupeKey);
 
     let pickedCount = 0;
     for (const numKey of ["appearancesCount", "pickedCount", "picksCount", "selectedCardsCount", "entriesCount", "progress"]) {
@@ -244,16 +264,61 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
       (lineupSubmitted && picks <= 1) ||
       (target !== null && target > 0 && progress !== null && progress >= target);
 
-    tasks.push({
+    const rawDecisive = Array.isArray(t.decisiveActions)
+      ? t.decisiveActions.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : [];
+    const statTarget =
+      typeof t.target === "number" &&
+      Number.isFinite(t.target) &&
+      t.target > 0 &&
+      (mode.toUpperCase() === "DECISIVE" || rawDecisive.length > 0 || t.maxAppearancesCount !== undefined)
+        ? t.target
+        : undefined;
+    const overperformObj = deref(t.overperform);
+    const overperformBy =
+      overperformObj && typeof overperformObj.by === "number" && Number.isFinite(overperformObj.by)
+        ? overperformObj.by
+        : undefined;
+
+    const nextTask: RawPickerTaskSnapshot = {
       title,
       description,
       mode,
       slug,
       picks,
       state,
+      ...(rawDecisive.length > 0 ? { decisiveActions: rawDecisive } : {}),
+      ...(statTarget !== undefined ? { statTarget } : {}),
+      ...(overperformBy !== undefined ? { overperformBy } : {}),
       ...(pickedCount > 0 ? { pickedCount } : {}),
       ...(submitted ? { submitted: true } : {}),
-    });
+    };
+    const titleKey = normPickerTitle(title);
+    const existingMeta = seenPickersByTitle.get(titleKey);
+    if (!existingMeta) {
+      seenPickersByTitle.set(titleKey, {
+        idx: tasks.length,
+        endMs: Number.isFinite(taskEndMs) ? taskEndMs : 0,
+      });
+      tasks.push(nextTask);
+    } else {
+      const prevTask = tasks[existingMeta.idx];
+      const mergedPicked = Math.max(prevTask.pickedCount ?? 0, pickedCount);
+      const mergedSubmitted = Boolean(prevTask.submitted || submitted);
+      const preferNew =
+        (Number.isFinite(taskEndMs) && taskEndMs > existingMeta.endMs) ||
+        (!prevTask.submitted && submitted) ||
+        pickedCount > (prevTask.pickedCount ?? 0);
+      const base = preferNew ? nextTask : prevTask;
+      tasks[existingMeta.idx] = {
+        ...base,
+        ...(mergedPicked > 0 ? { pickedCount: mergedPicked } : {}),
+        ...(mergedSubmitted ? { submitted: true } : {}),
+      };
+      if (preferNew && Number.isFinite(taskEndMs)) {
+        existingMeta.endMs = taskEndMs;
+      }
+    }
   }
 
   // Extract non-picker daily missions (e.g. Set/Pro daily quests)
@@ -272,8 +337,11 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     const slug = String(t.taskConfigSlug ?? t.slug ?? "").trim();
     const combined = `${slug} ${title} ${description}`.toLowerCase();
 
-    // Exclude weekly/shop bronze+ counters and season-long collection tracks
-    if (/bought.?packs|bronze\+|league.?collect|full.?collection|draft\s*26|non.?playoff|conference\s*final/i.test(combined)) {
+    // Exclude weekly/shop bronze+ counters, non-existent Daily Boost prompts, and season-long collection tracks
+    if (
+      /bought.?packs|bronze\+|league.?collect|full.?collection|draft\s*26|non.?playoff|conference\s*final/i.test(combined) ||
+      /\b(?:daily[\s_-]*boost|card[\s_-]*boost|xp[\s_-]*boost|boost[\s_-]*(?:a[\s_-]*)?card|use[\s_-]*boost)\b/i.test(combined)
+    ) {
       continue;
     }
 
@@ -319,34 +387,191 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
     });
   }
 
-  // Detect active Set Daily Solo lineup when on Set Play pages
+  // Detect active Set Daily Solo / Hot Streak lineup and cleared CareerStep levels on Set pages
   let setSoloSubmitted: boolean | null = null;
-  if (pageMode === "set" && /\/series\/play/i.test(location.pathname)) {
-    const me = Object.entries(ex).find(([k]) => k.startsWith("CurrentUser"))?.[1];
-    const mySlug = typeof me?.slug === "string" ? me.slug : "";
+  let soloProgress: { highestLevel: number; highestTarget: number; stagesWon: number } | null = null;
+  const meEntity = Object.entries(ex).find(([k]) => k.startsWith("CurrentUser"))?.[1];
+  const myUserSlug = typeof meEntity?.slug === "string" ? meEntity.slug : "";
+  if (pageMode === "set" && /\/series(\/|$)/i.test(location.pathname)) {
+    const mySlug = myUserSlug;
+    // Read CareerStep nodes from Sorare's Set Solo ladder to capture highest cleared level & target
+    const careerSteps: Array<{ target: number; state: string; rankIdx: number }> = [];
     for (const [key, entity] of Object.entries(ex)) {
       if (!entity || typeof entity !== "object") continue;
       const tn = String(entity.__typename ?? "");
-      if (!/^(?:Task|Common|Solo|Arcade)Lineup$/.test(tn) && !key.startsWith("TaskLineup:")) continue;
+      if (tn !== "CareerStep" && !key.startsWith("CareerStep:")) continue;
+      const target = typeof entity.target === "number" && Number.isFinite(entity.target) ? entity.target : 0;
+      const state = String(entity.state ?? entity.aasmState ?? "").toUpperCase();
+      const stepNum =
+        typeof entity.step === "number" && Number.isFinite(entity.step)
+          ? entity.step
+          : typeof entity.level === "number" && Number.isFinite(entity.level)
+            ? entity.level
+            : 0;
+      if (target > 0) {
+        careerSteps.push({ target, state, rankIdx: stepNum });
+      }
+    }
+    if (careerSteps.length > 0) {
+      careerSteps.sort((a, b) => a.target - b.target);
+      let highestLevel = 0;
+      let highestTarget = 0;
+      let stagesWon = 0;
+      careerSteps.forEach((step, i) => {
+        const cleared = /^(?:CLAIMED|COMPLETED|WON|FINISHED|SETTLED|ACHIEVED)$/.test(step.state);
+        if (cleared) {
+          stagesWon += 1;
+          highestLevel = Math.max(highestLevel, step.rankIdx > 0 ? step.rankIdx : i + 1);
+          highestTarget = Math.max(highestTarget, step.target);
+        }
+      });
+      if (stagesWon > 0) {
+        soloProgress = { highestLevel, highestTarget, stagesWon };
+      }
+    }
+    for (const [key, entity] of Object.entries(ex)) {
+      if (!entity || typeof entity !== "object") continue;
+      const tn = String(entity.__typename ?? "");
+      if (!/lineup/i.test(tn) && !key.startsWith("TaskLineup:")) continue;
+      if (/so5/i.test(tn)) continue;
       if (entity.cancelledAt || entity.draft === true || entity.hidden === true) continue;
       const owner = deref(entity.user);
       if (mySlug && owner && typeof owner.slug === "string" && owner.slug !== mySlug) continue;
       // Exclude Squad lineups (those belong to SquadStep)
-      const lb = deref(entity.leaderboard) ?? deref(entity.so5Leaderboard) ?? deref(entity.task);
-      const lbText = `${String(lb?.slug ?? "")} ${String(lb?.displayName ?? "")} ${String(lb?.title ?? "")} ${String(entity.name ?? "")}`.toLowerCase();
+      const lb =
+        deref(entity.leaderboard) ??
+        deref(entity.so5Leaderboard) ??
+        deref(entity.task) ??
+        deref(entity.step) ??
+        deref(entity.careerStep);
+      const lbText = `${String(lb?.slug ?? "")} ${String(lb?.displayName ?? "")} ${String(lb?.title ?? "")} ${String(entity.name ?? "")} ${tn}`.toLowerCase();
       if (/squad/.test(lbText)) continue;
+      const slotsCount = Array.isArray(entity.slots) ? entity.slots.length : 0;
       const res = inspectLineupPicks(entity);
-      if (res.count >= 5 || (res.submitted && /solo|arcade|daily/.test(lbText))) {
+      const effectiveCount = Math.max(res.count, slotsCount);
+      if (effectiveCount >= 5 || (res.submitted && /solo|arcade|daily|hot[\s_-]*streak/.test(lbText))) {
         setSoloSubmitted = true;
         break;
       }
     }
+    // Lightweight DOM fallback for Set Hot Streak / Daily Solo cards rendered on screen
+    if (
+      setSoloSubmitted !== true &&
+      typeof document !== "undefined" &&
+      document.body &&
+      /\/series\/(play|[0-9a-f-]{8,}\/lineups)/i.test(location.pathname)
+    ) {
+      const bodyText = document.body.innerText || "";
+      if (
+        (/\bHOT\s+STREAK\b/i.test(bodyText) || /\bSOLO\b/i.test(bodyText)) &&
+        /\b(IN\s+PROGRESS|WAITING)\b/.test(bodyText) &&
+        (/\bEdit\s+Lineup\b/i.test(bodyText) || /\bClear\s+Team\b/i.test(bodyText))
+      ) {
+        setSoloSubmitted = true;
+      }
+    }
   }
 
-  if (tasks.length === 0 && dailyMissions.length === 0 && setSoloSubmitted === null) {
+  // Extract NBA League Collect track progress from Apollo entities (TasksTrack / TasksStep) if present
+  const collectQuests: LiveCollectQuestProgress["quests"] = {};
+  let collectRarity: Rarity = /super[_-]rare/i.test(location.href)
+    ? "super_rare"
+    : /unique/i.test(location.href)
+      ? "unique"
+      : /rare/i.test(location.href)
+        ? "rare"
+        : "limited";
+
+  for (const [, entity] of Object.entries(ex)) {
+    if (!entity || typeof entity !== "object") continue;
+    const tn = String(entity.__typename ?? "");
+    if (!/TasksTrack|Task/i.test(tn)) continue;
+    const rawSlug = String(entity.slug ?? entity.taskConfigSlug ?? "").toLowerCase();
+    const rawTitle = String(entity.title ?? entity.name ?? "").replace(/[\u00a0\s]+/g, " ").trim();
+    const combinedTrack = `${rawSlug} ${rawTitle}`.toLowerCase();
+    const cleanedHeading = combinedTrack
+      .replace(/\([^)]*excl\.?[^)]*\)/gi, " ")
+      .replace(/did not qualify for[^.]*\./gi, " ");
+    let qId: string | null = null;
+    if (/draft[\s_-]*26/.test(cleanedHeading)) qId = "draft-26";
+    else if (/non[\s_-]*playoffs?/.test(cleanedHeading)) qId = "non-playoffs-26";
+    else if (/conf(?:erence)?[\s_-]*finals?/.test(cleanedHeading)) qId = "conf-finals-26";
+    else if (/26['’]?\s*playoffs|playoffs[\s_-]*26/.test(cleanedHeading)) qId = "playoffs-26";
+    else if (/full[\s_-]*collection/.test(cleanedHeading)) qId = "full-collection";
+    if (!qId) continue;
+
+    const rRaw = String(entity.rarity ?? "").toLowerCase();
+    if (rRaw === "limited" || rRaw === "rare" || rRaw === "super_rare" || rRaw === "unique") {
+      collectRarity = rRaw;
+    }
+    const curRaw =
+      typeof entity.progress === "number"
+        ? entity.progress
+        : typeof entity.currentScore === "number"
+          ? entity.currentScore
+          : typeof entity.score === "number"
+            ? entity.score
+            : null;
+    const stepsRaw = Array.isArray(entity.steps) ? (entity.steps as unknown[]) : null;
+    let tgtRaw =
+      typeof entity.target === "number"
+        ? entity.target
+        : typeof entity.currentStepTarget === "number"
+          ? entity.currentStepTarget
+          : null;
+    if (tgtRaw === null && curRaw !== null && stepsRaw) {
+      const numericTargets = stepsRaw
+        .map((s) => {
+          const obj = deref(s);
+          const n = obj && typeof obj.target === "number" ? obj.target : NaN;
+          return Number.isFinite(n) ? n : NaN;
+        })
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .sort((a, b) => a - b);
+      if (numericTargets.length > 0) {
+        tgtRaw = numericTargets.find((n) => n > curRaw) ?? numericTargets[numericTargets.length - 1];
+      }
+    }
+    if (curRaw !== null && Number.isFinite(curRaw) && curRaw >= 0) {
+      const prev = collectQuests[qId];
+      if (!prev || curRaw > prev.current) {
+        collectQuests[qId] = {
+          current: curRaw,
+          ...(tgtRaw !== null && Number.isFinite(tgtRaw) && tgtRaw > 0 ? { target: tgtRaw } : {}),
+          ...(rawTitle ? { label: rawTitle } : {}),
+        };
+      }
+    }
+  }
+  const collectProgress: LiveCollectQuestProgress | null =
+    Object.keys(collectQuests).length > 0
+      ? {
+          quests: collectQuests,
+          rarity: collectRarity,
+          ...(myUserSlug ? { username: myUserSlug } : {}),
+          syncedAt: Date.now(),
+          source: "apollo",
+        }
+      : null;
+
+  if (
+    tasks.length === 0 &&
+    dailyMissions.length === 0 &&
+    setSoloSubmitted === null &&
+    !soloProgress &&
+    !collectProgress
+  ) {
     return { error: "No daily pickers or missions on this page. Open Sorare's Play missions." };
   }
-  return { mode: pageMode, tasks, dailyMissions, setSoloSubmitted };
+  return {
+    mode: pageMode,
+    tasks,
+    dailyMissions,
+    setSoloSubmitted,
+    ...(myUserSlug ? { userSlug: myUserSlug } : {}),
+    ...(soloProgress ? { soloProgress } : {}),
+    ...(collectProgress ? { collectProgress } : {}),
+  };
 }
 
 export async function getSavedPickerMissions(): Promise<PickerMissionsByMode> {
@@ -372,15 +597,18 @@ export function mergeMissionSnapshots(
   const resetMs = lastDailyResetMs(nowMs);
   const prevFresh = Boolean(prev && prev.scannedAt >= resetMs);
 
+  const pickerKey = (t: RawPickerTaskSnapshot): string => {
+    const normTitle = t.title.trim().toLowerCase().replace(/\s+/g, " ");
+    return `${t.mode.trim().toLowerCase()}::${normTitle || t.slug.toLowerCase()}`;
+  };
   const taskByKey = new Map<string, RawPickerTaskSnapshot>();
   if (prevFresh && prev) {
     for (const t of prev.tasks) {
-      const k = (t.slug || `${t.title}::${t.description}`).toLowerCase();
-      taskByKey.set(k, t);
+      taskByKey.set(pickerKey(t), t);
     }
   }
   for (const t of data.tasks) {
-    const k = (t.slug || `${t.title}::${t.description}`).toLowerCase();
+    const k = pickerKey(t);
     const existing = taskByKey.get(k);
     if (!existing) {
       taskByKey.set(k, t);
@@ -451,6 +679,62 @@ async function readTab(tabId: number): Promise<PickerMissionsSnapshot | null> {
   const all = await getSavedPickerMissions();
   const snapshot = mergeMissionSnapshots(all[data.mode], data, now);
   await chrome.storage.local.set({ [PICKER_MISSIONS_KEY]: { ...all, [data.mode]: snapshot } });
+
+  if (data.collectProgress && Object.keys(data.collectProgress.quests).length > 0) {
+    const cleanUser = (data.collectProgress.username ?? data.userSlug ?? "").trim().toLowerCase();
+    if (cleanUser) {
+      try {
+        const stored = await chrome.storage.local.get(COLLECT_QUEST_PROGRESS_KEY);
+        const map =
+          (stored[COLLECT_QUEST_PROGRESS_KEY] as Record<string, LiveCollectQuestProgress> | undefined) ??
+          {};
+        const key = `${cleanUser}:${data.collectProgress.rarity}`;
+        const prev = map[key];
+        const mergedQuests: LiveCollectQuestProgress["quests"] = { ...(prev?.quests ?? {}) };
+        for (const [qId, entry] of Object.entries(data.collectProgress.quests)) {
+          const oldEntry = mergedQuests[qId];
+          if (!oldEntry || entry.current >= oldEntry.current) {
+            mergedQuests[qId] = entry;
+          }
+        }
+        map[key] = {
+          quests: mergedQuests,
+          rarity: data.collectProgress.rarity,
+          username: cleanUser,
+          syncedAt: now,
+          source: data.collectProgress.source,
+        };
+        await chrome.storage.local.set({ [COLLECT_QUEST_PROGRESS_KEY]: map });
+      } catch {
+        // Ignore Collect quest persistence errors
+      }
+    }
+  }
+  if (data.soloProgress && data.soloProgress.stagesWon > 0) {
+    let targetUser = (data.userSlug ?? "").trim();
+    if (!targetUser) {
+      try {
+        const rawSettings = await chrome.storage.local.get([
+          "jamassist_settings_v2",
+          "jamassist_settings_v1",
+        ]);
+        const s2 = rawSettings?.jamassist_settings_v2 as { username?: string } | undefined;
+        const s1 = rawSettings?.jamassist_settings_v1 as { username?: string } | undefined;
+        targetUser = String(s2?.username ?? s1?.username ?? "").trim();
+      } catch {
+        // Ignore storage read error
+      }
+    }
+    if (targetUser) {
+      await recordSoloProgressToLedger(
+        targetUser,
+        data.soloProgress.highestLevel,
+        data.soloProgress.highestTarget,
+        data.soloProgress.stagesWon,
+        now,
+      ).catch(() => {});
+    }
+  }
   return snapshot;
 }
 

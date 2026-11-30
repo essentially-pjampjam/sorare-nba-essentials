@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
+  annotateSeasonActivity,
   buildBudgetLineups,
   compareCurrentVsOptimalLineups,
   computeStarCost,
+  computeTeamOutUsageBoostMap,
+  evaluateCardForLineup,
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
+  findMutualCrossLineupSwaps,
   generateTopLineups,
   getFormatStarCap,
+  getSorareNbaLobbyRarityRule,
+  isCardRarityEligible,
   optimizeMultiCompetitionPortfolio,
   parseCustomProjections,
   recommendBestFormat,
   recommendLineupMarketBuys,
   recommendTwoCardComboSwaps,
+  resolveEligibleLineupRarities,
   explainLineupSwaps,
   type EvaluatedLineupCard,
   resolveSyncedLineupCardSlugs,
@@ -965,5 +972,365 @@ describe("resolveSyncedLineupCardSlugs", () => {
       cards,
     );
     expect(locked.sort()).toEqual(["monk-2026-limited", "monk-2026-rare"]);
+  });
+});
+
+describe("M1 critical fixes: RotoWire 0.0 DNP & 2-step cap-reallocation swaps", () => {
+  it("treats explicit sorareClassicProjected: 0 as DNP when L5=0/OUT, and flags discounted active L5 returns in blended_smart", () => {
+    const games = { "cleveland-cavaliers": 2 };
+
+    // True DNP / zero recent form stays hard 0.0
+    const trueDnp = makeCard("bench-dnp", "Bench DNP", 19.0, 0, {
+      l5: 0,
+      starCost: 1.5,
+      teamSlug: "cleveland-cavaliers",
+    });
+    const dnpSmart = evaluateCardForLineup(trueDnp, "blended_smart", new Map(), {}, games);
+    expect(dnpSmart.explicitZeroProjection).toBe(true);
+    expect(dnpSmart.staleZeroProjActiveForm).toBeUndefined();
+    expect(dnpSmart.effectiveScore).toBe(0);
+    expect(dnpSmart.riskTags).toContain("RW Proj 0 (DNP)");
+
+    // Active L5 player whose RW feed is still stale at 0 (Sam Merrill return case)
+    const returningCard = makeCard("sam-merrill", "Sam Merrill", 19.0, 0, {
+      l5: 20.9,
+      starCost: 1.5,
+      teamSlug: "cleveland-cavaliers",
+    });
+    const smartEv = evaluateCardForLineup(returningCard, "blended_smart", new Map(), {}, games);
+    expect(smartEv.explicitZeroProjection).toBe(true);
+    expect(smartEv.staleZeroProjActiveForm).toBe(true);
+    expect(smartEv.effectiveScore).toBeGreaterThan(10);
+    expect(smartEv.effectiveScore).toBeLessThan(22);
+    expect(smartEv.riskTags).toContain("RW 0 · Active L5 (Verify mins)");
+
+    // Strict Sorare Fixture Predictor still honors 0.0
+    const rwEv = evaluateCardForLineup(returningCard, "sorare_projected", new Map(), {}, games);
+    expect(rwEv.explicitZeroProjection).toBe(true);
+    expect(rwEv.effectiveScore).toBe(0);
+
+    // Explicit L10 / custom fallback still uses user's chosen baseline
+    const l10Ev = evaluateCardForLineup(returningCard, "sorare_l10", new Map(), {}, games);
+    expect(l10Ev.effectiveScore).toBeGreaterThan(0);
+
+    // Null projection (no RotoWire entry) still blends L5/L10 as before
+    const nullCard = makeCard("unknown-proj", "Unknown Proj", 19.0, 0, {
+      sorareClassicProjected: null,
+      l5: 20.9,
+      teamSlug: "cleveland-cavaliers",
+    });
+    const nullSmart = evaluateCardForLineup(nullCard, "blended_smart", new Map(), {}, games);
+    expect(nullSmart.explicitZeroProjection).toBeUndefined();
+    expect(nullSmart.effectiveScore).toBeGreaterThan(15);
+  });
+
+  it("never suggests a standalone over-cap +0.5★ swap; pairs cap-freeing downgrade + upgrade into combo_swap", () => {
+    const ev = (name: string, score: number, stars: number) =>
+      evaluateCardForLineup(
+        makeCard(name.toLowerCase().replace(/\s+/g, "-"), name, score, score, {
+          starCost: stars,
+          powerMultiplier: 1,
+        }),
+        "sorare_projected",
+        new Map(),
+        {},
+        {},
+      );
+
+    // Case 1: Only an over-cap swap exists (11.0 + 0.5 = 11.5 > 11★) -> must NOT emit an illegal swap
+    const illegalOnly = explainLineupSwaps(
+      [{ out: ev("Aaron Gordon", 26, 2), in: ev("Mo Bamba", 32.5, 2.5) }],
+      { currentStars: 11, starCap: 11, usedElsewhere: new Set() },
+    );
+    expect(illegalOnly).toHaveLength(0);
+
+    // Case 2: Upgrade (+0.5★, +6.5 pts) paired with downgrade (-0.5★, -2.0 pts) -> legal 2-step combo_swap (+4.5 net, 11.0★)
+    const combo = explainLineupSwaps(
+      [
+        { out: ev("Aaron Gordon", 26, 2), in: ev("Mo Bamba", 32.5, 2.5) },
+        { out: ev("Dillon Brooks", 22, 2), in: ev("DeMar DeRozan", 20, 1.5) },
+      ],
+      { currentStars: 11, starCap: 11, usedElsewhere: new Set(["mo bamba"]) },
+    );
+    expect(combo).toHaveLength(1);
+    expect(combo[0].kind).toBe("combo_swap");
+    expect(combo[0].deltaPts).toBe(4.5);
+    expect(combo[0].finalStars).toBe(11);
+    expect(combo[0].steps).toHaveLength(2);
+    expect(combo[0].steps?.[0].outPlayer).toBe("Dillon Brooks");
+    expect(combo[0].steps?.[0].inPlayer).toBe("DeMar DeRozan");
+    expect(combo[0].steps?.[1].outPlayer).toBe("Aaron Gordon");
+    expect(combo[0].steps?.[1].inPlayer).toBe("Mo Bamba");
+  });
+});
+
+describe("M2 lineup, swap policy & calibrated weights", () => {
+  it("applies 0.55 RotoWire / 0.25 L5 / 0.20 L10 weights in blended_smart", () => {
+    const c = makeCard("calib", "Calibrated Guy", 20, 40, {
+      l5: 20,
+      powerMultiplier: 1,
+      teamSlug: "boston-celtics",
+    });
+    const ev = evaluateCardForLineup(c, "blended_smart", new Map(), {}, { "boston-celtics": 1 });
+    // 0.55 * 40 + 0.25 * 20 + 0.20 * 20 = 22 + 5 + 4 = 31.0
+    expect(ev.baseProjection).toBeCloseTo(31.0, 2);
+    expect(ev.effectiveScore).toBeCloseTo(31.0, 2);
+  });
+
+  it("isolates cross-lineup upgrades in bench_only mode and populates evaluatedEffectiveBySlug", () => {
+    const a1 = makeCard("a1", "Alpha One", 25, 25, { starCost: 2.5, powerMultiplier: 1 });
+    const a2 = makeCard("a2", "Alpha Two", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const a3 = makeCard("a3", "Alpha Three", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const a4 = makeCard("a4", "Alpha Four", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const a5 = makeCard("a5", "Alpha Five", 18, 16, { starCost: 2.0, powerMultiplier: 1 }); // 10.5★ total
+
+    const b1 = makeCard("b1", "Beta Star", 34, 34, { starCost: 3.5, powerMultiplier: 1 });
+    const b2 = makeCard("b2", "Beta Ace", 26, 26, { starCost: 2.5, powerMultiplier: 1 });
+    const b3 = makeCard("b3", "Beta Wing", 24, 24, { starCost: 2.0, powerMultiplier: 1 });
+    const b4 = makeCard("b4", "Beta Guard", 24, 24, { starCost: 2.0, powerMultiplier: 1 });
+    const b5 = makeCard("b5", "Beta Big", 22, 22, { starCost: 2.0, powerMultiplier: 1 });
+
+    const cards = [a1, a2, a3, a4, a5, b1, b2, b3, b4, b5];
+    const lineups: CurrentLineupEntry[] = [
+      {
+        id: "l1",
+        name: "Contender",
+        leaderboardSlug: "nba_limited_contender",
+        leaderboardName: "Limited Contender",
+        draft: false,
+        cardSlugs: [a1, a2, a3, a4, a5].map((c) => c.slug),
+        captainCardSlug: null,
+        playerNames: [a1, a2, a3, a4, a5].map((c) => c.playerName),
+        source: "dom",
+      },
+      {
+        id: "l2",
+        name: "Champion",
+        leaderboardSlug: "nba_limited_champion",
+        leaderboardName: "Limited Champion",
+        draft: false,
+        cardSlugs: [b1, b2, b3, b4, b5].map((c) => c.slug),
+        captainCardSlug: null,
+        playerNames: [b1, b2, b3, b4, b5].map((c) => c.playerName),
+        source: "dom",
+      },
+    ];
+
+    const baseOpts = {
+      rarityFilter: "limited" as const,
+      projectionSource: "sorare_projected" as const,
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: true,
+      minInSeasonCards: 4,
+      disjointAcrossLineups: false,
+    };
+
+    const benchOnly = compareCurrentVsOptimalLineups(lineups, cards, {
+      ...baseOpts,
+      swapPoolMode: "bench_only",
+    });
+    expect(benchOnly[0].swaps).toHaveLength(0);
+    expect(benchOnly[0].evaluatedEffectiveBySlug?.[a1.slug]).toBe(25);
+
+    const allCards = compareCurrentVsOptimalLineups(lineups, cards, {
+      ...baseOpts,
+      swapPoolMode: "all",
+    });
+    expect(allCards[0].swaps.some((s) => s.inPlayer === "Beta Ace" && s.usedInOtherLineup)).toBe(true);
+  });
+
+  it("detects legal cross-lineup mutual swaps with >= 2.5 net gain and rejects over-cap trades", () => {
+    const capSwapA = makeCard("ca1", "Low Captain", 25, 25, { starCost: 2.0, powerMultiplier: 1 });
+    const a2 = makeCard("ca2", "Role A2", 18, 18, { starCost: 2.0, powerMultiplier: 1 });
+    const a3 = makeCard("ca3", "Role A3", 18, 18, { starCost: 2.0, powerMultiplier: 1 });
+    const a4 = makeCard("ca4", "Role A4", 18, 18, { starCost: 2.0, powerMultiplier: 1 });
+    const a5 = makeCard("ca5", "Role A5", 18, 18, { starCost: 2.0, powerMultiplier: 1 }); // 10.0★ <= 11★
+
+    const b1 = makeCard("cb1", "Big Alpha", 50, 50, { starCost: 5.0, powerMultiplier: 1 });
+    const b2 = makeCard("cb2", "Second Scorer", 40, 40, { starCost: 2.5, powerMultiplier: 1 }); // fits A (10.5★) & nets +3.0 via +20% captain
+    const b3 = makeCard("cb3", "Role B3", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const b4 = makeCard("cb4", "Role B4", 20, 20, { starCost: 2.0, powerMultiplier: 1 });
+    const b5 = makeCard("cb5", "Role B5", 20, 20, { starCost: 2.0, powerMultiplier: 1 }); // 13.5★ <= 16★
+
+    const lineups: CurrentLineupEntry[] = [
+      {
+        id: "cont",
+        name: "Contender",
+        leaderboardSlug: "nba_limited_contender",
+        leaderboardName: "Limited Contender",
+        draft: false,
+        cardSlugs: [capSwapA, a2, a3, a4, a5].map((c) => c.slug),
+        captainCardSlug: capSwapA.slug,
+        playerNames: [capSwapA, a2, a3, a4, a5].map((c) => c.playerName),
+        source: "dom",
+      },
+      {
+        id: "champ",
+        name: "Champion",
+        leaderboardSlug: "nba_limited_champion",
+        leaderboardName: "Limited Champion",
+        draft: false,
+        cardSlugs: [b1, b2, b3, b4, b5].map((c) => c.slug),
+        captainCardSlug: b1.slug,
+        playerNames: [b1, b2, b3, b4, b5].map((c) => c.playerName),
+        source: "dom",
+      },
+    ];
+
+    const opts = {
+      rarityFilter: "limited" as const,
+      projectionSource: "sorare_projected" as const,
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: true,
+      minInSeasonCards: 4,
+      disjointAcrossLineups: false,
+      captainBonusPct: 20,
+    };
+
+    const mutual = findMutualCrossLineupSwaps([capSwapA, a2, a3, a4, a5, b1, b2, b3, b4, b5], lineups, opts);
+    expect(mutual.length).toBeGreaterThanOrEqual(1);
+    expect(mutual[0].cardFromA.card.slug).toBe(capSwapA.slug);
+    expect(mutual[0].cardFromB.card.slug).toBe(b2.slug);
+    expect(mutual[0].netGain).toBe(3);
+
+    // If b2 costs 3.5★ instead of 2.5★, swapping pushes Contender to 11.5★ > 11★ cap -> must be rejected.
+    const heavyB2 = { ...b2, starCost: 3.5 };
+    const blocked = findMutualCrossLineupSwaps([capSwapA, a2, a3, a4, a5, b1, heavyB2, b3, b4, b5], lineups, opts);
+    expect(blocked.some((m) => m.cardFromB.card.slug === heavyB2.slug)).toBe(false);
+  });
+
+  it("enforces Sorare NBA cross-rarity lobby rules (Super Rare allows Unique; Limited/Rare stay exclusive)", () => {
+    expect(getSorareNbaLobbyRarityRule("limited")).toMatchObject({
+      allowedRarities: ["limited"],
+      allowsCrossRarity: false,
+    });
+    expect(getSorareNbaLobbyRarityRule("rare")).toMatchObject({
+      allowedRarities: ["rare"],
+      allowsCrossRarity: false,
+    });
+    expect(getSorareNbaLobbyRarityRule("super_rare")).toMatchObject({
+      allowedRarities: ["super_rare", "unique"],
+      allowsCrossRarity: true,
+    });
+    expect(getSorareNbaLobbyRarityRule("unique")).toMatchObject({
+      allowedRarities: ["unique"],
+      allowsCrossRarity: false,
+    });
+
+    expect(isCardRarityEligible("unique", "super_rare", resolveEligibleLineupRarities("super_rare", "lobby_rules"))).toBe(true);
+    expect(isCardRarityEligible("unique", "super_rare", resolveEligibleLineupRarities("super_rare", "exclusive"))).toBe(false);
+    expect(isCardRarityEligible("rare", "limited", resolveEligibleLineupRarities("limited", "lobby_rules"))).toBe(false);
+
+    const srPool = [
+      makeCard("sr1", "SR Guard", 30, 32, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_guard"], teamSlug: "charlotte-hornets" }),
+      makeCard("sr2", "SR Forward", 28, 30, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_forward"], teamSlug: "boston-celtics" }),
+      makeCard("sr3", "SR Center", 27, 29, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_center"], teamSlug: "denver-nuggets" }),
+      makeCard("sr4", "SR Wing", 26, 28, { rarity: "super_rare", starCost: 2.5, positions: ["basketball_forward"], teamSlug: "new-york-knicks" }),
+      makeCard("sr5", "SR Bench", 18, 20, { rarity: "super_rare", starCost: 2.0, positions: ["basketball_guard"], teamSlug: "oklahoma-city-thunder" }),
+      makeCard("uniq1", "Unique Anchor", 48, 52, { rarity: "unique", starCost: 4.5, positions: ["basketball_guard"], teamSlug: "los-angeles-lakers" }),
+    ];
+
+    const baseBuild = {
+      format: "champion_16" as const,
+      rarityFilter: "super_rare" as const,
+      projectionSource: "sorare_projected" as const,
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: false,
+      minInSeasonCards: 0,
+      disjointAcrossLineups: false,
+      maxLineups: 1,
+    };
+
+    const lobbyBuilt = generateTopLineups(srPool, {
+      ...baseBuild,
+      allowedRarities: resolveEligibleLineupRarities("super_rare", "lobby_rules"),
+    });
+    expect(lobbyBuilt.lineups).toHaveLength(1);
+    expect(lobbyBuilt.lineups[0].slots.some((s) => s.evaluated.card.rarity === "unique")).toBe(true);
+
+    const exclusiveBuilt = generateTopLineups(srPool, {
+      ...baseBuild,
+      allowedRarities: resolveEligibleLineupRarities("super_rare", "exclusive"),
+    });
+    expect(exclusiveBuilt.lineups).toHaveLength(1);
+    expect(exclusiveBuilt.lineups[0].slots.some((s) => s.evaluated.card.rarity === "unique")).toBe(false);
+  });
+
+  it("incorporates starter vs bench minutes reliability and teammate-OUT usage boost into projections and CV", () => {
+    const starter = makeCard("starter-1", "Heavy Minutes Starter", 30, 30, {
+      starCost: 3.0,
+      teamSlug: "oklahoma-city-thunder",
+      avgMinutes: 35,
+    });
+    const bench = makeCard("bench-1", "Low Minutes Bench", 30, 30, {
+      starCost: 3.0,
+      teamSlug: "oklahoma-city-thunder",
+      avgMinutes: 14,
+    });
+    const outStar = makeCard("out-star", "Star Out", 45, 45, {
+      starCost: 4.5,
+      teamSlug: "oklahoma-city-thunder",
+      avgMinutes: 36,
+    });
+    const injuries: Record<string, InjuryReportEntry> = {
+      "star out": {
+        playerName: "Star Out",
+        normalizedName: "star out",
+        teamName: "Oklahoma City Thunder",
+        status: "OUT",
+        rawStatus: "Out",
+        comment: "Rest",
+      },
+    };
+
+    const usageMap = computeTeamOutUsageBoostMap([starter, bench, outStar], injuries);
+    expect(usageMap["oklahoma-city-thunder"]).toBe(0.05);
+
+    const starterEval = evaluateCardForLineup(
+      starter,
+      "blended_smart",
+      new Map(),
+      injuries,
+      {},
+      undefined,
+      { usageBoostPctByTeam: usageMap },
+    );
+    const benchEval = evaluateCardForLineup(
+      bench,
+      "blended_smart",
+      new Map(),
+      injuries,
+      {},
+      undefined,
+      { usageBoostPctByTeam: usageMap },
+    );
+
+    expect(starterEval.effectiveScore).toBeGreaterThan(benchEval.effectiveScore);
+    expect(starterEval.cv).toBeLessThan(benchEval.cv);
+    expect(starterEval.upsideTags.some((t) => t.includes("Usage +5%"))).toBe(true);
+    expect(benchEval.riskTags.some((t) => t.includes("Low MPG"))).toBe(true);
+
+    // Annotate attaches avgMinutes onto cards when full season stats (>200 entries) are supplied
+    const largeStats: Record<string, { gamesPlayed: number; avgMinutes: number }> = {
+      "heavy minutes starter": { gamesPlayed: 42, avgMinutes: 34.8 },
+    };
+    for (let i = 0; i < 205; i += 1) {
+      largeStats[`filler player ${i}`] = { gamesPlayed: 30, avgMinutes: 22 };
+    }
+    const annotated = annotateSeasonActivity([starter], largeStats);
+    expect(annotated[0].avgMinutes).toBe(34.8);
+    expect(annotated[0].seasonGamesPlayed).toBe(42);
   });
 });

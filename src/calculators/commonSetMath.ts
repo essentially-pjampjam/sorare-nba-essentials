@@ -3,13 +3,16 @@ import type {
   InjuryReportEntry,
   InjuryStatus,
   ProjectionSource,
+  TeamSlateSchedule,
 } from "../shared/types";
 import {
+  computeTeamOutUsageBoostMap,
   evaluateCardForLineup,
   generateTopLineups,
   normalCdf,
   parseCustomProjections,
   type EvaluatedLineupCard,
+  type LineupBuildStrategy,
   type SuggestedLineup,
 } from "./lineupOptimizerMath";
 import { lineupStdDev, probabilityAtLeast } from "./entryEvMath";
@@ -18,6 +21,45 @@ import { lineupStdDev, probabilityAtLeast } from "./entryEvMath";
 export const SET_SOLO_STEP_TARGETS = [150, 180, 210, 240, 270, 290] as const;
 /** Live: a Solo step allows up to 4 lineups (CareerStep.maxLineupsCount), 5 cards each. */
 export const SET_SOLO_MAX_TEAMS = 4;
+/** Live Squad checkpoint per-manager benchmarks (Squad targets 450/580/650/730/800 divided across best 3 managers). */
+export const SET_SQUAD_CONTRIBUTION_TARGETS = [150, 195, 220, 245, 270] as const;
+
+export type SetEditionTier = "standard" | "shiny" | "holo" | "legendary";
+
+/** Extracts the Set slug prefix from a Common cardEditionName (e.g. "divination_shiny_base" -> "divination"). */
+export function extractSetSlugFromCard(card: Pick<GalleryCard, "cardEditionName">): string | null {
+  const raw = card.cardEditionName?.trim().toLowerCase() ?? "";
+  if (!raw) return null;
+  const cleaned = raw.replace(/_(?:standard|shiny|holo|holographic|legendary|mythic|base|foil|special).*$/i, "");
+  return cleaned && /^[a-z0-9-]+$/.test(cleaned) ? cleaned : null;
+}
+
+/** Lists distinct Set slugs present in the manager's Common pool, sorted by card count descending. */
+export function listAvailableSetSlugs(commonCards: GalleryCard[]): Array<{ slug: string; label: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const c of commonCards) {
+    if (c.rarity !== "common") continue;
+    const slug = extractSetSlugFromCard(c);
+    if (!slug) continue;
+    counts.set(slug, (counts.get(slug) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([slug, count]) => ({
+      slug,
+      label: slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
+      count,
+    }));
+}
+
+/** Detects the visual edition tier of a Common Set card. */
+export function extractSetEditionTier(card: Pick<GalleryCard, "cardEditionName">): SetEditionTier {
+  const raw = card.cardEditionName?.trim().toLowerCase() ?? "";
+  if (raw.includes("legendary") || raw.includes("mythic")) return "legendary";
+  if (raw.includes("holo")) return "holo";
+  if (raw.includes("shiny")) return "shiny";
+  return "standard";
+}
 
 export interface SetTeamStepOdds {
   target: number;
@@ -25,15 +67,39 @@ export interface SetTeamStepOdds {
   hitPct: number;
 }
 
-/** When Solo players should play: a stage finishes as soon as the scores reach its target. */
-export type SetSoloTiming = "today_only" | "today_first" | "any_day";
-/** Ranking weight for players who play after today in "today first" mode. */
-export const SET_SOLO_LATER_WEIGHT = 0.8;
+/** When Set lineups should play: today only, today + tomorrow, or stretched across all GW days (`today_first` / `any_day` kept as legacy aliases). */
+export type SetSoloTiming =
+  | "today_only"
+  | "today_tomorrow"
+  | "all_days"
+  | "today_first"
+  | "any_day";
+/** Gentle tie-break weight for tomorrow players in "today_tomorrow" mode without sacrificing strong starters. */
+export const SET_SOLO_LATER_WEIGHT = 0.96;
+
+/** Migrates legacy saved timing preferences (`today_first` -> `today_tomorrow`, `any_day` -> `all_days`). */
+export function normalizeSetSoloTiming(raw: string | null | undefined): SetSoloTiming {
+  if (raw === "today_only") return "today_only";
+  if (raw === "today_tomorrow" || raw === "today_first") return "today_tomorrow";
+  if (raw === "all_days" || raw === "any_day") return "all_days";
+  return "today_only";
+}
+
+function buildCapSlackNote(lineup: SuggestedLineup): string | null {
+  if (!lineup.capLimit || lineup.capUsed >= lineup.capLimit) return null;
+  const left = Math.round((lineup.capLimit - lineup.capUsed) * 10) / 10;
+  if (left <= 0) return null;
+  return `Optimal under ${lineup.capLimit}★: unused ${left}★ did not beat this lineup projection`;
+}
 
 export interface SetSoloTeam {
   lineup: SuggestedLineup;
   /** Real projected total (ranking weights removed). */
   projectedTotal: number;
+  /** Lineup standard deviation for floor/ceiling bars. */
+  stdDev: number;
+  p10Floor: number;
+  p90Ceiling: number;
   /** Projected points of the players who play today (finishes the stage today if enough). */
   todayProjected: number;
   todayPlayers: number;
@@ -42,6 +108,18 @@ export interface SetSoloTeam {
   /** Average card power bonus across the 5 cards (%). */
   avgBoostPct: number;
   stepOdds: SetTeamStepOdds[];
+  capSlackNote?: string | null;
+}
+
+export interface SetSquadTeam {
+  lineup: SuggestedLineup;
+  projectedTotal: number;
+  stdDev: number;
+  p10Floor: number;
+  p90Ceiling: number;
+  avgBoostPct: number;
+  contributionOdds: SetTeamStepOdds[];
+  capSlackNote?: string | null;
 }
 
 export interface DailyPickerOptions {
@@ -156,6 +234,8 @@ export interface SetAutoBuildResult {
   mode: SetBuildMode;
   soloPicks: EvaluatedLineupCard[];
   squadTeams: SuggestedLineup[];
+  /** Enriched Squad team objects with floor/ceiling, boost %, and checkpoint contribution odds. */
+  squadTeamSummaries: SetSquadTeam[];
   /** Solo mode: full 5-card teams under the 16-star cap (up to 4), like the Pro builder. */
   soloTeams: SetSoloTeam[];
   activePoolCount: number;
@@ -174,12 +254,15 @@ function toSoloTeam(
   const projectedTotal = Math.round(real.reduce((a, r) => a + r.projectedScore, 0) * 10) / 10;
   const todayCards = real.filter((r) => r.today);
   const todayProjected = Math.round(todayCards.reduce((a, r) => a + r.projectedScore, 0) * 10) / 10;
-  const sd = lineupStdDev(real);
+  const sd = Math.round(lineupStdDev(real) * 10) / 10;
   const todaySd = todayCards.length > 0 ? lineupStdDev(todayCards) : 1;
   const boosts = lineup.slots.map((s) => ((s.evaluated.card.powerMultiplier ?? 1) - 1) * 100);
   return {
     lineup,
     projectedTotal,
+    stdDev: sd,
+    p10Floor: Math.max(0, Math.round((projectedTotal - 1.2816 * sd) * 10) / 10),
+    p90Ceiling: Math.round((projectedTotal + 1.2816 * sd) * 10) / 10,
     todayProjected,
     todayPlayers: todayCards.length,
     todayStepOdds: SET_SOLO_STEP_TARGETS.map((target) => ({
@@ -191,14 +274,37 @@ function toSoloTeam(
       target,
       hitPct: Math.round(probabilityAtLeast(projectedTotal, sd, target)),
     })),
+    capSlackNote: buildCapSlackNote(lineup),
+  };
+}
+
+function toSquadTeam(lineup: SuggestedLineup): SetSquadTeam {
+  const real = lineup.slots.map((s) => ({
+    projectedScore: s.slotScore,
+    teamSlug: s.evaluated.card.teamSlug,
+  }));
+  const projectedTotal = Math.round(lineup.totalScore * 10) / 10;
+  const sd = Math.round(lineupStdDev(real) * 10) / 10;
+  const boosts = lineup.slots.map((s) => ((s.evaluated.card.powerMultiplier ?? 1) - 1) * 100);
+  return {
+    lineup,
+    projectedTotal,
+    stdDev: sd,
+    p10Floor: Math.max(0, Math.round((projectedTotal - 1.2816 * sd) * 10) / 10),
+    p90Ceiling: Math.round((projectedTotal + 1.2816 * sd) * 10) / 10,
+    avgBoostPct: boosts.length ? Math.round((boosts.reduce((a, b) => a + b, 0) / boosts.length) * 10) / 10 : 0,
+    contributionOdds: SET_SQUAD_CONTRIBUTION_TARGETS.map((target) => ({
+      target,
+      hitPct: Math.round(probabilityAtLeast(projectedTotal, sd, target)),
+    })),
+    capSlackNote: buildCapSlackNote(lineup),
   };
 }
 
 /**
  * Builds configurable N teams (e.g., 4 teams or any N in 1..8) for Common / Set Play:
- * - "solo": Top N unique single-player picks for Set Solo / Arcade progression boards.
- * - "squad": Top N distinct 5-card teams under the live 16-star cap (Arcade: up to 4 teams;
- *   Squad: 1 team per manager, the squad's 3 best teams count).
+ * - "solo": Top N unique 5-card teams under the live 16-star cap (up to 4 per stage).
+ * - "squad": Best 5-card team under the live 16-star cap (1 team per manager; top 3 count).
  */
 export function buildSetTeams(
   commonCards: GalleryCard[],
@@ -206,49 +312,97 @@ export function buildSetTeams(
     mode: SetBuildMode;
     teamCount: number;
     projectionSource: ProjectionSource;
+    strategy?: LineupBuildStrategy;
     customProjectionsRaw: string;
     injuriesByName: Record<string, InjuryReportEntry>;
     gamesPerTeam: Record<string, number>;
+    /** Full Game Week schedule counts per team, used when timing is `all_days`. */
+    allGamesPerTeam?: Record<string, number>;
+    /** Schedule metadata per team (Vegas ITT, B2B, opponents) for Set projections & variance. */
+    scheduleByTeam?: Record<string, TeamSlateSchedule>;
+    /** Season average minutes per normalized player name. */
+    avgMinutesByName?: Record<string, number>;
+    /** Teammate-OUT usage boost pct per team slug. */
+    usageBoostPctByTeam?: Record<string, number>;
     excludeOut: boolean;
+    excludeQuestionable?: boolean;
     disjointAcrossTeams: boolean;
-    /** Solo timing (default today_only): which game days count and how they rank. */
+    lockedCardSlugs?: string[];
+    excludedCardSlugs?: string[];
+    /** Optional Set slug filter (e.g. "divination") to restrict cards to a specific Set. */
+    setSlugFilter?: string | null;
+    /** Game days timing (default today_only): today_only, today_tomorrow, or all_days (GW stretch). */
     soloTiming?: SetSoloTiming;
     /** Teams with a game today (before the next 07:00 UTC reset). */
     todayTeamSlugs?: string[];
-    /** Teams with a game in the next daily window (tomorrow), for today_first / any_day. */
+    /** Teams with a game in the next daily window (tomorrow), for today_tomorrow / all_days. */
     laterTeamSlugs?: string[];
   },
 ): SetAutoBuildResult {
   const count = Math.max(1, Math.min(8, Math.round(options.teamCount)));
+  const cleanSetFilter = options.setSlugFilter?.trim().toLowerCase() || null;
+  const filteredPool = cleanSetFilter
+    ? commonCards.filter((c) => extractSetSlugFromCard(c) === cleanSetFilter)
+    : commonCards;
+
+  const timing = normalizeSetSoloTiming(options.soloTiming);
+  const today = options.todayTeamSlugs ?? [];
+  const later = options.laterTeamSlugs ?? [];
+  const todaySet = today.length > 0 ? new Set(today) : null;
+
+  let activeGames: Record<string, number> = options.gamesPerTeam;
+  let weights: Record<string, number> | undefined;
+
+  if (timing === "all_days") {
+    const mergedAll: Record<string, number> = {
+      ...(options.allGamesPerTeam ?? options.gamesPerTeam),
+    };
+    for (const t of [...today, ...later]) {
+      if ((mergedAll[t] ?? 0) < 1) mergedAll[t] = 1;
+    }
+    if (Object.keys(mergedAll).length > 0) {
+      activeGames = mergedAll;
+    }
+  } else if (timing === "today_tomorrow" && (today.length > 0 || later.length > 0)) {
+    activeGames = Object.fromEntries([...today, ...later].map((t) => [t, 1]));
+    if (options.mode === "solo") {
+      weights = Object.fromEntries(
+        later.filter((t) => !todaySet?.has(t)).map((t) => [t, SET_SOLO_LATER_WEIGHT]),
+      );
+    }
+  }
+
+  const usageBoostPctByTeam =
+    options.usageBoostPctByTeam ??
+    computeTeamOutUsageBoostMap(filteredPool, options.injuriesByName);
+  const evalExtra = {
+    avgMinutesByName: options.avgMinutesByName,
+    usageBoostPctByTeam,
+  };
 
   if (options.mode === "solo") {
-    const timing = options.soloTiming ?? "today_only";
-    const today = options.todayTeamSlugs ?? [];
-    const later = options.laterTeamSlugs ?? [];
-    const todaySet = today.length > 0 ? new Set(today) : null;
-    let soloGames = options.gamesPerTeam;
-    let weights: Record<string, number> | undefined;
-    if (timing !== "today_only" && (today.length > 0 || later.length > 0)) {
-      soloGames = Object.fromEntries([...today, ...later].map((t) => [t, 1]));
-      if (timing === "today_first") {
-        weights = Object.fromEntries(later.filter((t) => !todaySet?.has(t)).map((t) => [t, SET_SOLO_LATER_WEIGHT]));
-      }
-    }
+    const excludedSet = new Set(options.excludedCardSlugs ?? []);
     const customMap = parseCustomProjections(options.customProjectionsRaw);
-    const evaluatedPool = commonCards
-      .filter((c) => c.rarity === "common")
+    const evaluatedPool = filteredPool
+      .filter((c) => c.rarity === "common" && !excludedSet.has(c.slug))
       .map((card) =>
         evaluateCardForLineup(
           card,
           options.projectionSource,
           customMap,
           options.injuriesByName,
-          soloGames,
+          activeGames,
+          options.scheduleByTeam,
+          evalExtra,
         ),
       )
       .filter(
         (ev) =>
           (!options.excludeOut || ev.injuryStatus !== "OUT") &&
+          (!options.excludeQuestionable ||
+            (ev.injuryStatus !== "QUESTIONABLE" &&
+              ev.injuryStatus !== "DAY_TO_DAY" &&
+              ev.injuryStatus !== "DOUBTFUL")) &&
           ev.effectiveScore > 0,
       )
       .sort((a, b) => b.effectiveScore - a.effectiveScore);
@@ -265,19 +419,25 @@ export function buildSetTeams(
     }
 
     // Live Solo rules: each lineup is 5 Common cards under a 16-star cap, up to 4 per step.
-    const teamsRes = generateTopLineups(commonCards, {
+    const teamsRes = generateTopLineups(filteredPool, {
       format: "champion_16",
+      strategy: options.strategy ?? "proj",
       rarityFilter: "common",
       projectionSource: options.projectionSource,
       customProjectionsRaw: options.customProjectionsRaw,
       injuriesByName: options.injuriesByName,
-      gamesPerTeam: soloGames,
+      gamesPerTeam: activeGames,
+      scheduleByTeam: options.scheduleByTeam,
+      avgMinutesByName: options.avgMinutesByName,
+      usageBoostPctByTeam,
       scoreWeightByTeam: weights,
       excludeOut: options.excludeOut,
-      excludeQuestionable: false,
+      excludeQuestionable: Boolean(options.excludeQuestionable),
       inSeasonOnly: false,
       minInSeasonCards: 0,
       disjointAcrossLineups: options.disjointAcrossTeams,
+      lockedCardSlugs: options.lockedCardSlugs,
+      excludedCardSlugs: options.excludedCardSlugs,
       maxLineups: Math.min(count, SET_SOLO_MAX_TEAMS),
       captainBonusPct: 0,
     });
@@ -286,10 +446,13 @@ export function buildSetTeams(
       mode: "solo",
       soloPicks,
       squadTeams: [],
+      squadTeamSummaries: [],
       soloTeams: teamsRes.lineups
         .map((l) => toSoloTeam(l, todaySet, weights))
         .sort((x, y) =>
-          timing === "today_first" ? y.todayProjected - x.todayProjected || y.projectedTotal - x.projectedTotal : y.projectedTotal - x.projectedTotal,
+          timing === "today_tomorrow"
+            ? y.projectedTotal - x.projectedTotal || y.todayProjected - x.todayProjected
+            : y.projectedTotal - x.projectedTotal,
         ),
       activePoolCount: evaluatedPool.length,
     };
@@ -297,18 +460,24 @@ export function buildSetTeams(
 
   // Live Set rules (2026-11-19, docs/SORARE_FACTS.md): Arcade and Squad teams are 5 cards
   // under a 16-star cap (Sorare gameplay-tier stars); the old 120 L10 + MVP rule is retired.
-  const squadRes = generateTopLineups(commonCards, {
+  const squadRes = generateTopLineups(filteredPool, {
     format: "champion_16",
+    strategy: options.strategy ?? "proj",
     rarityFilter: "common",
     projectionSource: options.projectionSource,
     customProjectionsRaw: options.customProjectionsRaw,
     injuriesByName: options.injuriesByName,
-    gamesPerTeam: options.gamesPerTeam,
+    gamesPerTeam: activeGames,
+    scheduleByTeam: options.scheduleByTeam,
+    avgMinutesByName: options.avgMinutesByName,
+    usageBoostPctByTeam,
     excludeOut: options.excludeOut,
-    excludeQuestionable: false,
+    excludeQuestionable: Boolean(options.excludeQuestionable),
     inSeasonOnly: false,
     minInSeasonCards: 0,
     disjointAcrossLineups: options.disjointAcrossTeams,
+    lockedCardSlugs: options.lockedCardSlugs,
+    excludedCardSlugs: options.excludedCardSlugs,
     maxLineups: count,
     captainBonusPct: 0,
   });
@@ -317,6 +486,7 @@ export function buildSetTeams(
     mode: "squad",
     soloPicks: [],
     squadTeams: squadRes.lineups,
+    squadTeamSummaries: squadRes.lineups.map(toSquadTeam),
     soloTeams: [],
     activePoolCount: squadRes.evaluatedPool.length,
   };

@@ -2,11 +2,13 @@ import { mergeApiAndDomLineups } from "../shared/domLineupMerge";
 import {
   AlertCircle,
   BookOpen,
+  Cloud,
   Zap,
   Heart,
   KeyRound,
   Layers,
   Loader2,
+  LogIn,
   Maximize2,
   MoreHorizontal,
   Pencil,
@@ -25,6 +27,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { analyzeCollections } from "../calculators/collectionEssenceMath";
 import { normalizeSavedRosters, setCardTagInMap } from "../calculators/cardTagsMath";
 import {
+  DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
   RARITIES,
   RARITY_META,
@@ -34,14 +37,11 @@ import type {
   BargainListing,
   BargainMode,
   BargainsResult,
-  CardOwnershipRecord,
   CardTag,
   CraftPoolResult,
   Currency,
   EssenceMilestoneRule,
   GalleryResult,
-  PortfolioPnlResult,
-  ProProgressRecord,
   ProjectionSource,
   Rarity,
   SavedRosterPreset,
@@ -54,13 +54,13 @@ import {
   cancelScan,
   clearCache,
   clearWatchlistAlerts,
+  cloudOAuthLogin,
   connectProgressPort,
   dismissUpdate,
   fetchBargains,
   fetchCraftPool,
   fetchGalleryForLineups,
   getDetectedUsername,
-  getProProgressHistory,
   getSetPackAdvisor,
   getSettings,
   getUpdateStatus,
@@ -76,9 +76,8 @@ import {
   scanCollections,
 } from "./api";
 import { LoadingStage } from "./components/LoadingStage";
-import { SupportModal } from "./components/SupportModal";
+import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { EssenceTubeBar } from "./components/EssenceTubeBar";
-import { TierEditorModal } from "./components/TierEditorModal";
 import { CollectionsTab } from "./tabs/CollectionsTab";
 import { formatRelativeAge } from "./utils/format";
 
@@ -107,8 +106,11 @@ const SettingsModal = lazy(() =>
 const WhatsNewModal = lazy(() =>
   import("./components/WhatsNewModal").then((m) => ({ default: m.WhatsNewModal })),
 );
-const WrappedModal = lazy(() =>
-  import("./components/WrappedModal").then((m) => ({ default: m.WrappedModal })),
+const SupportModal = lazy(() =>
+  import("./components/SupportModal").then((m) => ({ default: m.SupportModal })),
+);
+const TierEditorModal = lazy(() =>
+  import("./components/TierEditorModal").then((m) => ({ default: m.TierEditorModal })),
 );
 
 type ActiveTab = "collections" | "craft" | "lineups" | "bargains" | "gallery";
@@ -126,9 +128,6 @@ function getExtensionVersion(): string {
 export function App() {
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [updateState, setUpdateState] = useState<UpdateCheckState | null>(null);
-  const [showWrapped, setShowWrapped] = useState(false);
-  const [wrappedHistory, setWrappedHistory] = useState<ProProgressRecord[]>([]);
-  const [pnlRecords, setPnlRecords] = useState<CardOwnershipRecord[]>([]);
   const [usernameDraft, setUsernameDraft] = useState<string>("");
   const [detectedUsername, setDetectedUsername] = useState<string | null>(null);
   // Global Set | Pro mode (mirrors Sorare's own Set / Pro switch). Per-device convenience.
@@ -252,6 +251,11 @@ export function App() {
   const [showCmdPalette, setShowCmdPalette] = useState<boolean>(false);
   const [focusApiKeyInSettings, setFocusApiKeyInSettings] =
     useState<boolean>(false);
+  const [isHeaderOAuthBusy, setIsHeaderOAuthBusy] = useState<boolean>(false);
+  const [oauthExpired, setOAuthExpired] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    "appearance" | "gameplay" | "account" | "data" | undefined
+  >(undefined);
   const scanResultRef = useRef<ScanResult | null>(null);
   scanResultRef.current = scanResult;
 
@@ -572,6 +576,16 @@ export function App() {
           prev && (!prev.username || prev.username === pageLineups.userSlug) ? { ...prev, pageLineups } : prev,
         );
       },
+      (collectProgress) => {
+        setScanResult((prev) =>
+          prev && prev.rarity === collectProgress.rarity
+            ? { ...prev, liveCollectProgress: collectProgress }
+            : prev,
+        );
+      },
+      () => {
+        setOAuthExpired(true);
+      },
     );
 
     void getUpdateStatus()
@@ -640,7 +654,7 @@ export function App() {
         }
         await Promise.race([
           Promise.allSettled(cacheHydrationTasks),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 800)),
         ]);
         setInitialized(true);
       } catch (err) {
@@ -649,7 +663,34 @@ export function App() {
       }
     })();
 
-    return disconnect;
+    const onStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName !== "local") return;
+      const updatedTags = (
+        changes.jamassist_overlay_lookup_v1?.newValue as
+          | { ownCardTags?: Record<string, CardTag> }
+          | undefined
+      )?.ownCardTags;
+      if (updatedTags && typeof updatedTags === "object") {
+        setSettings((prev) => ({ ...prev, cardTags: updatedTags }));
+      }
+    };
+    try {
+      chrome.storage?.onChanged?.addListener(onStorageChange);
+    } catch {
+      // Ignore in SSR / test environments
+    }
+
+    return () => {
+      disconnect();
+      try {
+        chrome.storage?.onChanged?.removeListener(onStorageChange);
+      } catch {
+        // Ignore
+      }
+    };
   }, [runScan]);
 
   useEffect(() => {
@@ -764,7 +805,25 @@ export function App() {
 
   const handleToggleCurrency = async () => {
     setHasLoadedQuestDeals(false);
-    const nextCurrency: Currency = settings.currency === "USD" ? "EUR" : "USD";
+    const prevCurrency: Currency = settings.currency;
+    const nextCurrency: Currency = prevCurrency === "USD" ? "EUR" : "USD";
+    setGalleryResult((prev) => {
+      if (!prev) return prev;
+      const defaultCur = prev.floorsCurrency ?? prevCurrency;
+      return {
+        ...prev,
+        floorsCurrency: defaultCur,
+        cards: prev.cards.map((c) => ({
+          ...c,
+          lowestAskCurrency:
+            c.lowestAskCurrency ??
+            (typeof c.lowestAskCents === "number" ? defaultCur : undefined),
+          auctionBidCurrency:
+            c.auctionBidCurrency ??
+            (typeof c.auctionBidCents === "number" ? defaultCur : undefined),
+        })),
+      };
+    });
     await updateSettings({ currency: nextCurrency });
     const targetUser = (settings.username || usernameDraft).trim();
     if (activeTab === "collections" && targetUser) {
@@ -1078,6 +1137,25 @@ export function App() {
       bargainsResult.currency === settings.currency,
   );
 
+  const liveLineupBadge = useMemo(() => {
+    const lineups = galleryResult?.pageLineups?.lineups ?? [];
+    const live = lineups.filter(
+      (l) => l.fixtureState === "started" && (l.score !== null || (l.rank !== null && l.rank > 0)),
+    );
+    if (live.length === 0) return null;
+    const sorted = [...live].sort((a, b) => {
+      const ra = a.rank && a.rank > 0 ? a.rank : Number.MAX_SAFE_INTEGER;
+      const rb = b.rank && b.rank > 0 ? b.rank : Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      return (b.score ?? 0) - (a.score ?? 0);
+    });
+    return {
+      rank: sorted[0].rank,
+      score: sorted[0].score,
+      count: live.length,
+    };
+  }, [galleryResult?.pageLineups?.lineups]);
+
   const isActiveTabInitialLoading =
     !initialized ||
     (activeTab === "collections" &&
@@ -1141,29 +1219,85 @@ export function App() {
           {/* Row 1: username (left), Fast Mode bolt, Refresh, Guides, overflow menu */}
           <div className="flex items-center gap-1.5">
             {isDashboardMode && (
-              <span className="jam-logo-badge flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg">
+              <span className="jam-logo-badge flex h-7 w-7 shrink-0 items-center justify-center">
                 <img src="/logo.png" alt="pjampjam's Sorare NBA Essentials" className="h-full w-full object-contain" />
               </span>
             )}
 
-            <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1">
               {settings.username && !editingUsername ? (
-                <button
-                  type="button"
-                  onClick={() => setEditingUsername(true)}
-                  className="glass-pill inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-semibold text-slate-100 hover:border-sky-400/50"
-                  title="Change the Sorare manager"
-                >
-                  <span className="truncate">@{settings.username}</span>
-                  <Pencil className="h-2.5 w-2.5 shrink-0 text-slate-400" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setEditingUsername(true)}
+                    className="glass-pill inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-semibold text-slate-100 hover:border-sky-400/50"
+                    title="Change the Sorare manager"
+                  >
+                    <span className="truncate">@{settings.username}</span>
+                    <Pencil className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+                  </button>
+                  {settings.cloudSyncUsername ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsInitialTab("account");
+                        setShowSettings(true);
+                      }}
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10.5px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                      title={`Signed in via Sorare OAuth (@${settings.cloudSyncUsername}) - click for Cloud Sync settings`}
+                      aria-label="Cloud Sync connected, open Account settings"
+                    >
+                      <Cloud className="h-3 w-3 shrink-0 text-emerald-300" />
+                      <span className="hidden min-[380px]:inline">Synced</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isHeaderOAuthBusy}
+                      onClick={() => {
+                        if (isHeaderOAuthBusy) return;
+                        setIsHeaderOAuthBusy(true);
+                        setError(null);
+                        void cloudOAuthLogin(
+                          settings.cloudSyncWorkerUrl || DEFAULT_CLOUD_SYNC_WORKER_URL,
+                        )
+                          .then(async (res) => {
+                            const refreshed = await getSettings();
+                            setSettings(refreshed);
+                            if (!refreshed.username && res.username) {
+                              setUsernameDraft(res.username);
+                              void updateSettings({ username: res.username });
+                            }
+                          })
+                          .catch((err) => {
+                            setError(
+                              err instanceof Error ? err.message : "Sorare OAuth sign-in failed.",
+                            );
+                          })
+                          .finally(() => {
+                            setIsHeaderOAuthBusy(false);
+                          });
+                      }}
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/18 px-2 text-[10.5px] font-semibold text-sky-200 transition hover:bg-sky-500/28 disabled:opacity-50"
+                      title="1-click Sign in with Sorare OAuth for cross-device Cloud Sync"
+                      aria-label="Sign in with Sorare"
+                    >
+                      {isHeaderOAuthBusy ? (
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                      ) : (
+                        <LogIn className="h-3 w-3 shrink-0" />
+                      )}
+                      <span>{isHeaderOAuthBusy ? "..." : "Sign in"}</span>
+                    </button>
+                  )}
+                </>
               ) : (
                 <form
                   onSubmit={(e) => {
                     void handleSubmitUsername(e);
                     setEditingUsername(false);
                   }}
-                  className="flex items-center gap-1"
+                  className="flex w-full items-center gap-1"
                 >
                   <input
                     type="text"
@@ -1187,20 +1321,36 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
+              onClick={() => {
+                setSettingsInitialTab("account");
+                setShowSettings(true);
+              }}
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition ${
                 settings.sorareApiKey
                   ? "border-sky-400/45 bg-sky-500/18 text-sky-300 hover:border-sky-300/70 hover:bg-sky-500/28"
-                  : "border-white/10 bg-white/[0.04] text-slate-400 hover:border-white/20 hover:text-slate-200"
+                  : settings.cloudSyncUsername
+                    ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:border-emerald-300/70 hover:bg-emerald-500/25"
+                    : "border-white/10 bg-white/[0.04] text-slate-400 hover:border-white/20 hover:text-slate-200"
               }`}
               title={
                 settings.sorareApiKey
-                  ? "Fast Mode: your Sorare API key is active (click for Settings)"
-                  : "Public mode, no API key: click to add one in Settings for faster, fuller data"
+                  ? "Fast Mode: your Sorare API key is active (60x limit, click for Settings)"
+                  : settings.cloudSyncUsername
+                    ? "OAuth Mode active (3x speed / 5,000 complexity via Sorare Sign-In; add optional API key in Settings for 60x Fast Mode)"
+                    : "Public mode (500 complexity): sign in with Sorare for 3x OAuth Mode or add an API key for 60x Fast Mode"
               }
-              aria-label={settings.sorareApiKey ? "Fast Mode active, open Settings" : "No API key, open Settings to add one"}
+              aria-label={
+                settings.sorareApiKey
+                  ? "Fast Mode active, open Account settings"
+                  : settings.cloudSyncUsername
+                    ? "OAuth Mode active, open Account settings"
+                    : "Public mode, open Account settings"
+              }
             >
-              <Zap className="h-3.5 w-3.5" fill={settings.sorareApiKey ? "currentColor" : "none"} />
+              <Zap
+                className="h-3.5 w-3.5"
+                fill={settings.sorareApiKey || settings.cloudSyncUsername ? "currentColor" : "none"}
+              />
             </button>
 
             <button
@@ -1567,11 +1717,25 @@ export function App() {
               </button>
             </div>
 
-            {scanResult && activeTab === "collections" && (
-              <span className="shrink-0 pr-1 text-[10px] text-slate-400">
-                {formatRelativeAge(scanResult.fetchedAt)}
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5 pr-1">
+              {liveLineupBadge && (
+                <button
+                  type="button"
+                  onClick={() => navigateTab("lineups", "pro", "overview")}
+                  title={`Live Game Week (${liveLineupBadge.count} lineup${liveLineupBadge.count === 1 ? "" : "s"}): open Current Pro Progress`}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                  {liveLineupBadge.rank ? `#${liveLineupBadge.rank.toLocaleString()}` : "LIVE"}
+                  {typeof liveLineupBadge.score === "number" ? ` • ${liveLineupBadge.score.toFixed(1)}` : ""}
+                </button>
+              )}
+              {scanResult && activeTab === "collections" && (
+                <span className="text-[10px] text-slate-400">
+                  {formatRelativeAge(scanResult.fetchedAt)}
+                </span>
+              )}
+            </div>
           </div>
         </header>
       </div>
@@ -1605,6 +1769,39 @@ export function App() {
                   );
                   void dismissUpdate(v);
                 }}
+                className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+        {oauthExpired && (
+          <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-100">
+            <div className="min-w-0 truncate">
+              <span className="font-semibold text-amber-300">
+                Sorare session expired.
+              </span>{" "}
+              <span className="text-slate-300">
+                Reconnect OAuth to keep Fast Mode &amp; wallet sync active.
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setOAuthExpired(false);
+                  setSettingsInitialTab("account");
+                  setShowSettings(true);
+                }}
+                className="rounded-lg border border-amber-400/50 bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/30"
+              >
+                Reconnect Sorare
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss OAuth expiry banner"
+                onClick={() => setOAuthExpired(false)}
                 className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
               >
                 <X className="h-3.5 w-3.5" />
@@ -1739,6 +1936,8 @@ export function App() {
               summary={analysis.summary}
               cardCounts={scanResult?.cardCounts ?? null}
               questCards={scanResult?.questCards ?? []}
+              soldFirstOwnerQuestCards={scanResult?.soldFirstOwnerQuestCards ?? []}
+              liveCollectProgress={scanResult?.liveCollectProgress ?? null}
               walletBalance={settings.walletBalance}
               bargains={
                 bargainsResult &&
@@ -1808,6 +2007,7 @@ export function App() {
           </div>
         )}
 
+        <ChunkErrorBoundary>
         <Suspense
           fallback={
             <LoadingStage
@@ -1921,12 +2121,11 @@ export function App() {
                 );
                 void updateSettings({ savedRosters: next });
               }}
-              onOpenWrapped={() => {
-                void getProProgressHistory()
-                  .then(setWrappedHistory)
-                  .catch(() => {});
-                setShowWrapped(true);
-              }}
+              energyBalance={settings.energyBalance ?? null}
+              onUpdateEnergyBalance={(next) =>
+                void updateSettings({ energyBalance: next })
+              }
+              starDisplayMode={settings.starDisplayMode ?? "vertical"}
             />
           </div>
         )}
@@ -2010,45 +2209,25 @@ export function App() {
                 const next = setCardTagInMap(settings.cardTags ?? {}, cardSlug, tag);
                 void updateSettings({ cardTags: next });
               }}
-              onPnlLoaded={(pnl: PortfolioPnlResult) => {
-                setPnlRecords(pnl.records);
+              onGalleryUpdated={(nextGallery: GalleryResult) => {
+                setGalleryResult(nextGallery);
               }}
-              onOpenWrapped={() => {
-                void getProProgressHistory()
-                  .then(setWrappedHistory)
-                  .catch(() => {});
-                setShowWrapped(true);
-              }}
+              starDisplayMode={settings.starDisplayMode ?? "vertical"}
             />
           </div>
         )}
         </Suspense>
+        </ChunkErrorBoundary>
       </main>
 
-      {showSupport && <SupportModal onClose={() => setShowSupport(false)} />}
-
+      <ChunkErrorBoundary>
       <Suspense fallback={null}>
+        {showSupport && <SupportModal onClose={() => setShowSupport(false)} />}
+
         {showWhatsNew && (
           <WhatsNewModal
             version={version}
             onClose={() => setShowWhatsNew(false)}
-          />
-        )}
-
-        {showWrapped && (
-          <WrappedModal
-            open={showWrapped}
-            onClose={() => setShowWrapped(false)}
-            username={settings.username || galleryResult?.username || null}
-            progressHistory={wrappedHistory}
-            galleryCards={[
-              ...(galleryResult?.cards ?? []),
-              ...(galleryResult?.commonCards ?? []),
-            ]}
-            ownershipRecords={pnlRecords}
-            essenceByRarity={settings.essenceByRarity}
-            commonEssence={settings.commonEssence}
-            currency={settings.currency}
           />
         )}
 
@@ -2076,6 +2255,7 @@ export function App() {
             version={version}
             settings={settings}
             focusApiKey={focusApiKeyInSettings}
+            initialTab={settingsInitialTab}
             onUpdateSettings={(patch) => void updateSettings(patch)}
             onOpenTierEditor={() => setShowTierEditor(true)}
             onOpenWhatsNew={() => {
@@ -2088,24 +2268,31 @@ export function App() {
                 // Ignore
               }
             }}
-            onClearCache={() => void clearCache()}
+            onClearCache={() => clearCache().then(() => undefined)}
+            onHistoryReset={() =>
+              setGalleryResult((prev) =>
+                prev ? { ...prev, pageLineups: undefined } : prev,
+              )
+            }
             onReloadExtension={() => void reloadExtension()}
             onClose={() => {
               setFocusApiKeyInSettings(false);
+              setSettingsInitialTab(undefined);
               setShowSettings(false);
             }}
           />
         )}
-      </Suspense>
 
-      {showTierEditor && (
-        <TierEditorModal
-          rarity={activeRarity}
-          rules={settings.milestoneRulesByRarity[activeRarity] ?? []}
-          onSave={handleSaveTiers}
-          onClose={() => setShowTierEditor(false)}
-        />
-      )}
+        {showTierEditor && (
+          <TierEditorModal
+            rarity={activeRarity}
+            rules={settings.milestoneRulesByRarity[activeRarity] ?? []}
+            onSave={handleSaveTiers}
+            onClose={() => setShowTierEditor(false)}
+          />
+        )}
+      </Suspense>
+      </ChunkErrorBoundary>
 
       <footer className="px-3 pb-4 pt-1 text-center text-[10px] text-slate-500">
         <button

@@ -288,12 +288,12 @@ dialog::backdrop {
   }
 }
 
-/* Fallback for any other [role="tab"] outside .jam-nav-tab / .jam-subtab */
-[role="tab"]:not(.jam-nav-tab):not(.jam-subtab)[aria-selected="true"] {
+/* Fallback for any other [role="tab"] outside .jam-nav-tab / .jam-subtab / .jam-wrapped-tab */
+[role="tab"]:not(.jam-nav-tab):not(.jam-subtab):not(.jam-wrapped-tab)[aria-selected="true"] {
   position: relative;
 }
 
-[role="tab"]:not(.jam-nav-tab):not(.jam-subtab)[aria-selected="true"]::after {
+[role="tab"]:not(.jam-nav-tab):not(.jam-subtab):not(.jam-wrapped-tab)[aria-selected="true"]::after {
   content: "";
   position: absolute;
   inset: auto 8px 0;
@@ -1074,3 +1074,194 @@ main .text-slate-500 { color: #94a3b8; }
 
 /* Pro-only tabs while Set mode is on. */
 [data-pro-only="true"] { opacity: 0.45; }
+
+/* Supercharged 5-star badge pulse & top-bar Wrapped button shimmer */
+@keyframes jamStarPulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 4px rgba(251, 191, 36, 0.65));
+  }
+  50% {
+    filter: drop-shadow(0 0 9px rgba(254, 240, 138, 0.95));
+  }
+}
+
+.jam-star-5-glow {
+  filter: drop-shadow(0 0 5px rgba(251, 191, 36, 0.72));
+}
+
+@keyframes jamWrappedSweep {
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  55%, 100% { transform: translateX(240%) skewX(-18deg); }
+}
+
+.jam-wrapped-sparkle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 96px;
+  gap: 0.38rem;
+  padding: 0.36rem 0.85rem;
+  border-radius: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.25;
+  overflow: hidden;
+  border: 1px solid rgba(245, 208, 254, 0.58);
+  background: linear-gradient(135deg, #7e22ce 0%, #a21caf 52%, #be185d 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 18px -6px rgba(217, 70, 239, 0.72);
+  isolation: isolate;
+}
+
+.jam-wrapped-sparkle:hover {
+  border-color: rgba(250, 232, 255, 0.82);
+  filter: brightness(1.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 22px -5px rgba(232, 121, 249, 0.82);
+}
+
+.jam-wrapped-sparkle::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+  pointer-events: none;
+}
+
+.jam-wrapped-cta {
+  background: linear-gradient(135deg, #7e22ce 0%, #a21caf 52%, #be185d 100%);
+  border: 1px solid rgba(245, 208, 254, 0.55);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 6px 18px -6px rgba(217, 70, 239, 0.68);
+}
+
+.jam-wrapped-cta:hover:not(:disabled) {
+  filter: brightness(1.1);
+  border-color: rgba(250, 232, 255, 0.8);
+}
+
+.jam-wrapped-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Spotify Wrapped-inspired directional transitions, teaser curtain & staggered compositor reveals.
+   Static final state is default; motion is strictly opt-in under prefers-reduced-motion: no-preference. */
+@keyframes jamWrappedEnterForward {
+  from {
+    opacity: 0;
+    transform: translate3d(26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes jamWrappedEnterBackward {
+  from {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes jamWrappedRevealUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes jamWrappedMetricPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes jamWrappedStoryFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes jamWrappedTeaserPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jam-star-5-glow {
+    animation: jamStarPulse 2.2s ease-in-out infinite;
+  }
+  .jam-wrapped-sparkle::after {
+    animation: jamWrappedSweep 4.2s ease-in-out infinite;
+  }
+  .jam-wrapped-slide[data-dir="forward"] {
+    animation: jamWrappedEnterForward 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .jam-wrapped-slide[data-dir="backward"] {
+    animation: jamWrappedEnterBackward 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .jam-wrapped-stagger-1 {
+    animation: jamWrappedRevealUp 520ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+  }
+  .jam-wrapped-stagger-2 {
+    animation: jamWrappedMetricPop 640ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+  }
+  .jam-wrapped-stagger-3 {
+    animation: jamWrappedRevealUp 560ms cubic-bezier(0.22, 1, 0.36, 1) 300ms both;
+  }
+  .jam-wrapped-stagger-4 {
+    animation: jamWrappedRevealUp 560ms cubic-bezier(0.22, 1, 0.36, 1) 420ms both;
+  }
+  .jam-wrapped-teaser-glow {
+    animation: jamWrappedTeaserPulse 2.4s ease-in-out infinite;
+  }
+  .jam-wrapped-teaser-bar {
+    transform-origin: left center;
+    animation: jamWrappedStoryFill 4.8s linear forwards;
+  }
+  .jam-wrapped-story-progress {
+    transform-origin: left center;
+    animation: jamWrappedStoryFill 11s linear forwards;
+  }
+  .jam-wrapped-story-progress[data-paused="true"],
+  .jam-wrapped-teaser-bar[data-paused="true"] {
+    animation-play-state: paused;
+  }
+}

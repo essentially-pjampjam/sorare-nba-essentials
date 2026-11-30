@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isNbaSorareUrl, parseWalletAmount, parseWalletButtonText } from "./sorareDomParser";
+import {
+  isNbaSorareUrl,
+  isOwnCardsOrLineupsRoute,
+  parseCollectQuestRowText,
+  parseWalletAmount,
+  parseWalletButtonText,
+} from "./sorareDomParser";
 
 describe("parseWalletAmount", () => {
   it("parses standard US and EU decimal formats", () => {
@@ -78,5 +84,34 @@ describe("isNbaSorareUrl", () => {
     expect(isNbaSorareUrl("https://sorare.com/club/nba")).toBe(false);
     expect(isNbaSorareUrl("https://example.com/nba/play")).toBe(false);
     expect(isNbaSorareUrl("")).toBe(false);
+  });
+
+  it("identifies own gallery and own lineup routes to suppress redundant OWNED overlays", () => {
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/my-cards", "pjampjam")).toBe(true);
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/series/my-cards", "pjampjam")).toBe(true);
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/play", "pjampjam")).toBe(true);
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/series/play", "pjampjam")).toBe(true);
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/club/pjampjam", "pjampjam")).toBe(true);
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/club/otheruser", "pjampjam")).toBe(false);
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/market", "pjampjam")).toBe(false);
+    expect(isOwnCardsOrLineupsRoute("https://sorare.com/nba/collections", "pjampjam")).toBe(false);
+  });
+
+  it("parses Collect modal rows without confusing Non Playoffs / Playoffs / Conference Finals descriptions", () => {
+    const draft = parseCollectQuestRowText("NBA Draft 26' Collect the top 30 from this season's draft. 16 / 18 500");
+    const nonPlay = parseCollectQuestRowText(
+      "NBA 26' Non Playoffs teams Collect players from teams who did not qualify for the 26' NBA Playoffs. 20 / 35 1,000",
+    );
+    const play = parseCollectQuestRowText(
+      "NBA 26' Playoffs Collect from teams of the 26' Playoffs (26' Conference Finals: excl.) 15 / 25 500",
+    );
+    const conf = parseCollectQuestRowText(
+      "NBA 26' Conference Finals Collect players from OKC, SAS, CLE & NYK. 2 / 10 500",
+    );
+
+    expect(draft).toMatchObject({ questId: "draft-26", current: 16, target: 18, rewardEssence: 500 });
+    expect(nonPlay).toMatchObject({ questId: "non-playoffs-26", current: 20, target: 35, rewardEssence: 1000 });
+    expect(play).toMatchObject({ questId: "playoffs-26", current: 15, target: 25, rewardEssence: 500 });
+    expect(conf).toMatchObject({ questId: "conf-finals-26", current: 2, target: 10, rewardEssence: 500 });
   });
 });

@@ -29,7 +29,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
       .then(([advisor, settings]) => {
         setData(advisor);
         setLoadedCommonEssence(typeof settings.commonEssence === "number" ? settings.commonEssence : null);
-        setHasKey(Boolean(settings.sorareApiKey));
+        setHasKey(Boolean(settings.sorareApiKey || settings.cloudSyncUsername));
       })
       .catch(() => {})
       .finally(() => setBusy(false));
@@ -105,7 +105,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
             {a.pack.endDate ? ` • ends in ${formatTimeLeft(a.pack.endDate)}` : ""}
             {a.pack.slots.length > 0
               ? ` • 3★+ ${a.chance3StarPct}%, 4★+ ${a.chance4StarPct}%, avg ${a.expectedStars}★ per pack`
-              : hasKey ? " • odds not loaded yet" : " • odds load with an API key"}
+              : hasKey ? " • odds not loaded yet" : " • sign in or add an API key for odds"}
           </div>
         ))}
       {analyses.length > 0 && (
@@ -114,7 +114,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
             <tr className="text-left text-slate-500">
               <th className="font-medium">Pack</th>
               <th className="font-medium">Price</th>
-              <th className="font-medium" title="Chance of at least one 3★+ card (Daily Boost: collect a 3-stars player)">
+              <th className="font-medium" title="Chance of at least one 3★+ card from this pack">
                 3★+
               </th>
               <th className="font-medium">4★+</th>
@@ -154,7 +154,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
         <div className="mt-1 text-[10px] text-slate-400">
           {hasKey
             ? "Pack odds did not load from Sorare this time. Press Refresh in a minute."
-            : "Pack odds need an API key (Sorare's limit without one is too low)."}
+            : "Sign in with Sorare or add an API key to load pack odds (Sorare's public cap is too low)."}
         </div>
       )}
     </div>

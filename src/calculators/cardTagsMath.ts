@@ -5,33 +5,76 @@ export const MAX_TAGS_PER_USER = 500;
 export const MAX_CARD_SLUG_LENGTH = 140;
 export const MAX_SAVED_ROSTERS = 25;
 
+/** Bare Sorare route / rarity path segments that must never be mistaken for an individual card slug. */
+export const RESERVED_CARD_SLUG_WORDS: ReadonlySet<string> = new Set([
+  "common",
+  "limited",
+  "rare",
+  "super_rare",
+  "super-rare",
+  "unique",
+  "all",
+  "pro",
+  "custom",
+  "sets",
+  "boost",
+  "new",
+  "sealed",
+  "vault",
+  "gallery",
+  "cards",
+  "players",
+  "market",
+  "auctions",
+  "offers",
+  "collection",
+  "collections",
+]);
+
+export function isValidCardTagSlug(slug: string): boolean {
+  const clean = slug.trim().toLowerCase();
+  if (!clean || clean.length > MAX_CARD_SLUG_LENGTH) return false;
+  if (RESERVED_CARD_SLUG_WORDS.has(clean)) return false;
+  return /^[a-z0-9][a-z0-9_-]*$/i.test(clean);
+}
+
 export const CARD_TAG_META: Record<
   CardTag,
-  { label: string; shortLabel: string; badgeClass: string; activeClass: string }
+  {
+    label: string;
+    shortLabel: string;
+    badgeClass: string;
+    activeClass: string;
+    portraitClass: string;
+  }
 > = {
   keep: {
     label: "Keep",
     shortLabel: "KEEP",
     badgeClass: "border-emerald-400/40 bg-emerald-500/15 text-emerald-200",
     activeClass: "border-emerald-300 bg-emerald-500/30 text-emerald-100",
+    portraitClass: "border-emerald-400/80 bg-emerald-950 text-emerald-200",
   },
   sell: {
     label: "Sell",
     shortLabel: "SELL",
     badgeClass: "border-rose-400/40 bg-rose-500/15 text-rose-200",
     activeClass: "border-rose-300 bg-rose-500/30 text-rose-100",
+    portraitClass: "border-rose-400/80 bg-rose-950 text-rose-200",
   },
   core: {
     label: "Core",
     shortLabel: "CORE",
     badgeClass: "border-sky-400/40 bg-sky-500/15 text-sky-200",
     activeClass: "border-sky-300 bg-sky-500/30 text-sky-100",
+    portraitClass: "border-sky-400/80 bg-sky-950 text-sky-200",
   },
   trade: {
     label: "Trade",
     shortLabel: "TRADE",
     badgeClass: "border-amber-400/40 bg-amber-500/15 text-amber-200",
     activeClass: "border-amber-300 bg-amber-500/30 text-amber-100",
+    portraitClass: "border-amber-400/80 bg-amber-950 text-amber-200",
   },
 };
 
@@ -47,8 +90,7 @@ export function sanitizeCardTagsMap(raw: unknown): Record<string, CardTag> {
   for (const [slug, tag] of Object.entries(raw as Record<string, unknown>)) {
     if (count >= MAX_TAGS_PER_USER) break;
     const cleanSlug = slug.trim().toLowerCase();
-    if (!cleanSlug || cleanSlug.length > MAX_CARD_SLUG_LENGTH) continue;
-    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(cleanSlug)) continue;
+    if (!isValidCardTagSlug(cleanSlug)) continue;
     if (!isValidCardTag(tag)) continue;
     if (!(cleanSlug in out)) count += 1;
     out[cleanSlug] = tag;
@@ -62,7 +104,7 @@ export function setCardTagInMap(
   tag: CardTag | null,
 ): Record<string, CardTag> {
   const cleanSlug = cardSlug.trim().toLowerCase();
-  if (!cleanSlug || cleanSlug.length > MAX_CARD_SLUG_LENGTH) return tags;
+  if (!isValidCardTagSlug(cleanSlug)) return tags;
   const next = { ...tags };
   if (tag === null) {
     delete next[cleanSlug];

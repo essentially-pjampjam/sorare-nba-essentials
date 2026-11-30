@@ -1,11 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { compareCurrentVsOptimalLineups } from "../calculators/lineupOptimizerMath";
+import { isValidCardTagSlug, setCardTagInMap } from "../calculators/cardTagsMath";
 import type { GalleryCard } from "../shared/types";
 import {
+  CARD_OVERLAY_STYLES_CSS,
   classifySorareContext,
+  computeOverlayPillFitScale,
+  computeTopBarDockPlacement,
+  extractCardSlugFromTextOrHref,
   extractOpenLineupsFromDocument,
+  extractPlayerSlugFromHref,
   formatDisplayPlayerName,
+  isCardDetailLocation,
   isPartialLineupPage,
+  isPerCardScrapSelectButtonText,
+  isSafeScrapTileMetadata,
+  isScrapConfirmationButtonText,
+  isScrapFooterEssenceButtonText,
+  isScrapModeEntryButtonText,
+  isScrapSelectionBarText,
+  isValidContentCardSlug,
+  shouldHideUnselectedScrapCards,
+  shouldTreatAncestorAsScrapConfirmBar,
   type DomDocumentLike,
   type DomElementLike,
   type DomNodeLike,
@@ -1406,5 +1422,297 @@ describe("sorareDomParser & sorareDetector", () => {
     });
     const superRare = extractOpenLineupsFromDocument(parseHtmlToDocument(html("nba_super_rare_contender")), url);
     expect(superRare[0]).toMatchObject({ leaderboardName: "Classic Super Rare Contender", starCap: 11 });
+  });
+});
+
+describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale", () => {
+  it("extracts individual card slugs from /nba/my-cards/cards/limited?card=... and never returns bare rarity words", () => {
+    expect(
+      extractCardSlugFromTextOrHref("/nba/my-cards/cards/limited?card=aaron-gordon-2026-limited-42"),
+    ).toBe("aaron-gordon-2026-limited-42");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/my-cards/cards/rare?card=nikola-jokic-2026-rare-7"),
+    ).toBe("nikola-jokic-2026-rare-7");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/my-cards/cards/limited/luka-doncic-2026-limited-12"),
+    ).toBe("luka-doncic-2026-limited-12");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/cards/dillon-brooks-2026-limited-91"),
+    ).toBe("dillon-brooks-2026-limited-91");
+
+    // Bare rarity route links MUST return null (fixes tagging one card tagging every card!)
+    expect(extractCardSlugFromTextOrHref("/nba/my-cards/cards/limited")).toBeNull();
+    expect(extractCardSlugFromTextOrHref("/nba/my-cards/cards/rare")).toBeNull();
+    expect(extractCardSlugFromTextOrHref("/nba/cards/super_rare")).toBeNull();
+    expect(extractPlayerSlugFromHref("/nba/my-cards/cards/limited")).toBeNull();
+    expect(
+      extractPlayerSlugFromHref("/nba/my-cards/cards/limited?card=aaron-gordon-2026-limited-42"),
+    ).toBe("aaron-gordon");
+
+    // Handles URL-encoded ?card= query values cleanly
+    expect(
+      extractCardSlugFromTextOrHref(
+        "/nba/my-cards/cards/limited?card=aaron-gordon-2026-limited-42%20",
+      ),
+    ).toBe("aaron-gordon-2026-limited-42");
+
+    // Falls back to data-card-slug, nested href, img src, or unique owned (playerSlug, rarity) match
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        dataCardSlug: "aaron-gordon-2026-limited-42",
+      }),
+    ).toBe("aaron-gordon-2026-limited-42");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        playerSlug: "aaron-gordon",
+        rarity: "limited",
+        ownedCardSlugs: ["aaron-gordon-2026-limited-42", "nikola-jokic-2026-limited-12"],
+      }),
+    ).toBe("aaron-gordon-2026-limited-42");
+    // Ambiguous multi-copy player resolves by serial when visible, otherwise stays null
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        playerSlug: "aaron-gordon",
+        rarity: "limited",
+        tileText: "Aaron Gordon #88 / 5000",
+        ownedCardSlugs: ["aaron-gordon-2026-limited-42", "aaron-gordon-2026-limited-88"],
+      }),
+    ).toBe("aaron-gordon-2026-limited-88");
+    expect(
+      extractCardSlugFromTextOrHref("/nba/players/aaron-gordon", {
+        playerSlug: "aaron-gordon",
+        rarity: "limited",
+        ownedCardSlugs: ["aaron-gordon-2026-limited-42", "aaron-gordon-2026-limited-88"],
+      }),
+    ).toBeNull();
+  });
+
+  it("places top_bar launcher cleanly to the left of the shopping cart & right utility cluster with gap clearance", () => {
+    const vw = 1280;
+    const launcherWidth = 172;
+    const gapPx = 14;
+    // Left nav (20..420), shopping cart (1020..1056), bell (1064..1100), wallet (1108..1192), profile (1200..1244)
+    const placement = computeTopBarDockPlacement({
+      viewportWidth: vw,
+      headerRect: { left: 0, right: vw, top: 0, bottom: 64, height: 64 },
+      obstacles: [
+        { left: 20, right: 120, top: 14, bottom: 50 },
+        { left: 132, right: 420, top: 14, bottom: 50 },
+        { left: 1020, right: 1056, top: 14, bottom: 50 }, // Shopping cart
+        { left: 1064, right: 1100, top: 14, bottom: 50 }, // Notifications
+        { left: 1108, right: 1192, top: 14, bottom: 50 }, // Wallet
+        { left: 1200, right: 1244, top: 14, bottom: 50 }, // Profile
+      ],
+      launcherWidth,
+      launcherHeight: 36,
+      gapPx,
+    });
+    const launcherRightEdge = vw - placement.right;
+    const launcherLeftEdge = launcherRightEdge - launcherWidth;
+    expect(launcherRightEdge).toBeLessThanOrEqual(1020 - gapPx);
+    expect(launcherLeftEdge).toBeGreaterThanOrEqual(420 + gapPx);
+    expect(placement.top).toBe(14);
+    expect(placement.popoverTop).toBeGreaterThan(placement.top + 36);
+  });
+
+  it("handles narrow viewports and missing header obstacles safely for top_bar dock", () => {
+    const emptyHeader = computeTopBarDockPlacement({
+      viewportWidth: 1280,
+      headerRect: null,
+      obstacles: [],
+      launcherWidth: 160,
+      launcherHeight: 36,
+    });
+    expect(emptyHeader.right).toBeGreaterThanOrEqual(240);
+    expect(emptyHeader.top).toBeGreaterThanOrEqual(4);
+
+    const tight = computeTopBarDockPlacement({
+      viewportWidth: 640,
+      headerRect: { left: 0, right: 640, top: 0, bottom: 60, height: 60 },
+      obstacles: [
+        { left: 16, right: 260, top: 12, bottom: 48 },
+        { left: 460, right: 620, top: 12, bottom: 48 },
+      ],
+      launcherWidth: 160,
+      launcherHeight: 36,
+      gapPx: 14,
+    });
+    const rightEdge = 640 - tight.right;
+    const leftEdge = rightEdge - 160;
+    expect(rightEdge).toBeLessThanOrEqual(460 - 14);
+    expect(leftEdge).toBeGreaterThanOrEqual(260 + 14);
+
+    // Realistic 16px flex gaps between Cart/Bell/Wallet/Profile merge into one right utility cluster
+    const spacedHeader = computeTopBarDockPlacement({
+      viewportWidth: 1040,
+      headerRect: { left: 0, right: 1040, top: 0, bottom: 64, height: 64 },
+      obstacles: [
+        { left: 20, right: 420, top: 14, bottom: 50 },
+        { left: 720, right: 756, top: 14, bottom: 50 }, // Cart
+        { left: 772, right: 808, top: 14, bottom: 50 }, // Bell (16px gap)
+        { left: 824, right: 910, top: 14, bottom: 50 }, // Wallet (16px gap)
+        { left: 926, right: 966, top: 14, bottom: 50 }, // Profile (16px gap)
+      ],
+      launcherWidth: 260,
+      launcherHeight: 36,
+      gapPx: 14,
+    });
+    expect(spacedHeader.belowHeader).toBe(false);
+    expect(1040 - spacedHeader.right).toBeLessThanOrEqual(720 - 14);
+    expect(1040 - spacedHeader.right - 260).toBeGreaterThanOrEqual(420 + 14);
+
+    // Narrow Side Panel viewport where header gap (140px) cannot fit expanded 285px launcher:
+    // MUST drop cleanly below header instead of overlapping Cart/Bell/Wallet!
+    const packedNarrow = computeTopBarDockPlacement({
+      viewportWidth: 840,
+      headerRect: { left: 0, right: 840, top: 0, bottom: 64, height: 64 },
+      obstacles: [
+        { left: 20, right: 420, top: 14, bottom: 50 },
+        { left: 560, right: 596, top: 14, bottom: 50 }, // Cart
+        { left: 608, right: 644, top: 14, bottom: 50 }, // Bell (12px gap)
+        { left: 656, right: 740, top: 14, bottom: 50 }, // Wallet (12px gap)
+        { left: 752, right: 796, top: 14, bottom: 50 }, // Profile (12px gap)
+      ],
+      launcherWidth: 285,
+      launcherHeight: 36,
+      gapPx: 14,
+    });
+    expect(packedNarrow.belowHeader).toBe(true);
+    expect(packedNarrow.top).toBeGreaterThanOrEqual(64);
+  });
+
+  it("computes single-line hover fit scale within safe bounds without exceeding minScale or 1", () => {
+    expect(computeOverlayPillFitScale(110, 140)).toBe(1);
+    expect(computeOverlayPillFitScale(160, 140)).toBeCloseTo(0.875, 3);
+    expect(computeOverlayPillFitScale(145, 92, 0.62)).toBeCloseTo(0.634, 3);
+    expect(computeOverlayPillFitScale(320, 140, 0.62)).toBe(0.62);
+    expect(computeOverlayPillFitScale(320, 140, 0.74)).toBe(0.74);
+    expect(computeOverlayPillFitScale(0, 140)).toBe(1);
+    expect(computeOverlayPillFitScale(140, 0)).toBe(1);
+  });
+
+  it("wraps hover overlay pills downward with constant border-radius, rejects non-card slugs, and parses ?card= detail URLs", () => {
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("white-space: normal !important;");
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("transform: none !important;");
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("border-radius: 10px;");
+    expect(CARD_OVERLAY_STYLES_CSS).not.toContain("border-radius: 999px");
+    expect(CARD_OVERLAY_STYLES_CSS).toContain("overflow-wrap: anywhere;");
+
+    expect(
+      extractCardSlugFromTextOrHref(
+        "https://sorare.com/nba/my-cards/cards/limited?card=brook-lopez-19880401-2025-limited-109",
+      ),
+    ).toBe("brook-lopez-19880401-2025-limited-109");
+    expect(
+      extractCardSlugFromTextOrHref(
+        "https://sorare.com/nba/cards/brook-lopez-19880401-2025-limited-109",
+      ),
+    ).toBe("brook-lopez-19880401-2025-limited-109");
+
+    expect(isValidCardTagSlug("limited")).toBe(false);
+    expect(isValidCardTagSlug("brook-lopez-2025-limited-109")).toBe(true);
+    expect(isValidContentCardSlug("limited")).toBe(false);
+    expect(isValidContentCardSlug("brook-lopez-2025-limited-109")).toBe(true);
+    const updated = setCardTagInMap({}, "brook-lopez-2025-limited-109", "keep");
+    expect(updated).toEqual({ "brook-lopez-2025-limited-109": "keep" });
+    expect(setCardTagInMap(updated, "limited", "sell")).toEqual({
+      "brook-lopez-2025-limited-109": "keep",
+    });
+  });
+
+  it("enforces Set Scrap confirmation safety on live Sorare DOM labels and header checks", () => {
+    // Live Sorare bottom sticky bar uses bare "Scrap" right beside the red iconX button: MUST be forbidden.
+    expect(isScrapConfirmationButtonText("Scrap")).toBe(true);
+    expect(isScrapModeEntryButtonText("Scrap")).toBe(false);
+    expect(isPerCardScrapSelectButtonText("Scrap", false)).toBe(false);
+    expect(isPerCardScrapSelectButtonText("Scrap", true)).toBe(false);
+
+    // Live Sorare gallery header in selection mode:
+    expect(isScrapSelectionBarText("Select Cards to scrap")).toBe(true);
+
+    // Live card detail location check keeps scrap helper out of card views:
+    expect(
+      isCardDetailLocation(
+        "/nba/series/my-cards/cards/common/divination",
+        "?dk=player.slug&card=paolo-banchero-20021112-2026-common-1",
+      ),
+    ).toBe(true);
+    expect(
+      isCardDetailLocation(
+        "/nba/series/my-cards/cards/common/divination",
+        "?dk=player.slug&s=Cards+Highest+Average+Score",
+      ),
+    ).toBe(false);
+
+    // Never scrap Holo, Legendary, Shiny (unless opt-in), Sealed, or In Lineup
+    expect(
+      isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_holo_base", allowExcessShiny: true }),
+    ).toBe(false);
+    expect(
+      isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_standard_base" }),
+    ).toBe(true);
+  });
+
+  it("never misclassifies Card #2+ footer buttons or 1-card search grids sharing DIV.fGUrEP with the sticky Scrap bar", () => {
+    // Card cell itself (1 card with artwork) -> continue walking, not confirm bar
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: true,
+        distinctCardsCount: 1,
+        position: "static",
+        hasIconXAndScrapSubmit: false,
+        childElementCount: 2,
+        text: "OUT 5",
+      }),
+    ).toBe("continue");
+
+    // Multi-card gallery grid DIV.cyrl1eqor -> stop immediately BEFORE reaching parent DIV.fGUrEP
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: true,
+        distinctCardsCount: 2,
+        position: "static",
+        hasIconXAndScrapSubmit: false,
+        childElementCount: 20,
+        text: "OUT 5 OUT 250",
+      }),
+    ).toBe("stop_grid");
+
+    // Shared 1-card filtered result column DIV.fGUrEP containing both the card artwork AND sibling sticky confirm bar
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: true,
+        distinctCardsCount: 1,
+        position: "static",
+        hasIconXAndScrapSubmit: true,
+        childElementCount: 4,
+        text: "OUT 250 1 554 (+630) Scrap",
+      }),
+    ).toBe("continue");
+
+    // Genuine bottom-middle sticky bar (no card artwork inside) -> confirm_bar!
+    expect(
+      shouldTreatAncestorAsScrapConfirmBar({
+        hasCardArtwork: false,
+        distinctCardsCount: 0,
+        position: "sticky",
+        hasIconXAndScrapSubmit: true,
+        childElementCount: 2,
+        text: "1 554 (+630) Scrap",
+      }),
+    ).toBe("confirm_bar");
+
+    expect(isScrapFooterEssenceButtonText("5")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("250")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("790")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("1,200")).toBe(true);
+    expect(isScrapFooterEssenceButtonText("Scrap")).toBe(false);
+    expect(isScrapFooterEssenceButtonText("Undo (630)")).toBe(false);
+    expect(isScrapFooterEssenceButtonText("")).toBe(false);
+    expect(isScrapFooterEssenceButtonText("0")).toBe(false);
+
+    expect(shouldHideUnselectedScrapCards(0, 20)).toBe(false);
+    expect(shouldHideUnselectedScrapCards(5, 0)).toBe(false);
+    expect(shouldHideUnselectedScrapCards(3, 17)).toBe(true);
   });
 });

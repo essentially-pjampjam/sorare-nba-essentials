@@ -1,3 +1,4 @@
+import type { NbaFinalsRecord } from "../calculators/wrappedMath";
 import type {
   BackgroundRequest,
   BackgroundResponse,
@@ -16,21 +17,27 @@ import type {
   PageLineupSnapshot,
   EssenceBalances,
   GalleryResult,
+  LiveCollectQuestProgress,
   Rarity,
   BargainListing,
   CardTag,
   CloudAuthChallenge,
   CloudAuthVerifyResult,
+  CloudOAuthLoginResult,
   CloudPublicTagsResult,
+  CloudSyncStatePayload,
   PlayerPricePoint,
   PortfolioPnlResult,
+  PortfolioRarityScope,
   PortfolioSnapshot,
   ScanProgress,
   ScanResult,
+  StorageUsageInfo,
   UpdateCheckState,
   UserSettings,
   WalletBalanceInfo,
   WatchlistAlert,
+  WrappedActivityLedger,
 } from "../shared/types";
 
 export async function sendBackground<T>(
@@ -252,6 +259,14 @@ export function clearCache(): Promise<boolean> {
   return sendBackground<boolean>({ type: "CLEAR_CACHE" });
 }
 
+export function getStorageUsage(): Promise<StorageUsageInfo> {
+  return sendBackground<StorageUsageInfo>({ type: "GET_STORAGE_USAGE" });
+}
+
+export function resetLocalHistory(): Promise<boolean> {
+  return sendBackground<boolean>({ type: "RESET_LOCAL_HISTORY" });
+}
+
 export function runWatchlistCheck(): Promise<WatchlistAlert[]> {
   return sendBackground<WatchlistAlert[]>({ type: "RUN_WATCHLIST_CHECK" });
 }
@@ -277,6 +292,8 @@ export function connectProgressPort(
   onWatchlistAlerts?: (alerts: WatchlistAlert[]) => void,
   onLineupsUpdated?: (lineups: CurrentLineupEntry[]) => void,
   onPageLineups?: (snapshot: PageLineupSnapshot) => void,
+  onCollectQuestsUpdated?: (progress: LiveCollectQuestProgress) => void,
+  onOAuthExpired?: () => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -284,7 +301,7 @@ export function connectProgressPort(
 
   const listener = (msg: {
     type?: string;
-    progress?: ScanProgress;
+    progress?: ScanProgress | LiveCollectQuestProgress;
     result?: ScanResult;
     tab?: "collections" | "craft" | "lineups" | "bargains" | "gallery";
     mode?: "pro" | "set";
@@ -296,8 +313,15 @@ export function connectProgressPort(
     lineups?: CurrentLineupEntry[];
     snapshot?: PageLineupSnapshot;
   }) => {
-    if (msg.type === "SCAN_PROGRESS" && msg.progress) {
+    if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
+    } else if (
+      msg.type === "COLLECT_QUESTS_UPDATED" &&
+      msg.progress &&
+      "quests" in msg.progress &&
+      onCollectQuestsUpdated
+    ) {
+      onCollectQuestsUpdated(msg.progress);
     } else if (
       msg.type === "SCAN_PARTIAL_RESULT" &&
       msg.result &&
@@ -332,6 +356,8 @@ export function connectProgressPort(
       onLineupsUpdated(msg.lineups);
     } else if (msg.type === "PAGE_LINEUPS_UPDATED" && msg.snapshot && onPageLineups) {
       onPageLineups(msg.snapshot);
+    } else if (msg.type === "OAUTH_SESSION_EXPIRED" && onOAuthExpired) {
+      onOAuthExpired();
     }
   };
 
@@ -405,6 +431,10 @@ export function getProProgressHistory(): Promise<ProProgressRecord[]> {
   return sendBackground<ProProgressRecord[]>({ type: "GET_PRO_PROGRESS_HISTORY" });
 }
 
+export function getNbaFinalsResult(seasonEndYear: number): Promise<NbaFinalsRecord | null> {
+  return sendBackground<NbaFinalsRecord | null>({ type: "GET_NBA_FINALS_RESULT", seasonEndYear });
+}
+
 /** Re-reads the manager's lineups from open sorare.com tabs (no network request). */
 export function syncPageLineups(username?: string): Promise<PageLineupSnapshot | null> {
   return sendBackground<PageLineupSnapshot | null>({ type: "SYNC_PAGE_LINEUPS", username });
@@ -438,7 +468,7 @@ export function recordPortfolioSnapshotNow(params: {
   totalFloorCents: number;
   cardCount: number;
   pricedCardCount: number;
-  rarity: Rarity;
+  rarity: PortfolioRarityScope;
   currency: Currency;
 }): Promise<PortfolioSnapshot[]> {
   return sendBackground<PortfolioSnapshot[]>({
@@ -449,9 +479,13 @@ export function recordPortfolioSnapshotNow(params: {
 
 export function fetchPortfolioPnl(
   username: string,
-  rarity: Rarity,
+  rarity: PortfolioRarityScope,
   currency: Currency,
   forceRefresh = false,
+  options?: {
+    cacheOnly?: boolean;
+    priceAllFloors?: boolean;
+  },
 ): Promise<PortfolioPnlResult> {
   return sendBackground<PortfolioPnlResult>({
     type: "FETCH_PORTFOLIO_PNL",
@@ -459,6 +493,8 @@ export function fetchPortfolioPnl(
     rarity,
     currency,
     forceRefresh,
+    ...(options?.cacheOnly !== undefined ? { cacheOnly: options.cacheOnly } : {}),
+    ...(options?.priceAllFloors !== undefined ? { priceAllFloors: options.priceAllFloors } : {}),
   });
 }
 
@@ -525,4 +561,62 @@ export function fetchPublicCloudTags(
 
 export function cloudLogout(): Promise<boolean> {
   return sendBackground<boolean>({ type: "CLOUD_LOGOUT" });
+}
+
+export function cloudOAuthLogin(workerUrl?: string): Promise<CloudOAuthLoginResult> {
+  return sendBackground<CloudOAuthLoginResult>({
+    type: "CLOUD_OAUTH_LOGIN",
+    workerUrl,
+  });
+}
+
+export function cloudSyncNow(workerUrl?: string): Promise<CloudSyncStatePayload> {
+  return sendBackground<CloudSyncStatePayload>({
+    type: "CLOUD_SYNC_NOW",
+    workerUrl,
+  });
+}
+
+export function cloudPullState(workerUrl?: string): Promise<CloudSyncStatePayload> {
+  return sendBackground<CloudSyncStatePayload>({
+    type: "CLOUD_PULL_STATE",
+    workerUrl,
+  });
+}
+
+export function getScrapEssenceCache(): Promise<Record<string, number>> {
+  return sendBackground<Record<string, number>>({ type: "GET_SCRAP_ESSENCE_CACHE" });
+}
+
+export function startSetScrapHelper(payload: {
+  targets: import("../shared/types").ScrapTargetPlayer[];
+  totalCards: number;
+  totalEssence: number;
+  hasEstimates: boolean;
+  targetUrl: string;
+}): Promise<boolean> {
+  return sendBackground<boolean>({
+    type: "START_SET_SCRAP_HELPER",
+    ...payload,
+  });
+}
+
+export function getWrappedActivityLedger(username?: string): Promise<WrappedActivityLedger> {
+  return sendBackground<WrappedActivityLedger>({
+    type: "GET_WRAPPED_ACTIVITY_LEDGER",
+    ...(username ? { username } : {}),
+  });
+}
+
+export function syncWrappedActivity(
+  username: string,
+  currency: Currency,
+  forceRefresh = false,
+): Promise<WrappedActivityLedger> {
+  return sendBackground<WrappedActivityLedger>({
+    type: "SYNC_WRAPPED_ACTIVITY",
+    username,
+    currency,
+    forceRefresh,
+  });
 }

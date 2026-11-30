@@ -108,6 +108,8 @@ export const RESERVED_USER_SLUGS: ReadonlySet<string> = new Set([
 export const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const MAX_REQUESTS_PER_MINUTE = 12; // Safe public cap while sorare.com shares your IP
 export const MIN_REQUEST_SPACING_MS = 950;
+export const OAUTH_MODE_REQUESTS_PER_MINUTE = 36; // Authenticated OAuth Bearer cap (under Sorare's 60/min limit)
+export const OAUTH_MODE_SPACING_MS = 350;
 export const FAST_MODE_REQUESTS_PER_MINUTE = 45; // Unlocked when user supplies their own Sorare APIKEY
 export const FAST_MODE_SPACING_MS = 220;
 export const COOLDOWN_429_MS = 65_000;
@@ -364,37 +366,49 @@ export const APP_THEMES: Array<{
   id: AppTheme;
   label: string;
   swatch: string;
+  surfaceSwatch: string;
+  accentSwatch: string;
   description: string;
 }> = [
   {
     id: "obsidian_gray",
     label: "Obsidian Gray (Default)",
     swatch: "#17191d",
+    surfaceSwatch: "#242730",
+    accentSwatch: "#eab308",
     description: "Deep matte dark charcoal with subtle gold glow",
   },
   {
     id: "midnight_navy",
     label: "Midnight Navy",
-    swatch: "#111726",
-    description: "Classic Sorare deep slate blue",
+    swatch: "#0f1e3a",
+    surfaceSwatch: "#182d54",
+    accentSwatch: "#38bdf8",
+    description: "Electric slate blue with cool cyan highlights",
   },
   {
     id: "court_emerald",
     label: "Court Emerald",
-    swatch: "#111a16",
-    description: "Charcoal pine with emerald hardwood glow",
+    swatch: "#0d291e",
+    surfaceSwatch: "#143d2c",
+    accentSwatch: "#10b981",
+    description: "Deep pine with vivid hardwood emerald glow",
   },
   {
     id: "royal_amethyst",
     label: "Amethyst Noir",
-    swatch: "#171321",
-    description: "Deep onyx with violet spotlight accents",
+    swatch: "#221338",
+    surfaceSwatch: "#311b52",
+    accentSwatch: "#a855f7",
+    description: "Rich indigo-violet with spotlight accents",
   },
   {
     id: "crimson_arena",
     label: "Arena Crimson",
-    swatch: "#1b1316",
-    description: "Carbon gray with NBA crimson highlights",
+    swatch: "#301119",
+    surfaceSwatch: "#451724",
+    accentSwatch: "#f43f5e",
+    description: "NBA crimson velvet with bold ember highlights",
   },
 ];
 
@@ -416,8 +430,13 @@ export const DEFAULT_SETTINGS: UserSettings = {
     cashSymbol: "€",
     ethAmount: null,
     cluesCount: null,
+    energyAmount: null,
     updatedAt: null,
   },
+  energyBalance: null,
+  starDisplayMode: "vertical",
+  launcherPosition: "bottom_left",
+  showCardOverlays: true,
   autoShowInPageWizards: true,
   showEssenceMilestones: false,
   trackDailyTasks: true,
@@ -435,6 +454,13 @@ export const DEFAULT_SETTINGS: UserSettings = {
   customProjectionsRaw: "",
   milestoneRulesByRarity: DEFAULT_MILESTONE_RULES,
 };
+
+export const SORARE_OAUTH_CLIENT_ID =
+  "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8";
+export const SORARE_OAUTH_AUTHORIZE_URL = "https://sorare.com/oauth/authorize";
+export const SORARE_OAUTH_CALLBACK_PATH = "sorare-callback";
+export const DEFAULT_CLOUD_SYNC_WORKER_URL =
+  "https://sorare-nba-essentials-tags.pps-essentials.workers.dev";
 
 export interface LeagueEssenceMissionDef {
   id: string;

@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.0",
+    title: "v3.1.0: Sorare OAuth Sync, CS2 Portfolio Tracker, Live Standings & Smarter Lineups",
+    items: [
+      "1-Click Sorare OAuth2 Login & Cross-Device Cloud Sync: unlocks OAuth Mode (50-card pages, Set pack odds) without needing an API key, notifies you if OAuth expires, and syncs card tags, settings & rosters across PCs.",
+      "CS2-Standard Portfolio Value & Account History: track All Pro or per-rarity values, click-and-drag region zoom with top history brush, >36h offline gap dashed lines, live USD <-> EUR FX, Liquidity & Health, Holdings & Deals Ledger, and OAuth wallet cash flows.",
+      "Live Lineup Standings & Rank Badges: clickable header LIVE #rank/score pill, Pro Progress Live Standings summary with paying count, plus Upcoming Lineups rank/score pills across Sorare NBA and locale routes.",
+      "Smarter Lineups, Set Scrap & Accurate Quests: Cross-Rarity Lobby Rules, ESPN NBA minutes & OUT-star usage calibration, 2,000-sim Monte Carlo odds, progressive XP Boost Advisor, Auto-Fill stepper, guarded Set Duplicate Scrap HUD, 3-way Set Game Days, Collect modal sync, Bargains Quest Sniper alerts, and Local Storage usage/history reset controls.",
+    ],
+  },
+  {
     version: "3.0.0",
     title: "v3.0.0: Portfolio & P&L Charts, Wrapped, Shareable Cards, On-Page Dailies & Liquid Glass UI",
     items: [

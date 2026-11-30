@@ -4,6 +4,7 @@ import {
   DAILY_MISSIONS,
   buildDailyPickIdeas,
   filterPickerTasksForMode,
+  formatPickerRuleBadge,
   parsePickerMission,
   type DailyMission,
   type OwnershipFilter,
@@ -103,7 +104,9 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
         return modeTasks.map((t) => {
           const spec = parsePickerMission(t, mode === "set" ? "common" : "limited");
           // Some tasks (Set Daily Picker) have no reward text: borrow the matching preset's.
-          const preset = Object.values(DAILY_MISSIONS).find((p) => p.kind === spec.kind && p.rarity === spec.rarity);
+          const preset = Object.values(DAILY_MISSIONS).find(
+            (p) => p.kind === spec.kind && p.stat === spec.stat && p.rarity === spec.rarity,
+          );
           return spec.reward === "See Sorare" && preset ? { ...spec, reward: preset.reward } : spec;
         });
       }
@@ -143,9 +146,18 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
   return (
     <div className="rounded-2xl border border-white/8 bg-[#111726] p-3">
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Target className="h-3.5 w-3.5 text-slate-300" />
           <span className="text-xs font-semibold text-slate-100">Daily Play: {info.title}</span>
+          <span
+            className={`rounded-md border px-1.5 py-0.5 text-[9.5px] font-bold ${
+              info.unrecognizedTheme || info.kind === "unsupported"
+                ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                : "border-sky-400/35 bg-sky-500/15 text-sky-200"
+            }`}
+          >
+            {formatPickerRuleBadge(info)}
+          </span>
         </div>
         <GoButton url={missionUrl(info)} title={`Open ${info.title} on Sorare`} />
       </div>

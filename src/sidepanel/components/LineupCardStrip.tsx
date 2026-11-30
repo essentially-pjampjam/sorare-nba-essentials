@@ -1,5 +1,6 @@
 import { NBA_TEAM_META } from "../../shared/constants";
-import type { CardRarity } from "../../shared/types";
+import type { CardRarity, StarDisplayMode } from "../../shared/types";
+import { StarRatingBadge } from "./StarRatingBadge";
 
 export interface LineupCardPreviewItem {
   key: string;
@@ -20,6 +21,7 @@ export interface LineupCardPreviewItem {
 
 function buildCardTooltip(card: LineupCardPreviewItem): string {
   const parts: string[] = [card.playerName];
+  if (typeof card.starCost === "number" && card.starCost > 0) parts.push(`${card.starCost}★`);
   if (typeof card.projectedPts === "number") parts.push(`${card.projectedPts.toFixed(1)} pts`);
   if (typeof card.l10 === "number") parts.push(`L10 ${card.l10.toFixed(1)}`);
   if (typeof card.l5 === "number") parts.push(`L5 ${card.l5.toFixed(1)}`);
@@ -36,6 +38,7 @@ function buildCardTooltip(card: LineupCardPreviewItem): string {
 interface LineupCardStripProps {
   cards: LineupCardPreviewItem[];
   compact?: boolean;
+  starDisplayMode?: StarDisplayMode;
 }
 
 function rarityFrameClass(rarity: CardRarity): string {
@@ -73,7 +76,11 @@ function initialsOf(name: string): string {
  * Compact 5-card Sorare lineup preview deck displaying live Sorare card artwork,
  * rarity frame accents, star rating, and projected points with zero layout shift.
  */
-export function LineupCardStrip({ cards, compact = false }: LineupCardStripProps) {
+export function LineupCardStrip({
+  cards,
+  compact = false,
+  starDisplayMode = "vertical",
+}: LineupCardStripProps) {
   if (cards.length === 0) return null;
 
   return (
@@ -121,17 +128,21 @@ export function LineupCardStrip({ cards, compact = false }: LineupCardStripProps
               {/* Subtle bottom gradient for legibility */}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/90 via-black/45 to-transparent" />
 
-              {/* Top-left star / badge */}
-              {typeof card.starCost === "number" && card.starCost > 0 && (
-                <span className="absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[8.5px] font-bold leading-none text-amber-300 backdrop-blur-xs">
-                  {card.starCost}★
+              {/* Top-left MVP / C / custom badge */}
+              {(card.isCaptain || card.badge) && (
+                <span className="absolute left-1 top-1 rounded bg-sky-500/85 px-1 py-0.5 text-[8px] font-bold leading-none text-slate-950">
+                  {card.badge ?? "C"}
                 </span>
               )}
 
-              {/* Top-right MVP / C / custom badge */}
-              {(card.isCaptain || card.badge) && (
-                <span className="absolute right-1 top-1 rounded bg-sky-500/85 px-1 py-0.5 text-[8px] font-bold leading-none text-slate-950">
-                  {card.badge ?? "C"}
+              {/* Top-right locked star display */}
+              {typeof card.starCost === "number" && card.starCost > 0 && (
+                <span className="absolute right-1 top-1">
+                  <StarRatingBadge
+                    stars={card.starCost}
+                    mode={starDisplayMode}
+                    variant="card_corner"
+                  />
                 </span>
               )}
 

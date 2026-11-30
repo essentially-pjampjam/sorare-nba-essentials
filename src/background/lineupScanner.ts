@@ -10,7 +10,7 @@ type PageReadResult = { userSlug: string; lineups: PageLineup[] } | { error: str
  * logged-in data: the public API (even with a key) returns none of them. No network request.
  * Must be self-contained (chrome.scripting serializes it).
  */
-function readLineupsFromPage(): PageReadResult {
+export function readLineupsFromPage(): PageReadResult {
   type Entity = Record<string, unknown>;
   const client = (window as unknown as { __APOLLO_CLIENT__?: { cache: { extract: () => Record<string, Entity> } } })
     .__APOLLO_CLIENT__;
@@ -83,10 +83,12 @@ function readLineupsFromPage(): PageReadResult {
       cardSlugs: cardSlugs.slice(0, 5),
       playerNames: playerNames.slice(0, 5),
       teamSlugs: teamSlugs.some(Boolean) ? teamSlugs.slice(0, 5) : undefined,
-      rank: num(ranking?.ranking),
-      liveProjectedRank: num(ranking?.liveProjectedRanking),
-      score: num(ranking?.score),
-      totalEntries: num(lb?.so5LineupsCount),
+      rank: num(ranking?.ranking) ?? num(ranking?.rank) ?? num(l.ranking),
+      liveProjectedRank:
+        num(ranking?.liveProjectedRanking) ?? num(ranking?.projectedRanking),
+      score: num(ranking?.score) ?? num(ranking?.totalScore) ?? num(l.score),
+      totalEntries:
+        num(lb?.so5LineupsCount) ?? num(lb?.entriesCount) ?? num(ranking?.totalEntries),
       canEdit: l.canEdit === true || l.updatable === true,
     });
   }
@@ -112,7 +114,10 @@ function pruneFinished(lineups: PageLineup[], nowMs: number): PageLineup[] {
 
 /** True only on full /nba/lineups overview pages where all lineups of a Game Week are shown. */
 export function isFullLineupsOverviewUrl(url: string | undefined): boolean {
-  return Boolean(url && /^https:\/\/sorare\.com\/nba\/lineups(\/|$)/i.test(url));
+  return Boolean(
+    url &&
+      /^https:\/\/sorare\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?nba\/lineups(\/|$)/i.test(url),
+  );
 }
 
 /**
@@ -154,7 +159,9 @@ async function readTab(tabId: number, tabUrl?: string): Promise<PageLineupSnapsh
 /** Reads lineups from every open sorare.com NBA tab. Returns the saved snapshot (fresh or not). */
 export async function syncLineupsFromOpenTabs(username?: string): Promise<PageLineupSnapshot | null> {
   if (chrome.scripting && chrome.tabs?.query) {
-    const tabs = await chrome.tabs.query({ url: ["https://sorare.com/nba/*"] }).catch(() => []);
+    const tabs = await chrome.tabs
+      .query({ url: ["https://sorare.com/nba/*", "https://sorare.com/*/nba/*"] })
+      .catch(() => []);
     for (const t of tabs) {
       if (t.id) await readTab(t.id, t.url).catch(() => null);
     }
@@ -166,7 +173,7 @@ export async function syncLineupsFromOpenTabs(username?: string): Promise<PageLi
 export function watchLineupPages(onUpdate: (snap: PageLineupSnapshot) => void): void {
   if (!chrome.tabs?.onUpdated || !chrome.scripting) return;
   chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-    if (!tab.url || !tab.url.startsWith("https://sorare.com/nba")) return;
+    if (!tab.url || !/^https:\/\/sorare\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?nba\b/i.test(tab.url)) return;
     if (info.status !== "complete" && !info.url) return;
     const currentUrl = tab.url;
     for (const delay of [3000, 8000]) {

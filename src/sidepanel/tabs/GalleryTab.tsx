@@ -11,7 +11,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Snowflake,
-  Sparkles,
   Tag,
   Target,
   TrendingUp,
@@ -24,6 +23,7 @@ import {
   CARD_TAG_VALUES,
   countCardTags,
 } from "../../calculators/cardTagsMath";
+import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
 import { useEffect, useMemo, useState } from "react";
 import {
   evaluateStarTierShift,
@@ -50,11 +50,13 @@ import type {
   GalleryResult,
   PortfolioPnlResult,
   Rarity,
+  StarDisplayMode,
   WalletBalanceInfo,
 } from "../../shared/types";
 import { openInActiveTab } from "../api";
 import { HeadToHeadCompareBox } from "../components/HeadToHeadCompareBox";
 import { PlayerCardRow } from "../components/PlayerCardRow";
+import { StarRatingBadge } from "../components/StarRatingBadge";
 import { formatMoney } from "../utils/format";
 import { JumpBar } from "../components/JumpBar";
 import { DuplicateAdvisorSection } from "../components/DuplicateAdvisorSection";
@@ -101,7 +103,8 @@ interface GalleryTabProps {
   cardTags?: Record<string, CardTag>;
   onSetCardTag?: (cardSlug: string, tag: CardTag | null) => void;
   onPnlLoaded?: (pnl: PortfolioPnlResult) => void;
-  onOpenWrapped?: () => void;
+  onGalleryUpdated?: (gallery: GalleryResult) => void;
+  starDisplayMode?: StarDisplayMode;
 }
 
 function escapeCsvCell(val: string | number | null | undefined): string {
@@ -136,7 +139,8 @@ export function GalleryTab({
   cardTags = {},
   onSetCardTag,
   onPnlLoaded,
-  onOpenWrapped,
+  onGalleryUpdated,
+  starDisplayMode = "vertical",
 }: GalleryTabProps) {
   const [localPoolMode, setPoolMode] = useState<"pro" | "common">("pro");
   const poolMode = pool ?? localPoolMode;
@@ -181,11 +185,35 @@ export function GalleryTab({
 
   const rarityMeta = RARITY_META[rarity];
 
+  const convertedCards = useMemo(() => {
+    if (!gallery) return [];
+    const fx = gallery.fxEurToUsd ?? DEFAULT_EUR_TO_USD;
+    return gallery.cards.map((c) => {
+      const askSource = c.lowestAskCurrency ?? gallery.floorsCurrency;
+      const bidSource = c.auctionBidCurrency ?? gallery.floorsCurrency;
+      if (
+        (!askSource || askSource === currency) &&
+        (!bidSource || bidSource === currency)
+      ) {
+        return c;
+      }
+      return {
+        ...c,
+        lowestAskCents: convertCardPriceCents(c.lowestAskCents, askSource, currency, fx),
+        lowestAskCurrency:
+          typeof c.lowestAskCents === "number" ? currency : c.lowestAskCurrency,
+        auctionBidCents: convertCardPriceCents(c.auctionBidCents, bidSource, currency, fx),
+        auctionBidCurrency:
+          typeof c.auctionBidCents === "number" ? currency : c.auctionBidCurrency,
+      };
+    });
+  }, [gallery, currency]);
+
   const sourceCards = useMemo(() => {
     if (!gallery) return [];
     if (poolMode === "common") return gallery.commonCards;
-    return gallery.cards.filter((c) => c.rarity === rarity);
-  }, [gallery, poolMode, rarity]);
+    return convertedCards.filter((c) => c.rarity === rarity);
+  }, [gallery, convertedCards, poolMode, rarity]);
 
   // Cards in synced (page-captured) lineups and spare duplicates drive the Vault advice.
   const vaultContextBySlug = useMemo(() => {
@@ -284,18 +312,21 @@ export function GalleryTab({
   }, [gallery, sealedBaselines]);
 
   const tagCounts = useMemo(() => countCardTags(cardTags), [cardTags]);
+  const [openTagPickerSlug, setOpenTagPickerSlug] = useState<string | null>(null);
 
-  const cycleCardTag = (cardSlug: string) => {
-    if (!onSetCardTag) return;
-    const current = cardTags[cardSlug] ?? null;
-    if (!current) {
-      onSetCardTag(cardSlug, "keep");
-      return;
-    }
-    const idx = CARD_TAG_VALUES.indexOf(current);
-    const next = idx >= 0 && idx < CARD_TAG_VALUES.length - 1 ? CARD_TAG_VALUES[idx + 1] : null;
-    onSetCardTag(cardSlug, next);
-  };
+  useEffect(() => {
+    if (!openTagPickerSlug) return;
+    const closePicker = () => setOpenTagPickerSlug(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenTagPickerSlug(null);
+    };
+    window.addEventListener("click", closePicker);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", closePicker);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openTagPickerSlug]);
 
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -304,7 +335,7 @@ export function GalleryTab({
       if (inSeasonOnly && !c.inSeasonEligible) return false;
       if (firstOwnerOnly && !c.isFirstOwner) return false;
       if (unlockedOnly && (c.openedLineupIds?.length ?? 0) > 0) return false;
-      if (tagFilter !== "all" && cardTags[c.slug] !== tagFilter) return false;
+      if (poolMode === "pro" && tagFilter !== "all" && cardTags[c.slug] !== tagFilter) return false;
       if (formFilter !== "all") {
         const fd = getFormDelta(c);
         const pe = getProjEdge(c);
@@ -603,8 +634,11 @@ export function GalleryTab({
             rarity={rarity}
             currency={currency}
             cards={gallery.cards}
+            floorsCurrency={gallery.floorsCurrency}
+            fxEurToUsd={gallery.fxEurToUsd}
             selectedPricePlayer={selectedPricePlayer}
             onPnlLoaded={onPnlLoaded}
+            onGalleryUpdated={onGalleryUpdated}
           />
         </div>
       )}
@@ -648,17 +682,6 @@ export function GalleryTab({
           )}
 
           <div className="flex items-center gap-1">
-            {onOpenWrapped && (
-              <button
-                type="button"
-                onClick={onOpenWrapped}
-                title="Open Sorare NBA Wrapped"
-                className="inline-flex items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2 py-1 text-[10.5px] font-semibold text-violet-200 hover:bg-violet-500/25"
-              >
-                <Sparkles className="h-3 w-3" />
-                Wrapped
-              </button>
-            )}
             {poolMode === "pro" && (
               <button
                 type="button"
@@ -809,20 +832,21 @@ export function GalleryTab({
           >
             1ST-Owner Only
           </button>
-          {CARD_TAG_VALUES.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
-              className={`rounded-lg border px-2 py-0.5 font-medium transition ${
-                tagFilter === t
-                  ? CARD_TAG_META[t].activeClass
-                  : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {CARD_TAG_META[t].label} ({tagCounts[t]})
-            </button>
-          ))}
+          {poolMode === "pro" &&
+            CARD_TAG_VALUES.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
+                className={`rounded-lg border px-2 py-0.5 font-medium transition ${
+                  tagFilter === t
+                    ? CARD_TAG_META[t].activeClass
+                    : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {CARD_TAG_META[t].label} ({tagCounts[t]})
+              </button>
+            ))}
           <button
             type="button"
             onClick={() => setUnlockedOnly((v) => !v)}
@@ -979,19 +1003,28 @@ export function GalleryTab({
               rarity={c.rarity}
               pictureUrl={c.pictureUrl}
               leftBadge={
-                <span
-                  className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200"
-                  title={
-                    c.starSource === "live"
-                      ? "Live star rating from Sorare"
-                      : "Estimated from L10 (Sorare rating not loaded)"
-                  }
-                >
-                  {c.starCost}★
-                  {c.starSource !== "live" && (
-                    <span className="ml-0.5 text-[8px] font-normal text-amber-200/60">est.</span>
-                  )}
-                </span>
+                <div className="flex min-w-[22px] items-center justify-center">
+                  <StarRatingBadge
+                    stars={c.starCost}
+                    mode={starDisplayMode}
+                    variant="row_badge"
+                    est={c.starSource !== "live"}
+                    title={
+                      c.starSource === "live"
+                        ? `${c.starCost}★ live star rating from Sorare`
+                        : `${c.starCost}★ estimated from L10 (Sorare rating not loaded)`
+                    }
+                  />
+                </div>
+              }
+              portraitBadge={
+                poolMode === "pro" && cardTags[c.slug] ? (
+                  <span
+                    className={`pointer-events-none absolute -bottom-1.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-[1px] text-[7.5px] font-extrabold uppercase leading-none tracking-wider shadow-md ring-2 ring-[#0b101b] ${CARD_TAG_META[cardTags[c.slug]].portraitClass}`}
+                  >
+                    {CARD_TAG_META[cardTags[c.slug]].label}
+                  </span>
+                ) : undefined
               }
               statusBadge={
                 <div className="flex flex-wrap items-center gap-1">
@@ -1069,13 +1102,6 @@ export function GalleryTab({
                       Lineup
                     </span>
                   )}
-                  {cardTags[c.slug] && (
-                    <span
-                      className={`rounded border px-1 text-[9px] font-bold ${CARD_TAG_META[cardTags[c.slug]].badgeClass}`}
-                    >
-                      {CARD_TAG_META[cardTags[c.slug]].shortLabel}
-                    </span>
-                  )}
                 </div>
               }
               subline={
@@ -1121,20 +1147,84 @@ export function GalleryTab({
               }
               actionRight={
                 <div className="flex items-center gap-1">
-                  {onSetCardTag && (
-                    <button
-                      type="button"
-                      onClick={() => cycleCardTag(c.slug)}
-                      className={`rounded-lg border px-1.5 py-1 text-[9.5px] font-bold transition ${
-                        cardTags[c.slug]
-                          ? CARD_TAG_META[cardTags[c.slug]].activeClass
-                          : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
-                      }`}
-                      title="Cycle card tag: Keep -> Sell -> Core -> Trade -> Clear"
-                      aria-label={`Tag ${c.playerName}`}
+                  {poolMode === "pro" && onSetCardTag && (
+                    <div
+                      className="relative"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {cardTags[c.slug] ? CARD_TAG_META[cardTags[c.slug]].shortLabel : "Tag"}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenTagPickerSlug((prev) => (prev === c.slug ? null : c.slug))
+                        }
+                        className={`rounded-lg border px-1.5 py-1 text-[9.5px] font-bold transition ${
+                          cardTags[c.slug]
+                            ? CARD_TAG_META[cardTags[c.slug]].activeClass
+                            : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
+                        }`}
+                        title="Choose card tag (Keep / Sell / Core / Trade)"
+                        aria-label={`Tag ${c.playerName}`}
+                        aria-expanded={openTagPickerSlug === c.slug}
+                      >
+                        {cardTags[c.slug] ? CARD_TAG_META[cardTags[c.slug]].shortLabel : "Tag"}
+                      </button>
+                      {openTagPickerSlug === c.slug && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 top-full z-30 mt-1 flex min-w-[108px] flex-col gap-0.5 rounded-xl border border-white/15 bg-[#0b101b]/95 p-1.5 shadow-xl backdrop-blur-md"
+                        >
+                          <div className="px-2 pb-1 pt-0.5 text-[8.5px] font-extrabold uppercase tracking-wider text-slate-400">
+                            Card Tag
+                          </div>
+                          {CARD_TAG_VALUES.map((tagVal) => {
+                            const activeTag = cardTags[c.slug] === tagVal;
+                            const dotColor =
+                              tagVal === "keep"
+                                ? "bg-emerald-400"
+                                : tagVal === "sell"
+                                  ? "bg-rose-400"
+                                  : tagVal === "core"
+                                    ? "bg-sky-400"
+                                    : "bg-amber-400";
+                            return (
+                              <button
+                                key={tagVal}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onSetCardTag(c.slug, activeTag ? null : tagVal);
+                                  setOpenTagPickerSlug(null);
+                                }}
+                                className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition ${
+                                  activeTag
+                                    ? CARD_TAG_META[tagVal].activeClass
+                                    : "border-transparent text-slate-200 hover:bg-white/10 hover:text-white"
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
+                                  <span>{CARD_TAG_META[tagVal].label}</span>
+                                </span>
+                                {activeTag && <span className="text-[9px]">✓</span>}
+                              </button>
+                            );
+                          })}
+                          {cardTags[c.slug] && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                onSetCardTag(c.slug, null);
+                                setOpenTagPickerSlug(null);
+                              }}
+                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[9.5px] font-semibold text-rose-300 hover:bg-rose-500/15"
+                            >
+                              Clear Tag
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {poolMode === "pro" && (
                     <button

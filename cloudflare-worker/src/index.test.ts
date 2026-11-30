@@ -10,8 +10,22 @@ function createMockD1() {
     expires_at: number;
     created_at: number;
   }> = [];
-  const users = new Map<string, { verified_at: string; updated_at: string }>();
+  const users = new Map<
+    string,
+    { sorare_user_id?: string | null; nickname?: string | null; verified_at: string; updated_at: string }
+  >();
   const cardTags = new Map<string, Map<string, { tag: string; updated_at: string }>>();
+  const userState = new Map<
+    string,
+    {
+      user_key: string;
+      username: string;
+      preferences_json: string;
+      saved_rosters_json: string;
+      pro_progress_json: string;
+      updated_at: string;
+    }
+  >();
 
   function makeStatement(sql: string, params: unknown[] = []) {
     const execRun = async () => {
@@ -38,6 +52,13 @@ function createMockD1() {
         for (let i = challenges.length - 1; i >= 0; i--) {
           if (challenges[i].username === u) challenges.splice(i, 1);
         }
+      } else if (sql.startsWith("INSERT INTO users (username, sorare_user_id")) {
+        users.set(String(params[0]), {
+          sorare_user_id: String(params[1]),
+          nickname: String(params[2]),
+          verified_at: String(params[3]),
+          updated_at: String(params[4]),
+        });
       } else if (sql.startsWith("INSERT INTO users")) {
         users.set(String(params[0]), {
           verified_at: String(params[1]),
@@ -58,6 +79,15 @@ function createMockD1() {
           }
           map.set(slug, { tag, updated_at: updatedAt });
         }
+      } else if (sql.startsWith("INSERT OR REPLACE INTO user_state")) {
+        userState.set(String(params[0]), {
+          user_key: String(params[0]),
+          username: String(params[1]),
+          preferences_json: String(params[2]),
+          saved_rosters_json: String(params[3]),
+          pro_progress_json: String(params[4]),
+          updated_at: String(params[5]),
+        });
       }
       return { success: true };
     };
@@ -73,6 +103,15 @@ function createMockD1() {
             (c) => c.username === String(params[0]) && c.challenge_code === String(params[1]),
           );
           return (found ? { expires_at: found.expires_at } : null) as T | null;
+        }
+        if (sql.startsWith("SELECT preferences_json")) {
+          const key = String(params[0]);
+          const uname = String(params[1]);
+          const found =
+            userState.get(key) ??
+            Array.from(userState.values()).find((s) => s.username === uname) ??
+            null;
+          return (found as T | null);
         }
         return null;
       },
@@ -108,6 +147,7 @@ function makeEnv(): Env {
   return {
     DB: createMockD1() as unknown as Env["DB"],
     JWT_SECRET: "test-secret-key-for-hmac-sha256-signing",
+    SORARE_CLIENT_SECRET: "test-sorare-oauth-secret",
   };
 }
 
@@ -257,5 +297,146 @@ describe("Cloudflare Worker profile verification & tag sync", () => {
     );
     expect(netErrRes.status).toBe(403);
     expect(netErrRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  });
+
+  it("exchanges Sorare OAuth code, verifies currentUser, and round-trips cross-device GET/PUT /api/state", async () => {
+    const env = makeEnv();
+
+    // Reject redirect URI mismatch before touching Sorare
+    const badRedirectRes = await worker.fetch(
+      new Request("https://worker.example/api/auth/oauth/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "9.9.9.9" },
+        body: JSON.stringify({
+          code: "auth-code-123",
+          redirectUri: "https://evil.example/callback",
+        }),
+      }),
+      env,
+    );
+    expect(badRedirectRes.status).toBe(400);
+
+    // Valid OAuth exchange -> Sorare token + GraphQL currentUser
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: RequestInfo | URL) => {
+        const u = String(url);
+        if (u.includes("/oauth/token")) {
+          return new Response(
+            JSON.stringify({ access_token: "sorare_access_tok_abc" }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              currentUser: {
+                id: "User:sorare-uid-777",
+                slug: "pjampjam",
+                nickname: "pjampjam",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    const exchangeRes = await worker.fetch(
+      new Request("https://worker.example/api/auth/oauth/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "9.9.9.9" },
+        body: JSON.stringify({
+          code: "auth-code-123",
+          redirectUri: "https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback",
+        }),
+      }),
+      env,
+    );
+    expect(exchangeRes.status).toBe(200);
+    const exBody = (await exchangeRes.json()) as {
+      token: string;
+      username: string;
+      userId: string;
+    };
+    expect(exBody.username).toBe("pjampjam");
+    expect(exBody.userId).toBe("User:sorare-uid-777");
+
+    // Push full state via PUT /api/state (including disallowed secret key + reserved slug that must be stripped)
+    const putStateRes = await worker.fetch(
+      new Request("https://worker.example/api/state", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${exBody.token}`,
+        },
+        body: JSON.stringify({
+          tags: {
+            "brook-lopez-2025-limited-109": "keep",
+            limited: "sell",
+          },
+          preferences: {
+            theme: "midnight_slate",
+            starDisplayMode: "constellation",
+            launcherPosition: "header",
+            sorareApiKey: "SHOULD_BE_STRIPPED",
+          },
+          savedRosters: [
+            {
+              id: "r1",
+              name: "Main Contender",
+              formatLabel: "Contender 11",
+              cardSlugs: ["a", "b", "c", "d", "e"],
+              playerNames: ["A", "B", "C", "D", "E"],
+              projectedTotal: 150,
+              createdAtMs: 123456,
+            },
+          ],
+          proProgressHistory: [
+            {
+              fixtureSlug: "nba-gw-12",
+              fixtureName: "GW 12",
+              lineupId: "l1",
+              lineupName: "Contender",
+              leaderboardSlug: "nba_limited_in_season_contender",
+              rank: 25,
+              score: 162,
+              totalEntries: 1000,
+              recordedAtMs: 999999,
+            },
+          ],
+        }),
+      }),
+      env,
+    );
+    expect(putStateRes.status).toBe(200);
+
+    // Pull full state back from another device via GET /api/state
+    const getStateRes = await worker.fetch(
+      new Request("https://worker.example/api/state", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${exBody.token}` },
+      }),
+      env,
+    );
+    expect(getStateRes.status).toBe(200);
+    const pulled = (await getStateRes.json()) as {
+      username: string;
+      userId: string;
+      tags: Record<string, string>;
+      preferences: Record<string, unknown>;
+      savedRosters: Array<{ name: string }>;
+      proProgressHistory: Array<{ fixtureSlug: string }>;
+    };
+    expect(pulled.username).toBe("pjampjam");
+    expect(pulled.userId).toBe("User:sorare-uid-777");
+    expect(pulled.tags).toEqual({ "brook-lopez-2025-limited-109": "keep" });
+    expect(pulled.preferences).toEqual({
+      theme: "midnight_slate",
+      starDisplayMode: "constellation",
+      launcherPosition: "header",
+    });
+    expect(pulled.savedRosters).toHaveLength(1);
+    expect(pulled.proProgressHistory).toHaveLength(1);
   });
 });

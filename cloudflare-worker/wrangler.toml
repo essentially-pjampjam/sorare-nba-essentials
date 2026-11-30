@@ -5,9 +5,11 @@ compatibility_date = "2026-11-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "sorare-essentials-tags"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "13cd3f86-85fb-431d-82ed-816c1334d5d2"
 
 [vars]
 MAX_TAGS_PER_USER = "500"
 CHALLENGE_TTL_MINUTES = "15"
 JWT_TTL_DAYS = "30"
+SORARE_OAUTH_CLIENT_ID = "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8"
+SORARE_OAUTH_REDIRECT_URI = "https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback"

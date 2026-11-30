@@ -6,6 +6,9 @@ import type { GalleryResult } from "../../shared/types";
 
 interface StatusStripProps {
   gallery: GalleryResult | null;
+  mode?: "pro" | "set_common";
+  dailyGamesCount?: number;
+  commonPoolCount?: number;
   reminderEnabled?: boolean;
   onToggleReminder?: (enabled: boolean) => void;
   /** Jumps to Current Pro Progress (switches to Pro first). */
@@ -14,8 +17,16 @@ interface StatusStripProps {
 
 const chip = "inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 tabular-nums";
 
-/** One line of what matters now: live Game Week, next cutoff, daily reset, injuries, reminder. */
-export function StatusStrip({ gallery, reminderEnabled = false, onToggleReminder, onShowProgress }: StatusStripProps) {
+/** One line of what matters now: Pro GW cutoff/live status OR Set daily reset/slate status. */
+export function StatusStrip({
+  gallery,
+  mode = "pro",
+  dailyGamesCount,
+  commonPoolCount,
+  reminderEnabled = false,
+  onToggleReminder,
+  onShowProgress,
+}: StatusStripProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 30_000);
@@ -32,7 +43,47 @@ export function StatusStrip({ gallery, reminderEnabled = false, onToggleReminder
   const best = live?.rows.find((r) => r.rank)?.rank ?? null;
   const cutoffMs = snap.gwRemainingMs !== null && snap.gwRemainingMs > 0 ? snap.gwRemainingMs : null;
   const urgent = cutoffMs !== null && cutoffMs < 3 * 3_600_000;
+  const dailyUrgent = snap.dailyRemainingMs > 0 && snap.dailyRemainingMs < 2 * 3_600_000;
   const gwLabel = openGw?.fixture.displayName.replace(/^Game Week /, "GW") ?? "GW";
+
+  if (mode === "set_common") {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span
+          className={`${chip} ${
+            dailyUrgent
+              ? "border-amber-400/50 bg-amber-400/12 text-amber-200"
+              : "border-set-400/40 bg-set-500/12 text-set-200"
+          }`}
+          title="Sorare Set daily reset & Daily Picker cutoff (07:00 UTC)"
+        >
+          Daily reset <strong className="font-semibold text-white">{formatCountdown(snap.dailyRemainingMs)}</strong>
+        </span>
+        {typeof dailyGamesCount === "number" && (
+          <span
+            className={`${chip} border-white/10 bg-[#111726] text-slate-200`}
+            title="NBA games scheduled before the next 07:00 UTC daily reset"
+          >
+            Slate <strong className="font-semibold text-emerald-300">{dailyGamesCount}G</strong>
+          </span>
+        )}
+        {typeof commonPoolCount === "number" && (
+          <span
+            className={`${chip} border-white/10 bg-[#111726] text-slate-300`}
+            title="Common / Set cards loaded in your gallery"
+          >
+            {commonPoolCount} Common
+          </span>
+        )}
+        {gallery && (
+          <span className={`${chip} border-white/10 bg-[#111726] text-slate-300`} title="Players on the ESPN injury report">
+            <HeartPulse className="h-3 w-3 text-rose-300" />
+            {Object.keys(gallery.injuriesByName).length}
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

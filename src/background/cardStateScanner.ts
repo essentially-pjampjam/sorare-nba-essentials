@@ -1,8 +1,28 @@
 import type { GalleryCard } from "../shared/types";
 
 const SEALED_OVERRIDES_KEY = "card_sealed_overrides_v1";
+const BOOST_COOLDOWNS_KEY = "jamassist_card_cooldowns_v1";
 
 type SealedOverrides = Record<string, { sealed: boolean; at: number }>;
+type BoostCooldownOverrides = Record<string, { label: string; expiresAtMs: number; at: number }>;
+
+export async function saveBoostCooldownOverride(
+  cardSlug: string,
+  cooldownLabel: string,
+  expiresAtMs: number,
+): Promise<void> {
+  const clean = cardSlug.trim().toLowerCase();
+  if (!clean || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return;
+  const stored = await chrome.storage.local.get(BOOST_COOLDOWNS_KEY);
+  const existing = (stored[BOOST_COOLDOWNS_KEY] as BoostCooldownOverrides | undefined) ?? {};
+  const now = Date.now();
+  const next: BoostCooldownOverrides = {};
+  for (const [k, v] of Object.entries(existing)) {
+    if (v && typeof v.expiresAtMs === "number" && v.expiresAtMs > now) next[k] = v;
+  }
+  next[clean] = { label: cooldownLabel.slice(0, 32), expiresAtMs, at: now };
+  await chrome.storage.local.set({ [BOOST_COOLDOWNS_KEY]: next });
+}
 
 /** Runs in a sorare.com page (MAIN world): card slug -> sealed, for the NBA cards Sorare loaded. Self-contained. */
 function readSealedStatesFromPage(): Record<string, boolean> {
@@ -47,12 +67,25 @@ export async function syncSealedStatesFromOpenTabs(): Promise<void> {
   await Promise.all(tabs.map((t) => (t.id ? readTab(t.id).catch(() => undefined) : undefined)));
 }
 
-/** Cards sealed / unsealed on sorare.com after the gallery was fetched get their live state. */
+/** Cards sealed / unsealed or put on XP boost cooldown on sorare.com get their live state. */
 export async function applySealedOverrides(cards: GalleryCard[], fetchedAt: number): Promise<GalleryCard[]> {
-  const overrides = await loadOverrides();
+  const raw = await chrome.storage.local.get([SEALED_OVERRIDES_KEY, BOOST_COOLDOWNS_KEY]);
+  const overrides = (raw[SEALED_OVERRIDES_KEY] as SealedOverrides | undefined) ?? {};
+  const cooldowns = (raw[BOOST_COOLDOWNS_KEY] as BoostCooldownOverrides | undefined) ?? {};
+  const now = Date.now();
   return cards.map((c) => {
     const o = overrides[c.slug];
-    return o && o.at > fetchedAt && o.sealed !== Boolean(c.sealed) ? { ...c, sealed: o.sealed } : c;
+    const cd = cooldowns[c.slug.toLowerCase()];
+    const hasSealedOverride = o && o.at > fetchedAt && o.sealed !== Boolean(c.sealed);
+    const hasActiveCooldown = cd && cd.expiresAtMs > now;
+    if (!hasSealedOverride && !hasActiveCooldown) return c;
+    return {
+      ...c,
+      ...(hasSealedOverride ? { sealed: o.sealed } : {}),
+      ...(hasActiveCooldown
+        ? { boostCooldownUntilMs: cd.expiresAtMs, boostCooldownLabel: cd.label }
+        : {}),
+    };
   });
 }
 

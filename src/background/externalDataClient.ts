@@ -5,6 +5,11 @@ import {
   isInGameWeekRange,
   type TeamGameOdds,
 } from "../calculators/vegasMath";
+import {
+  NBA_FINALS_HISTORY,
+  parseEspnFinalsScoreboard,
+  type NbaFinalsRecord,
+} from "../calculators/wrappedMath";
 import type {
   DailySlateGame,
   PlayerSeasonStats,
@@ -419,7 +424,7 @@ interface EspnByAthletePayload {
 
 /** ESPN season averages for every NBA player (one request, cached 10 min). */
 export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSeasonStats>> {
-  const cacheKey = "espn_player_season_stats_v2";
+  const cacheKey = "espn_player_season_stats_v3";
   const cached = await getCached<Record<string, PlayerSeasonStats>>(cacheKey);
   if (cached) return cached.value;
   const res = await fetch(
@@ -435,6 +440,14 @@ export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSea
   const iGp = indexOf("general", "gamesPlayed");
   const iPts = indexOf("offensive", "avgPoints");
   const iAst = indexOf("offensive", "avgAssists");
+  const i3pm = indexOf("offensive", "avgThreePointFieldGoalsMade");
+  const i3pa = indexOf("offensive", "avgThreePointFieldGoalsAttempted");
+  const i3pPct = indexOf("offensive", "threePointFieldGoalPct");
+  const iFtm = indexOf("offensive", "avgFreeThrowsMade");
+  const iFtPct = indexOf("offensive", "freeThrowPct");
+  const iFgm = indexOf("offensive", "avgFieldGoalsMade");
+  const iFgPct = indexOf("offensive", "fieldGoalPct");
+  const iTov = indexOf("offensive", "avgTurnovers");
   const iDd = indexOf("general", "doubleDouble");
   const iTd = indexOf("general", "tripleDouble");
   const iStl = indexOf("defensive", "avgSteals");
@@ -453,6 +466,14 @@ export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSea
       gamesPlayed: Number(g[iGp] ?? 0) || 0,
       avgPoints: Number(o[iPts] ?? 0) || 0,
       avgAssists: Number(o[iAst] ?? 0) || 0,
+      avgThreePointersMade: Number(o[i3pm] ?? 0) || 0,
+      avgThreePointersAttempted: Number(o[i3pa] ?? 0) || 0,
+      threePointPct: Number(o[i3pPct] ?? 0) || 0,
+      avgFreeThrowsMade: Number(o[iFtm] ?? 0) || 0,
+      freeThrowPct: Number(o[iFtPct] ?? 0) || 0,
+      avgFieldGoalsMade: Number(o[iFgm] ?? 0) || 0,
+      fieldGoalPct: Number(o[iFgPct] ?? 0) || 0,
+      avgTurnovers: Number(o[iTov] ?? 0) || 0,
       avgSteals: Number(d[iStl] ?? 0) || 0,
       avgBlocks: Number(d[iBlk] ?? 0) || 0,
       doubleDoubles: Number(g[iDd] ?? 0) || 0,
@@ -461,4 +482,35 @@ export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSea
   }
   await setCached(cacheKey, out);
   return out;
+}
+
+/**
+ * Fetches the completed NBA Finals result for `seasonEndYear` (e.g. 2026 = 2025-26 Finals)
+ * via ESPN's single-call monthly scoreboard (`?dates=YYYY06`), falling back to `NBA_FINALS_HISTORY`.
+ */
+export async function fetchNbaFinalsResult(seasonEndYear: number): Promise<NbaFinalsRecord | null> {
+  const safeYear = Math.floor(seasonEndYear);
+  if (!Number.isFinite(safeYear) || safeYear < 2020 || safeYear > 2050) return null;
+  if (NBA_FINALS_HISTORY[safeYear]) {
+    return NBA_FINALS_HISTORY[safeYear];
+  }
+  const cacheKey = `espn_nba_finals_v1_${safeYear}`;
+  const cached = await getCached<NbaFinalsRecord | null>(cacheKey);
+  if (cached) return cached.value;
+
+  try {
+    const res = await fetch(`${ESPN_SCOREBOARD_URL}?dates=${safeYear}06`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as unknown;
+    const parsed = parseEspnFinalsScoreboard(payload, safeYear);
+    if (parsed) {
+      await setCached(cacheKey, parsed);
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }

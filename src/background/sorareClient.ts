@@ -1,5 +1,7 @@
 import { scoreBargainListing } from "../calculators/bargainHunterMath";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
+import { DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
+import { classifyListingQuestLabels } from "../calculators/questOptimizerMath";
 import { summarizeRewardTiers, type RawRankReward } from "../calculators/rewardTiersMath";
 import { buildTierStarMap, resolveStarRating } from "../calculators/starRatings";
 import {
@@ -12,6 +14,9 @@ import {
   SORARE_NBA_MARKET_URL,
 } from "../shared/constants";
 import type {
+  AccountCashFlowSummary,
+  AccountDealKind,
+  AccountDealRecord,
   BargainListing,
   BargainMode,
   CardCounts,
@@ -36,6 +41,7 @@ import type {
   Rarity,
   So5FixtureSummary,
   SetPackInfo,
+  WrappedSaleRecord,
 } from "../shared/types";
 import {
   RateLimitedError,
@@ -52,8 +58,12 @@ function combineWithTimeout(signal: AbortSignal | undefined, timeoutMs = 20_000)
   return signal;
 }
 
-const EUR_TO_USD = 1.08;
-const USD_TO_EUR = 1 / EUR_TO_USD;
+let liveEurToUsdRate = DEFAULT_EUR_TO_USD;
+
+/** Returns the latest live EUR->USD ratio observed from Sorare GraphQL monetary amounts. */
+export function getLiveEurToUsdRate(): number {
+  return liveEurToUsdRate;
+}
 
 interface GraphQLResponse<T> {
   data?: T;
@@ -123,12 +133,23 @@ export function convertAmountsToCurrencyCents(
   targetCurrency: Currency,
 ): number | null {
   if (!amounts) return null;
+  if (
+    typeof amounts.eurCents === "number" &&
+    amounts.eurCents >= 100 &&
+    typeof amounts.usdCents === "number" &&
+    amounts.usdCents >= 100
+  ) {
+    const ratio = amounts.usdCents / amounts.eurCents;
+    if (ratio >= 0.8 && ratio <= 1.5) {
+      liveEurToUsdRate = Math.round(ratio * 10000) / 10000;
+    }
+  }
   if (targetCurrency === "USD") {
     if (typeof amounts.usdCents === "number" && amounts.usdCents > 0) {
       return amounts.usdCents;
     }
     if (typeof amounts.eurCents === "number" && amounts.eurCents > 0) {
-      return Math.round(amounts.eurCents * EUR_TO_USD);
+      return Math.round(amounts.eurCents * liveEurToUsdRate);
     }
     return null;
   }
@@ -137,7 +158,7 @@ export function convertAmountsToCurrencyCents(
     return amounts.eurCents;
   }
   if (typeof amounts.usdCents === "number" && amounts.usdCents > 0) {
-    return Math.round(amounts.usdCents * USD_TO_EUR);
+    return Math.round(amounts.usdCents / liveEurToUsdRate);
   }
   return null;
 }
@@ -173,8 +194,8 @@ function parseAuctionPriceCents(
         const cents = Math.round(num * 100);
         if (auction.currency === targetCurrency) return cents;
         return auction.currency === "EUR"
-          ? Math.round(cents * EUR_TO_USD)
-          : Math.round(cents * USD_TO_EUR);
+          ? Math.round(cents * liveEurToUsdRate)
+          : Math.round(cents / liveEurToUsdRate);
       }
       if (auction.currency === "WEI") {
         const eth = num / 1e18;
@@ -192,6 +213,9 @@ function parseAuctionPriceCents(
 export class SorareClient {
   private readonly queue: RateLimitQueue;
   private apiKey = "";
+  private oauthToken = "";
+  private onRefreshOAuth: (() => Promise<string | null>) | null = null;
+  private onOAuthInvalidated: (() => void) | null = null;
 
   constructor(queue: RateLimitQueue) {
     this.queue = queue;
@@ -205,30 +229,113 @@ export class SorareClient {
     return this.apiKey.length > 0;
   }
 
+  setOAuthToken(
+    token: string | null,
+    hooks?: {
+      onRefresh?: () => Promise<string | null>;
+      onInvalidated?: () => void;
+    },
+  ): void {
+    this.oauthToken = (token ?? "").trim();
+    if (hooks?.onRefresh !== undefined) {
+      this.onRefreshOAuth = hooks.onRefresh;
+    }
+    if (hooks?.onInvalidated !== undefined) {
+      this.onOAuthInvalidated = hooks.onInvalidated;
+    }
+  }
+
+  hasOAuthToken(): boolean {
+    return this.oauthToken.length > 0;
+  }
+
+  /** True when either a personal APIKEY or a signed-in Sorare OAuth Bearer token lifts the 500-complexity / 20-rpm public cap. */
+  hasElevatedAuth(): boolean {
+    return this.hasApiKey() || this.hasOAuthToken();
+  }
+
+  getAuthTier(): "api_key" | "oauth" | "public" {
+    if (this.hasApiKey()) return "api_key";
+    if (this.hasOAuthToken()) return "oauth";
+    return "public";
+  }
+
+  private async executeGraphQLFetch(
+    query: string,
+    variables: Record<string, unknown>,
+    useBearer: boolean,
+    signal?: AbortSignal,
+    preferBearer = false,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (preferBearer && useBearer && this.oauthToken) {
+      headers["Authorization"] = `Bearer ${this.oauthToken}`;
+    } else if (this.apiKey) {
+      headers["APIKEY"] = this.apiKey;
+    } else if (useBearer && this.oauthToken) {
+      headers["Authorization"] = `Bearer ${this.oauthToken}`;
+    }
+
+    return fetch(SORARE_GRAPHQL_URL, {
+      method: "POST",
+      headers,
+      // Keep extension calls isolated from the user's sorare.com browser session cookies
+      credentials: "omit",
+      signal: combineWithTimeout(signal, 20_000),
+      body: JSON.stringify({ query, variables }),
+    });
+  }
+
   async postGraphQL<T>(
     query: string,
     variables: Record<string, unknown>,
     dedupeKey?: string,
     signal?: AbortSignal,
+    preferBearer = false,
   ): Promise<T> {
     return this.queue.enqueue(
       async () => {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        };
-        if (this.apiKey) {
-          headers["APIKEY"] = this.apiKey;
-        }
+        let usingBearer = preferBearer
+          ? this.oauthToken.length > 0
+          : !this.apiKey && this.oauthToken.length > 0;
+        let response = await this.executeGraphQLFetch(
+          query,
+          variables,
+          usingBearer,
+          signal,
+          preferBearer,
+        );
 
-        const response = await fetch(SORARE_GRAPHQL_URL, {
-          method: "POST",
-          headers,
-          // Keep extension calls isolated from the user's sorare.com browser session cookies
-          credentials: "omit",
-          signal: combineWithTimeout(signal, 20_000),
-          body: JSON.stringify({ query, variables }),
-        });
+        const recoverFromBearerAuthFailure = async (): Promise<Response> => {
+          const refreshed = this.onRefreshOAuth
+            ? await this.onRefreshOAuth().catch(() => null)
+            : null;
+          if (refreshed) {
+            this.oauthToken = refreshed;
+            const retryAuth = await this.executeGraphQLFetch(
+              query,
+              variables,
+              true,
+              signal,
+              preferBearer,
+            );
+            if (retryAuth.status !== 401) {
+              return retryAuth;
+            }
+          }
+          this.oauthToken = "";
+          usingBearer = false;
+          this.onOAuthInvalidated?.();
+          return this.executeGraphQLFetch(query, variables, false, signal, false);
+        };
+
+        // If an OAuth Bearer token expired/revoked (HTTP 401), try refreshing once then gracefully fall back.
+        if (response.status === 401 && usingBearer) {
+          response = await recoverFromBearerAuthFailure();
+        }
 
         if (response.status === 429) {
           const retryAfter = response.headers.get("Retry-After");
@@ -244,7 +351,23 @@ export class SorareClient {
           throw new Error(`Sorare API HTTP ${response.status}`);
         }
 
-        const json = (await response.json()) as GraphQLResponse<T>;
+        let json = (await response.json()) as GraphQLResponse<T>;
+        // Sorare GraphQL can also return HTTP 200 with a GraphQL-level auth error for expired Bearer tokens.
+        if (
+          usingBearer &&
+          json.errors &&
+          json.errors.length > 0 &&
+          !json.data &&
+          json.errors.some((e) =>
+            /unauthorized|invalid.*token|expired.*token|not authenticated/i.test(e.message),
+          )
+        ) {
+          response = await recoverFromBearerAuthFailure();
+          if (response.ok) {
+            json = (await response.json()) as GraphQLResponse<T>;
+          }
+        }
+
         if (json.errors && json.errors.length > 0 && !json.data) {
           throw new Error(json.errors.map((e) => e.message).join("; "));
         }
@@ -268,7 +391,7 @@ export class SorareClient {
       cardCounts: CardCounts | null,
     ) => void,
   ): Promise<{ collections: CollectionRaw[]; cardCounts: CardCounts | null }> {
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const pageSize = useFast ? 30 : 8;
     // Omit nested `bonusThresholds` in unauthenticated list queries to stay well below complexity 500
     const query = `
@@ -537,7 +660,7 @@ export class SorareClient {
       }
     }
 
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const groupedPageSize = useFast ? 40 : 25;
     const groupedQuery = `
       query GroupedTeamFloor($filters: [SearchFilterInput!], $query: String, $pageSize: Int!) {
@@ -990,7 +1113,7 @@ export class SorareClient {
     worker: (item: T) => Promise<void>,
   ): Promise<void> {
     if (items.length === 0) return;
-    const workerCount = this.hasApiKey() ? Math.min(2, items.length) : 1;
+    const workerCount = this.hasElevatedAuth() ? Math.min(2, items.length) : 1;
     let nextIndex = 0;
     let fatalError: unknown = null;
 
@@ -1029,7 +1152,7 @@ export class SorareClient {
     currentLineups: CurrentLineupEntry[];
     leaderboardBenchmarks: LeaderboardBenchmark[];
   }> {
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const proExtraFields = useFast
       ? `
               powerBreakdown {
@@ -1068,6 +1191,9 @@ export class SorareClient {
               seasonYear
               inSeasonEligible
               grade
+              xp
+              xpNeededForCurrentGrade
+              xpNeededForNextGrade
               power
               pictureUrl(derivative: "tinified")
               ownershipHistory { transferType }
@@ -1110,6 +1236,9 @@ export class SorareClient {
       seasonYear: number;
       inSeasonEligible: boolean;
       grade: number;
+      xp?: number | null;
+      xpNeededForCurrentGrade?: number | null;
+      xpNeededForNextGrade?: number | null;
       power: string;
       pictureUrl?: string | null;
       cardEditionName?: string | null;
@@ -1233,6 +1362,11 @@ export class SorareClient {
         seasonYear: n.seasonYear,
         inSeasonEligible: n.inSeasonEligible,
         grade: n.grade,
+        xp: typeof n.xp === "number" ? n.xp : null,
+        xpNeededForCurrentGrade:
+          typeof n.xpNeededForCurrentGrade === "number" ? n.xpNeededForCurrentGrade : null,
+        xpNeededForNextGrade:
+          typeof n.xpNeededForNextGrade === "number" ? n.xpNeededForNextGrade : null,
         powerMultiplier: effectivePower,
         pictureUrl: n.pictureUrl ?? null,
         isFirstOwner: transfers.length === 1,
@@ -1385,7 +1519,7 @@ export class SorareClient {
     const special = discovered.map((d) => d.slug).filter((slug) => /^[a-z0-9-]+$/.test(slug));
     const slugs = Array.from(new Set([...special, ...liveSlugs, ...standard])).slice(0, 10);
     if (slugs.length === 0) return [];
-    const withOdds = this.hasApiKey();
+    const withOdds = this.hasElevatedAuth();
     type Odds = Array<{ gameplayTier: string; probabilityBasisPoint: number }> | null;
     interface RawPack {
       slug: string;
@@ -1879,8 +2013,8 @@ export class SorareClient {
       } | null;
     }
 
-    const pageSize = this.hasApiKey() ? 50 : 18;
-    const maxPages = this.hasApiKey() ? 6 : 5;
+    const pageSize = this.hasElevatedAuth() ? 50 : 18;
+    const maxPages = this.hasElevatedAuth() ? 6 : 5;
     const out: QuestCardSummary[] = [];
     let after: string | null = null;
     let pages = 0;
@@ -2141,7 +2275,7 @@ export class SorareClient {
       };
     }
 
-    const useFast = this.hasApiKey();
+    const useFast = this.hasElevatedAuth();
     const hydrateChunkSize = useFast ? 35 : 10; // 10 cards ~ complexity 470 without a key (12 = 517)
     const auctionChunkSize = useFast ? 35 : 10;
     const activeSeasonStr = String(getActiveNbaSeasonYear());
@@ -2246,6 +2380,13 @@ export class SorareClient {
         cardEditionName: c.cardEditionName ?? null,
         isPrimaryOffer,
         isFirstOwnerEligible,
+        questLabels: classifyListingQuestLabels(
+          c.anyPlayer.slug,
+          c.anyTeam?.slug ?? null,
+          c.seasonYear,
+          c.inSeasonEligible,
+          activeSeasonNum,
+        ),
         positions,
         rarity: c.rarityTyped,
         seasonYear: c.seasonYear,
@@ -2562,19 +2703,48 @@ export class SorareClient {
     return Array.from(bySlug.values());
   }
 
+  /** Fetches the manager's public Sorare account creation timestamp (`User.createdAt`) in ms. */
+  async fetchUserCreatedAtMs(username: string, signal?: AbortSignal): Promise<number | null> {
+    const clean = username.trim().toLowerCase().replace(/^@/, "");
+    if (!clean) return null;
+    try {
+      const data = await this.postGraphQL<{
+        user?: { createdAt?: string | null } | null;
+      }>(
+        `query UserCreatedAt($slug: String!) { user(slug: $slug) { createdAt } }`,
+        { slug: clean },
+        `user_created_${clean}`,
+        signal,
+      );
+      const ts = data.user?.createdAt ? Date.parse(data.user.createdAt) : NaN;
+      return Number.isFinite(ts) && ts > 0 ? ts : null;
+    } catch (err) {
+      if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+      return null;
+    }
+  }
+
   /**
    * Fetches ownership / acquisition history for owned cards (strictly batched under
-   * Sorare's 500 complexity / 7 depth caps) to power Skinledger-style Portfolio P&L.
+   * Sorare's 500 complexity / 7 depth caps) to power Portfolio P&L & historical timelines.
    */
   async fetchCardAcquisitionHistory(
     cards: GalleryCard[],
     currency: Currency,
     signal?: AbortSignal,
+    maxCards?: number,
   ): Promise<CardOwnershipRecord[]> {
-    const proCards = cards.filter((c) => c.rarity !== "common").slice(0, 30);
+    const useFast = this.hasElevatedAuth();
+    const limit = Math.max(1, maxCards ?? (useFast ? 60 : 30));
+    const proCards = [...cards]
+      .filter((c) => c.rarity !== "common")
+      .sort(
+        (a, b) =>
+          (b.lowestAskCents ?? 0) - (a.lowestAskCents ?? 0) || (b.l10 ?? 0) - (a.l10 ?? 0),
+      )
+      .slice(0, limit);
     if (proCards.length === 0) return [];
 
-    const useFast = this.hasApiKey();
     const chunkSize = useFast ? 10 : 6;
     const query = `
       query CardOwnershipPnl($slugs: [String!]!) {
@@ -2689,6 +2859,620 @@ export class SorareClient {
         currency,
       };
     });
+  }
+
+  /**
+   * Fetches incremental account activity for Sorare NBA Wrapped:
+   * 1. Acquisition / craft / reward / purchase history for owned cards not yet cached in the local ledger.
+   * 2. When authenticated (OAuth or API key), gracefully probes accepted sales so Wrapped can highlight
+   *    the user's biggest sale & total sales revenue without re-querying old records on every open.
+   */
+  async fetchWrappedAccountActivity(params: {
+    username?: string;
+    cards: GalleryCard[];
+    currency: Currency;
+    knownCardSlugs?: Set<string>;
+    signal?: AbortSignal;
+  }): Promise<{
+    acquisitions: CardOwnershipRecord[];
+    sales: WrappedSaleRecord[];
+    deals: AccountDealRecord[];
+    authMode: "oauth" | "api_key" | "public";
+  }> {
+    const { username, cards, currency, knownCardSlugs = new Set<string>(), signal } = params;
+    const authMode: "oauth" | "api_key" | "public" = this.hasApiKey()
+      ? "api_key"
+      : this.hasOAuthToken()
+        ? "oauth"
+        : "public";
+    const useFast = this.hasElevatedAuth();
+
+    // Prioritize unscanned Pro cards (highest L10 first) so we never re-query already stored cards.
+    const proUnscanned = cards
+      .filter((c) => c.rarity !== "common" && !knownCardSlugs.has(c.slug))
+      .sort((a, b) => (b.l10 ?? 0) - (a.l10 ?? 0))
+      .slice(0, useFast ? 120 : 24);
+
+    const acquisitions: CardOwnershipRecord[] = [];
+    if (proUnscanned.length > 0) {
+      const batchSize = useFast ? 30 : 24;
+      for (let i = 0; i < proUnscanned.length; i += batchSize) {
+        const chunk = proUnscanned.slice(i, i + batchSize);
+        const res = await this.fetchCardAcquisitionHistory(chunk, currency, signal);
+        acquisitions.push(...res);
+      }
+    }
+
+    let deals: AccountDealRecord[] = [];
+    const salesMap = new Map<string, WrappedSaleRecord>();
+    if (username?.trim()) {
+      const hist = await this.fetchUserNbaTradeHistory(username, currency, signal).catch(() => ({
+        deals: [] as AccountDealRecord[],
+        sales: [] as WrappedSaleRecord[],
+      }));
+      deals = hist.deals;
+      for (const s of hist.sales) {
+        salesMap.set(s.id, s);
+      }
+    }
+
+    if (this.hasOAuthToken()) {
+      const salesQuery = `
+        query WrappedAcceptedSales($first: Int!) {
+          currentUser {
+            sentOffers: tokenOffers(
+              sport: NBA
+              direction: SENT
+              states: [ACCEPTED]
+              first: $first
+            ) {
+              nodes {
+                id
+                acceptedAt
+                senderSide {
+                  nfts {
+                    slug
+                    rarityTyped
+                    metadata {
+                      ... on TokenCardMetadata {
+                        playerDisplayName
+                      }
+                    }
+                  }
+                }
+                receiverSide {
+                  nfts {
+                    slug
+                  }
+                  amounts {
+                    eurCents
+                    usdCents
+                    referenceCurrency
+                  }
+                }
+              }
+            }
+            receivedOffers: tokenOffers(
+              sport: NBA
+              direction: RECEIVED
+              states: [ACCEPTED]
+              first: $first
+            ) {
+              nodes {
+                id
+                acceptedAt
+                senderSide {
+                  nfts {
+                    slug
+                  }
+                  amounts {
+                    eurCents
+                    usdCents
+                    referenceCurrency
+                  }
+                }
+                receiverSide {
+                  nfts {
+                    slug
+                    rarityTyped
+                    metadata {
+                      ... on TokenCardMetadata {
+                        playerDisplayName
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      `;
+      type RawSaleOfferNode = {
+        id?: string | null;
+        acceptedAt?: string | null;
+        senderSide?: {
+          nfts?: Array<{
+            slug?: string | null;
+            rarityTyped?: string | null;
+            metadata?: { playerDisplayName?: string | null } | null;
+          }> | null;
+          amounts?: MonetaryAmountsRaw | null;
+        } | null;
+        receiverSide?: {
+          nfts?: Array<{
+            slug?: string | null;
+            rarityTyped?: string | null;
+            metadata?: { playerDisplayName?: string | null } | null;
+          }> | null;
+          amounts?: MonetaryAmountsRaw | null;
+        } | null;
+      };
+      try {
+        const data = await this.postGraphQL<{
+          currentUser?: {
+            tokenOffers?: { nodes?: RawSaleOfferNode[] | null } | null;
+            sentOffers?: { nodes?: RawSaleOfferNode[] | null } | null;
+            receivedOffers?: { nodes?: RawSaleOfferNode[] | null } | null;
+          } | null;
+        }>(salesQuery, { first: 20 }, `wrapped_sales_v2_${currency}_oauth`, signal, true);
+
+        const pushSale = (
+          node: RawSaleOfferNode,
+          soldSide: RawSaleOfferNode["senderSide"],
+          paidSide: RawSaleOfferNode["receiverSide"],
+        ) => {
+          const soldNfts = soldSide?.nfts ?? [];
+          const receivedNfts = paidSide?.nfts ?? [];
+          if (soldNfts.length !== 1 || receivedNfts.length > 0) return;
+          const nft = soldNfts[0];
+          const cents = convertAmountsToCurrencyCents(paidSide?.amounts, currency);
+          const soldTs = node.acceptedAt ? Date.parse(node.acceptedAt) : NaN;
+          if (!node.id || !nft?.slug || cents === null || cents <= 0 || !Number.isFinite(soldTs)) {
+            return;
+          }
+          const rawRarity = (nft.rarityTyped ?? "limited").toLowerCase();
+          const rarity: CardRarity =
+            rawRarity === "rare" ||
+            rawRarity === "super_rare" ||
+            rawRarity === "unique" ||
+            rawRarity === "common"
+              ? rawRarity
+              : "limited";
+          if (!salesMap.has(node.id)) {
+            salesMap.set(node.id, {
+              id: node.id,
+              cardSlug: nft.slug,
+              playerName:
+                nft.metadata?.playerDisplayName?.trim() ||
+                nft.slug
+                  .replace(/-\d{4}-.*$/, "")
+                  .split("-")
+                  .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+                  .join(" "),
+              rarity,
+              priceCents: cents,
+              currency,
+              soldAtMs: soldTs,
+            });
+          }
+        };
+
+        const sentNodes =
+          data.currentUser?.sentOffers?.nodes ?? data.currentUser?.tokenOffers?.nodes ?? [];
+        for (const node of sentNodes) {
+          pushSale(node, node.senderSide, node.receiverSide);
+        }
+        for (const node of data.currentUser?.receivedOffers?.nodes ?? []) {
+          pushSale(node, node.receiverSide, node.senderSide);
+        }
+      } catch (err) {
+        if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+      }
+    }
+
+    const sales = Array.from(salesMap.values());
+    return { acquisitions, sales, deals, authMode };
+  }
+
+  /**
+   * Fetches paginated public NBA marketplace deal history (`User.trades`) across
+   * accepted secondary offers/sales, auctions won, primary buys, and card trades.
+   * Works cleanly without OAuth and respects Sorare's 500 complexity / 7 depth caps.
+   */
+  async fetchUserNbaTradeHistory(
+    username: string,
+    currency: Currency,
+    signal?: AbortSignal,
+    maxPages?: number,
+  ): Promise<{
+    deals: AccountDealRecord[];
+    sales: WrappedSaleRecord[];
+    tradesTruncated: boolean;
+  }> {
+    const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
+    if (!cleanUser) return { deals: [], sales: [], tradesTruncated: false };
+
+    const useFast = this.hasElevatedAuth();
+    const pageCap = maxPages ?? (useFast ? 12 : 5);
+    const pageSize = useFast ? 15 : 10;
+
+    const query = `
+      query UserNbaTradeHistory($slug: String!, $first: Int!, $after: String) {
+        user(slug: $slug) {
+          trades(first: $first, after: $after, sport: [NBA]) {
+            nodes {
+              __typename
+              ... on TokenOffer {
+                id
+                type
+                acceptedAt
+                transactionDate
+                userBuyer { slug }
+                userSeller { slug }
+                sender { ... on User { slug } }
+                receiver { ... on User { slug } }
+                senderSide {
+                  amounts { eurCents usdCents referenceCurrency }
+                  anyCards { slug rarityTyped anyPlayer { displayName } }
+                }
+                receiverSide {
+                  amounts { eurCents usdCents referenceCurrency }
+                  anyCards { slug rarityTyped anyPlayer { displayName } }
+                }
+              }
+              ... on TokenAuction {
+                id
+                endDate
+                bestBid { amounts { eurCents usdCents referenceCurrency } }
+                anyCards { slug rarityTyped anyPlayer { displayName } }
+              }
+              ... on TokenPrimaryOffer {
+                id
+                acceptedAt
+                transactionDate
+                price { eurCents usdCents referenceCurrency }
+                anyCards { slug rarityTyped anyPlayer { displayName } }
+              }
+            }
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+          }
+        }
+      }
+    `;
+
+    type RawCardRef = {
+      slug?: string | null;
+      rarityTyped?: string | null;
+      anyPlayer?: { displayName?: string | null } | null;
+    };
+    type RawTradeNode = {
+      __typename?: string | null;
+      id?: string | null;
+      type?: string | null;
+      acceptedAt?: string | null;
+      transactionDate?: string | null;
+      endDate?: string | null;
+      userBuyer?: { slug?: string | null } | null;
+      userSeller?: { slug?: string | null } | null;
+      sender?: { slug?: string | null } | null;
+      receiver?: { slug?: string | null } | null;
+      senderSide?: { amounts?: MonetaryAmountsRaw | null; anyCards?: RawCardRef[] | null } | null;
+      receiverSide?: { amounts?: MonetaryAmountsRaw | null; anyCards?: RawCardRef[] | null } | null;
+      bestBid?: { amounts?: MonetaryAmountsRaw | null } | null;
+      price?: MonetaryAmountsRaw | null;
+      anyCards?: RawCardRef[] | null;
+    };
+
+    const parseRarity = (raw?: string | null): CardRarity => {
+      const r = (raw ?? "limited").toLowerCase();
+      if (r === "rare" || r === "super_rare" || r === "unique" || r === "common") return r;
+      return "limited";
+    };
+
+    const nameFromCard = (c?: RawCardRef | null): string => {
+      const dn = c?.anyPlayer?.displayName?.trim();
+      if (dn) return dn;
+      if (!c?.slug) return "Unknown";
+      return c.slug
+        .replace(/-\d{4,}-.*$/, "")
+        .split("-")
+        .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+        .join(" ");
+    };
+
+    const dealsById = new Map<string, AccountDealRecord>();
+    const salesById = new Map<string, WrappedSaleRecord>();
+    let after: string | null = null;
+    let tradesTruncated = false;
+
+    for (let page = 0; page < pageCap; page += 1) {
+      let data: {
+        user?: {
+          trades?: {
+            nodes?: RawTradeNode[] | null;
+            pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
+          } | null;
+        } | null;
+      };
+      try {
+        data = await this.postGraphQL(
+          query,
+          { slug: cleanUser, first: pageSize, after },
+          `user_trades_${cleanUser}_${currency}_p${page}`,
+          signal,
+        );
+      } catch (err) {
+        if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+        break;
+      }
+
+      const nodes = data.user?.trades?.nodes ?? [];
+      for (const node of nodes) {
+        if (!node?.id) continue;
+        const tsIso = node.transactionDate ?? node.acceptedAt ?? node.endDate;
+        const occurredAtMs = tsIso ? Date.parse(tsIso) : NaN;
+        if (!Number.isFinite(occurredAtMs) || occurredAtMs <= 0) continue;
+
+        if (node.__typename === "TokenAuction") {
+          const card = (node.anyCards ?? [])[0];
+          const priceCents = convertAmountsToCurrencyCents(node.bestBid?.amounts, currency) ?? 0;
+          if (!card?.slug) continue;
+          dealsById.set(node.id, {
+            id: node.id,
+            kind: "auction_win",
+            cardSlug: card.slug,
+            playerName: nameFromCard(card),
+            rarity: parseRarity(card.rarityTyped),
+            cardCount: Math.max(1, node.anyCards?.length ?? 1),
+            priceCents,
+            currency,
+            occurredAtMs,
+          });
+          continue;
+        }
+
+        if (node.__typename === "TokenPrimaryOffer") {
+          const card = (node.anyCards ?? [])[0];
+          const priceCents = convertAmountsToCurrencyCents(node.price, currency) ?? 0;
+          if (!card?.slug) continue;
+          dealsById.set(node.id, {
+            id: node.id,
+            kind: "primary_buy",
+            cardSlug: card.slug,
+            playerName: nameFromCard(card),
+            rarity: parseRarity(card.rarityTyped),
+            cardCount: Math.max(1, node.anyCards?.length ?? 1),
+            priceCents,
+            currency,
+            occurredAtMs,
+          });
+          continue;
+        }
+
+        if (node.__typename === "TokenOffer") {
+          const sCards = node.senderSide?.anyCards ?? [];
+          const rCards = node.receiverSide?.anyCards ?? [];
+          const sCents = convertAmountsToCurrencyCents(node.senderSide?.amounts, currency) ?? 0;
+          const rCents = convertAmountsToCurrencyCents(node.receiverSide?.amounts, currency) ?? 0;
+
+          const sellerSlug = (node.userSeller?.slug ?? node.sender?.slug ?? "").toLowerCase();
+          const buyerSlug = (node.userBuyer?.slug ?? node.receiver?.slug ?? "").toLowerCase();
+          const isSeller = sellerSlug === cleanUser;
+          const isBuyer = buyerSlug === cleanUser;
+
+          let kind: AccountDealKind = "trade";
+          let primaryCard = sCards[0] ?? rCards[0];
+          let priceCents = Math.max(sCents, rCents);
+          let cardCount = Math.max(1, sCards.length + rCards.length);
+
+          if (sCards.length > 0 && rCards.length > 0) {
+            kind = "trade";
+            const mine = isSeller ? sCards : isBuyer ? rCards : sCards;
+            primaryCard = mine[0] ?? primaryCard;
+            priceCents = Math.abs(rCents - sCents);
+          } else if (sCards.length > 0 && rCards.length === 0) {
+            // Sender gave card(s), receiver paid cash
+            primaryCard = sCards[0];
+            cardCount = sCards.length;
+            priceCents = rCents > 0 ? rCents : sCents;
+            kind = isSeller ? "sale" : "secondary_buy";
+          } else if (rCards.length > 0 && sCards.length === 0) {
+            // Receiver gave card(s), sender paid cash
+            primaryCard = rCards[0];
+            cardCount = rCards.length;
+            priceCents = sCents > 0 ? sCents : rCents;
+            kind = isBuyer ? "secondary_buy" : isSeller ? "sale" : "secondary_buy";
+          }
+
+          if (!primaryCard?.slug) continue;
+          const rarity = parseRarity(primaryCard.rarityTyped);
+          const playerName = nameFromCard(primaryCard);
+          dealsById.set(node.id, {
+            id: node.id,
+            kind,
+            cardSlug: primaryCard.slug,
+            playerName,
+            rarity,
+            cardCount,
+            priceCents,
+            currency,
+            occurredAtMs,
+          });
+
+          if (kind === "sale" && cardCount === 1 && priceCents > 0) {
+            salesById.set(node.id, {
+              id: node.id,
+              cardSlug: primaryCard.slug,
+              playerName,
+              rarity,
+              priceCents,
+              currency,
+              soldAtMs: occurredAtMs,
+            });
+          }
+        }
+      }
+
+      const pageInfo = data.user?.trades?.pageInfo;
+      if (!pageInfo?.hasNextPage || !pageInfo.endCursor || nodes.length === 0) {
+        break;
+      }
+      if (page === pageCap - 1) {
+        tradesTruncated = true;
+        break;
+      }
+      after = pageInfo.endCursor;
+    }
+
+    return {
+      deals: Array.from(dealsById.values()).sort((a, b) => b.occurredAtMs - a.occurredAtMs),
+      sales: Array.from(salesById.values()).sort((a, b) => b.soldAtMs - a.soldAtMs),
+      tradesTruncated,
+    };
+  }
+
+  /**
+   * Fetches Sorare wallet cash-flow ledger entries (deposits, withdrawals, cash rewards,
+   * payment/withdrawal/FX fees) via authenticated `currentUser.accountEntries`.
+   * Gracefully returns `null` when unauthenticated or when Sorare scopes restrict wallet ledger access.
+   */
+  async fetchCurrentUserCashFlow(
+    currency: Currency,
+    signal?: AbortSignal,
+    maxPages = 8,
+  ): Promise<AccountCashFlowSummary | null> {
+    if (!this.hasOAuthToken() && !this.hasApiKey()) return null;
+    const source: "oauth" | "api_key" = this.hasApiKey() ? "api_key" : "oauth";
+
+    const query = `
+      query CurrentUserAccountCashFlow($first: Int!, $after: String) {
+        currentUser {
+          accountEntries(
+            first: $first
+            after: $after
+            entryType: [DEPOSIT, WITHDRAWAL, REWARD, CREDIT_CARD_FEE, PAYMENT_FEE, FX_FEE, WITHDRAWAL_FEE]
+          ) {
+            nodes {
+              id
+              entryType
+              aasmState
+              provisional
+              amounts {
+                eurCents
+                usdCents
+                referenceCurrency
+              }
+            }
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+          }
+        }
+      }
+    `;
+
+    let depositedCents = 0;
+    let depositCount = 0;
+    let withdrawnCents = 0;
+    let withdrawalCount = 0;
+    let rewardsCents = 0;
+    let rewardCount = 0;
+    let feesCents = 0;
+    let feeCount = 0;
+    let sawAnyResponse = false;
+    let after: string | null = null;
+
+    for (let page = 0; page < maxPages; page += 1) {
+      let data: {
+        currentUser?: {
+          accountEntries?: {
+            nodes?: Array<{
+              id?: string | null;
+              entryType?: string | null;
+              aasmState?: string | null;
+              provisional?: boolean | null;
+              amounts?: MonetaryAmountsRaw | null;
+            }> | null;
+            pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
+          } | null;
+        } | null;
+      };
+      try {
+        data = await this.postGraphQL(
+          query,
+          { first: 50, after },
+          `acct_cashflow_${currency}_p${page}`,
+          signal,
+          true,
+        );
+      } catch (err) {
+        if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
+        return null;
+      }
+
+      const conn = data.currentUser?.accountEntries;
+      if (!conn) break;
+      sawAnyResponse = true;
+
+      const nodes = conn.nodes ?? [];
+      for (const n of nodes) {
+        if (!n || n.provisional) continue;
+        if (n.aasmState && /cancel|fail|reject|void|expire/i.test(n.aasmState)) continue;
+        const cents = convertAmountsToCurrencyCents(n.amounts, currency);
+        if (cents === null) continue;
+        const absCents = Math.abs(cents);
+        if (absCents <= 0) continue;
+
+        switch (n.entryType) {
+          case "DEPOSIT":
+            depositedCents += absCents;
+            depositCount += 1;
+            break;
+          case "WITHDRAWAL":
+            withdrawnCents += absCents;
+            withdrawalCount += 1;
+            break;
+          case "REWARD":
+            rewardsCents += absCents;
+            rewardCount += 1;
+            break;
+          case "CREDIT_CARD_FEE":
+          case "PAYMENT_FEE":
+          case "FX_FEE":
+          case "WITHDRAWAL_FEE":
+            feesCents += absCents;
+            feeCount += 1;
+            break;
+          default:
+            break;
+        }
+      }
+
+      const pageInfo = conn.pageInfo;
+      if (!pageInfo?.hasNextPage || !pageInfo.endCursor || nodes.length === 0) {
+        break;
+      }
+      after = pageInfo.endCursor;
+    }
+
+    if (!sawAnyResponse) return null;
+    return {
+      depositedCents,
+      depositCount,
+      withdrawnCents,
+      withdrawalCount,
+      rewardsCents,
+      rewardCount,
+      feesCents,
+      feeCount,
+      currency,
+      source,
+      syncedAtMs: Date.now(),
+    };
   }
 
   /**
