@@ -5,6 +5,7 @@ import type {
   ScrapTargetPlayer,
 } from "../shared/types";
 import { normalizePlayerName } from "./lineupOptimizerMath";
+import { detectDepressedStarTier } from "./starRatings";
 
 /** hold = an extra copy worth keeping for now (injured or young / rookie: value may rise). */
 export type DuplicateAction = "keep" | "hold" | "sell" | "scrap";
@@ -19,6 +20,8 @@ export interface DuplicateCardAdvice {
   floorCents: number | null;
   /** Expected Set Essence returned when scrapping this Common copy (null for Pro cards). */
   scrapEssence: number | null;
+  /** Healthy L10-equivalent Set Essence estimate when Sorare temporarily dropped the player to DNP/1★. */
+  healthyScrapEssence?: number | null;
   /** True when `scrapEssence` comes from the star-tier fallback instead of a live Sorare DOM/Apollo scan. */
   scrapEssenceEstimated: boolean;
 }
@@ -40,6 +43,14 @@ export interface DuplicateGroup {
   scrapEssenceHasEstimates: boolean;
   /** Derived Set slug (e.g. `divination`) for common cards, if known. */
   setSlug: string | null;
+  /** Non-null when Sorare's live gameplayTier temporarily dropped below healthy L10 tier (e.g. injured star at 5E). */
+  depressedTier?: {
+    liveStars: number;
+    healthyStars: number;
+    liveEssence: number;
+    healthyEssence: number;
+    injured: boolean;
+  } | null;
 }
 
 export interface ScrapHelperPlan {
@@ -85,6 +96,20 @@ function applyScrapEditionMultiplier(base: number, rank: number): number {
   if (base >= 100) return Math.round(raw / 10) * 10;
   if (base >= 10) return Math.round(raw / 5) * 5;
   return Math.round(raw);
+}
+
+/** Healthy Set Essence estimate based on L10-derived star rating when live gameplayTier is depressed. */
+export function estimateHealthyScrapEssence(card: GalleryCard, healthyStars: number): number {
+  const rank = editionRank(card);
+  let resolvedTier = "DNP";
+  for (const [minStars, tierName] of STAR_TIER_FALLBACK_GAMEPLAY_TIER) {
+    if (healthyStars >= minStars - 0.15) {
+      resolvedTier = tierName;
+      break;
+    }
+  }
+  const base = GAMEPLAY_TIER_SCRAP_ESSENCE[resolvedTier] ?? 5;
+  return applyScrapEditionMultiplier(base, rank);
 }
 
 /**
@@ -237,6 +262,8 @@ export function buildDuplicateAdvice(
     skipLowValueInjured?: boolean;
     /** Preset strategy overriding default copy counts in Set mode. */
     keepStrategy?: SetKeepStrategy;
+    /** Protect injured and DNP-tier-dropped stars from being scrapped at 5E-20E across all strategies (default true). */
+    protectInjuredAndDepressed?: boolean;
   } = {},
 ): DuplicateGroup[] {
   const inLineup = new Set((options.currentLineups ?? []).flatMap((l) => l.cardSlugs));
@@ -268,6 +295,9 @@ export function buildDuplicateAdvice(
 
     const injury = options.injuriesByName?.[normalizePlayerName(first.playerName)];
     const injured = injury !== undefined && injury.status !== "ACTIVE";
+    const depressed = detectDepressedStarTier(first, injured);
+    const protectFromScrap =
+      options.protectInjuredAndDepressed !== false && (injured || depressed !== null);
     const age = sorted.map((c) => c.playerAge).find((a): a is number => typeof a === "number") ?? null;
     const young =
       (age !== null && age <= (options.youngMaxAge ?? 22)) ||
@@ -294,6 +324,10 @@ export function buildDuplicateAdvice(
           ? estimateScrapEssence(card, options.exactScrapBySlug, liveTierScrapMap)
           : null;
       const scrapEssence = scrapInfo ? scrapInfo.essence : null;
+      const healthyScrapEssence =
+        card.rarity === "common" && depressed !== null
+          ? estimateHealthyScrapEssence(card, depressed.healthyStars)
+          : null;
       const scrapEssenceEstimated = scrapInfo ? scrapInfo.isEstimated : false;
       const make = (action: DuplicateAction, reason: string): DuplicateCardAdvice => {
         if (action === "keep" || action === "hold") keptTotalCount += 1;
@@ -303,8 +337,26 @@ export function buildDuplicateAdvice(
           reason,
           floorCents: action === "scrap" ? null : floor,
           scrapEssence,
+          healthyScrapEssence,
           scrapEssenceEstimated,
         };
+      };
+
+      const makeHoldForInjuryOrDepressed = (): DuplicateCardAdvice => {
+        if (depressed !== null && card.rarity === "common") {
+          const hE = healthyScrapEssence ?? estimateHealthyScrapEssence(card, depressed.healthyStars);
+          return make(
+            "hold",
+            `Injured / DNP tier drop (${depressed.liveStars}★ ${scrapEssence ?? 5}E now -> ~${hE}E at ~${depressed.healthyStars}★ healthy): hold until restored`,
+          );
+        }
+        const lowTrap = card.rarity === "common" && (scrapEssence ?? 0) <= 20;
+        return make(
+          "hold",
+          lowTrap
+            ? `Injured (${injury?.status ?? "OUT"}) & <= 20E scrap trap: hold until healthy`
+            : `Injured (${injury?.status ?? "OUT"}): hold until back and worth more`,
+        );
       };
 
       if (card.sealed) return make("keep", "Sealed in your Vault");
@@ -326,6 +378,7 @@ export function buildDuplicateAdvice(
         if (keptTotalCount === 0 && remainingLater === 0) {
           return make("keep", "Last copy kept for collection (+0% base)");
         }
+        if (protectFromScrap) return makeHoldForInjuryOrDepressed();
         return card.rarity === "common"
           ? make("scrap", "Unboosted (+0%) extra: scrap for Set Essence")
           : make("sell", "Unboosted (+0%) extra");
@@ -343,6 +396,7 @@ export function buildDuplicateAdvice(
         if (rank >= 3) {
           return make("keep", `${editionLabel(card)} edition (protected)`);
         }
+        if (protectFromScrap) return makeHoldForInjuryOrDepressed();
         return card.rarity === "common"
           ? make("scrap", "Extra copy (Keep 1 Best mode)")
           : make("sell", "Extra copy (Keep 1 Best mode)");
@@ -360,9 +414,7 @@ export function buildDuplicateAdvice(
           if (options.countSpecialEditionsTowardKeep) keptTowardQuota += 1;
           return make("keep", "Shiny edition");
         }
-        if (injured) {
-          return make("hold", `Injured (${injury?.status ?? "OUT"}): hold Shiny until value recovers`);
-        }
+        if (protectFromScrap) return makeHoldForInjuryOrDepressed();
         if (young) {
           return make(
             "hold",
@@ -387,15 +439,7 @@ export function buildDuplicateAdvice(
         usefulExtraKept = true;
         return make("keep", "2nd copy of a lineup player (play two teams at once)");
       }
-      if (injured) {
-        const lowTrap = card.rarity === "common" && (scrapEssence ?? 0) <= 20;
-        return make(
-          "hold",
-          lowTrap
-            ? `Injured (${injury?.status ?? "OUT"}) & <= 20E scrap trap: hold until healthy`
-            : `Injured (${injury?.status ?? "OUT"}): hold until back and worth more`,
-        );
-      }
+      if (protectFromScrap) return makeHoldForInjuryOrDepressed();
       if (young) {
         return make(
           "hold",
@@ -413,6 +457,22 @@ export function buildDuplicateAdvice(
       first.rarity === "common"
         ? sorted.map((c) => deriveSetSlugFromEdition(c.cardEditionName)).find(Boolean) ?? null
         : null;
+    const depressedTier =
+      first.rarity === "common" && depressed !== null
+        ? {
+            liveStars: depressed.liveStars,
+            healthyStars: depressed.healthyStars,
+            liveEssence:
+              advice.find((a) => editionRank(a.card) === 1)?.scrapEssence ??
+              advice[0]?.scrapEssence ??
+              5,
+            healthyEssence: estimateHealthyScrapEssence(
+              { ...first, cardEditionName: "standard" },
+              depressed.healthyStars,
+            ),
+            injured,
+          }
+        : null;
 
     out.push({
       playerSlug: first.playerSlug,
@@ -425,6 +485,7 @@ export function buildDuplicateAdvice(
       scrapEssenceTotal: scrapFlagged.reduce((s, a) => s + (a.scrapEssence ?? 0), 0),
       scrapEssenceHasEstimates: scrapFlagged.some((a) => a.scrapEssenceEstimated),
       setSlug,
+      depressedTier,
     });
   }
   return out.sort(

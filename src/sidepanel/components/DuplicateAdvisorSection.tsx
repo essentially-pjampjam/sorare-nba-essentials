@@ -32,6 +32,7 @@ export function DuplicateAdvisorSection({
   const [keepN, setKeepN] = useState<Record<"pro" | "common", number>>({ pro: 1, common: 2 });
   const [smartStarterKeep, setSmartStarterKeep] = useState(true);
   const [keepStrategy, setKeepStrategy] = useState<SetKeepStrategy>("smart_default");
+  const [protectInjuredAndDepressed, setProtectInjuredAndDepressed] = useState(true);
   const [countSpecialTowardKeep, setCountSpecialTowardKeep] = useState(false);
   const [scrapExcessShiny, setScrapExcessShiny] = useState(false);
   const [exactScrapBySlug, setExactScrapBySlug] = useState<Record<string, number>>({});
@@ -99,6 +100,7 @@ export function DuplicateAdvisorSection({
       smartStarterKeep: pool === "common" && keepStrategy === "smart_default" ? smartStarterKeep : false,
       scrapExcessShinyCap: pool === "common" && scrapExcessShiny ? 2 : null,
       keepStrategy: pool === "common" ? keepStrategy : "smart_default",
+      protectInjuredAndDepressed: pool === "common" ? protectInjuredAndDepressed : true,
     });
   }, [
     gallery,
@@ -109,6 +111,7 @@ export function DuplicateAdvisorSection({
     countSpecialTowardKeep,
     smartStarterKeep,
     keepStrategy,
+    protectInjuredAndDepressed,
     scrapExcessShiny,
   ]);
 
@@ -128,6 +131,16 @@ export function DuplicateAdvisorSection({
   const scrapEssenceTotal = scrapPlan?.totalEssence ?? 0;
   const scrapHasEstimates = scrapPlan?.hasEstimates ?? false;
   const exactScannedCount = Object.keys(exactScrapBySlug).length;
+  const depressedGroups = groups.filter((g) => g.depressedTier && g.held > 0);
+  const depressedHeldCount = depressedGroups.reduce((s, g) => s + g.held, 0);
+  const totalHealthyRecoverableE = depressedGroups.reduce(
+    (s, g) =>
+      s +
+      g.cards
+        .filter((a) => a.action === "hold")
+        .reduce((cs, a) => cs + (a.healthyScrapEssence ?? g.depressedTier?.healthyEssence ?? 0), 0),
+    0,
+  );
 
   async function handleLaunchScrapHelper(): Promise<void> {
     if (!scrapPlan || scrapPlan.totalCards === 0 || helperBusy) return;
@@ -272,6 +285,28 @@ export function DuplicateAdvisorSection({
               </div>
             )}
 
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] text-amber-200"
+              title="Prevents scrapping injured superstars whose live Sorare tier temporarily dropped to DNP (5E) while L10 remains star-level"
+            >
+              <input
+                type="checkbox"
+                checked={protectInjuredAndDepressed}
+                onChange={(e) => setProtectInjuredAndDepressed(e.target.checked)}
+                className="accent-amber-400"
+              />
+              <span>Hold injured / DNP-drop stars (5E trap)</span>
+            </label>
+
+            {depressedGroups.length > 0 && (
+              <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-100">
+                Protected <span className="font-bold">{depressedHeldCount}</span> injured/DNP star duplicate
+                {depressedHeldCount === 1 ? "" : "s"} from 5E scrap traps (worth ~
+                <span className="font-bold">{totalHealthyRecoverableE.toLocaleString()}E</span> once Sorare
+                restores healthy star ratings).
+              </div>
+            )}
+
             {scrapPlan && scrapPlan.totalCards > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <div className="flex items-center gap-1.5 text-[10.5px]">
@@ -368,6 +403,15 @@ export function DuplicateAdvisorSection({
                     <span className="text-emerald-300">keep all</span>
                   )}
                 </div>
+                {g.depressedTier && (
+                  <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-[1px] text-[9.5px] font-semibold text-amber-200">
+                    <span>
+                      Temp {g.depressedTier.liveStars}★ ({g.depressedTier.liveEssence}E now) -&gt; norm ~
+                      {g.depressedTier.healthyStars}★ (~
+                      {g.depressedTier.healthyEssence.toLocaleString()}E healthy) • HOLD
+                    </span>
+                  </div>
+                )}
                 <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px]">
                   {g.cards.map((a) => {
                     const edRank = editionRank(a.card);
@@ -402,7 +446,12 @@ export function DuplicateAdvisorSection({
                         <span className={edColorClass}>{editionLabel(a.card)}</span>
                         {a.action === "scrap" && a.scrapEssence
                           ? ` (${a.scrapEssenceEstimated ? "~" : ""}${a.scrapEssence}E)`
-                          : ""}
+                          : a.action === "hold" &&
+                              a.healthyScrapEssence &&
+                              a.scrapEssence &&
+                              a.healthyScrapEssence > a.scrapEssence
+                            ? ` (${a.scrapEssence}E -> ~${a.healthyScrapEssence.toLocaleString()}E)`
+                            : ""}
                         {a.card.inSeasonEligible ? " in-season" : ""}{" "}
                         {a.card.powerMultiplier > 1
                           ? `+${Math.round((a.card.powerMultiplier - 1) * 100)}%`

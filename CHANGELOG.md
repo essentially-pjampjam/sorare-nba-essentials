@@ -2,6 +2,11 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp2 (2026-12-05)
+
+Added & Fixed:
+- Injured / DNP-Tier Superstar Scrap Protection & Normal Star Indicator (`starRatings.ts`, `duplicateAdvisorMath.ts`, `DuplicateAdvisorSection.tsx`, `GalleryTab.tsx`): detects stars (e.g. Paolo Banchero, Anthony Edwards) whose live Sorare `gameplayTier` temporarily drops to `DNP` (`1★` / `5E` scrap) while their `L10` remains star-level (`>= 2.5★`), surfaces a `Temp 1★ (norm ~4.5★)` badge and healthy-Essence recovery preview in Gallery & Duplicate Advisor, and places duplicates on **Hold** across ALL Keep Strategies (`Smart (2/1)`, `Keep 1 Best`, `Boosted (>=+5%) Only`) unless explicitly unchecked so the Auto-Select Scrap HUD never scraps stars for 5E.
+
 ## 3.1.1-exp1 (2026-12-05)
 
 Experimental feature and UX pass focused on instant account state detection, Market Credits shopping optimization, clearer XP Reserve & Pro Daily Play navigation, lineup omission explanations, safer Set duplicate scrapping, and edition-accurate auto-fill.

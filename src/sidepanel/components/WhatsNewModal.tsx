@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp2",
+    title: "v3.1.1-exp2: Protect Injured / DNP-Tier Superstars from 5E Scrap Traps",
+    items: [
+      "Detects injured stars whose live Sorare tier temporarily dropped to DNP (1★ / 5E) while L10 remains star-level (e.g. Paolo Banchero, Anthony Edwards), displaying Temp vs Normal L10 stars in Gallery and estimated healthy scrap Essence in Set Duplicate Advisor.",
+      "Automatically places those duplicates on Hold across ALL Set Keep Strategies (including Keep 1 Best and Boosted Only) so Auto-Select Scrap never flags a star for 5E unless you explicitly uncheck protection.",
+    ],
+  },
+  {
     version: "3.1.1-exp1",
     title: "v3.1.1-exp1: Instant Account Sync, Market Credits Helper, Pro Daily Play & Edition Auto-Fill",
     items: [

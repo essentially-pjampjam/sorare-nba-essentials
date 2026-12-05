@@ -289,4 +289,76 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     expect(p2Boosted.cards.filter((c) => c.action === "keep")).toHaveLength(1);
     expect(p2Boosted.cards.filter((c) => c.action === "scrap")).toHaveLength(1);
   });
+
+  it("protects injured DNP-tier superstars (e.g. Paolo Banchero at 1★ / 5E) from scrapping across ALL keep strategies unless explicitly opted out", () => {
+    const bancheroCards: GalleryCard[] = [
+      makeCommonCard("paolo-shiny", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_shiny_base",
+        powerMultiplier: 1.05,
+      }),
+      makeCommonCard("paolo-std-1", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+      makeCommonCard("paolo-std-2", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+      makeCommonCard("paolo-std-3", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+    ];
+
+    for (const keepStrategy of ["smart_default", "keep_one_best", "keep_boosted_only"] as const) {
+      // Even with empty injuriesByName, live DNP + L10=44.5 detects the temporary tier drop
+      const groups = buildDuplicateAdvice(bancheroCards, { keepStrategy });
+      expect(groups).toHaveLength(1);
+      expect(groups[0].depressedTier).toMatchObject({
+        liveStars: 1,
+        healthyStars: 4.5,
+        liveEssence: 5,
+        healthyEssence: 4500,
+      });
+      expect(groups[0].extras).toBe(0);
+      expect(groups[0].held).toBeGreaterThanOrEqual(1);
+      expect(groups[0].cards.every((c) => c.action === "keep" || c.action === "hold")).toBe(true);
+      expect(buildScrapHelperPlan(groups).totalCards).toBe(0);
+    }
+
+    const optedOut = buildDuplicateAdvice(bancheroCards, {
+      keepStrategy: "keep_one_best",
+      protectInjuredAndDepressed: false,
+    });
+    expect(optedOut[0].extras).toBe(3);
+    expect(buildScrapHelperPlan(optedOut).totalCards).toBe(3);
+  });
 });
