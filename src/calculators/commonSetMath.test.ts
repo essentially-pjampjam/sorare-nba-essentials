@@ -179,4 +179,40 @@ describe("commonSetMath", () => {
     expect(topSlugs).toContain("coanchor-gw");
     expect(gwRes.soloTeams[0]?.lineup.totalStars).toBeGreaterThanOrEqual(15);
   });
+
+  it("locks Set Squad mode to today's single-day slate even when soloTiming is all_days", () => {
+    const teamsToday = ["boston-celtics", "miami-heat"];
+    const cards: GalleryCard[] = [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...makeCommon(`today-${i}`, `Today Player ${i}`, 26, 26, 26),
+        teamSlug: teamsToday[i % 2],
+        starCost: 2.0,
+      })),
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...makeCommon(`later-${i}`, `Later Player ${i}`, 40, 40, 40),
+        teamSlug: i % 2 === 0 ? "phoenix-suns" : "denver-nuggets",
+        starCost: 3.0,
+      })),
+    ];
+
+    const res = buildSetTeams(cards, {
+      mode: "squad",
+      teamCount: 1,
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: { "boston-celtics": 1, "miami-heat": 1 },
+      allGamesPerTeam: { "boston-celtics": 1, "miami-heat": 1, "phoenix-suns": 3, "denver-nuggets": 3 },
+      excludeOut: true,
+      disjointAcrossTeams: true,
+      soloTiming: "all_days",
+      todayTeamSlugs: teamsToday,
+      laterTeamSlugs: ["phoenix-suns", "denver-nuggets"],
+    });
+
+    expect(res.squadTeams.length).toBeGreaterThan(0);
+    for (const slot of res.squadTeams[0].slots) {
+      expect(teamsToday).toContain(slot.evaluated.card.teamSlug);
+    }
+  });
 });

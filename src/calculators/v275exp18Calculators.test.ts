@@ -217,7 +217,7 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     expect(series.deltaPct).toBe(20);
   });
 
-  it("computes Skinledger-style P&L, biggest spend, best auction, best trade, and excludeCurrentSeason", () => {
+  it("computes portfolio P&L, biggest spend, best auction, best trade, and excludeCurrentSeason", () => {
     const records: CardOwnershipRecord[] = [
       {
         cardSlug: "c1",

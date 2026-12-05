@@ -131,6 +131,7 @@ import type {
   let lastPathname = window.location.pathname;
   let observerTimer: number | null = null;
   let essenceObserverTimer: number | null = null;
+  let lastAccountStateSyncAt = 0;
   let activeHighlightedTile: HTMLElement | null = null;
   let activeHighlightTimer: number | null = null;
 
@@ -292,9 +293,9 @@ import type {
     const out: Record<string, number> = {};
     const setMode = isSetModePage();
 
-    // 1. Live bottom-left nav collapsed sidebar Essence button (gradient SVG + integer)
+    // 1. Live bottom-left nav / header collapsed Essence button (gradient SVG + integer)
     const navButtons = document.querySelectorAll<HTMLElement>(
-      "nav button, aside button",
+      "nav button, aside button, header button",
     );
     for (const btn of navButtons) {
       const hasEssenceIcon = Boolean(
@@ -364,15 +365,17 @@ import type {
     ethAmount: number | null;
     cluesCount: number | null;
     energyAmount: number | null;
+    gemsAmount: number | null;
   } | null {
     let cashAmount: number | null = null;
     let cashSymbol: string | null = null;
     let ethAmount: number | null = null;
     let cluesCount: number | null = null;
     let energyAmount: number | null = null;
+    let gemsAmount: number | null = null;
 
     const buttons = document.querySelectorAll<HTMLElement>(
-      "nav button, aside button, nav a, aside a",
+      "nav button, aside button, header button, nav a, aside a, header a",
     );
     for (const btn of buttons) {
       const text = (btn.textContent || "").replace(/[\u00a0\u202f]/g, " ").trim();
@@ -386,7 +389,21 @@ import type {
       }
 
       const hrefAttr = btn.getAttribute("href") || "";
-      const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`;
+      const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`;
+      const hasGemSvg = Boolean(
+        btn.querySelector('linearGradient[id*="gem" i], svg[class*="gem" i], path[fill*="#60a5fa" i]') ||
+          /\bgems?\b/i.test(ariaTitle) ||
+          /\/gems?\b/i.test(hrefAttr),
+      );
+      if (hasGemSvg && isSetModePage()) {
+        const gemMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*gems?)?$/i);
+        if (gemMatch) {
+          const gVal = Number(gemMatch[1]);
+          if (Number.isFinite(gVal) && gVal >= 0 && gVal <= 1_000_000) {
+            gemsAmount = gVal;
+          }
+        }
+      }
       const hasEnergySvg = Boolean(
         btn.querySelector(
           'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
@@ -464,11 +481,12 @@ import type {
       cashAmount === null &&
       ethAmount === null &&
       cluesCount === null &&
-      energyAmount === null
+      energyAmount === null &&
+      gemsAmount === null
     ) {
       return null;
     }
-    return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount };
+    return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount, gemsAmount };
   }
 
   function parseCooldownMsFromLabel(label: string): number {
@@ -487,31 +505,54 @@ import type {
     cooldownLabel: string;
     expiresAtMs: number;
   } | null {
-    const m = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
-    if (!m?.[1]) return null;
-    const cardSlug = m[1].toLowerCase();
-    const mainEl = document.querySelector("main") ?? document.body;
-    if (!mainEl) return null;
-    const candidates = mainEl.querySelectorAll<HTMLElement>("span, div, p");
-    for (const el of candidates) {
-      if (el.children.length > 2) continue;
-      const txt = (el.textContent || "").trim();
-      if (!txt || txt.length > 20) continue;
-      const match = txt.match(/^(\d+\s*d\s+\d+\s*h|\d+\s*h\s+\d+\s*m|\d+\s*[dhm])$/i);
-      if (!match) continue;
-      const parentTxt = (
-        el.parentElement?.parentElement?.textContent ||
-        el.parentElement?.textContent ||
-        ""
-      ).toLowerCase();
-      if (!parentTxt.includes("xp") && !parentTxt.includes("level")) continue;
-      const ms = parseCooldownMsFromLabel(match[1]);
-      if (ms > 0) {
-        return {
-          cardSlug,
-          cooldownLabel: match[1].replace(/\s+/g, " "),
-          expiresAtMs: Date.now() + ms,
-        };
+    const pathMatch = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
+    let querySlug = "";
+    try {
+      querySlug = (new URLSearchParams(window.location.search).get("card") ?? "").trim().toLowerCase();
+    } catch {
+      querySlug = "";
+    }
+    const routeCardSlug = (pathMatch?.[1] ?? querySlug ?? "").toLowerCase();
+    const roots = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], main'),
+    );
+    const searchContainers = roots.length > 0 ? roots : [document.body];
+    for (const root of searchContainers) {
+      if (!root) continue;
+      const candidates = root.querySelectorAll<HTMLElement>("span, div, p");
+      for (const el of candidates) {
+        if (el.children.length > 2) continue;
+        const txt = (el.textContent || "").trim();
+        if (!txt || txt.length > 24) continue;
+        const match = txt.match(/(\d+\s*d(?:\s+\d+\s*h)?|\d+\s*h(?:\s+\d+\s*m)?|\d+\s*m)/i);
+        if (!match) continue;
+        const parentTxt = (
+          el.parentElement?.parentElement?.textContent ||
+          el.parentElement?.textContent ||
+          ""
+        ).toLowerCase();
+        if (
+          !parentTxt.includes("xp") &&
+          !parentTxt.includes("level") &&
+          !parentTxt.includes("boost") &&
+          !parentTxt.includes("cooldown")
+        ) {
+          continue;
+        }
+        const stampedParent = el.closest("[data-jamassist-card-slug], [data-card-slug]");
+        const resolvedSlug =
+          stampedParent?.getAttribute("data-jamassist-card-slug")?.trim().toLowerCase() ||
+          stampedParent?.getAttribute("data-card-slug")?.trim().toLowerCase() ||
+          routeCardSlug;
+        if (!resolvedSlug) continue;
+        const ms = parseCooldownMsFromLabel(match[1]);
+        if (ms > 0) {
+          return {
+            cardSlug: resolvedSlug,
+            cooldownLabel: match[1].replace(/\s+/g, " "),
+            expiresAtMs: Date.now() + ms,
+          };
+        }
       }
     }
     return null;
@@ -913,6 +954,7 @@ import type {
   let storedPickerMissions: PickerMissionsByMode = {};
   let storedShopStatus: SetShopStatus | null = null;
   let storedManualDailyState: DailyManualCompletionState | null = null;
+  let storedAdventStatus: import("../shared/types").AdventCalendarStatus | null = null;
   let dailyPanelFilter: "all" | "set" | "pro" = "all";
   let dailyPanelOpen = false;
   let launcherMinimized = false;
@@ -1125,6 +1167,7 @@ import type {
         "jamassist_overlay_lookup_v1",
         "picker_missions_v1",
         "set_shop_status_v1",
+        "jamassist_advent_status_v1",
         DAILY_MANUAL_STORAGE_KEY,
       ],
       (raw) => {
@@ -1135,6 +1178,10 @@ import type {
         }
         if (raw?.set_shop_status_v1 && typeof raw.set_shop_status_v1 === "object") {
           storedShopStatus = raw.set_shop_status_v1 as SetShopStatus;
+        }
+        if (raw?.jamassist_advent_status_v1 && typeof raw.jamassist_advent_status_v1 === "object") {
+          storedAdventStatus =
+            raw.jamassist_advent_status_v1 as import("../shared/types").AdventCalendarStatus;
         }
         if (raw?.[DAILY_MANUAL_STORAGE_KEY] && typeof raw[DAILY_MANUAL_STORAGE_KEY] === "object") {
           storedManualDailyState = raw[DAILY_MANUAL_STORAGE_KEY] as DailyManualCompletionState;
@@ -1162,6 +1209,11 @@ import type {
       }
       if (changes.set_shop_status_v1?.newValue) {
         storedShopStatus = changes.set_shop_status_v1.newValue as SetShopStatus;
+        renderDailyChecklistOverlay();
+      }
+      if (changes.jamassist_advent_status_v1?.newValue) {
+        storedAdventStatus =
+          changes.jamassist_advent_status_v1.newValue as import("../shared/types").AdventCalendarStatus;
         renderDailyChecklistOverlay();
       }
       if (changes[DAILY_MANUAL_STORAGE_KEY]?.newValue) {
@@ -1238,6 +1290,7 @@ import type {
       shopStatus: storedShopStatus,
       pickerMissions: storedPickerMissions,
       manualState: storedManualDailyState,
+      adventStatus: storedAdventStatus,
     });
     const pendingItems = allItems.filter((it) => !it.done);
 
@@ -3116,17 +3169,60 @@ import type {
 
   function reportEssenceFast(): void {
     const essence = detectEssenceBalances();
-    if (!essence) return;
-    const sig = JSON.stringify(essence);
-    if (sig === lastSentEssenceSig) return;
-    lastSentEssenceSig = sig;
-    try {
-      chrome.runtime.sendMessage({
-        type: "DETECTED_ESSENCE_FROM_CONTENT",
-        balances: essence,
-      });
-    } catch {
-      // Ignore
+    if (essence) {
+      const sig = JSON.stringify(essence);
+      if (sig !== lastSentEssenceSig) {
+        lastSentEssenceSig = sig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_ESSENCE_FROM_CONTENT",
+            balances: essence,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    const wallet = detectWalletBalances();
+    if (wallet) {
+      const wSig = JSON.stringify(wallet);
+      if (wSig !== lastSentWalletSig) {
+        lastSentWalletSig = wSig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_WALLET_FROM_CONTENT",
+            wallet,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    const cooldown = detectCardBoostCooldownFromDom();
+    if (cooldown) {
+      const cSig = `${cooldown.cardSlug}:${cooldown.cooldownLabel}`;
+      if (cSig !== lastSentCooldownSig) {
+        lastSentCooldownSig = cSig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
+            cardSlug: cooldown.cardSlug,
+            cooldownLabel: cooldown.cooldownLabel,
+            expiresAtMs: cooldown.expiresAtMs,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    const now = Date.now();
+    if (now - lastAccountStateSyncAt >= 2000 && isNbaSorareUrl(window.location.href)) {
+      lastAccountStateSyncAt = now;
+      try {
+        chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
+      } catch {
+        // Ignore
+      }
     }
   }
 
@@ -3181,6 +3277,32 @@ import type {
     starCost?: number | null;
     projectedPts?: number | null;
     teamSlug?: string | null;
+    cardEdition?: string | null;
+    powerMultiplier?: number | null;
+  }
+
+  function extractEditionTierFromString(
+    raw?: string | null,
+  ): "legendary" | "holo" | "shiny" | "standard" | "" {
+    const clean = (raw ?? "").trim().toLowerCase();
+    if (!clean) return "";
+    if (clean.includes("legendary") || clean.includes("mythic")) return "legendary";
+    if (clean.includes("holo")) return "holo";
+    if (clean.includes("shiny")) return "shiny";
+    if (clean.includes("standard")) return "standard";
+    return "";
+  }
+
+  let lastDrawerStampAt = 0;
+  function requestDrawerCellStamp(): void {
+    const now = Date.now();
+    if (now - lastDrawerStampAt < 350) return;
+    lastDrawerStampAt = now;
+    try {
+      chrome.runtime.sendMessage({ type: "STAMP_DRAWER_CARD_CELLS" });
+    } catch {
+      // Ignore
+    }
   }
 
   function clearActiveTileHighlight(): void {
@@ -3312,22 +3434,32 @@ import type {
     // so we never click a background card on document.body while the drawer is loading cards.
     const searchRoots = drawerRoots.length > 0 ? drawerRoots : [document.body];
 
+    const wantEditionTier = extractEditionTierFromString(slot.cardEdition);
+    const wantBoostPct =
+      typeof slot.powerMultiplier === "number" && slot.powerMultiplier > 1
+        ? Math.round((slot.powerMultiplier - 1) * 100)
+        : 0;
+
     if (slugLower) {
       for (const root of searchRoots) {
         const mediaOrLinks = root.querySelectorAll(
-          "img[src], a[href], [data-card-slug]",
+          "[data-jamassist-card-slug], img[src], a[href], [data-card-slug]",
         );
         for (const node of Array.from(mediaOrLinks)) {
           if (!isElementVisible(node)) continue;
+          const stampedSlug = (node.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
           const src = (node.getAttribute("src") ?? "").toLowerCase();
           const href = (node.getAttribute("href") ?? "").toLowerCase();
           const dataSlug = (node.getAttribute("data-card-slug") ?? "").toLowerCase();
           const matchesSlug =
+            stampedSlug === slugLower ||
             containsExactSlug(src, slugLower) ||
             containsExactSlug(href, slugLower) ||
             dataSlug === slugLower;
           if (matchesSlug) {
-            const tile = pickClickableContainer(node);
+            const tile = stampedSlug === slugLower && node instanceof HTMLElement
+              ? node
+              : pickClickableContainer(node);
             if (tile) return tile;
           }
         }
@@ -3339,10 +3471,11 @@ import type {
       const seenTiles = new Set<HTMLElement>();
       for (const root of searchRoots) {
         const mediaOrLinks = root.querySelectorAll(
-          "img[src], img[alt], a[href], [data-card-slug], [aria-label]",
+          "[data-jamassist-card-slug], img[src], img[alt], a[href], [data-card-slug], [aria-label]",
         );
         for (const node of Array.from(mediaOrLinks)) {
           if (!isElementVisible(node)) continue;
+          const stampedSlug = (node.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
           const src = (node.getAttribute("src") ?? "").toLowerCase();
           const href = (node.getAttribute("href") ?? "").toLowerCase();
           const dataSlug = (node.getAttribute("data-card-slug") ?? "").toLowerCase();
@@ -3350,13 +3483,18 @@ import type {
           const ariaNorm = normalizeNameForMatch(node.getAttribute("aria-label") ?? "");
           const matchesPlayerSlug = Boolean(
             playerSlug &&
-            (src.includes(playerSlug) || href.includes(playerSlug) || dataSlug.startsWith(playerSlug)),
+            (stampedSlug.startsWith(playerSlug) ||
+              src.includes(playerSlug) ||
+              href.includes(playerSlug) ||
+              dataSlug.startsWith(playerSlug)),
           );
           const matchesAltOrAria = Boolean(
             normName && (altNorm.includes(normName) || ariaNorm.includes(normName)),
           );
           if (matchesPlayerSlug || matchesAltOrAria) {
-            const tile = pickClickableContainer(node);
+            const tile = stampedSlug && node instanceof HTMLElement
+              ? node
+              : pickClickableContainer(node);
             if (tile && !seenTiles.has(tile)) {
               seenTiles.add(tile);
               matchedTiles.push(tile);
@@ -3365,11 +3503,46 @@ import type {
         }
       }
       if (matchedTiles.length > 0) {
-        matchedTiles.sort(
-          (a, b) =>
-            extractBoostBonusPctFromText(b.textContent ?? "") -
-            extractBoostBonusPctFromText(a.textContent ?? ""),
-        );
+        const scoreEditionFit = (tile: HTMLElement): number => {
+          const stampedEd = extractEditionTierFromString(
+            tile.getAttribute("data-jamassist-card-edition") ??
+              tile.querySelector("[data-jamassist-card-edition]")?.getAttribute("data-jamassist-card-edition"),
+          );
+          const boostTxtPct = extractBoostBonusPctFromText(tile.textContent ?? "");
+          if (!wantEditionTier) return boostTxtPct;
+          if (stampedEd) {
+            return stampedEd === wantEditionTier ? 10_000 + boostTxtPct : -10_000 + boostTxtPct;
+          }
+          const txtTier = extractEditionTierFromString(tile.textContent ?? "");
+          if (txtTier) {
+            return txtTier === wantEditionTier ? 5_000 + boostTxtPct : -5_000 + boostTxtPct;
+          }
+          if (wantBoostPct > 0 && boostTxtPct > 0) {
+            return Math.abs(boostTxtPct - wantBoostPct) <= 2 ? 2_000 + boostTxtPct : boostTxtPct;
+          }
+          return wantEditionTier === "standard" && boostTxtPct === 0 ? 500 : boostTxtPct;
+        };
+
+        if (wantEditionTier && wantEditionTier !== "standard") {
+          const exactStamped = matchedTiles.filter((t) => {
+            const ed = extractEditionTierFromString(
+              t.getAttribute("data-jamassist-card-edition") ??
+                t.querySelector("[data-jamassist-card-edition]")?.getAttribute("data-jamassist-card-edition"),
+            );
+            return ed === wantEditionTier;
+          });
+          if (exactStamped.length > 0) return exactStamped[0];
+          const allExplicitMismatches = matchedTiles.every((t) => {
+            const ed = extractEditionTierFromString(
+              t.getAttribute("data-jamassist-card-edition") ??
+                t.querySelector("[data-jamassist-card-edition]")?.getAttribute("data-jamassist-card-edition"),
+            );
+            return Boolean(ed && ed !== wantEditionTier);
+          });
+          if (allExplicitMismatches) return null;
+        }
+
+        matchedTiles.sort((a, b) => scoreEditionFit(b) - scoreEditionFit(a));
         return matchedTiles[0];
       }
     }
@@ -3718,6 +3891,7 @@ import type {
       // Only accept an immediate match when the drawer is not actively loading and does not hold
       // a stale search filter from the previous slot.
       if (!hasStaleFilter && !isDrawerLoadingCards()) {
+        requestDrawerCellStamp();
         const immediateTile = findCardTile(slot);
         if (immediateTile) {
           highlightTile(immediateTile);
@@ -3763,6 +3937,7 @@ import type {
           }
         }
         if (!isDrawerLoadingCards() || attempts >= 3) {
+          requestDrawerCellStamp();
           const delayedTile = findCardTile(slot);
           if (delayedTile) {
             highlightTile(delayedTile);

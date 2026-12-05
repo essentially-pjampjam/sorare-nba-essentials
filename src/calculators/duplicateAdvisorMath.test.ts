@@ -221,4 +221,72 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     expect(groups[0].cards[2].reason).toMatch(/<= 20E scrap trap/i);
     expect(buildScrapHelperPlan(groups).totalCards).toBe(0);
   });
+
+  it("supports keep_one_best and keep_boosted_only Set keep strategies while preserving at least 1 copy per player", () => {
+    const threeMixed: GalleryCard[] = [
+      makeCommonCard("p1-shiny", {
+        playerSlug: "player-one",
+        playerName: "Player One",
+        rarity: "common",
+        powerMultiplier: 1.05,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      makeCommonCard("p1-std-a", {
+        playerSlug: "player-one",
+        playerName: "Player One",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      makeCommonCard("p1-std-b", {
+        playerSlug: "player-one",
+        playerName: "Player One",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      // Second player ONLY owns Standard unboosted copies: must STILL keep 1 copy to avoid losing the player
+      makeCommonCard("p2-std-a", {
+        playerSlug: "player-two",
+        playerName: "Player Two",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      makeCommonCard("p2-std-b", {
+        playerSlug: "player-two",
+        playerName: "Player Two",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+    ];
+
+    const keepOne = buildDuplicateAdvice(threeMixed, {
+      keepStrategy: "keep_one_best",
+    });
+    const p1KeepOne = keepOne.find((g) => g.playerSlug === "player-one")!;
+    expect(p1KeepOne.cards.filter((c) => c.action === "keep").map((c) => c.card.slug)).toEqual([
+      "p1-shiny",
+    ]);
+    expect(p1KeepOne.cards.filter((c) => c.action === "scrap")).toHaveLength(2);
+
+    const boostedOnly = buildDuplicateAdvice(threeMixed, {
+      keepStrategy: "keep_boosted_only",
+    });
+    const p1Boosted = boostedOnly.find((g) => g.playerSlug === "player-one")!;
+    expect(p1Boosted.cards.filter((c) => c.action === "keep").map((c) => c.card.slug)).toEqual([
+      "p1-shiny",
+    ]);
+    expect(p1Boosted.cards.filter((c) => c.action === "scrap")).toHaveLength(2);
+
+    const p2Boosted = boostedOnly.find((g) => g.playerSlug === "player-two")!;
+    expect(p2Boosted.cards.filter((c) => c.action === "keep")).toHaveLength(1);
+    expect(p2Boosted.cards.filter((c) => c.action === "scrap")).toHaveLength(1);
+  });
 });

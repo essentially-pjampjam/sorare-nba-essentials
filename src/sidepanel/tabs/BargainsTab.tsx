@@ -15,6 +15,10 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { filterAndRankBargains } from "../../calculators/bargainHunterMath";
+import {
+  evaluateCreditDeals,
+  type CreditGoalMode,
+} from "../../calculators/creditOptimizerMath";
 import { evaluateStarTierShift } from "../../calculators/lineupOptimizerMath";
 import { NBA_POSITION_LABELS, RARITY_META } from "../../shared/constants";
 import type {
@@ -23,6 +27,7 @@ import type {
   BargainSortBy,
   Currency,
   Rarity,
+  WalletBalanceInfo,
   WatchlistAlert,
   WatchlistEntry,
   WatchlistRuleKind,
@@ -36,6 +41,7 @@ interface BargainsTabProps {
   collectionNeedSlugs?: Set<string>;
   rarity: Rarity;
   currency: Currency;
+  walletBalance?: WalletBalanceInfo | null;
   isLoading: boolean;
   watchlist?: WatchlistEntry[];
   watchlistAlerts?: WatchlistAlert[];
@@ -60,6 +66,7 @@ export function BargainsTab({
   collectionNeedSlugs,
   rarity,
   currency,
+  walletBalance = null,
   isLoading,
   watchlist = [],
   watchlistAlerts = [],
@@ -76,6 +83,16 @@ export function BargainsTab({
   const [firstOwnerEligibleOnly, setFirstOwnerEligibleOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  const detectedCredits = walletBalance?.marketCredits ?? [];
+  const detectedTotalCents = detectedCredits.reduce((sum, c) => sum + c.amountCents, 0);
+  const detectedDefaultPct = detectedCredits[0]?.discountPct ?? 50;
+  const [useCreditsHelper, setUseCreditsHelper] = useState<boolean>(false);
+  const [creditBalanceDraft, setCreditBalanceDraft] = useState<string>(() =>
+    detectedTotalCents > 0 ? String(Math.round(detectedTotalCents / 100)) : "25",
+  );
+  const [creditDiscountPct, setCreditDiscountPct] = useState<number>(() => detectedDefaultPct);
+  const [creditGoal, setCreditGoal] = useState<CreditGoalMode>("resale_profit");
+
   const rarityMeta = RARITY_META[rarity];
 
   const ranked = useMemo(() => {
@@ -89,6 +106,66 @@ export function BargainsTab({
       sortBy,
     });
   }, [bargains, firstOwnerEligibleOnly, inSeasonOnly, minL10, searchQuery, sortBy]);
+
+  const secondaryFloorByPlayer = useMemo(() => {
+    const out: Record<string, number> = {};
+    if (!bargains) return out;
+    for (const item of bargains.listings) {
+      if (item.isPrimaryOffer || item.saleType === "auction" || item.priceCents === null) continue;
+      const prev = out[item.playerSlug];
+      if (prev === undefined || item.priceCents < prev) out[item.playerSlug] = item.priceCents;
+    }
+    return out;
+  }, [bargains]);
+
+  const creditAmountCents = Math.max(0, Math.round((Number(creditBalanceDraft) || 0) * 100));
+  const creditSummary = useMemo(() => {
+    if (!useCreditsHelper || !bargains) return null;
+    const poolForCredits = filterAndRankBargains(bargains.listings, {
+      minL10,
+      inSeasonOnly,
+      firstOwnerEligibleOnly: false,
+      searchQuery,
+      maxPriceCents: null,
+      sortBy,
+    });
+    return evaluateCreditDeals(poolForCredits, {
+      creditAmountCents,
+      discountPct: creditDiscountPct,
+      currency,
+      goal: creditGoal,
+      collectionNeedSlugs,
+      secondaryFloorByPlayerSlug: secondaryFloorByPlayer,
+      minL10,
+    });
+  }, [
+    useCreditsHelper,
+    bargains,
+    minL10,
+    inSeasonOnly,
+    searchQuery,
+    sortBy,
+    creditAmountCents,
+    creditDiscountPct,
+    currency,
+    creditGoal,
+    collectionNeedSlugs,
+    secondaryFloorByPlayer,
+  ]);
+
+  const creditEvalBySlug = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof evaluateCreditDeals>["deals"][number]>();
+    if (!creditSummary) return map;
+    for (const d of creditSummary.deals) {
+      map.set(d.listing.cardSlug, d);
+    }
+    return map;
+  }, [creditSummary]);
+
+  const displayListings = useMemo(
+    () => (useCreditsHelper && creditSummary ? creditSummary.deals.map((d) => d.listing) : ranked),
+    [useCreditsHelper, creditSummary, ranked],
+  );
 
   const activePlayerRuleSlugs = useMemo(
     () =>
@@ -379,6 +456,117 @@ export function BargainsTab({
         ]}
       />
       <div id="sec-watchlist">{sniperWatchlistPanel}</div>
+
+      {/* Market Credits Helper (Primary Market Only: Auctions & 1ST Instant) */}
+      <div
+        id="sec-credits"
+        className="space-y-2 rounded-2xl border border-amber-400/25 bg-[#111726] p-3 text-[10.5px]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Zap className="h-3.5 w-3.5 text-amber-300" />
+            <span className="font-semibold text-amber-100">Market Credits Helper</span>
+            <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[9px] font-semibold text-emerald-200">
+              Primary Only (1ST &amp; Auctions)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !useCreditsHelper;
+              setUseCreditsHelper(next);
+              if (next && mode === "instant_value") {
+                setMode("primary_instant");
+                onScanBargains("primary_instant", false);
+              }
+            }}
+            className={`rounded-lg border px-2.5 py-0.5 text-[10px] font-bold transition ${
+              useCreditsHelper
+                ? "border-amber-300/70 bg-amber-400/20 text-amber-100"
+                : "border-white/10 bg-[#0b101b] text-slate-300 hover:border-amber-400/40"
+            }`}
+          >
+            {useCreditsHelper ? "Credits Filter ON" : "Use Market Credits"}
+          </button>
+        </div>
+
+        {detectedCredits.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[9.5px] text-emerald-200">
+            <span>Synced from Sorare:</span>
+            {detectedCredits.slice(0, 3).map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  setCreditBalanceDraft((c.amountCents / 100).toFixed(2).replace(/\.00$/, ""));
+                  setCreditDiscountPct(c.discountPct);
+                  setUseCreditsHelper(true);
+                }}
+                className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 font-semibold hover:bg-emerald-500/20"
+              >
+                {c.label}: {formatMoney(c.amountCents, c.currency)} ({c.discountPct}%)
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+          <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-0.5 text-slate-300">
+            <span>Credit ({currency}):</span>
+            <input
+              type="number"
+              min={0}
+              step={1}
+              value={creditBalanceDraft}
+              onChange={(e) => setCreditBalanceDraft(e.target.value)}
+              className="w-14 bg-transparent text-right font-semibold tabular-nums text-amber-300 focus:outline-none"
+              aria-label="Market Credit balance"
+            />
+          </label>
+          {[50, 100].map((pct) => (
+            <button
+              key={pct}
+              type="button"
+              onClick={() => setCreditDiscountPct(pct)}
+              className={`rounded-lg border px-2 py-0.5 font-semibold ${
+                creditDiscountPct === pct
+                  ? "border-amber-400/60 bg-amber-400/20 text-amber-200"
+                  : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {pct}% off
+            </button>
+          ))}
+          {(
+            [
+              ["resale_profit", "Best Resale Flip"],
+              ["lineup_upgrade", "Best for Lineups"],
+              ["quest_value", "Best 1ST Quests"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setCreditGoal(id);
+                setUseCreditsHelper(true);
+              }}
+              className={`rounded-lg border px-2 py-0.5 font-semibold ${
+                creditGoal === id && useCreditsHelper
+                  ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
+                  : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="text-[9.5px] text-slate-400">
+          Credits only discount Sorare Primary Market purchases (Auctions &amp; 1ST Instant; cannot be used on manager-to-manager Secondary sales). Bought cards carry a 14-day resale lock (45d for Welcome credits); resale profit models Sorare&apos;s 5% selling fee.
+        </div>
+      </div>
+
       {/* Mode & Filters */}
       <div id="sec-deals" className="space-y-2 rounded-2xl border border-white/8 bg-[#111726] p-3">
         <div className="flex items-center justify-between gap-2">
@@ -513,28 +701,35 @@ export function BargainsTab({
 
         <div className="flex items-center justify-between text-[10px] text-slate-400">
           <span>
-            {ranked.length} matches (
-            {mode === "primary_instant"
-              ? "direct Sorare 1st-owner Instant Buys"
-              : mode === "instant_value"
-                ? "includes 2026 In-Season"
-                : "active live & primary auctions"}
+            {displayListings.length} matches (
+            {useCreditsHelper && creditSummary
+              ? `Primary only • ${creditSummary.excludedSecondaryCount} secondary excluded`
+              : mode === "primary_instant"
+                ? "direct Sorare 1st-owner Instant Buys"
+                : mode === "instant_value"
+                  ? "includes 2026 In-Season"
+                  : "active live & primary auctions"}
             )
           </span>
-          <span className="text-amber-300">Sorted by $/L10 &amp; L5</span>
+          <span className="text-amber-300">
+            {useCreditsHelper ? `Ranked: ${creditGoal.replace("_", " ")}` : "Sorted by $/L10 & L5"}
+          </span>
         </div>
       </div>
 
       {/* Results List */}
       <div className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
-        {ranked.length === 0 ? (
+        {displayListings.length === 0 ? (
           <div className="rounded-2xl border border-white/8 bg-[#111726] p-5 text-center text-xs text-slate-400">
             {isLoading
               ? "Scanning live Sorare NBA marketplace..."
-              : "No listings match your filters. Try lowering Min L10 or clicking Refresh."}
+              : useCreditsHelper
+                ? "No Primary Market (1ST Instant / Auction) listings in this scan yet. Click 1ST Instant or 1ST Auctions (<1h) above."
+                : "No listings match your filters. Try lowering Min L10 or clicking Refresh."}
           </div>
         ) : (
-          ranked.map((item) => {
+          displayListings.map((item) => {
+            const creditEval = useCreditsHelper ? creditEvalBySlug.get(item.cardSlug) : undefined;
             const posLabel =
               item.positions.map((p) => NBA_POSITION_LABELS[p]).join("/") || "--";
             const isHot = item.l5 !== null && item.l5 > item.l10 + 3;
@@ -601,12 +796,30 @@ export function BargainsTab({
                   </>
                 }
                 heroRight={
-                  <span className="text-amber-300">
-                    {formatMoney(item.priceCents, currency)}
-                  </span>
+                  creditEval ? (
+                    <span className="text-emerald-300" title={`List ${formatMoney(item.priceCents, currency)} - ${formatMoney(creditEval.creditUsedCents, currency)} credit`}>
+                      Pay {formatMoney(creditEval.outOfPocketCents, currency)}
+                    </span>
+                  ) : (
+                    <span className="text-amber-300">
+                      {formatMoney(item.priceCents, currency)}
+                    </span>
+                  )
                 }
                 subRight={
-                  item.saleType === "auction" ? (
+                  creditEval ? (
+                    <span
+                      className={creditEval.netProfitCents >= 0 ? "text-emerald-300" : "text-rose-300"}
+                      title={
+                        creditEval.estimatedRef
+                          ? "Estimated resale after 14d lock & 5% fee (no live secondary floor in scan)"
+                          : "Based on live secondary floor & 5% fee after 14d lock"
+                      }
+                    >
+                      Flip {creditEval.netProfitCents >= 0 ? "+" : ""}
+                      {formatMoney(creditEval.netProfitCents, currency)} ({creditEval.creditEfficiencyPct}%)
+                    </span>
+                  ) : item.saleType === "auction" ? (
                     <span>Bid • {formatTimeLeft(item.endDate)}</span>
                   ) : item.centsPerL10 !== null ? (
                     <span className="text-sky-300">

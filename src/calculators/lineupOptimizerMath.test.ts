@@ -8,6 +8,7 @@ import {
   evaluateCardForLineup,
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
+  explainOmittedLineupCards,
   findMutualCrossLineupSwaps,
   generateTopLineups,
   getFormatStarCap,
@@ -1332,5 +1333,47 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     const annotated = annotateSeasonActivity([starter], largeStats);
     expect(annotated[0].avgMinutes).toBe(34.8);
     expect(annotated[0].seasonGamesPlayed).toBe(42);
+  });
+
+  it("explains why notable non-selected cards were omitted from a generated lineup", () => {
+    const chosen = makeCard("chosen-1", "Chosen Guard", 35, 35, { starCost: 4 });
+    const excluded = makeCard("excl-1", "Manual Excluded", 40, 40, { starCost: 4 });
+    const sealed = makeCard("seal-1", "Vault Sealed", 38, 38, { starCost: 4, sealed: true });
+    const injuredOut = makeCard("out-1", "Out Star", 37, 37, { starCost: 4, teamSlug: "miami-heat" });
+    const noGames = makeCard("zg-1", "Idle Player", 36, 36, { starCost: 3, teamSlug: "chicago-bulls" });
+    const expensiveCap = makeCard("cap-1", "Expensive Star", 42, 42, { starCost: 5, teamSlug: "boston-celtics" });
+
+    const injuries: Record<string, InjuryReportEntry> = {
+      "out star": {
+        playerName: "Out Star",
+        normalizedName: "out star",
+        teamName: "Miami Heat",
+        status: "OUT",
+        rawStatus: "Out",
+        comment: "Ankle",
+      },
+    };
+
+    const reasons = explainOmittedLineupCards(
+      [chosen, excluded, sealed, injuredOut, noGames, expensiveCap],
+      [chosen.slug],
+      {
+        rarityFilter: "limited",
+        format: "contender_11",
+        gamesPerTeam: { "boston-celtics": 2, "miami-heat": 2, "chicago-bulls": 0 },
+        injuriesByName: injuries,
+        excludeOut: true,
+        excludedCardSlugs: [excluded.slug],
+        remainingStarHeadroom: 1.5,
+        lowestChosenScore: 30,
+      },
+    );
+
+    const byName = Object.fromEntries(reasons.map((r) => [r.playerName, r.reason]));
+    expect(byName["Manual Excluded"]).toBe("Manually excluded");
+    expect(byName["Vault Sealed"]).toBe("Sealed in Vault");
+    expect(byName["Out Star"]).toBe("Skipped (OUT injury)");
+    expect(byName["Idle Player"]).toBe("0 games in selected slate");
+    expect(byName["Expensive Star"]).toMatch(/Star cap fit/);
   });
 });

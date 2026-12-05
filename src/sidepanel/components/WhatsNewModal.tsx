@@ -20,11 +20,21 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp1",
+    title: "v3.1.1-exp1: Instant Account Sync, Market Credits Helper, Pro Daily Play & Edition Auto-Fill",
+    items: [
+      "Instant Account State & Set Gems Sync: reads Essence, Set Gems (shown beside Set Essence in header), XP Reserve, Market Credits, Advent Calendar doors, and Card XP Boost Cooldowns directly from open Sorare tabs.",
+      "Primary-Only Market Credits Helper (Deals): evaluates 50% and 100% Market Credits on Primary Auctions & Primary Instant Buys only (secondary sales excluded; 14d/45d resale lock noted) for Best Resale Flip (after 5% fee), Best for Lineups, or Best 1ST Quests.",
+      "Pro Daily Play Top-Level Tab & XP Reserve Clarity: Daily Play sits right beside Overview/Builder/XP & Upgrades; Overview shows a Quick XP Reserve strip; XP & Upgrades opens expanded with an Active Boost Cooldowns list.",
+      "Smarter Explanations, Duplicate Keep Strategies & Auto-Select Fix: adds 'Why weren't other players picked?' under Pro/Solo/Squad lineups, Keep 1 Best / Boosted (>=+5%) Only scrap strategies (always keeping >=1 copy per player), color-coded LEG/HOLO/SHINY edition tags, exact edition matching during Auto-Select Lineup, Set Squad 1-day lock, December Advent Calendar reminders, and auto-completed unfillable Daily Pick'ems.",
+    ],
+  },
+  {
     version: "3.1.0",
-    title: "v3.1.0: Sorare OAuth Sync, CS2 Portfolio Tracker, Live Standings & Smarter Lineups",
+    title: "v3.1.0: Sorare OAuth Sync, Portfolio & Cash Flow Tracker, Live Standings & Smarter Lineups",
     items: [
       "1-Click Sorare OAuth2 Login & Cross-Device Cloud Sync: unlocks OAuth Mode (50-card pages, Set pack odds) without needing an API key, notifies you if OAuth expires, and syncs card tags, settings & rosters across PCs.",
-      "CS2-Standard Portfolio Value & Account History: track All Pro or per-rarity values, click-and-drag region zoom with top history brush, >36h offline gap dashed lines, live USD <-> EUR FX, Liquidity & Health, Holdings & Deals Ledger, and OAuth wallet cash flows.",
+      "All-Rarity Portfolio Value & Account History: track All Pro or per-rarity values, click-and-drag region zoom with top history brush, >36h offline gap dashed lines, live USD <-> EUR FX, Liquidity & Health, Holdings & Deals Ledger, and OAuth wallet cash flows.",
       "Live Lineup Standings & Rank Badges: clickable header LIVE #rank/score pill, Pro Progress Live Standings summary with paying count, plus Upcoming Lineups rank/score pills across Sorare NBA and locale routes.",
       "Smarter Lineups, Set Scrap & Accurate Quests: Cross-Rarity Lobby Rules, ESPN NBA minutes & OUT-star usage calibration, 2,000-sim Monte Carlo odds, progressive XP Boost Advisor, Auto-Fill stepper, guarded Set Duplicate Scrap HUD, 3-way Set Game Days, Collect modal sync, Bargains Quest Sniper alerts, and Local Storage usage/history reset controls.",
     ],
@@ -33,7 +43,7 @@ const RELEASE_HIGHLIGHTS: Array<{
     version: "3.0.0",
     title: "v3.0.0: Portfolio & P&L Charts, Wrapped, Shareable Cards, On-Page Dailies & Liquid Glass UI",
     items: [
-      "Added Skinledger-style Portfolio Value & P&L tracking in Gallery: daily local floor snapshots with Day/Week/Month charts, Sorare acquisition P&L (Biggest Spend, Best Auction Won, Best Trade, Exclude current-season mints toggle), and per-player recent market sale charts.",
+      "Added Daily Portfolio Value & P&L tracking in Gallery: daily local floor snapshots with Day/Week/Month charts, Sorare acquisition P&L (Biggest Spend, Best Auction Won, Best Trade, Exclude current-season mints toggle), and per-player recent market sale charts.",
       "Added 1-click 16:9 PNG exporters for Pro Optimal Lineups, Set Solo/Squad teams, Game Week Recaps, and a multi-slide Sorare NBA Wrapped modal (Regular Season / Playoffs / Year-End).",
       "Added local + optional Cloudflare Workers/D1 Card Tags (Keep / Sell / Core / Trade), Saved Roster presets in Lineups, 1-time Sorare profile verification auth, and public gallery tag overlays on sorare.com.",
       "Added the on-page bottom-right Dailies & Daily Missions checklist (Set Free Daily Pack in Daily Solo, Set Solo, Daily Pickers, Daily Missions) with default-ON tracking toggle, 1-click Sync, and manual mobile check-offs that auto-reset at 07:00 UTC.",

@@ -4,6 +4,8 @@ import {
   buildDuplicateAdvice,
   buildScrapHelperPlan,
   editionLabel,
+  editionRank,
+  type SetKeepStrategy,
 } from "../../calculators/duplicateAdvisorMath";
 import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
 import { buildSetScrapUrl } from "../../shared/routes";
@@ -29,6 +31,7 @@ export function DuplicateAdvisorSection({
   const pool = forcedPool ?? localPool;
   const [keepN, setKeepN] = useState<Record<"pro" | "common", number>>({ pro: 1, common: 2 });
   const [smartStarterKeep, setSmartStarterKeep] = useState(true);
+  const [keepStrategy, setKeepStrategy] = useState<SetKeepStrategy>("smart_default");
   const [countSpecialTowardKeep, setCountSpecialTowardKeep] = useState(false);
   const [scrapExcessShiny, setScrapExcessShiny] = useState(false);
   const [exactScrapBySlug, setExactScrapBySlug] = useState<Record<string, number>>({});
@@ -93,8 +96,9 @@ export function DuplicateAdvisorSection({
       injuriesByName: gallery.injuriesByName,
       exactScrapBySlug: pool === "common" ? exactScrapBySlug : undefined,
       countSpecialEditionsTowardKeep: pool === "common" ? countSpecialTowardKeep : false,
-      smartStarterKeep: pool === "common" ? smartStarterKeep : false,
+      smartStarterKeep: pool === "common" && keepStrategy === "smart_default" ? smartStarterKeep : false,
       scrapExcessShinyCap: pool === "common" && scrapExcessShiny ? 2 : null,
+      keepStrategy: pool === "common" ? keepStrategy : "smart_default",
     });
   }, [
     gallery,
@@ -104,6 +108,7 @@ export function DuplicateAdvisorSection({
     exactScrapBySlug,
     countSpecialTowardKeep,
     smartStarterKeep,
+    keepStrategy,
     scrapExcessShiny,
   ]);
 
@@ -207,35 +212,65 @@ export function DuplicateAdvisorSection({
 
         {pool === "common" && (
           <div className="space-y-2 rounded-xl border border-set-400/20 bg-set-500/5 p-2.5">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={smartStarterKeep}
-                  onChange={(e) => setSmartStarterKeep(e.target.checked)}
-                  className="accent-purple-400"
-                />
-                <span>Cap bench to 1 / stars to 2</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={countSpecialTowardKeep}
-                  onChange={(e) => setCountSpecialTowardKeep(e.target.checked)}
-                  className="accent-purple-400"
-                />
-                <span>Count Shiny/Holo toward keep</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={scrapExcessShiny}
-                  onChange={(e) => setScrapExcessShiny(e.target.checked)}
-                  className="accent-purple-400"
-                />
-                <span>Scrap 3rd+ Shiny</span>
-              </label>
+            <div className="flex flex-wrap items-center gap-1 text-[10px]">
+              <span className="text-slate-400">Strategy:</span>
+              {(
+                [
+                  ["smart_default", "Smart (2/1)", "Keep up to 2 copies for starters, 1 for bench"],
+                  ["keep_one_best", "Keep 1 Best", "Keep only the single best copy per player"],
+                  [
+                    "keep_boosted_only",
+                    "Boosted (>=+5%) Only",
+                    "Keep +5% Shiny/Holo/boosted cards; scrap unboosted copies while protecting >=1 card per player so collection coverage stays intact",
+                  ],
+                ] as const
+              ).map(([id, label, hint]) => (
+                <button
+                  key={id}
+                  type="button"
+                  title={hint}
+                  onClick={() => setKeepStrategy(id)}
+                  className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                    keepStrategy === id
+                      ? "border-set-400/60 bg-set-500/25 text-set-100"
+                      : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
+            {keepStrategy === "smart_default" && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
+                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={smartStarterKeep}
+                    onChange={(e) => setSmartStarterKeep(e.target.checked)}
+                    className="accent-purple-400"
+                  />
+                  <span>Cap bench to 1 / stars to 2</span>
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={countSpecialTowardKeep}
+                    onChange={(e) => setCountSpecialTowardKeep(e.target.checked)}
+                    className="accent-purple-400"
+                  />
+                  <span>Count Shiny/Holo toward keep</span>
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={scrapExcessShiny}
+                    onChange={(e) => setScrapExcessShiny(e.target.checked)}
+                    className="accent-purple-400"
+                  />
+                  <span>Scrap 3rd+ Shiny</span>
+                </label>
+              </div>
+            )}
 
             {scrapPlan && scrapPlan.totalCards > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -334,35 +369,47 @@ export function DuplicateAdvisorSection({
                   )}
                 </div>
                 <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px]">
-                  {g.cards.map((a) => (
-                    <span
-                      key={a.card.slug}
-                      title={a.reason}
-                      className={
-                        a.action === "keep"
-                          ? "text-slate-300"
+                  {g.cards.map((a) => {
+                    const edRank = editionRank(a.card);
+                    const edColorClass =
+                      edRank >= 4
+                        ? "text-amber-300 font-semibold"
+                        : edRank === 3
+                          ? "text-fuchsia-300 font-semibold"
+                          : edRank === 2
+                            ? "text-cyan-300 font-semibold"
+                            : "text-slate-400";
+                    return (
+                      <span
+                        key={a.card.slug}
+                        title={a.reason}
+                        className={
+                          a.action === "keep"
+                            ? "text-slate-300"
+                            : a.action === "hold"
+                              ? "italic text-slate-400"
+                              : "text-amber-200"
+                        }
+                      >
+                        {a.action === "keep"
+                          ? "Keep"
                           : a.action === "hold"
-                            ? "italic text-slate-400"
-                            : "text-amber-200"
-                      }
-                    >
-                      {a.action === "keep"
-                        ? "Keep"
-                        : a.action === "hold"
-                          ? "Hold"
-                          : a.action === "sell"
-                            ? "Sell"
-                            : "Scrap"}
-                      : {editionLabel(a.card)}
-                      {a.action === "scrap" && a.scrapEssence
-                        ? ` (${a.scrapEssenceEstimated ? "~" : ""}${a.scrapEssence}E)`
-                        : ""}
-                      {a.card.inSeasonEligible ? " in-season" : ""}{" "}
-                      {a.card.powerMultiplier > 1
-                        ? `+${Math.round((a.card.powerMultiplier - 1) * 100)}%`
-                        : ""}
-                    </span>
-                  ))}
+                            ? "Hold"
+                            : a.action === "sell"
+                              ? "Sell"
+                              : "Scrap"}
+                        :{" "}
+                        <span className={edColorClass}>{editionLabel(a.card)}</span>
+                        {a.action === "scrap" && a.scrapEssence
+                          ? ` (${a.scrapEssenceEstimated ? "~" : ""}${a.scrapEssence}E)`
+                          : ""}
+                        {a.card.inSeasonEligible ? " in-season" : ""}{" "}
+                        {a.card.powerMultiplier > 1
+                          ? `+${Math.round((a.card.powerMultiplier - 1) * 100)}%`
+                          : ""}
+                      </span>
+                    );
+                  })}
                 </div>
               </li>
             ))}

@@ -4216,3 +4216,134 @@ export function getCompetitionEntryLimit(query: CompetitionEntryLimitQuery): num
   const byRarity: Partial<Record<CardRarity, number>> = COMPETITION_ENTRY_LIMITS.proClassicMaxEntriesByRarity;
   return byRarity[query.rarity] ?? 1;
 }
+
+export interface OmittedCardReason {
+  playerSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  starCost: number;
+  projectedPts: number;
+  l10: number | null;
+  reason: string;
+}
+
+/**
+ * Explains why notable non-selected cards were left out of a generated lineup
+ * (helps managers spot 0G DNP/inactive flags, sealed cards, star-cap tightness, or team caps).
+ */
+export function explainOmittedLineupCards(
+  allCards: GalleryCard[],
+  chosenCardSlugs: string[],
+  options: {
+    rarityFilter: CardRarity | "all";
+    allowCrossRarityUnique?: boolean;
+    format: LineupFormat;
+    gamesPerTeam: Record<string, number>;
+    injuriesByName: Record<string, InjuryReportEntry>;
+    excludeOut: boolean;
+    excludeQuestionable?: boolean;
+    inSeasonOnly?: boolean;
+    excludedCardSlugs?: string[];
+    disjointUsedPlayerSlugs?: Set<string>;
+    chosenTeamCounts?: Record<string, number>;
+    remainingStarHeadroom?: number;
+    lowestChosenScore?: number;
+    maxItems?: number;
+  },
+): OmittedCardReason[] {
+  const chosenSlugSet = new Set(chosenCardSlugs);
+  const chosenPlayerSet = new Set(
+    allCards.filter((c) => chosenSlugSet.has(c.slug)).map((c) => c.playerSlug),
+  );
+  const excludedSet = new Set(options.excludedCardSlugs ?? []);
+  const teamCounts = options.chosenTeamCounts ?? {};
+  const maxPerTeam = 4;
+  const hasSchedule = Object.keys(options.gamesPerTeam).length > 0;
+  const customMap = new Map<string, number>();
+
+  const bestByPlayer = new Map<string, GalleryCard>();
+  for (const card of allCards) {
+    if (chosenSlugSet.has(card.slug)) continue;
+    const prev = bestByPlayer.get(card.playerSlug);
+    if (!prev || (card.l10 ?? 0) > (prev.l10 ?? 0)) {
+      bestByPlayer.set(card.playerSlug, card);
+    }
+  }
+
+  const out: OmittedCardReason[] = [];
+  for (const card of bestByPlayer.values()) {
+    const ev = evaluateCardForLineup(
+      card,
+      "blended_smart",
+      customMap,
+      options.injuriesByName,
+      options.gamesPerTeam,
+    );
+    const stars = typeof card.starCost === "number" && card.starCost > 0 ? card.starCost : 2;
+    const l10 = card.l10 ?? null;
+    const refPts = Math.round((ev.effectiveScore > 0 ? ev.effectiveScore : (card.sorareClassicProjected ?? l10 ?? 0)) * 10) / 10;
+
+    let reason = "";
+    if (excludedSet.has(card.slug)) {
+      reason = "Manually excluded";
+    } else if (card.sealed) {
+      reason = "Sealed in Vault";
+    } else if (chosenPlayerSet.has(card.playerSlug)) {
+      reason = "Same player already used in lineup";
+    } else if (options.disjointUsedPlayerSlugs?.has(card.playerSlug)) {
+      reason = "Used in earlier lineup (No repeats ON)";
+    } else if (
+      options.rarityFilter !== "all" &&
+      card.rarity !== options.rarityFilter &&
+      !(options.allowCrossRarityUnique && options.rarityFilter === "super_rare" && card.rarity === "unique")
+    ) {
+      reason = `Rarity locked (${card.rarity.replace("_", " ")})`;
+    } else if (options.inSeasonOnly && !card.inSeasonEligible) {
+      reason = "Not In-Season eligible";
+    } else if (isInactiveThisSeason(card)) {
+      reason = "Inactive this season (0 NBA GP)";
+    } else if (options.excludeOut && ev.injuryStatus === "OUT") {
+      reason = "Skipped (OUT injury)";
+    } else if (
+      options.excludeQuestionable &&
+      (ev.injuryStatus === "QUESTIONABLE" ||
+        ev.injuryStatus === "DAY_TO_DAY" ||
+        ev.injuryStatus === "DOUBTFUL")
+    ) {
+      reason = `Skipped (${ev.injuryStatus})`;
+    } else if (hasSchedule && card.teamSlug && (options.gamesPerTeam[card.teamSlug] ?? 0) === 0) {
+      reason = "0 games in selected slate";
+    } else if (card.teamSlug && (teamCounts[card.teamSlug] ?? 0) >= maxPerTeam) {
+      reason = `Max ${maxPerTeam}/team limit reached`;
+    } else if (
+      typeof options.remainingStarHeadroom === "number" &&
+      stars > options.remainingStarHeadroom + 1e-6 &&
+      typeof options.lowestChosenScore === "number" &&
+      refPts >= options.lowestChosenScore
+    ) {
+      reason = `Star cap fit (${stars}★ couldn't fit remaining budget)`;
+    } else if (typeof options.lowestChosenScore === "number") {
+      const diff = Math.round((options.lowestChosenScore - refPts) * 10) / 10;
+      reason =
+        diff > 0
+          ? `Outscored by ${diff.toFixed(1)} pts (lower pts/★ fit)`
+          : "Outscored on star-cap efficiency";
+    } else {
+      reason = "Lower priority under lineup cap";
+    }
+
+    out.push({
+      playerSlug: card.playerSlug,
+      playerName: card.playerName,
+      rarity: card.rarity,
+      starCost: stars,
+      projectedPts: refPts,
+      l10,
+      reason,
+    });
+  }
+
+  return out
+    .sort((a, b) => (b.l10 ?? b.projectedPts) - (a.l10 ?? a.projectedPts))
+    .slice(0, Math.max(1, options.maxItems ?? 12));
+}

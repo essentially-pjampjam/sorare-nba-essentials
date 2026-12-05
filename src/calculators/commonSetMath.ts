@@ -345,7 +345,9 @@ export function buildSetTeams(
     ? commonCards.filter((c) => extractSetSlugFromCard(c) === cleanSetFilter)
     : commonCards;
 
-  const timing = normalizeSetSoloTiming(options.soloTiming);
+  // Squad mode locks strictly to a single game day; only Solo spans tomorrow / full GW.
+  const timing: SetSoloTiming =
+    options.mode === "squad" ? "today_only" : normalizeSetSoloTiming(options.soloTiming);
   const today = options.todayTeamSlugs ?? [];
   const later = options.laterTeamSlugs ?? [];
   const todaySet = today.length > 0 ? new Set(today) : null;

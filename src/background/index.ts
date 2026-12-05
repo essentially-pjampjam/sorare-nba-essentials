@@ -101,6 +101,11 @@ import { getDiscoveredPacks, getSavedShopStatus, scanShopStatusFromOpenTab, sync
 import { getSavedPickerMissions, scanPickerMissionsFromOpenTabs, syncAllMissionTabs, syncMissionTab, watchMissionPages } from "./missionScanner";
 import { applySealedOverrides, saveBoostCooldownOverride, syncSealedStatesFromOpenTabs, watchSealedStates } from "./cardStateScanner";
 import {
+  getSavedAdventStatus,
+  syncAccountStateFromOpenTabs,
+  watchAccountStatePages,
+} from "./accountStateScanner";
+import {
   checkForExtensionUpdate,
   ensureUpdateCheckAlarm,
   UPDATE_CHECK_ALARM_NAME,
@@ -173,6 +178,8 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
   "RECORD_WRAPPED_SCRAP_EVENT",
   "STAMP_SCRAP_GALLERY_CELLS",
+  "STAMP_DRAWER_CARD_CELLS",
+  "SYNC_ACCOUNT_STATE_FROM_TABS",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -273,6 +280,62 @@ watchLineupPages((snap) => {
   broadcastMessage({ type: "PAGE_LINEUPS_UPDATED", snapshot: snap });
   void recordProProgress(pageLineupsForHistory(snap.lineups), []);
 });
+
+async function syncAccountStateFromTabsHelper(): Promise<{
+  synced: boolean;
+  cooldownsUpdated: number;
+}> {
+  return syncAccountStateFromOpenTabs({
+    onEssence: async (byRarity) => {
+      const current = await loadSettings();
+      const nextEssence = { ...current.essenceByRarity };
+      let changedPro = false;
+      const proRarities = ["limited", "rare", "super_rare", "unique"] as const;
+      for (const r of proRarities) {
+        const val = byRarity[r];
+        if (typeof val === "number" && Number.isFinite(val) && nextEssence[r] !== val) {
+          nextEssence[r] = val;
+          changedPro = true;
+        }
+      }
+      const nextCommon =
+        typeof byRarity.common === "number" && Number.isFinite(byRarity.common)
+          ? byRarity.common
+          : current.commonEssence;
+      const changedCommon = nextCommon !== current.commonEssence;
+      if (!changedPro && !changedCommon) return;
+      await saveSettings({
+        ...(changedPro ? { essenceByRarity: nextEssence } : {}),
+        ...(changedCommon ? { commonEssence: nextCommon } : {}),
+      });
+      if (current.username) {
+        void recordEssenceBalancesToLedger(current.username, byRarity, "balance_sync").catch(() => {});
+      }
+      broadcastMessage({
+        type: "ESSENCE_UPDATED",
+        essenceByRarity: nextEssence,
+        commonEssence: nextCommon,
+      });
+    },
+    onWallet: async (patch) => {
+      const current = await loadSettings();
+      const prev = current.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+      const nextWallet = {
+        ...prev,
+        ...(typeof patch.energyAmount === "number" ? { energyAmount: patch.energyAmount } : {}),
+        ...(typeof patch.gemsAmount === "number" ? { gemsAmount: patch.gemsAmount } : {}),
+        ...(Array.isArray(patch.marketCredits) ? { marketCredits: patch.marketCredits } : {}),
+        ...(patch.xpReserveByRarity
+          ? { xpReserveByRarity: { ...(prev.xpReserveByRarity ?? {}), ...patch.xpReserveByRarity } }
+          : {}),
+        updatedAt: Date.now(),
+      };
+      await saveSettings({ walletBalance: nextWallet });
+      broadcastMessage({ type: "WALLET_UPDATED", walletBalance: nextWallet });
+    },
+  });
+}
+watchAccountStatePages(() => syncAccountStateFromTabsHelper());
 
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
@@ -2169,6 +2232,16 @@ async function handleMessage(
             typeof incoming.energyAmount === "number" && Number.isFinite(incoming.energyAmount)
               ? incoming.energyAmount
               : prev.energyAmount ?? null,
+          gemsAmount:
+            typeof incoming.gemsAmount === "number" && Number.isFinite(incoming.gemsAmount)
+              ? incoming.gemsAmount
+              : prev.gemsAmount ?? null,
+          marketCredits: Array.isArray(incoming.marketCredits)
+            ? incoming.marketCredits
+            : prev.marketCredits,
+          xpReserveByRarity: incoming.xpReserveByRarity
+            ? { ...(prev.xpReserveByRarity ?? {}), ...incoming.xpReserveByRarity }
+            : prev.xpReserveByRarity,
           updatedAt: Date.now(),
         };
         const changed =
@@ -2176,7 +2249,10 @@ async function handleMessage(
           nextWallet.cashSymbol !== prev.cashSymbol ||
           nextWallet.ethAmount !== prev.ethAmount ||
           nextWallet.cluesCount !== prev.cluesCount ||
-          nextWallet.energyAmount !== (prev.energyAmount ?? null);
+          nextWallet.energyAmount !== (prev.energyAmount ?? null) ||
+          nextWallet.gemsAmount !== (prev.gemsAmount ?? null) ||
+          JSON.stringify(nextWallet.marketCredits ?? []) !==
+            JSON.stringify(prev.marketCredits ?? []);
         if (changed) {
           await saveSettings({ walletBalance: nextWallet });
           broadcastMessage({
@@ -2313,6 +2389,9 @@ async function handleMessage(
         return { ok: true, data: sanitized };
       }
       case "SCAN_COLLECTIONS": {
+        if (!msg.cacheOnly) {
+          void syncAccountStateFromTabsHelper().catch(() => {});
+        }
         const result = await scanUserCollections(
           msg.username,
           msg.rarity,
@@ -2362,6 +2441,9 @@ async function handleMessage(
         return { ok: true, data: result };
       }
       case "FETCH_GALLERY_FOR_LINEUPS": {
+        if (!msg.cacheOnly) {
+          void syncAccountStateFromTabsHelper().catch(() => {});
+        }
         const result = await fetchGalleryForLineups(
           msg.username,
           msg.forceRefresh,
@@ -3101,6 +3183,99 @@ async function handleMessage(
                 bestCell.setAttribute("data-jamassist-card-edition", info.edition);
                 bestCell.setAttribute("data-jamassist-card-sealed", info.sealed ? "1" : "0");
                 stamped += 1;
+              }
+              return stamped;
+            },
+          });
+          return { ok: true, data: execRes?.[0]?.result ?? 0 };
+        } catch {
+          return { ok: true, data: 0 };
+        }
+      }
+      case "SYNC_ACCOUNT_STATE_FROM_TABS": {
+        const res = await syncAccountStateFromTabsHelper();
+        return { ok: true, data: res };
+      }
+      case "GET_ADVENT_STATUS": {
+        return { ok: true, data: await getSavedAdventStatus() };
+      }
+      case "STAMP_DRAWER_CARD_CELLS": {
+        const tabId = sender?.tab?.id;
+        if (
+          tabId === undefined ||
+          !isAllowedSorareUrl(sender?.tab?.url) ||
+          !chrome.scripting?.executeScript
+        ) {
+          return { ok: true, data: 0 };
+        }
+        try {
+          const execRes = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "MAIN",
+            func: () => {
+              const findCardPropsInFiber = (
+                el: Element,
+              ): { slug: string; edition: string; power: string } | null => {
+                const keys = Object.keys(el);
+                const fiberKey =
+                  keys.find((k) => k.startsWith("__reactFiber$")) ??
+                  keys.find((k) => k.startsWith("__reactInternalInstance$")) ??
+                  keys.find((k) => k.startsWith("__reactProps$"));
+                if (!fiberKey) return null;
+                let cur: Record<string, unknown> | null = (
+                  el as unknown as Record<string, Record<string, unknown> | null>
+                )[fiberKey];
+                for (let hops = 0; hops < 18 && cur; hops += 1) {
+                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as
+                    | Record<string, unknown>
+                    | undefined;
+                  const card = (props?.card ?? props?.nft ?? null) as Record<string, unknown> | null;
+                  const cand =
+                    card && typeof card.slug === "string"
+                      ? card
+                      : props && typeof props.slug === "string"
+                        ? props
+                        : null;
+                  if (cand && typeof cand.slug === "string" && /-common-|-\d{4}-/.test(cand.slug)) {
+                    const editionObj = cand.cardEdition as Record<string, unknown> | null | undefined;
+                    const editionRaw =
+                      cand.cardEditionName ?? cand.editionName ?? editionObj?.name ?? "";
+                    const powerRaw =
+                      typeof cand.power === "number"
+                        ? String(cand.power)
+                        : typeof cand.powerMultiplier === "number"
+                          ? String(cand.powerMultiplier)
+                          : "";
+                    return {
+                      slug: cand.slug.trim().toLowerCase(),
+                      edition: String(editionRaw ?? "").trim().toLowerCase(),
+                      power: powerRaw,
+                    };
+                  }
+                  cur = (cur.return as Record<string, unknown> | null) ?? null;
+                }
+                return null;
+              };
+
+              let stamped = 0;
+              const roots = Array.from(
+                document.querySelectorAll('[role="dialog"], [data-radix-popper-content-wrapper], main'),
+              );
+              const seen = new Set<HTMLElement>();
+              for (const root of roots) {
+                const els = root.querySelectorAll("button, a, article, [role='button']");
+                for (const el of Array.from(els)) {
+                  if (!(el instanceof HTMLElement) || seen.has(el)) continue;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < 56 || r.height < 56 || r.width > 520 || r.height > 620) continue;
+                  const info = findCardPropsInFiber(el);
+                  if (!info) continue;
+                  seen.add(el);
+                  el.setAttribute("data-jamassist-card-slug", info.slug);
+                  el.setAttribute("data-jamassist-card-edition", info.edition);
+                  if (info.power) el.setAttribute("data-jamassist-card-power", info.power);
+                  stamped += 1;
+                }
               }
               return stamped;
             },

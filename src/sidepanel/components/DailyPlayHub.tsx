@@ -245,6 +245,13 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
           <Chip key={o.id} active={ownership === o.id} label={o.label} onClick={() => setOwnership(o.id)} />
         ))}
       </div>
+      {gallery && ownership === "owned" && ideas.length < info.picks && (
+        <div className="mb-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] text-emerald-200">
+          {ideas.length === 0
+            ? `0 owned cards eligible for this ${info.title} slate (auto-marked complete in Dailies when no more picks can be placed).`
+            : `Only ${ideas.length} of ${info.picks} slots fillable from your current cards today; once placed, Dailies treats it as complete.`}
+        </div>
+      )}
 
       {!gallery ? (
         <div className="text-xs text-slate-400">Click Refresh above to load your cards for daily picks.</div>
@@ -308,6 +315,8 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
                         starCost: idea.card.starCost,
                         projectedPts: idea.expected,
                         teamSlug: idea.card.teamSlug,
+                        cardEdition: idea.card.cardEditionName ?? null,
+                        powerMultiplier: idea.card.powerMultiplier ?? null,
                       },
                     ])
                   }

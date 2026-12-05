@@ -280,6 +280,22 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
         ? overperformObj.by
         : undefined;
 
+    let eligibleOwnedCount: number | undefined;
+    for (const field of [
+      "pickableCards",
+      "eligibleCards",
+      "pickablePlayers",
+      "eligiblePlayers",
+      "selectableCards",
+      "availableCards",
+    ]) {
+      const val = t[field];
+      if (val !== undefined) {
+        const cnt = countCollection(val);
+        eligibleOwnedCount = eligibleOwnedCount === undefined ? cnt : Math.max(eligibleOwnedCount, cnt);
+      }
+    }
+
     const nextTask: RawPickerTaskSnapshot = {
       title,
       description,
@@ -291,6 +307,7 @@ export function readPickerTasksFromPage(): PageMissionsReadResult | { error: str
       ...(statTarget !== undefined ? { statTarget } : {}),
       ...(overperformBy !== undefined ? { overperformBy } : {}),
       ...(pickedCount > 0 ? { pickedCount } : {}),
+      ...(eligibleOwnedCount !== undefined ? { eligibleOwnedCount } : {}),
       ...(submitted ? { submitted: true } : {}),
     };
     const titleKey = normPickerTitle(title);

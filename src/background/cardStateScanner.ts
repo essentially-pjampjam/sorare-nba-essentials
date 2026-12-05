@@ -11,17 +11,33 @@ export async function saveBoostCooldownOverride(
   cooldownLabel: string,
   expiresAtMs: number,
 ): Promise<void> {
-  const clean = cardSlug.trim().toLowerCase();
-  if (!clean || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return;
+  await saveBoostCooldownOverridesBatch([{ cardSlug, cooldownLabel, expiresAtMs }]);
+}
+
+export async function saveBoostCooldownOverridesBatch(
+  entries: Array<{ cardSlug: string; cooldownLabel: string; expiresAtMs: number }>,
+): Promise<number> {
+  const now = Date.now();
+  const valid = entries.filter(
+    (e) => e.cardSlug.trim().length > 0 && Number.isFinite(e.expiresAtMs) && e.expiresAtMs > now,
+  );
+  if (valid.length === 0) return 0;
   const stored = await chrome.storage.local.get(BOOST_COOLDOWNS_KEY);
   const existing = (stored[BOOST_COOLDOWNS_KEY] as BoostCooldownOverrides | undefined) ?? {};
-  const now = Date.now();
   const next: BoostCooldownOverrides = {};
   for (const [k, v] of Object.entries(existing)) {
     if (v && typeof v.expiresAtMs === "number" && v.expiresAtMs > now) next[k] = v;
   }
-  next[clean] = { label: cooldownLabel.slice(0, 32), expiresAtMs, at: now };
+  for (const item of valid) {
+    const clean = item.cardSlug.trim().toLowerCase();
+    next[clean] = {
+      label: item.cooldownLabel.slice(0, 32),
+      expiresAtMs: item.expiresAtMs,
+      at: now,
+    };
+  }
   await chrome.storage.local.set({ [BOOST_COOLDOWNS_KEY]: next });
+  return valid.length;
 }
 
 /** Runs in a sorare.com page (MAIN world): card slug -> sealed, for the NBA cards Sorare loaded. Self-contained. */

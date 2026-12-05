@@ -57,6 +57,23 @@ function rarityFrameClass(rarity: CardRarity): string {
   }
 }
 
+function badgeColorClass(badge?: string | null): string {
+  const clean = (badge ?? "").trim().toUpperCase();
+  if (clean === "LEG" || clean === "LEGENDARY") {
+    return "bg-amber-400/90 text-slate-950";
+  }
+  if (clean === "HOLO") {
+    return "bg-fuchsia-400/90 text-slate-950";
+  }
+  if (clean === "SHINY") {
+    return "bg-cyan-300/90 text-slate-950";
+  }
+  if (clean === "TODAY" || clean === "TMRW" || clean === "GW") {
+    return "border border-emerald-400/40 bg-slate-950/90 text-emerald-300";
+  }
+  return "bg-sky-500/85 text-slate-950";
+}
+
 function shortLastName(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length <= 1) return name.slice(0, 10);
@@ -128,9 +145,11 @@ export function LineupCardStrip({
               {/* Subtle bottom gradient for legibility */}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/90 via-black/45 to-transparent" />
 
-              {/* Top-left MVP / C / custom badge */}
+              {/* Top-left MVP / C / edition badge */}
               {(card.isCaptain || card.badge) && (
-                <span className="absolute left-1 top-1 rounded bg-sky-500/85 px-1 py-0.5 text-[8px] font-bold leading-none text-slate-950">
+                <span
+                  className={`absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-bold leading-none ${badgeColorClass(card.badge)}`}
+                >
                   {card.badge ?? "C"}
                 </span>
               )}

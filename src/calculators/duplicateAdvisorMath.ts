@@ -9,6 +9,8 @@ import { normalizePlayerName } from "./lineupOptimizerMath";
 /** hold = an extra copy worth keeping for now (injured or young / rookie: value may rise). */
 export type DuplicateAction = "keep" | "hold" | "sell" | "scrap";
 
+export type SetKeepStrategy = "smart_default" | "keep_one_best" | "keep_boosted_only";
+
 export interface DuplicateCardAdvice {
   card: GalleryCard;
   action: DuplicateAction;
@@ -233,6 +235,8 @@ export function buildDuplicateAdvice(
     scrapExcessShinyCap?: number | null;
     /** When true, skips holding/scrapping low-value (<=20E) injured cards separately with a clear trap warning. */
     skipLowValueInjured?: boolean;
+    /** Preset strategy overriding default copy counts in Set mode. */
+    keepStrategy?: SetKeepStrategy;
   } = {},
 ): DuplicateGroup[] {
   const inLineup = new Set((options.currentLineups ?? []).flatMap((l) => l.cardSlugs));
@@ -279,22 +283,29 @@ export function buildDuplicateAdvice(
     let keptTowardQuota = 0;
     let shinyKept = 0;
     let usefulExtraKept = false;
+    const strategy: SetKeepStrategy = options.keepStrategy ?? "smart_default";
+    const totalPlayerCopies = sorted.length;
+    let keptTotalCount = 0;
 
-    const advice = sorted.map((card): DuplicateCardAdvice => {
+    const advice = sorted.map((card, cardIdx): DuplicateCardAdvice => {
+      const remainingLater = totalPlayerCopies - 1 - cardIdx;
       const scrapInfo =
         card.rarity === "common"
           ? estimateScrapEssence(card, options.exactScrapBySlug, liveTierScrapMap)
           : null;
       const scrapEssence = scrapInfo ? scrapInfo.essence : null;
       const scrapEssenceEstimated = scrapInfo ? scrapInfo.isEstimated : false;
-      const make = (action: DuplicateAction, reason: string): DuplicateCardAdvice => ({
-        card,
-        action,
-        reason,
-        floorCents: action === "scrap" ? null : floor,
-        scrapEssence,
-        scrapEssenceEstimated,
-      });
+      const make = (action: DuplicateAction, reason: string): DuplicateCardAdvice => {
+        if (action === "keep" || action === "hold") keptTotalCount += 1;
+        return {
+          card,
+          action,
+          reason,
+          floorCents: action === "scrap" ? null : floor,
+          scrapEssence,
+          scrapEssenceEstimated,
+        };
+      };
 
       if (card.sealed) return make("keep", "Sealed in your Vault");
       if (inLineup.has(card.slug) || (card.openedLineupIds?.length ?? 0) > 0) {
@@ -303,6 +314,40 @@ export function buildDuplicateAdvice(
       }
 
       const rank = editionRank(card);
+      const isBoostedFivePlus = (card.powerMultiplier ?? 1) >= 1.045 || rank >= 2;
+
+      if (strategy === "keep_boosted_only") {
+        if (rank >= 4) return make("keep", `${editionLabel(card)} edition`);
+        if (isBoostedFivePlus) {
+          const boostPct = Math.max(5, Math.round(((card.powerMultiplier ?? 1) - 1) * 100));
+          return make("keep", `Boosted +${boostPct}% (${editionLabel(card)}) kept`);
+        }
+        // Always retain >= 1 copy per player so collection coverage is never lost.
+        if (keptTotalCount === 0 && remainingLater === 0) {
+          return make("keep", "Last copy kept for collection (+0% base)");
+        }
+        return card.rarity === "common"
+          ? make("scrap", "Unboosted (+0%) extra: scrap for Set Essence")
+          : make("sell", "Unboosted (+0%) extra");
+      }
+
+      if (strategy === "keep_one_best") {
+        if (rank >= 4) {
+          keptTowardQuota += 1;
+          return make("keep", `${editionLabel(card)} edition`);
+        }
+        if (keptTotalCount === 0) {
+          keptTowardQuota += 1;
+          return make("keep", `Single best copy kept (${editionLabel(card)})`);
+        }
+        if (rank >= 3) {
+          return make("keep", `${editionLabel(card)} edition (protected)`);
+        }
+        return card.rarity === "common"
+          ? make("scrap", "Extra copy (Keep 1 Best mode)")
+          : make("sell", "Extra copy (Keep 1 Best mode)");
+      }
+
       if (rank >= 3) {
         // Never scrap Holo or Legendary copies.
         if (options.countSpecialEditionsTowardKeep) keptTowardQuota += 1;

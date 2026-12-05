@@ -204,3 +204,8 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - 26' Conference Finals: 10, 15 (+500), 20, 25 (+750), 30 (+1,000), 40 (+2,000), 50 (+3,000), 60 (+4,000), 65 (+5,000), 70 (+6,000).
 - Full Collection (complete teams): 1 (+2,000), 3 (+3,000), 6 (+4,000), 8 (+5,000), 10 (+6,000), 12 (+7,000), 15 (+8,000), 20 (+9,000), 25 (+10,000), 30 (+15,000).
 - Panel: sorare.com Pro map, gold Collect icon (League tab). The ladders are user-specific queries, so the extension keeps them as constants.
+
+## Market Credits & December Advent Calendars (verified 2026-12-05)
+- **Market Credits:** Discount credits (`50%` standard promo or `100%` special promo) apply ONLY to **Primary Market** purchases (Auctions and Sorare Primary Instant Buy offers). They cannot be used on manager-to-manager Secondary market listings or private trades, cannot be withdrawn as cash, and attach a **14-day resale lock** (`45 days` for Welcome/onboarding credits).
+- **December Advent Calendars:** Separate **Set (Arcade)** and **Pro** daily Advent calendars run Dec 1-24, resetting at midnight UTC. Unopened future doors are locked server-side by Sorare and cannot be queried or previewed early; missed doors cannot be claimed retroactively.
+- **Set edition power bonuses:** Standard `+0%`, Shiny `+5%`, Holo `+10%`, Shiny Four Suits `+15%`, Holo Eclipse `+20%`, Legendary `+30%`.

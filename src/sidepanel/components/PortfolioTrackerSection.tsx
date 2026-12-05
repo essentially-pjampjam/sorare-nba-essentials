@@ -1545,7 +1545,7 @@ export function PortfolioTrackerSection({
               )}
             </div>
 
-            {/* CS2-Style Dot Interval Selector (Auto / 1H / 1D / 1W / 1M / 1Y) */}
+            {/* Dot Interval Selector (Auto / 1H / 1D / 1W / 1M / 1Y) */}
             <div className="flex flex-wrap items-center justify-between gap-1.5 text-[9.5px]">
               <div className="flex items-center gap-1">
                 <span className="text-slate-500">Dots:</span>
@@ -1657,7 +1657,7 @@ export function PortfolioTrackerSection({
             )}
           </div>
 
-          {/* CS2-Style Portfolio Health: Net Cash After 5% Fee, Vault, Lineups & Stagnation */}
+          {/* Portfolio Health: Net Cash After 5% Fee, Vault, Lineups & Stagnation */}
           {matchingCards.length > 0 && (
             <div className="rounded-xl border border-white/6 bg-[#0b101b] p-2">
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">

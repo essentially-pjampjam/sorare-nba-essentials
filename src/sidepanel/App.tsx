@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   Cloud,
+  Gem,
   Zap,
   Heart,
   KeyRound,
@@ -74,6 +75,7 @@ import {
   runWatchlistCheck,
   saveSettings,
   scanCollections,
+  syncAccountStateFromTabs,
 } from "./api";
 import { LoadingStage } from "./components/LoadingStage";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
@@ -180,7 +182,10 @@ export function App() {
     label: "Bronze Pack",
     price: 1000,
   });
-  const [setSubTabNav, setSetSubTabNav] = useState<{ tab: "daily" | "solo_squad" | "packs" | "overview"; seq: number } | null>(null);
+  const [setSubTabNav, setSetSubTabNav] = useState<{
+    tab: "daily" | "solo_squad" | "packs" | "overview" | "upgrades";
+    seq: number;
+  } | null>(null);
   const selectPlayMode = (next: "pro" | "set") => {
     setPlayMode(next);
     try {
@@ -194,7 +199,7 @@ export function App() {
   const navigateTab = (
     tab: ActiveTab,
     mode?: "pro" | "set",
-    subTab?: "daily" | "packs" | "overview",
+    subTab?: "daily" | "packs" | "overview" | "upgrades",
   ) => {
     if (mode === "pro" || mode === "set") {
       setPlayMode(mode);
@@ -211,11 +216,12 @@ export function App() {
         // per-device convenience only
       }
     }
-    if (subTab === "daily" || subTab === "packs" || subTab === "overview") {
+    if (subTab === "daily" || subTab === "packs" || subTab === "overview" || subTab === "upgrades") {
+      const targetMode = mode ?? playMode;
       try {
-        if (subTab === "overview") {
-          localStorage.setItem("jamassist_lineups_pro_subtab", "overview");
-        } else {
+        if (targetMode === "pro" && (subTab === "overview" || subTab === "daily" || subTab === "upgrades")) {
+          localStorage.setItem("jamassist_lineups_pro_subtab", subTab);
+        } else if (subTab === "daily" || subTab === "packs") {
           localStorage.setItem("jamassist_lineups_set_subtab", subTab);
         }
       } catch {
@@ -657,6 +663,7 @@ export function App() {
           new Promise<void>((resolve) => window.setTimeout(resolve, 800)),
         ]);
         setInitialized(true);
+        void syncAccountStateFromTabs().catch(() => {});
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
         setInitialized(true);
@@ -1514,22 +1521,56 @@ export function App() {
                 );
               })}
               {playMode === "set" ? (
-                <div
-                  className="glass-pill flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5"
-                  title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
-                >
-                  <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
-                  <input
-                    type="number"
-                    min={0}
-                    max={50000}
-                    step={1}
-                    placeholder="--"
-                    value={typeof settings.commonEssence === "number" ? settings.commonEssence : ""}
-                    onChange={(e) => handleCommonEssenceChange(e.target.value)}
-                    className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 placeholder-slate-400 focus:outline-none"
-                    aria-label="Current Set Essence balance"
-                  />
+                <div className="flex min-w-0 items-center gap-1">
+                  <div
+                    className="glass-pill flex h-7 min-w-0 flex-1 items-center gap-1 rounded-lg px-1.5"
+                    title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
+                  >
+                    <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
+                    <input
+                      type="number"
+                      min={0}
+                      max={50000}
+                      step={1}
+                      placeholder="--"
+                      value={typeof settings.commonEssence === "number" ? settings.commonEssence : ""}
+                      onChange={(e) => handleCommonEssenceChange(e.target.value)}
+                      className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 placeholder-slate-400 focus:outline-none"
+                      aria-label="Current Set Essence balance"
+                    />
+                  </div>
+                  <div
+                    className="glass-pill flex h-7 w-14 shrink-0 items-center gap-1 rounded-lg px-1.5"
+                    title="Set Gems (auto-syncs from sorare.com Set header/Apollo cache, or click to type)"
+                  >
+                    <Gem className="h-3 w-3 shrink-0 text-sky-300" />
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={1}
+                      placeholder="--"
+                      value={
+                        typeof settings.walletBalance?.gemsAmount === "number"
+                          ? settings.walletBalance.gemsAmount
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        const parsed = raw === "" ? null : Math.max(0, Math.round(Number(raw) || 0));
+                        const prev = settings.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+                        void updateSettings({
+                          walletBalance: {
+                            ...prev,
+                            gemsAmount: parsed,
+                            updatedAt: Date.now(),
+                          },
+                        });
+                      }}
+                      className="w-full min-w-0 bg-transparent text-[10.5px] font-semibold tabular-nums text-sky-100 placeholder-slate-500 focus:outline-none"
+                      aria-label="Current Set Gems balance"
+                    />
+                  </div>
                 </div>
               ) : (
                 <div
@@ -2149,6 +2190,7 @@ export function App() {
               collectionNeedSlugs={collectionNeedSlugs}
               rarity={activeRarity}
               currency={settings.currency}
+              walletBalance={settings.walletBalance}
               isLoading={isBargainsLoading || isWatchlistChecking}
               gallery={galleryResult}
               watchlist={settings.watchlist ?? []}

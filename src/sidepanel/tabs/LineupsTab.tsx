@@ -60,6 +60,7 @@ import {
 import {
   buildBudgetLineups,
   compareCurrentVsOptimalLineups,
+  explainOmittedLineupCards,
   findMutualCrossLineupSwaps,
   generateTopLineups,
   analyzeFocusStrength,
@@ -91,6 +92,7 @@ import {
 } from "../../shared/constants";
 import { buildArenaLineupsUrl, buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
 import type {
+  AdventCalendarStatus,
   BargainListing,
   BargainsResult,
   Currency,
@@ -105,7 +107,7 @@ import type {
   WalletBalanceInfo,
   DailyPickerPool,
 } from "../../shared/types";
-import { applyLineupHighlight, getDailyPickerPool, openInActiveTab } from "../api";
+import { applyLineupHighlight, getAdventStatus, getDailyPickerPool, openInActiveTab } from "../api";
 import { HeadToHeadCompareBox } from "../components/HeadToHeadCompareBox";
 import { PlayerCardRow } from "../components/PlayerCardRow";
 import { formatMoney } from "../utils/format";
@@ -133,7 +135,7 @@ interface LineupsTabProps {
   /** Global Set | Pro switch (top bar). When set, the tab's own switch is hidden. */
   mode?: "pro" | "set_common";
   onModeChange?: (mode: "pro" | "set_common") => void;
-  requestedSetSubTab?: { tab: "daily" | "solo_squad" | "packs" | "overview"; seq: number } | null;
+  requestedSetSubTab?: { tab: "daily" | "solo_squad" | "packs" | "overview" | "upgrades"; seq: number } | null;
   onConsumeRequestedSetSubTab?: () => void;
   commonEssence?: number;
   initialFormat?: LineupFormat;
@@ -375,15 +377,15 @@ export function LineupsTab({
     );
   }, [gallery]);
 
-  const [proSubTab, setProSubTab] = useState<"overview" | "builder" | "upgrades">(() => {
+  const [proSubTab, setProSubTab] = useState<"overview" | "daily" | "builder" | "upgrades">(() => {
     try {
       const saved = localStorage.getItem("jamassist_lineups_pro_subtab");
-      return saved === "builder" || saved === "upgrades" ? saved : "overview";
+      return saved === "daily" || saved === "builder" || saved === "upgrades" ? saved : "overview";
     } catch {
       return "overview";
     }
   });
-  const selectProSubTab = (next: "overview" | "builder" | "upgrades") => {
+  const selectProSubTab = (next: "overview" | "daily" | "builder" | "upgrades") => {
     setProSubTab(next);
     try {
       localStorage.setItem("jamassist_lineups_pro_subtab", next);
@@ -391,6 +393,11 @@ export function LineupsTab({
       // ignore storage failure
     }
   };
+
+  const [adventStatus, setAdventStatus] = useState<AdventCalendarStatus | null>(null);
+  useEffect(() => {
+    getAdventStatus().then(setAdventStatus).catch(() => {});
+  }, [gallery?.fetchedAt]);
 
   const [setSubTab, setSetSubTab] = useState<"daily" | "solo_squad" | "packs">(() => {
     try {
@@ -410,14 +417,22 @@ export function LineupsTab({
   };
   useEffect(() => {
     if (requestedSetSubTab) {
-      if (requestedSetSubTab.tab === "overview") {
-        selectProSubTab("overview");
-      } else {
+      if (
+        requestedSetSubTab.tab === "overview" ||
+        requestedSetSubTab.tab === "upgrades" ||
+        (arenaMode === "pro" && requestedSetSubTab.tab === "daily")
+      ) {
+        selectProSubTab(requestedSetSubTab.tab);
+      } else if (
+        requestedSetSubTab.tab === "daily" ||
+        requestedSetSubTab.tab === "solo_squad" ||
+        requestedSetSubTab.tab === "packs"
+      ) {
         selectSetSubTab(requestedSetSubTab.tab);
       }
       onConsumeRequestedSetSubTab?.();
     }
-  }, [requestedSetSubTab, onConsumeRequestedSetSubTab]);
+  }, [requestedSetSubTab, onConsumeRequestedSetSubTab, arenaMode]);
 
   const submittedCardsCount = useMemo(() => {
     if (!gallery) return 0;
@@ -1108,7 +1123,7 @@ export function LineupsTab({
       </div>
       )}
 
-      {/* Focused Sub-Tabs (reduces cognitive overload by splitting Overview, Builder, and Upgrades) */}
+      {/* Focused Sub-Tabs (reduces cognitive overload by splitting Overview, Daily Play, Builder, and XP/Upgrades) */}
       {arenaMode === "pro" ? (
         <div
           role="tablist"
@@ -1117,9 +1132,10 @@ export function LineupsTab({
         >
           {(
             [
-              { id: "overview", label: "Overview & Live" },
+              { id: "overview", label: "Overview" },
+              { id: "daily", label: "Daily Play" },
               { id: "builder", label: "Builder" },
-              { id: "upgrades", label: "Upgrades & Schedule" },
+              { id: "upgrades", label: "XP & Upgrades" },
             ] as const
           ).map((t) => (
             <button
@@ -1167,6 +1183,7 @@ export function LineupsTab({
       )}
 
       {arenaMode === "pro" && (
+        <>
         <div
           role="tabpanel"
           aria-label="Overview & Live"
@@ -1176,6 +1193,42 @@ export function LineupsTab({
           <div id="sec-progress">
             <ProProgressCard gallery={gallery} />
           </div>
+
+          {/* Quick XP Reserve Strip so Reserve Balance & Cooldowns are never buried */}
+          {gallery && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-[#111726] px-3 py-2 text-[10.5px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <Zap className="h-3.5 w-3.5 text-amber-400" />
+                <span className="font-semibold text-amber-100">
+                  XP Reserve:{" "}
+                  <strong className="tabular-nums text-amber-300">
+                    {typeof (energyBalance ?? walletBalance?.energyAmount) === "number"
+                      ? `${Math.floor((energyBalance ?? walletBalance?.energyAmount) as number).toLocaleString()} XP`
+                      : "Open Sorare to sync"}
+                  </strong>
+                </span>
+                {(() => {
+                  const now = Date.now();
+                  const cdCount = gallery.cards.filter(
+                    (c) => typeof c.boostCooldownUntilMs === "number" && c.boostCooldownUntilMs > now,
+                  ).length;
+                  return cdCount > 0 ? (
+                    <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-px text-[9.5px] font-semibold text-sky-200">
+                      {cdCount} on cooldown
+                    </span>
+                  ) : null;
+                })()}
+              </div>
+              <button
+                type="button"
+                onClick={() => selectProSubTab("upgrades")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-400/25"
+              >
+                XP Boost &amp; ROI
+                <ArrowRight className="h-2.5 w-2.5" />
+              </button>
+            </div>
+          )}
 
           {savedRosters.some((p) => !/^Set\s/i.test(p.formatLabel)) && (
             <div className="rounded-2xl border border-white/8 bg-[#111726] p-3">
@@ -1871,10 +1924,50 @@ export function LineupsTab({
           )}
         </div>
       )}
-
-      {/* Pro Daily Play pickers */}
-      <div id="sec-pro-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} onRefreshPool={() => loadDailyPool(true)} missions={["pro_daily", "sharpshooter", "double_double", "rebounds", "playmaker"]} /></div>
         </div>
+
+      {/* Pro Daily Play Sub-Tab (Own Top-Level Tab + Pro Advent Reminder) */}
+      <div
+        role="tabpanel"
+        aria-label="Daily Play"
+        hidden={proSubTab !== "daily"}
+        className={proSubTab === "daily" ? "jam-panel-enter space-y-3" : "hidden"}
+      >
+        {(new Date().getUTCMonth() === 11 && new Date().getUTCDate() <= 24) ||
+        adventStatus?.activeInDecember ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-[#111726] px-3 py-2 text-[10.5px]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-200">
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                Pro Advent Calendar
+                <span
+                  className={`rounded border px-1 py-px text-[9px] font-bold ${
+                    adventStatus?.proClaimedToday
+                      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                      : "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                  }`}
+                >
+                  {adventStatus?.proClaimedToday ? "Opened today" : "Check today's door"}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[9.5px] text-slate-400">
+                Pro Advent gives Essence, XP, Shuffle Clues &amp; Market Credits. Future days stay locked server-side on Sorare until midnight UTC.
+              </div>
+            </div>
+            <GoButton url={buildProPlayUrl()} title="Open Pro Advent & Daily Play on Sorare" />
+          </div>
+        ) : null}
+        <div id="sec-pro-daily">
+          <DailyPlayHub
+            gallery={gallery}
+            pool={dailyPool}
+            poolLoading={dailyPoolLoading}
+            onRefreshPool={() => loadDailyPool(true)}
+            missions={["pro_daily", "sharpshooter", "double_double", "rebounds", "playmaker"]}
+          />
+        </div>
+      </div>
+        </>
       )}
 
       {/* SET / COMMON MODE WORKSPACE */}
@@ -2054,43 +2147,50 @@ export function LineupsTab({
               </div>
             )}
 
-            {/* Game Days (Solo & Squad) & Solo Stage Target */}
+            {/* Game Days (Solo only; Squad locks to 1 game day) & Solo Stage Target */}
             <div className="space-y-1.5 rounded-xl border border-white/6 bg-[#0b101b]/70 p-2 text-[10px]">
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-slate-400">Game days:</span>
-                {(
-                  [
-                    ["today_only", "Only today", "Only teams playing before the next 07:00 UTC reset"],
+              {setBuildMode === "solo" ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-slate-400">Game days:</span>
+                  {(
                     [
-                      "today_tomorrow",
-                      "Today + tomorrow",
-                      "Include today's and tomorrow's games (Solo applies a light tie-break to finish earlier)",
-                    ],
-                    [
-                      "all_days",
-                      "All days (GW)",
-                      "Stretch across all upcoming games in the active Game Week slate",
-                    ],
-                  ] as Array<[SetSoloTiming, string, string]>
-                ).map(([id, label, hint]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    title={hint}
-                    onClick={() => chooseSoloTiming(id)}
-                    className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
-                      soloTiming === id
-                        ? "border-set-400/50 bg-set-500/20 text-set-100"
-                        : "border-white/10 text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-                {soloTiming === "today_tomorrow" && (dailyPool?.laterTeamSlugs?.length ?? 0) === 0 && (
-                  <span className="text-amber-300">Tomorrow&apos;s slate not loaded yet: using today only.</span>
-                )}
-              </div>
+                      ["today_only", "Only today", "Only teams playing before the next 07:00 UTC reset"],
+                      [
+                        "today_tomorrow",
+                        "Today + tomorrow",
+                        "Include today's and tomorrow's games (Solo applies a light tie-break to finish earlier)",
+                      ],
+                      [
+                        "all_days",
+                        "All days (GW)",
+                        "Stretch across all upcoming games in the active Game Week slate",
+                      ],
+                    ] as Array<[SetSoloTiming, string, string]>
+                  ).map(([id, label, hint]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      title={hint}
+                      onClick={() => chooseSoloTiming(id)}
+                      className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                        soloTiming === id
+                          ? "border-set-400/50 bg-set-500/20 text-set-100"
+                          : "border-white/10 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {soloTiming === "today_tomorrow" && (dailyPool?.laterTeamSlugs?.length ?? 0) === 0 && (
+                    <span className="text-amber-300">Tomorrow&apos;s slate not loaded yet: using today only.</span>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 text-[10px] text-sky-200">
+                  <Lock className="h-3 w-3 text-sky-300" />
+                  <span>Squad rule: locked to 1 game day (Today&apos;s NBA slate only)</span>
+                </div>
+              )}
 
               {setBuildMode === "solo" && (
                 <div className="flex flex-wrap items-center gap-1">
@@ -2373,6 +2473,8 @@ export function LineupsTab({
                                   starCost: sl.evaluated.card.starCost,
                                   projectedPts: realScore,
                                   teamSlug: sl.evaluated.card.teamSlug,
+                                  cardEdition: sl.evaluated.card.cardEditionName ?? null,
+                                  powerMultiplier: sl.evaluated.card.powerMultiplier ?? null,
                                 })),
                               )
                             }
@@ -2495,7 +2597,15 @@ export function LineupsTab({
                                       {sl.evaluated.card.starCost}★
                                     </span>
                                     {edition !== "standard" && (
-                                      <span className="rounded bg-set-500/25 px-1 text-[8.5px] font-bold uppercase text-set-200">
+                                      <span
+                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${
+                                          edition === "legendary"
+                                            ? "bg-amber-400/25 text-amber-200"
+                                            : edition === "holo"
+                                              ? "bg-fuchsia-500/25 text-fuchsia-200"
+                                              : "bg-cyan-500/25 text-cyan-200"
+                                        }`}
+                                      >
                                         {edition}
                                       </span>
                                     )}
@@ -2547,6 +2657,54 @@ export function LineupsTab({
                           })}
                         </div>
                       </details>
+                      {gallery && (() => {
+                        const chosenSlugs = unweightedSlots.map(({ sl }) => sl.evaluated.card.slug);
+                        const lowestChosen = Math.min(...unweightedSlots.map(({ realScore }) => realScore));
+                        const teamCounts: Record<string, number> = {};
+                        for (const { sl } of unweightedSlots) {
+                          if (sl.evaluated.card.teamSlug) {
+                            teamCounts[sl.evaluated.card.teamSlug] =
+                              (teamCounts[sl.evaluated.card.teamSlug] ?? 0) + 1;
+                          }
+                        }
+                        const omitted = explainOmittedLineupCards(commonPool, chosenSlugs, {
+                          rarityFilter: "common",
+                          format: "champion_16",
+                          gamesPerTeam:
+                            soloTiming === "all_days"
+                              ? gallery.gamesPerTeam
+                              : dailyPool && dailyPool.window.teamSlugs.length > 0
+                                ? Object.fromEntries(dailyPool.window.teamSlugs.map((t) => [t, 1]))
+                                : gallery.gamesPerTeam,
+                          injuriesByName: gallery.injuriesByName,
+                          excludeOut,
+                          excludeQuestionable: setSkipGtd,
+                          excludedCardSlugs: setExcludedSlugs,
+                          chosenTeamCounts: teamCounts,
+                          remainingStarHeadroom: Math.max(0, 16 - team.lineup.capUsed),
+                          lowestChosenScore: Number.isFinite(lowestChosen) ? lowestChosen : undefined,
+                          maxItems: 6,
+                        });
+                        if (omitted.length === 0) return null;
+                        return (
+                          <details className="mt-1.5 rounded-lg border border-white/6 bg-[#111726]/70 text-[10px]">
+                            <summary className="cursor-pointer px-2 py-1 font-semibold text-slate-300 hover:text-white">
+                              Why weren&apos;t other players picked? ({omitted.length})
+                            </summary>
+                            <div className="space-y-1 border-t border-white/6 px-2 py-1">
+                              {omitted.map((o) => (
+                                <div key={o.playerSlug} className="flex items-center justify-between gap-2">
+                                  <span className="truncate font-medium text-slate-200">
+                                    {o.playerName}{" "}
+                                    <span className="text-[9px] text-amber-300">{o.starCost}★</span>
+                                  </span>
+                                  <span className="shrink-0 text-[9.5px] text-slate-400">{o.reason}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -2677,6 +2835,8 @@ export function LineupsTab({
                                   starCost: s.evaluated.card.starCost,
                                   projectedPts: s.slotScore,
                                   teamSlug: s.evaluated.card.teamSlug,
+                                  cardEdition: s.evaluated.card.cardEditionName ?? null,
+                                  powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
                                 })),
                               )
                             }
@@ -2774,7 +2934,15 @@ export function LineupsTab({
                                       {s.evaluated.card.starCost}★
                                     </span>
                                     {edition !== "standard" && (
-                                      <span className="rounded bg-set-500/25 px-1 text-[8.5px] font-bold uppercase text-set-200">
+                                      <span
+                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${
+                                          edition === "legendary"
+                                            ? "bg-amber-400/25 text-amber-200"
+                                            : edition === "holo"
+                                              ? "bg-fuchsia-500/25 text-fuchsia-200"
+                                              : "bg-cyan-500/25 text-cyan-200"
+                                        }`}
+                                      >
                                         {edition}
                                       </span>
                                     )}
@@ -2821,6 +2989,52 @@ export function LineupsTab({
                           })}
                         </div>
                       </details>
+                      {gallery && (() => {
+                        const chosenSlugs = team.slots.map((s) => s.evaluated.card.slug);
+                        const lowestChosen = Math.min(...team.slots.map((s) => s.slotScore));
+                        const teamCounts: Record<string, number> = {};
+                        for (const s of team.slots) {
+                          if (s.evaluated.card.teamSlug) {
+                            teamCounts[s.evaluated.card.teamSlug] =
+                              (teamCounts[s.evaluated.card.teamSlug] ?? 0) + 1;
+                          }
+                        }
+                        const omitted = explainOmittedLineupCards(commonPool, chosenSlugs, {
+                          rarityFilter: "common",
+                          format: "champion_16",
+                          gamesPerTeam:
+                            dailyPool && dailyPool.window.teamSlugs.length > 0
+                              ? Object.fromEntries(dailyPool.window.teamSlugs.map((t) => [t, 1]))
+                              : gallery.gamesPerTeam,
+                          injuriesByName: gallery.injuriesByName,
+                          excludeOut,
+                          excludeQuestionable: setSkipGtd,
+                          excludedCardSlugs: setExcludedSlugs,
+                          chosenTeamCounts: teamCounts,
+                          remainingStarHeadroom: Math.max(0, 16 - team.capUsed),
+                          lowestChosenScore: Number.isFinite(lowestChosen) ? lowestChosen : undefined,
+                          maxItems: 6,
+                        });
+                        if (omitted.length === 0) return null;
+                        return (
+                          <details className="mt-1.5 rounded-lg border border-white/6 bg-[#111726]/70 text-[10px]">
+                            <summary className="cursor-pointer px-2 py-1 font-semibold text-slate-300 hover:text-white">
+                              Why weren&apos;t other players picked? ({omitted.length})
+                            </summary>
+                            <div className="space-y-1 border-t border-white/6 px-2 py-1">
+                              {omitted.map((o) => (
+                                <div key={o.playerSlug} className="flex items-center justify-between gap-2">
+                                  <span className="truncate font-medium text-slate-200">
+                                    {o.playerName}{" "}
+                                    <span className="text-[9px] text-amber-300">{o.starCost}★</span>
+                                  </span>
+                                  <span className="shrink-0 text-[9.5px] text-slate-400">{o.reason}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -2836,6 +3050,30 @@ export function LineupsTab({
             hidden={setSubTab !== "daily"}
             className={setSubTab === "daily" ? "jam-panel-enter space-y-3" : "hidden"}
           >
+              {(new Date().getUTCMonth() === 11 && new Date().getUTCDate() <= 24) ||
+              adventStatus?.activeInDecember ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-set-400/30 bg-[#111726] px-3 py-2 text-[10.5px]">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-semibold text-set-200">
+                      <Sparkles className="h-3.5 w-3.5 text-set-300" />
+                      Set Advent Calendar
+                      <span
+                        className={`rounded border px-1 py-px text-[9px] font-bold ${
+                          adventStatus?.setClaimedToday
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-set-400/40 bg-set-500/15 text-set-200"
+                        }`}
+                      >
+                        {adventStatus?.setClaimedToday ? "Opened today" : "Check today's door"}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[9.5px] text-slate-400">
+                      Set Advent rewards Packs, Essence &amp; Gems daily. Locked future doors cannot be revealed before midnight UTC.
+                    </div>
+                  </div>
+                  <GoButton url={buildSetPlayUrl("arcade")} title="Open Set Advent & Daily Play on Sorare" />
+                </div>
+              ) : null}
               <div id="sec-set-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} onRefreshPool={() => loadDailyPool(true)} missions={["set_daily"]} /></div>
 
               {/* Set Quests & Arcade Guide */}
@@ -3514,6 +3752,8 @@ export function LineupsTab({
                           starCost: s.evaluated.card.starCost,
                           projectedPts: s.slotScore,
                           teamSlug: s.evaluated.card.teamSlug,
+                          cardEdition: s.evaluated.card.cardEditionName ?? null,
+                          powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
                         })),
                       )
                     }
@@ -3944,6 +4184,55 @@ export function LineupsTab({
                   );
                 })}
               </div>
+              {gallery && (() => {
+                const chosenSlugs = lineup.slots.map((s) => s.evaluated.card.slug);
+                const lowestChosen = Math.min(...lineup.slots.map((s) => s.slotScore));
+                const teamCounts: Record<string, number> = {};
+                for (const s of lineup.slots) {
+                  if (s.evaluated.card.teamSlug) {
+                    teamCounts[s.evaluated.card.teamSlug] =
+                      (teamCounts[s.evaluated.card.teamSlug] ?? 0) + 1;
+                  }
+                }
+                const omitted = explainOmittedLineupCards(gallery.cards, chosenSlugs, {
+                  rarityFilter: effectiveRarityFilter === "ALL" ? "all" : effectiveRarityFilter,
+                  allowCrossRarityUnique:
+                    effectiveRarityFilter === "super_rare" && rarityEligibilityMode === "lobby_rules",
+                  format: lineup.format,
+                  gamesPerTeam: gallery.gamesPerTeam,
+                  injuriesByName: gallery.injuriesByName,
+                  excludeOut,
+                  excludeQuestionable: false,
+                  inSeasonOnly: lineup.format !== "champion_16" && seasonRule === "5_in_season",
+                  excludedCardSlugs: effectiveExcludedCardSlugs,
+                  chosenTeamCounts: teamCounts,
+                  remainingStarHeadroom:
+                    typeof lineup.capLimit === "number"
+                      ? Math.max(0, lineup.capLimit - lineup.capUsed)
+                      : undefined,
+                  lowestChosenScore: Number.isFinite(lowestChosen) ? lowestChosen : undefined,
+                  maxItems: 8,
+                });
+                if (omitted.length === 0) return null;
+                return (
+                  <details className="mt-2 rounded-lg border border-white/6 bg-[#0b101b] text-[10px]">
+                    <summary className="cursor-pointer px-2.5 py-1.5 font-semibold text-slate-300 hover:text-white">
+                      Why weren&apos;t other players picked? ({omitted.length})
+                    </summary>
+                    <div className="space-y-1 border-t border-white/6 px-2.5 py-1.5">
+                      {omitted.map((o) => (
+                        <div key={o.playerSlug} className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium text-slate-200">
+                            {o.playerName}{" "}
+                            <span className="text-[9px] text-amber-300">{o.starCost}★</span>
+                          </span>
+                          <span className="shrink-0 text-[9.5px] text-slate-400">{o.reason}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })()}
             </div>
           );
         })
@@ -3951,14 +4240,16 @@ export function LineupsTab({
       </div>
           </div>
 
-      {/* Position-Aware "Who Steps Up" Injury Impact Panel (Upgrades Sub-Tab) */}
+      {/* Position-Aware "Who Steps Up" Injury Impact Panel (XP & Upgrades Sub-Tab) */}
       <div
         role="tabpanel"
-        aria-label="Upgrades & Schedule"
+        aria-label="XP & Upgrades"
         hidden={proSubTab !== "upgrades"}
         className={proSubTab === "upgrades" ? "jam-panel-enter space-y-3" : "hidden"}
       >
           <EnergyBoostAdvisorCard
+            defaultOpen
+            allOwnedCards={gallery?.cards ?? []}
             openLineupContexts={openLineupBoostContexts}
             generatedLineupContexts={generatedLineupBoostContexts}
             savedEnergyBalance={energyBalance}
@@ -4301,6 +4592,8 @@ export function LineupsTab({
                               starCost: s.evaluated.card.starCost,
                               projectedPts: s.slotScore,
                               teamSlug: s.evaluated.card.teamSlug,
+                              cardEdition: s.evaluated.card.cardEditionName ?? null,
+                              powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
                             })),
                           )
                         }

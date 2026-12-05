@@ -587,6 +587,8 @@ export interface RawPickerTaskSnapshot {
   overperformBy?: number;
   /** Number of picks/appearances already submitted for this task (when present in Apollo cache). */
   pickedCount?: number;
+  /** Number of owned cards eligible for this picker today (when known from Apollo cache or gallery). */
+  eligibleOwnedCount?: number | null;
   /** True when Apollo cache shows the task has submitted picks/lineup or a completed/claimed state. */
   submitted?: boolean;
 }
@@ -762,12 +764,37 @@ export type AppTheme =
 
 export type UiDensity = "cozy" | "compact";
 
+export interface MarketCreditEntry {
+  id: string;
+  label: string;
+  amountCents: number;
+  currency: Currency;
+  /** Discount percentage cap per purchase (e.g. 50 for 50% credit, 100 for 100% credit). */
+  discountPct: number;
+  expiresAtMs: number | null;
+  /** Sorare credits only apply on Primary Market (Auctions & Primary Instant Buy). */
+  eligibleMarket: "primary";
+  lockDays: number;
+}
+
+export interface AdventCalendarStatus {
+  setClaimedToday: boolean | null;
+  proClaimedToday: boolean | null;
+  setDayLabel?: string | null;
+  proDayLabel?: string | null;
+  activeInDecember: boolean;
+  scannedAt: number;
+}
+
 export interface WalletBalanceInfo {
   cashAmount: number | null;
   cashSymbol: string | null;
   ethAmount: number | null;
   cluesCount: number | null;
   energyAmount?: number | null;
+  gemsAmount?: number | null;
+  marketCredits?: MarketCreditEntry[];
+  xpReserveByRarity?: Partial<Record<Rarity, number>>;
   updatedAt: number | null;
 }
 
@@ -937,6 +964,8 @@ export type BackgroundRequest =
         starCost?: number | null;
         projectedPts?: number | null;
         teamSlug?: string | null;
+        cardEdition?: string | null;
+        powerMultiplier?: number | null;
       }>;
       /** Optional verified Sorare route to open before showing the HUD (Go actions). */
       targetUrl?: string;
@@ -948,7 +977,7 @@ export type BackgroundRequest =
       type: "OPEN_SIDE_PANEL";
       targetTab?: "collections" | "craft" | "lineups" | "bargains" | "gallery";
       targetMode?: "pro" | "set";
-      targetSubTab?: "daily" | "solo_squad" | "packs" | "overview";
+      targetSubTab?: "daily" | "solo_squad" | "packs" | "overview" | "upgrades";
     }
   | {
       type: "OPEN_DASHBOARD_TAB";
@@ -1105,6 +1134,9 @@ export type BackgroundRequest =
       essence: number;
     }
   | { type: "STAMP_SCRAP_GALLERY_CELLS" }
+  | { type: "STAMP_DRAWER_CARD_CELLS" }
+  | { type: "SYNC_ACCOUNT_STATE_FROM_TABS" }
+  | { type: "GET_ADVENT_STATUS" }
   | { type: "GET_STORAGE_USAGE" }
   | { type: "RESET_LOCAL_HISTORY" };
 

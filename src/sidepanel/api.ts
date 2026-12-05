@@ -2,6 +2,7 @@ import type { NbaFinalsRecord } from "../calculators/wrappedMath";
 import type {
   BackgroundRequest,
   BackgroundResponse,
+  AdventCalendarStatus,
   BargainMode,
   DailyPickerPool,
   SquadSnapshot,
@@ -216,6 +217,8 @@ export function applyLineupHighlight(
     starCost?: number | null;
     projectedPts?: number | null;
     teamSlug?: string | null;
+    cardEdition?: string | null;
+    powerMultiplier?: number | null;
   }>,
   options?: { targetUrl?: string; autoHighlightFirst?: boolean },
 ): Promise<boolean> {
@@ -285,7 +288,7 @@ export function connectProgressPort(
   onSwitchTab?: (
     tab: "collections" | "craft" | "lineups" | "bargains" | "gallery",
     mode?: "pro" | "set",
-    subTab?: "daily" | "packs" | "overview",
+    subTab?: "daily" | "packs" | "overview" | "upgrades",
   ) => void,
   onEssenceUpdated?: (balances: EssenceBalances, commonEssence?: number) => void,
   onWalletUpdated?: (wallet: WalletBalanceInfo) => void,
@@ -305,7 +308,7 @@ export function connectProgressPort(
     result?: ScanResult;
     tab?: "collections" | "craft" | "lineups" | "bargains" | "gallery";
     mode?: "pro" | "set";
-    subTab?: "daily" | "packs" | "overview";
+    subTab?: "daily" | "packs" | "overview" | "upgrades";
     essenceByRarity?: EssenceBalances;
     commonEssence?: number;
     walletBalance?: WalletBalanceInfo;
@@ -618,5 +621,20 @@ export function syncWrappedActivity(
     username,
     currency,
     forceRefresh,
+  });
+}
+
+export function syncAccountStateFromTabs(): Promise<{
+  synced: boolean;
+  cooldownsUpdated: number;
+}> {
+  return sendBackground<{ synced: boolean; cooldownsUpdated: number }>({
+    type: "SYNC_ACCOUNT_STATE_FROM_TABS",
+  });
+}
+
+export function getAdventStatus(): Promise<AdventCalendarStatus | null> {
+  return sendBackground<AdventCalendarStatus | null>({
+    type: "GET_ADVENT_STATUS",
   });
 }
