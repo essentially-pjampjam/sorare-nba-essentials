@@ -204,23 +204,27 @@ export function DuplicateAdvisorSection({
                 {p === "pro" ? "Pro cards (sell)" : "Set cards (scrap)"}
               </button>
             ))}
-          <span className="text-[10px] text-slate-400">Keep per player:</span>
-          {[1, 2, 3].map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => setKeepN((k) => ({ ...k, [pool]: n }))}
-              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
-                keepN[pool] === n
-                  ? pool === "pro"
-                    ? "border-sky-300/60 bg-sky-500/20 text-sky-100"
-                    : "border-set-300/60 bg-set-500/25 text-set-200"
-                  : "border-white/10 text-slate-400"
-              }`}
-            >
-              {n}
-            </button>
-          ))}
+          {(pool === "pro" || keepStrategy === "smart_default") && (
+            <>
+              <span className="text-[10px] text-slate-400">Keep per player:</span>
+              {[1, 2, 3].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setKeepN((k) => ({ ...k, [pool]: n }))}
+                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                    keepN[pool] === n
+                      ? pool === "pro"
+                        ? "border-sky-300/60 bg-sky-500/20 text-sky-100"
+                        : "border-set-300/60 bg-set-500/25 text-set-200"
+                      : "border-white/10 text-slate-400"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </>
+          )}
         </div>
 
         {pool === "common" && (
@@ -355,10 +359,26 @@ export function DuplicateAdvisorSection({
         )}
 
         <div className="text-[10px] text-slate-400">
-          Keeps the best {keepN[pool]} cop{keepN[pool] === 1 ? "y" : "ies"} of each player
-          {pool === "common" && smartStarterKeep ? " (1 for bench, up to 2 for starters)" : ""} plus
-          every Holo / Legendary{scrapExcessShiny && pool === "common" ? " (and up to 2 Shiny)" : " / Shiny"},
-          sealed and in-lineup card. Extra copies of injured or young / rookie players are on{" "}
+          {pool === "common" && keepStrategy === "keep_one_best" ? (
+            <>
+              Keeps only the single best copy (plus Holo / Legendary, sealed and in-lineup cards) per
+              player, scrapping extras.
+            </>
+          ) : pool === "common" && keepStrategy === "keep_boosted_only" ? (
+            <>
+              Keeps +5% Shiny / Holo / Legendary / boosted copies and always protects at least 1 copy per
+              player so collection coverage is never lost; extra unboosted copies flag to scrap.
+            </>
+          ) : (
+            <>
+              Keeps the best {keepN[pool]} cop{keepN[pool] === 1 ? "y" : "ies"} of each player
+              {pool === "common" && smartStarterKeep ? " (1 for bench, up to 2 for starters)" : ""} plus
+              every Holo / Legendary
+              {scrapExcessShiny && pool === "common" ? " (and up to 2 Shiny)" : " / Shiny"}, sealed and
+              in-lineup card.
+            </>
+          )}{" "}
+          Extra copies of injured, DNP-dropped stars, or young / rookie players are on{" "}
           <span className="font-semibold text-slate-200">Hold</span>. Checked {cardCount} cards.
           {pool === "pro" ? " Prices are the lowest Instant Buy listing." : ""}
         </div>

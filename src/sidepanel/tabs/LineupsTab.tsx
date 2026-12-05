@@ -107,7 +107,13 @@ import type {
   WalletBalanceInfo,
   DailyPickerPool,
 } from "../../shared/types";
-import { applyLineupHighlight, getAdventStatus, getDailyPickerPool, openInActiveTab } from "../api";
+import {
+  applyLineupHighlight,
+  getAdventStatus,
+  getDailyPickerPool,
+  openInActiveTab,
+  syncAccountStateFromTabs,
+} from "../api";
 import { HeadToHeadCompareBox } from "../components/HeadToHeadCompareBox";
 import { PlayerCardRow } from "../components/PlayerCardRow";
 import { formatMoney } from "../utils/format";
@@ -394,10 +400,38 @@ export function LineupsTab({
     }
   };
 
+  const [xpSyncBusy, setXpSyncBusy] = useState(false);
+  const effectiveRarityXp =
+    walletBalance?.xpReserveByRarity?.[activeRarity] ?? walletBalance?.energyAmount ?? null;
+
   const [adventStatus, setAdventStatus] = useState<AdventCalendarStatus | null>(null);
   useEffect(() => {
     getAdventStatus().then(setAdventStatus).catch(() => {});
   }, [gallery?.fetchedAt]);
+
+  useEffect(() => {
+    const onStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName !== "local") return;
+      if (changes.jamassist_advent_status_v1?.newValue) {
+        setAdventStatus(changes.jamassist_advent_status_v1.newValue as AdventCalendarStatus);
+      }
+    };
+    try {
+      chrome.storage?.onChanged?.addListener(onStorageChange);
+    } catch {
+      // Ignore in SSR / test environments
+    }
+    return () => {
+      try {
+        chrome.storage?.onChanged?.removeListener(onStorageChange);
+      } catch {
+        // Ignore
+      }
+    };
+  }, []);
 
   const [setSubTab, setSetSubTab] = useState<"daily" | "solo_squad" | "packs">(() => {
     try {
@@ -1202,11 +1236,27 @@ export function LineupsTab({
                 <span className="font-semibold text-amber-100">
                   XP Reserve:{" "}
                   <strong className="tabular-nums text-amber-300">
-                    {typeof (energyBalance ?? walletBalance?.energyAmount) === "number"
-                      ? `${Math.floor((energyBalance ?? walletBalance?.energyAmount) as number).toLocaleString()} XP`
+                    {typeof (energyBalance ?? effectiveRarityXp) === "number"
+                      ? `${Math.floor((energyBalance ?? effectiveRarityXp) as number).toLocaleString()} XP`
                       : "Open Sorare to sync"}
                   </strong>
                 </span>
+                <button
+                  type="button"
+                  disabled={xpSyncBusy}
+                  onClick={() => {
+                    if (xpSyncBusy) return;
+                    setXpSyncBusy(true);
+                    void syncAccountStateFromTabs()
+                      .catch(() => undefined)
+                      .finally(() => setXpSyncBusy(false));
+                  }}
+                  title="Sync XP Reserve, Gems, Cooldowns & Credits from open Sorare tab"
+                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-[#0b101b] text-slate-400 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
+                  aria-label="Sync XP Reserve from Sorare tab"
+                >
+                  <RefreshCw className={`h-2.5 w-2.5 ${xpSyncBusy ? "animate-spin" : ""}`} />
+                </button>
                 {(() => {
                   const now = Date.now();
                   const cdCount = gallery.cards.filter(
@@ -1809,9 +1859,14 @@ export function LineupsTab({
 
       {/* Optimal Entry Disclosure + Recommended Competition Priority */}
       {formatRec && (
-        <div id="sec-entry" className="rounded-2xl border border-white/8 bg-[#101829] p-3">
-          <div className="flex items-start justify-between gap-2">
+        <details
+          id="sec-entry"
+          open={currentLineupComparisons.length === 0}
+          className="cascade-section rounded-2xl border border-white/8 bg-[#101829] p-3"
+        >
+          <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
             <div className="flex items-start gap-2">
+              <ChevronRight className="cascade-chevron mt-1.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
               <div className="mt-0.5 rounded-lg bg-sky-500/20 p-1.5 text-sky-300">
                 <SlidersHorizontal className="h-4 w-4" />
               </div>
@@ -1847,13 +1902,17 @@ export function LineupsTab({
             {format !== formatRec.recommendedFormat && (
               <button
                 type="button"
-                onClick={() => setFormat(formatRec.recommendedFormat)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFormat(formatRec.recommendedFormat);
+                }}
                 className="shrink-0 rounded-lg bg-sky-400 px-2.5 py-1 text-[10px] font-semibold text-slate-950 hover:bg-sky-300"
               >
                 Switch
               </button>
             )}
-          </div>
+          </summary>
           {formatRec.candidates.length > 1 && (
             <div className="mt-2 overflow-x-auto">
               <table className="w-full text-[10px] tabular-nums text-slate-300">
@@ -1922,7 +1981,7 @@ export function LineupsTab({
               })()}
             </div>
           )}
-        </div>
+        </details>
       )}
         </div>
 
@@ -4253,7 +4312,7 @@ export function LineupsTab({
             openLineupContexts={openLineupBoostContexts}
             generatedLineupContexts={generatedLineupBoostContexts}
             savedEnergyBalance={energyBalance}
-            detectedEnergyAmount={walletBalance?.energyAmount ?? null}
+            detectedEnergyAmount={effectiveRarityXp}
             activeRarity={activeRarity}
             onUpdateEnergyBalance={onUpdateEnergyBalance}
           />

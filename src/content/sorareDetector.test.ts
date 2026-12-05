@@ -8,6 +8,7 @@ import {
   computeOverlayPillFitScale,
   computeTopBarDockPlacement,
   extractCardSlugFromTextOrHref,
+  extractEditionTierFromString,
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
   formatDisplayPlayerName,
@@ -1714,5 +1715,11 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(shouldHideUnselectedScrapCards(0, 20)).toBe(false);
     expect(shouldHideUnselectedScrapCards(5, 0)).toBe(false);
     expect(shouldHideUnselectedScrapCards(3, 17)).toBe(true);
+
+    expect(extractEditionTierFromString("divination_legendary_base")).toBe("legendary");
+    expect(extractEditionTierFromString("divination_holo_eclipse")).toBe("holo");
+    expect(extractEditionTierFromString("divination_shiny_base")).toBe("shiny");
+    expect(extractEditionTierFromString("divination_standard_base")).toBe("standard");
+    expect(extractEditionTierFromString("")).toBe("");
   });
 });

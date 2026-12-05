@@ -2549,3 +2549,16 @@ export function parseCollectQuestRowText(rawText: string): ParsedCollectModalRow
     ...(rewardEssence !== undefined ? { rewardEssence } : {}),
   };
 }
+
+/** Normalizes a card edition label or slug into Sorare's edition tier token. */
+export function extractEditionTierFromString(
+  raw?: string | null,
+): "legendary" | "holo" | "shiny" | "standard" | "" {
+  const clean = (raw ?? "").trim().toLowerCase();
+  if (!clean) return "";
+  if (clean.includes("legendary") || clean.includes("mythic")) return "legendary";
+  if (clean.includes("holo")) return "holo";
+  if (clean.includes("shiny")) return "shiny";
+  if (clean.includes("standard")) return "standard";
+  return "";
+}

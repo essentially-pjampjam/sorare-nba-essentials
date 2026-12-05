@@ -11,6 +11,7 @@ import {
   computeTopBarDockPlacement,
   extractBoostBonusPctFromText,
   extractCardSlugFromTextOrHref,
+  extractEditionTierFromString,
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
   extractScrapEssenceFromTileText,
@@ -36,6 +37,7 @@ import {
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
+  lastDailyResetMs,
   toggleManualCompletion,
   type DailyManualCompletionState,
 } from "../calculators/dailyChecklistMath";
@@ -391,7 +393,9 @@ import type {
       const hrefAttr = btn.getAttribute("href") || "";
       const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`;
       const hasGemSvg = Boolean(
-        btn.querySelector('linearGradient[id*="gem" i], svg[class*="gem" i], path[fill*="#60a5fa" i]') ||
+        btn.querySelector(
+          'linearGradient[id*="gem" i], svg[class*="gem" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#16a34a" i], path[fill*="#4ade80" i], path[fill*="#059669" i], path[fill*="#60a5fa" i]',
+        ) ||
           /\bgems?\b/i.test(ariaTitle) ||
           /\/gems?\b/i.test(hrefAttr),
       );
@@ -404,11 +408,13 @@ import type {
           }
         }
       }
-      const hasEnergySvg = Boolean(
-        btn.querySelector(
-          'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
-        ),
-      );
+      const hasEnergySvg =
+        !(isSetModePage() && hasGemSvg) &&
+        Boolean(
+          btn.querySelector(
+            'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
+          ),
+        );
       if (
         hasEnergySvg ||
         /\/(energy|xp)\b/i.test(hrefAttr) ||
@@ -955,6 +961,7 @@ import type {
   let storedShopStatus: SetShopStatus | null = null;
   let storedManualDailyState: DailyManualCompletionState | null = null;
   let storedAdventStatus: import("../shared/types").AdventCalendarStatus | null = null;
+  let storedPickerEligible: { resetMs: number; countsByKey: Record<string, number> } | null = null;
   let dailyPanelFilter: "all" | "set" | "pro" = "all";
   let dailyPanelOpen = false;
   let launcherMinimized = false;
@@ -1168,6 +1175,7 @@ import type {
         "picker_missions_v1",
         "set_shop_status_v1",
         "jamassist_advent_status_v1",
+        "jamassist_picker_eligible_v1",
         DAILY_MANUAL_STORAGE_KEY,
       ],
       (raw) => {
@@ -1182,6 +1190,12 @@ import type {
         if (raw?.jamassist_advent_status_v1 && typeof raw.jamassist_advent_status_v1 === "object") {
           storedAdventStatus =
             raw.jamassist_advent_status_v1 as import("../shared/types").AdventCalendarStatus;
+        }
+        if (raw?.jamassist_picker_eligible_v1 && typeof raw.jamassist_picker_eligible_v1 === "object") {
+          storedPickerEligible = raw.jamassist_picker_eligible_v1 as {
+            resetMs: number;
+            countsByKey: Record<string, number>;
+          };
         }
         if (raw?.[DAILY_MANUAL_STORAGE_KEY] && typeof raw[DAILY_MANUAL_STORAGE_KEY] === "object") {
           storedManualDailyState = raw[DAILY_MANUAL_STORAGE_KEY] as DailyManualCompletionState;
@@ -1214,6 +1228,13 @@ import type {
       if (changes.jamassist_advent_status_v1?.newValue) {
         storedAdventStatus =
           changes.jamassist_advent_status_v1.newValue as import("../shared/types").AdventCalendarStatus;
+        renderDailyChecklistOverlay();
+      }
+      if (changes.jamassist_picker_eligible_v1?.newValue) {
+        storedPickerEligible = changes.jamassist_picker_eligible_v1.newValue as {
+          resetMs: number;
+          countsByKey: Record<string, number>;
+        };
         renderDailyChecklistOverlay();
       }
       if (changes[DAILY_MANUAL_STORAGE_KEY]?.newValue) {
@@ -1286,11 +1307,16 @@ import type {
       return;
     }
 
+    const freshEligibleMap =
+      storedPickerEligible && storedPickerEligible.resetMs >= lastDailyResetMs()
+        ? storedPickerEligible.countsByKey
+        : undefined;
     const allItems = buildDailyChecklistItems({
       shopStatus: storedShopStatus,
       pickerMissions: storedPickerMissions,
       manualState: storedManualDailyState,
       adventStatus: storedAdventStatus,
+      eligibleOwnedByTaskKey: freshEligibleMap,
     });
     const pendingItems = allItems.filter((it) => !it.done);
 
@@ -3281,28 +3307,38 @@ import type {
     powerMultiplier?: number | null;
   }
 
-  function extractEditionTierFromString(
-    raw?: string | null,
-  ): "legendary" | "holo" | "shiny" | "standard" | "" {
-    const clean = (raw ?? "").trim().toLowerCase();
-    if (!clean) return "";
-    if (clean.includes("legendary") || clean.includes("mythic")) return "legendary";
-    if (clean.includes("holo")) return "holo";
-    if (clean.includes("shiny")) return "shiny";
-    if (clean.includes("standard")) return "standard";
-    return "";
-  }
-
   let lastDrawerStampAt = 0;
-  function requestDrawerCellStamp(): void {
+  let pendingDrawerStamp: Promise<number> | null = null;
+  function requestDrawerCellStamp(): Promise<number> {
     const now = Date.now();
-    if (now - lastDrawerStampAt < 350) return;
+    if (pendingDrawerStamp) return pendingDrawerStamp;
+    if (now - lastDrawerStampAt < 350) return Promise.resolve(0);
     lastDrawerStampAt = now;
-    try {
-      chrome.runtime.sendMessage({ type: "STAMP_DRAWER_CARD_CELLS" });
-    } catch {
-      // Ignore
-    }
+    pendingDrawerStamp = new Promise<number>((resolve) => {
+      let settled = false;
+      const done = (count: number) => {
+        if (settled) return;
+        settled = true;
+        pendingDrawerStamp = null;
+        resolve(count);
+      };
+      const timer = window.setTimeout(() => done(0), 400);
+      try {
+        chrome.runtime.sendMessage({ type: "STAMP_DRAWER_CARD_CELLS" }, (res) => {
+          window.clearTimeout(timer);
+          void chrome.runtime.lastError;
+          const cnt =
+            res && typeof res === "object" && typeof (res as { data?: unknown }).data === "number"
+              ? ((res as { data: number }).data)
+              : 0;
+          done(cnt);
+        });
+      } catch {
+        window.clearTimeout(timer);
+        done(0);
+      }
+    });
+    return pendingDrawerStamp;
   }
 
   function clearActiveTileHighlight(): void {
@@ -3878,6 +3914,83 @@ import type {
       if (stepBusy) return;
       clearStepTimers();
 
+      const scheduleRetryLoop = () => {
+        if (!document.getElementById("jamassist-lineup-hud")) {
+          stepBusy = false;
+          return;
+        }
+        const searchInput = findDrawerSearchInput();
+        stepBusy = true;
+        fillNextBtn.textContent = "Loading cards...";
+        syncActiveRow();
+
+        if (searchInput) {
+          setReactInputValue(searchInput, slot.playerName);
+          statusEl.textContent = `Searching "${slot.playerName}"...`;
+        } else {
+          statusEl.textContent = `Waiting for ${slot.playerName} card list...`;
+        }
+
+        let attempts = 0;
+        const maxAttempts = 16; // ~3.2s total (16 * 200ms)
+        let typedInSearch = Boolean(searchInput);
+
+        const retryFind = async () => {
+          if (!document.getElementById("jamassist-lineup-hud")) {
+            stepBusy = false;
+            return;
+          }
+          attempts += 1;
+          if (!typedInSearch) {
+            const lateInput = findDrawerSearchInput();
+            if (lateInput) {
+              setReactInputValue(lateInput, slot.playerName);
+              typedInSearch = true;
+              statusEl.textContent = `Searching "${slot.playerName}"...`;
+            }
+          }
+          if (!isDrawerLoadingCards() || attempts >= 3) {
+            await requestDrawerCellStamp();
+            if (!document.getElementById("jamassist-lineup-hud")) {
+              stepBusy = false;
+              return;
+            }
+            const delayedTile = findCardTile(slot);
+            if (delayedTile) {
+              highlightTile(delayedTile);
+              if (andClick) {
+                fillNextBtn.textContent = "Placing...";
+                delayedTile.click();
+                waitForPlacementConfirm(delayedTile, slot.playerName, () => {
+                  onSuccess?.();
+                  syncActiveRow();
+                });
+              } else {
+                stepBusy = false;
+                syncActiveRow();
+                statusEl.textContent = `Highlighted ${slot.playerName}.`;
+              }
+              return;
+            }
+          }
+          if (attempts < maxAttempts) {
+            const tId = window.setTimeout(() => void retryFind(), 200);
+            activeTimers.push(tId);
+          } else {
+            stepBusy = false;
+            const failMsg = typedInSearch
+              ? `Card "${slot.playerName}" not found in this drawer.`
+              : `Open a Sorare slot drawer for ${slot.playerName} first.`;
+            statusEl.textContent = failMsg;
+            onFail?.(failMsg);
+            syncActiveRow();
+          }
+        };
+
+        const initId = window.setTimeout(() => void retryFind(), 200);
+        activeTimers.push(initId);
+      };
+
       const searchInput = findDrawerSearchInput();
       const targetNorm = normalizeNameForMatch(slot.playerName);
       const currentInputNorm = searchInput ? normalizeNameForMatch(searchInput.value) : "";
@@ -3889,89 +4002,35 @@ import type {
       );
 
       // Only accept an immediate match when the drawer is not actively loading and does not hold
-      // a stale search filter from the previous slot.
+      // a stale search filter from the previous slot. Wait for React-fiber edition stamping first.
       if (!hasStaleFilter && !isDrawerLoadingCards()) {
-        requestDrawerCellStamp();
-        const immediateTile = findCardTile(slot);
-        if (immediateTile) {
-          highlightTile(immediateTile);
-          if (andClick) {
-            stepBusy = true;
-            fillNextBtn.textContent = "Placing...";
-            syncActiveRow();
-            immediateTile.click();
-            waitForPlacementConfirm(immediateTile, slot.playerName, () => {
-              onSuccess?.();
-              syncActiveRow();
-            });
-          } else {
-            statusEl.textContent = `Highlighted ${slot.playerName}.`;
-          }
-          return;
-        }
-      }
-
-      stepBusy = true;
-      fillNextBtn.textContent = "Loading cards...";
-      syncActiveRow();
-
-      if (searchInput) {
-        setReactInputValue(searchInput, slot.playerName);
-        statusEl.textContent = `Searching "${slot.playerName}"...`;
-      } else {
-        statusEl.textContent = `Waiting for ${slot.playerName} card list...`;
-      }
-
-      let attempts = 0;
-      const maxAttempts = 16; // ~3.2s total (16 * 200ms)
-      let typedInSearch = Boolean(searchInput);
-
-      const retryFind = () => {
-        attempts += 1;
-        if (!typedInSearch) {
-          const lateInput = findDrawerSearchInput();
-          if (lateInput) {
-            setReactInputValue(lateInput, slot.playerName);
-            typedInSearch = true;
-            statusEl.textContent = `Searching "${slot.playerName}"...`;
-          }
-        }
-        if (!isDrawerLoadingCards() || attempts >= 3) {
-          requestDrawerCellStamp();
-          const delayedTile = findCardTile(slot);
-          if (delayedTile) {
-            highlightTile(delayedTile);
+        stepBusy = true;
+        void requestDrawerCellStamp().then(() => {
+          stepBusy = false;
+          if (!document.getElementById("jamassist-lineup-hud")) return;
+          const immediateTile = findCardTile(slot);
+          if (immediateTile) {
+            highlightTile(immediateTile);
             if (andClick) {
+              stepBusy = true;
               fillNextBtn.textContent = "Placing...";
-              delayedTile.click();
-              waitForPlacementConfirm(delayedTile, slot.playerName, () => {
+              syncActiveRow();
+              immediateTile.click();
+              waitForPlacementConfirm(immediateTile, slot.playerName, () => {
                 onSuccess?.();
                 syncActiveRow();
               });
             } else {
-              stepBusy = false;
-              syncActiveRow();
               statusEl.textContent = `Highlighted ${slot.playerName}.`;
             }
             return;
           }
-        }
-        if (attempts < maxAttempts) {
-          const tId = window.setTimeout(retryFind, 200);
-          activeTimers.push(tId);
-        } else {
-          stepBusy = false;
-          const failMsg = typedInSearch
-            ? `Card "${slot.playerName}" not found in this drawer.`
-            : `Open a Sorare slot drawer for ${slot.playerName} first.`;
-          statusEl.textContent = failMsg;
-          onFail?.(failMsg);
-          syncActiveRow();
-        }
-      };
+          scheduleRetryLoop();
+        });
+        return;
+      }
 
-      const initId = window.setTimeout(retryFind, 200);
-      activeTimers.push(initId);
+      scheduleRetryLoop();
     }
 
     resolvedSlots.forEach((slot) => {

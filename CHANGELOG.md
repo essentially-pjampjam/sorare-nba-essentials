@@ -2,6 +2,15 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp3 (2026-12-05)
+
+Fixed & Polished:
+- Green Set Gems Pill & Header Layout (`App.tsx`, `sorareDetector.ts`): moved Set Gems onto the Set Essence progress bar row with Sorare's emerald green Gem icon (eliminating 6th-column squishing) and expanded Sorare green Gem SVG detection so Set Gems never clash with XP Reserve.
+- Async Auto-Select Edition Stamping (`sorareDetector.ts`, `sorareDomParser.ts`): `locateSlot()` now awaits React-fiber drawer cell stamping before choosing card tiles, fixing race-condition Standard fallbacks when selecting Holo/Shiny/Legendary slots.
+- Reactive Market Credits & Cross-Currency FX (`creditOptimizerMath.ts`, `BargainsTab.tsx`): Market Credits now hydrate reactively after mount, align cross-currency `EUR <-> USD` listings & secondary floors accurately, and show a 1-click pre-scan prompt when synced credits are present.
+- Live Cooldowns, Per-Rarity XP Reserve, Advent Live Sync & Pick'ems Bridge (`App.tsx`, `LineupsTab.tsx`, `DailyPlayHub.tsx`, `sorareDetector.ts`): wired `xpReserveByRarity` + inline XP sync button in Overview, subscribed cleanly to live storage updates for Advent doors and card XP Boost cooldowns, collapsed `Recommended Entry` when open lineups are present, and bridged owned-eligible Daily Pick'ems counts to on-page Dailies.
+- Set Duplicate Advisor UI & Cleanup (`DuplicateAdvisorSection.tsx`, `duplicateAdvisorMath.ts`, `CHROMEWEBSTORE.md`): hid irrelevant `Keep per player` numeric buttons in `Keep 1 Best` / `Boosted Only` modes, matched explanatory copy to each strategy, removed unused `skipLowValueInjured` option, and updated `CHROMEWEBSTORE.md` for `3.1.1`.
+
 ## 3.1.1-exp2 (2026-12-05)
 
 Added & Fixed:

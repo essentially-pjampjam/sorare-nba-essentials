@@ -258,8 +258,6 @@ export function buildDuplicateAdvice(
     smartStarterKeep?: boolean;
     /** Optional protective cap for Shiny copies (e.g. 2 -> flags 3rd+ Shiny for scrap). Null/undefined = never scrap Shiny. */
     scrapExcessShinyCap?: number | null;
-    /** When true, skips holding/scrapping low-value (<=20E) injured cards separately with a clear trap warning. */
-    skipLowValueInjured?: boolean;
     /** Preset strategy overriding default copy counts in Set mode. */
     keepStrategy?: SetKeepStrategy;
     /** Protect injured and DNP-tier-dropped stars from being scrapped at 5E-20E across all strategies (default true). */

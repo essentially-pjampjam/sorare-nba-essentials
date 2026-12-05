@@ -621,7 +621,7 @@ export function App() {
           | {
               tab?: ActiveTab;
               mode?: "pro" | "set";
-              subTab?: "daily" | "packs" | "overview";
+              subTab?: "daily" | "packs" | "overview" | "upgrades";
             }
           | undefined;
         const resolvedTab = urlTab ?? pendingNav?.tab ?? pendingTab;
@@ -682,6 +682,29 @@ export function App() {
       )?.ownCardTags;
       if (updatedTags && typeof updatedTags === "object") {
         setSettings((prev) => ({ ...prev, cardTags: updatedTags }));
+      }
+      const updatedCooldowns = changes.jamassist_card_cooldowns_v1?.newValue as
+        | Record<string, { label: string; expiresAtMs: number }>
+        | undefined;
+      if (updatedCooldowns && typeof updatedCooldowns === "object") {
+        const now = Date.now();
+        setGalleryResult((prev) => {
+          if (!prev) return prev;
+          let changed = false;
+          const nextCards = prev.cards.map((c) => {
+            const cd = updatedCooldowns[c.slug.toLowerCase()];
+            if (cd && cd.expiresAtMs > now && c.boostCooldownUntilMs !== cd.expiresAtMs) {
+              changed = true;
+              return {
+                ...c,
+                boostCooldownUntilMs: cd.expiresAtMs,
+                boostCooldownLabel: cd.label,
+              };
+            }
+            return c;
+          });
+          return changed ? { ...prev, cards: nextCards } : prev;
+        });
       }
     };
     try {
@@ -1521,56 +1544,22 @@ export function App() {
                 );
               })}
               {playMode === "set" ? (
-                <div className="flex min-w-0 items-center gap-1">
-                  <div
-                    className="glass-pill flex h-7 min-w-0 flex-1 items-center gap-1 rounded-lg px-1.5"
-                    title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
-                  >
-                    <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
-                    <input
-                      type="number"
-                      min={0}
-                      max={50000}
-                      step={1}
-                      placeholder="--"
-                      value={typeof settings.commonEssence === "number" ? settings.commonEssence : ""}
-                      onChange={(e) => handleCommonEssenceChange(e.target.value)}
-                      className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 placeholder-slate-400 focus:outline-none"
-                      aria-label="Current Set Essence balance"
-                    />
-                  </div>
-                  <div
-                    className="glass-pill flex h-7 w-14 shrink-0 items-center gap-1 rounded-lg px-1.5"
-                    title="Set Gems (auto-syncs from sorare.com Set header/Apollo cache, or click to type)"
-                  >
-                    <Gem className="h-3 w-3 shrink-0 text-sky-300" />
-                    <input
-                      type="number"
-                      min={0}
-                      max={1000000}
-                      step={1}
-                      placeholder="--"
-                      value={
-                        typeof settings.walletBalance?.gemsAmount === "number"
-                          ? settings.walletBalance.gemsAmount
-                          : ""
-                      }
-                      onChange={(e) => {
-                        const raw = e.target.value.trim();
-                        const parsed = raw === "" ? null : Math.max(0, Math.round(Number(raw) || 0));
-                        const prev = settings.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
-                        void updateSettings({
-                          walletBalance: {
-                            ...prev,
-                            gemsAmount: parsed,
-                            updatedAt: Date.now(),
-                          },
-                        });
-                      }}
-                      className="w-full min-w-0 bg-transparent text-[10.5px] font-semibold tabular-nums text-sky-100 placeholder-slate-500 focus:outline-none"
-                      aria-label="Current Set Gems balance"
-                    />
-                  </div>
+                <div
+                  className="glass-pill flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5"
+                  title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
+                  <input
+                    type="number"
+                    min={0}
+                    max={50000}
+                    step={1}
+                    placeholder="--"
+                    value={typeof settings.commonEssence === "number" ? settings.commonEssence : ""}
+                    onChange={(e) => handleCommonEssenceChange(e.target.value)}
+                    className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 placeholder-slate-400 focus:outline-none"
+                    aria-label="Current Set Essence balance"
+                  />
                 </div>
               ) : (
                 <div
@@ -1604,24 +1593,58 @@ export function App() {
                 }
               />
               {isSetBar ? (
-                setEssenceGap === 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      selectPlayMode("set");
-                      setActiveTab("lineups");
-                      setSetSubTabNav((prev) => ({ tab: "packs", seq: (prev?.seq ?? 0) + 1 }));
-                    }}
-                    className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-0.5 font-semibold text-emerald-200 transition"
-                    title="Open Set Packs & Mission Advisor"
+                <>
+                  {setEssenceGap === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        selectPlayMode("set");
+                        setActiveTab("lineups");
+                        setSetSubTabNav((prev) => ({ tab: "packs", seq: (prev?.seq ?? 0) + 1 }));
+                      }}
+                      className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-0.5 font-semibold text-emerald-200 transition"
+                      title="Open Set Packs & Mission Advisor"
+                    >
+                      {setPackReadyCount >= 2 ? `${setPackReadyCount}x Packs ready` : "Pack ready"}
+                    </button>
+                  ) : (
+                    <span className="shrink-0 tabular-nums text-slate-400">
+                      {setEssenceGap.toLocaleString()} Essence to {setPackTarget.label}
+                    </span>
+                  )}
+                  <div
+                    className="flex h-5 shrink-0 items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5"
+                    title="Set Gems (auto-syncs from sorare.com Set header/Apollo cache, or click to type)"
                   >
-                    {setPackReadyCount >= 2 ? `${setPackReadyCount}x Packs ready` : "Pack ready"}
-                  </button>
-                ) : (
-                  <span className="shrink-0 tabular-nums text-slate-400">
-                    {setEssenceGap.toLocaleString()} Essence to {setPackTarget.label}
-                  </span>
-                )
+                    <Gem className="h-3 w-3 shrink-0 text-emerald-400" />
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={1}
+                      placeholder="--"
+                      value={
+                        typeof settings.walletBalance?.gemsAmount === "number"
+                          ? settings.walletBalance.gemsAmount
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        const parsed = raw === "" ? null : Math.max(0, Math.round(Number(raw) || 0));
+                        const prev = settings.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+                        void updateSettings({
+                          walletBalance: {
+                            ...prev,
+                            gemsAmount: parsed,
+                            updatedAt: Date.now(),
+                          },
+                        });
+                      }}
+                      className="w-12 min-w-0 bg-transparent text-[10px] font-semibold tabular-nums text-emerald-100 placeholder-emerald-200/50 focus:outline-none"
+                      aria-label="Current Set Gems balance"
+                    />
+                  </div>
+                </>
               ) : (
                 <>
                   {essenceGap === 0 ? (

@@ -1,4 +1,5 @@
 import type { BargainListing, Currency } from "../shared/types";
+import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "./portfolioMath";
 
 export type CreditGoalMode = "resale_profit" | "lineup_upgrade" | "quest_value";
 
@@ -47,11 +48,16 @@ export function evaluateCreditDeals(
     collectionNeedSlugs?: Set<string>;
     secondaryFloorByPlayerSlug?: Record<string, number>;
     minL10?: number;
+    fxEurToUsd?: number;
   },
 ): CreditDealSummary {
   const creditPool = Math.max(0, Math.round(options.creditAmountCents));
   const discountRatio = Math.max(0.01, Math.min(1, (options.discountPct || 50) / 100));
   const minL10 = typeof options.minL10 === "number" ? options.minL10 : 0;
+  const fx =
+    typeof options.fxEurToUsd === "number" && Number.isFinite(options.fxEurToUsd) && options.fxEurToUsd > 0
+      ? options.fxEurToUsd
+      : DEFAULT_EUR_TO_USD;
 
   let excludedSecondaryCount = 0;
   let primaryListingsEligible = 0;
@@ -68,17 +74,22 @@ export function evaluateCreditDeals(
     }
     if ((item.l10 ?? 0) < minL10) continue;
 
+    const itemPriceInTargetCents =
+      item.currency === options.currency
+        ? item.priceCents
+        : convertCardPriceCents(item.priceCents, item.currency, options.currency, fx) ?? item.priceCents;
+
     primaryListingsEligible += 1;
-    const maxCoverForCard = Math.round(item.priceCents * discountRatio);
+    const maxCoverForCard = Math.round(itemPriceInTargetCents * discountRatio);
     const creditUsedCents = Math.min(creditPool, maxCoverForCard);
-    const outOfPocketCents = Math.max(0, item.priceCents - creditUsedCents);
+    const outOfPocketCents = Math.max(0, itemPriceInTargetCents - creditUsedCents);
 
     const floorRef = options.secondaryFloorByPlayerSlug?.[item.playerSlug];
     const resolvedRef =
       typeof floorRef === "number" && floorRef > 0 ? floorRef : null;
     const estimatedRef = resolvedRef === null;
     // Without a live secondary floor or recent sale reference, apply a conservative 15% primary discount haircut.
-    const estResaleRefCents = resolvedRef ?? Math.round(item.priceCents * 0.85);
+    const estResaleRefCents = resolvedRef ?? Math.round(itemPriceInTargetCents * 0.85);
     const estNetResaleCents = Math.round(estResaleRefCents * 0.95);
     const netProfitCents = estNetResaleCents - outOfPocketCents;
     const creditEfficiencyPct =

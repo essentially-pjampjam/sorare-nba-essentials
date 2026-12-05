@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp3",
+    title: "v3.1.1-exp3: Green Set Gems Layout, Async Edition Auto-Select & Reactive Credits",
+    items: [
+      "Moved Set Gems to the Essence progress bar row with Sorare's green Gem icon so the header never clips, and improved green Gem SVG detection.",
+      "Fixed the Auto-Select drawer timing race so Holo, Shiny, and Legendary slots await React-fiber edition stamping before clicking card tiles.",
+      "Made Market Credits hydrate live after scan/sync, added EUR <-> USD cross-currency math, a pre-scan Credits callout, per-rarity XP Reserve + inline Sync button, live Advent/Cooldown updates, cleaner Overview layout, and bridged unfillable Daily Pick'em counts to Dailies.",
+    ],
+  },
+  {
     version: "3.1.1-exp2",
     title: "v3.1.1-exp2: Protect Injured / DNP-Tier Superstars from 5E Scrap Traps",
     items: [

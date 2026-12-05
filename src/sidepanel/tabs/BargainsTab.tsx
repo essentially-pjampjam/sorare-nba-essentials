@@ -13,13 +13,14 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { filterAndRankBargains } from "../../calculators/bargainHunterMath";
 import {
   evaluateCreditDeals,
   type CreditGoalMode,
 } from "../../calculators/creditOptimizerMath";
 import { evaluateStarTierShift } from "../../calculators/lineupOptimizerMath";
+import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
 import { NBA_POSITION_LABELS, RARITY_META } from "../../shared/constants";
 import type {
   BargainMode,
@@ -83,15 +84,26 @@ export function BargainsTab({
   const [firstOwnerEligibleOnly, setFirstOwnerEligibleOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  const fx = gallery?.fxEurToUsd ?? DEFAULT_EUR_TO_USD;
   const detectedCredits = walletBalance?.marketCredits ?? [];
-  const detectedTotalCents = detectedCredits.reduce((sum, c) => sum + c.amountCents, 0);
+  const detectedTotalCents = detectedCredits.reduce(
+    (sum, c) => sum + (convertCardPriceCents(c.amountCents, c.currency, currency, fx) ?? c.amountCents),
+    0,
+  );
   const detectedDefaultPct = detectedCredits[0]?.discountPct ?? 50;
+  const creditManuallyEdited = useRef(false);
   const [useCreditsHelper, setUseCreditsHelper] = useState<boolean>(false);
   const [creditBalanceDraft, setCreditBalanceDraft] = useState<string>(() =>
-    detectedTotalCents > 0 ? String(Math.round(detectedTotalCents / 100)) : "25",
+    detectedTotalCents > 0 ? (detectedTotalCents / 100).toFixed(2).replace(/\.00$/, "") : "25",
   );
   const [creditDiscountPct, setCreditDiscountPct] = useState<number>(() => detectedDefaultPct);
   const [creditGoal, setCreditGoal] = useState<CreditGoalMode>("resale_profit");
+
+  useEffect(() => {
+    if (creditManuallyEdited.current || detectedTotalCents <= 0) return;
+    setCreditBalanceDraft((detectedTotalCents / 100).toFixed(2).replace(/\.00$/, ""));
+    setCreditDiscountPct(detectedDefaultPct);
+  }, [detectedTotalCents, detectedDefaultPct]);
 
   const rarityMeta = RARITY_META[rarity];
 
@@ -112,11 +124,12 @@ export function BargainsTab({
     if (!bargains) return out;
     for (const item of bargains.listings) {
       if (item.isPrimaryOffer || item.saleType === "auction" || item.priceCents === null) continue;
+      const converted = convertCardPriceCents(item.priceCents, item.currency, currency, fx) ?? item.priceCents;
       const prev = out[item.playerSlug];
-      if (prev === undefined || item.priceCents < prev) out[item.playerSlug] = item.priceCents;
+      if (prev === undefined || converted < prev) out[item.playerSlug] = converted;
     }
     return out;
-  }, [bargains]);
+  }, [bargains, currency, fx]);
 
   const creditAmountCents = Math.max(0, Math.round((Number(creditBalanceDraft) || 0) * 100));
   const creditSummary = useMemo(() => {
@@ -137,6 +150,7 @@ export function BargainsTab({
       collectionNeedSlugs,
       secondaryFloorByPlayerSlug: secondaryFloorByPlayer,
       minL10,
+      fxEurToUsd: fx,
     });
   }, [
     useCreditsHelper,
@@ -151,6 +165,7 @@ export function BargainsTab({
     creditGoal,
     collectionNeedSlugs,
     secondaryFloorByPlayer,
+    fx,
   ]);
 
   const creditEvalBySlug = useMemo(() => {
@@ -422,6 +437,28 @@ export function BargainsTab({
     return (
       <div className="space-y-3">
         {sniperWatchlistPanel}
+        {detectedTotalCents > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[10.5px]">
+            <div className="text-amber-100">
+              <strong className="font-semibold">
+                {formatMoney(detectedTotalCents, currency)} in Primary Market Credits synced.
+              </strong>{" "}
+              <span className="text-amber-200/80">Scan 1ST Primary deals to rank flips &amp; lineups.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("primary_instant");
+                setSortBy("price_asc");
+                setUseCreditsHelper(true);
+                onScanBargains("primary_instant", false);
+              }}
+              className="rounded-lg border border-amber-300/60 bg-amber-400/20 px-2.5 py-1 text-[10px] font-bold text-amber-100 hover:bg-amber-400/30"
+            >
+              Scan 1ST &amp; Apply Credits
+            </button>
+          </div>
+        )}
         <div className="rounded-2xl border border-white/8 bg-[#111726] p-6 text-center">
           <TrendingDown className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
           <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
@@ -498,7 +535,9 @@ export function BargainsTab({
                 key={c.id}
                 type="button"
                 onClick={() => {
-                  setCreditBalanceDraft((c.amountCents / 100).toFixed(2).replace(/\.00$/, ""));
+                  const converted = convertCardPriceCents(c.amountCents, c.currency, currency, fx) ?? c.amountCents;
+                  creditManuallyEdited.current = true;
+                  setCreditBalanceDraft((converted / 100).toFixed(2).replace(/\.00$/, ""));
                   setCreditDiscountPct(c.discountPct);
                   setUseCreditsHelper(true);
                 }}
@@ -518,7 +557,10 @@ export function BargainsTab({
               min={0}
               step={1}
               value={creditBalanceDraft}
-              onChange={(e) => setCreditBalanceDraft(e.target.value)}
+              onChange={(e) => {
+                creditManuallyEdited.current = true;
+                setCreditBalanceDraft(e.target.value);
+              }}
               className="w-14 bg-transparent text-right font-semibold tabular-nums text-amber-300 focus:outline-none"
               aria-label="Market Credit balance"
             />
@@ -527,7 +569,10 @@ export function BargainsTab({
             <button
               key={pct}
               type="button"
-              onClick={() => setCreditDiscountPct(pct)}
+              onClick={() => {
+                creditManuallyEdited.current = true;
+                setCreditDiscountPct(pct);
+              }}
               className={`rounded-lg border px-2 py-0.5 font-semibold ${
                 creditDiscountPct === pct
                   ? "border-amber-400/60 bg-amber-400/20 text-amber-200"

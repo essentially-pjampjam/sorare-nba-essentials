@@ -156,4 +156,27 @@ describe("evaluateCreditDeals", () => {
     expect(byQuest.deals[0].listing.cardSlug).toBe("quest-hit");
     expect(byQuest.deals[0].questMatchCount).toBe(3);
   });
+
+  it("converts USD primary listings into EUR credit currency using fxEurToUsd", () => {
+    const usdPrimary = makeListing("usd-prim", {
+      playerSlug: "usd-star",
+      currency: "USD",
+      priceCents: 1100, // $11.00 = €10.00 at 1.10 FX
+    });
+
+    const summary = evaluateCreditDeals([usdPrimary], {
+      creditAmountCents: 2000, // €20 EUR credit
+      discountPct: 50,
+      currency: "EUR",
+      goal: "resale_profit",
+      secondaryFloorByPlayerSlug: { "usd-star": 950 }, // €9.50 secondary floor in EUR
+      fxEurToUsd: 1.1,
+    });
+
+    expect(summary.deals).toHaveLength(1);
+    expect(summary.deals[0].creditUsedCents).toBe(500);
+    expect(summary.deals[0].outOfPocketCents).toBe(500);
+    expect(summary.deals[0].estNetResaleCents).toBe(903);
+    expect(summary.deals[0].netProfitCents).toBe(403);
+  });
 });
