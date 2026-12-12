@@ -107,6 +107,10 @@ export function buildProPlayUrl(): string {
   return `${SORARE_ORIGIN}/nba/play`;
 }
 
+export function buildCraftUrl(): string {
+  return `${SORARE_ORIGIN}/nba/card-factory`;
+}
+
 export function buildProLineupsUrl(): string {
   return `${SORARE_ORIGIN}/nba/lineups/pro`;
 }

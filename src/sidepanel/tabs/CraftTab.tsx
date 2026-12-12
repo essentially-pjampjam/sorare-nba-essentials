@@ -1,11 +1,13 @@
 import {
   ArrowDown,
   ArrowUp,
+  ChevronRight,
   DollarSign,
   ExternalLink,
   Layers,
   Loader2,
   RotateCcw,
+  Shuffle,
   Sparkles,
   TrendingUp,
   Trophy,
@@ -14,22 +16,29 @@ import {
 import { useMemo, useState } from "react";
 import {
   DEFAULT_CRAFT_CLUES,
+  evaluateCraftDrawDecisions,
   evaluateCraftPool,
+  evaluateShuffleDecision,
   recommendBestCraftClue,
 } from "../../calculators/craftAdvisorMath";
 import { normalizePlayerName } from "../../calculators/lineupOptimizerMath";
 import {
+  NBA_DIVISIONS,
+  NBA_DIVISION_LABELS,
   NBA_POSITION_LABELS,
   QUALITY_TIERS,
   QUALITY_TIER_META,
   RARITY_META,
 } from "../../shared/constants";
+import { buildCraftUrl } from "../../shared/routes";
 import type {
   CardQualityTier,
   CraftClueFilter,
+  CraftDrawType,
   CraftPoolResult,
   Currency,
   InjuryReportEntry,
+  NbaDivision,
   NbaPosition,
   Rarity,
 } from "../../shared/types";
@@ -37,6 +46,13 @@ import { openInActiveTab } from "../api";
 import { formatMoney } from "../utils/format";
 
 type CraftSortField = "tier" | "pullChance" | "floor" | "l10" | "supply" | "name";
+
+const DRAW_TYPE_OPTIONS: Array<{ id: CraftDrawType; label: string; hint: string }> = [
+  { id: "standard", label: "Standard (10)", hint: "Normal 10-card draw across Tiers 0-5 (75% of crafts)" },
+  { id: "special_t2_plus", label: "Special T2+", hint: "All 10 cards guaranteed Tier 2 (Key) or better" },
+  { id: "special_aim_star", label: "Aim for Star", hint: "At least 1 Tier 0 (Star/Icon) guaranteed in the 10-card draw" },
+  { id: "special_full_star", label: "Full Star (T1+)", hint: "All 10 cards guaranteed Tier 1 or Tier 0" },
+];
 
 interface CraftTabProps {
   craftPool: CraftPoolResult | null;
@@ -46,6 +62,9 @@ interface CraftTabProps {
   isPricing: boolean;
   collectionNeedSlugs: Set<string>;
   injuriesByName?: Record<string, InjuryReportEntry>;
+  essenceBalance?: number;
+  craftThreshold?: number;
+  cluesCount?: number | null;
   onLoadPool: (forceRefresh?: boolean) => void;
   onPriceTopCandidates: (playerSlugs: string[]) => void;
 }
@@ -69,14 +88,26 @@ export function CraftTab({
   isPricing,
   collectionNeedSlugs,
   injuriesByName = {},
+  essenceBalance,
+  craftThreshold = 1000,
+  cluesCount = null,
   onLoadPool,
   onPriceTopCandidates,
 }: CraftTabProps) {
   const [clues, setClues] = useState<CraftClueFilter>(DEFAULT_CRAFT_CLUES);
   const [sortField, setSortField] = useState<CraftSortField>("tier");
   const [sortAsc, setSortAsc] = useState<boolean>(true);
+  const [keep5CostDraft, setKeep5CostDraft] = useState<string>("1000");
+  const [pulledFloorDraft, setPulledFloorDraft] = useState<string>("2.50");
+  const [missedFloorsDraft, setMissedFloorsDraft] = useState<string>("12, 8, 5, 3, 2, 1.5, 1, 1, 1");
+  const [shuffleCostDraft, setShuffleCostDraft] = useState<string>("0");
 
   const rarityMeta = RARITY_META[rarity];
+  const activeDrawType: CraftDrawType = clues.drawType ?? "standard";
+  const craftsAvailable =
+    typeof essenceBalance === "number" && craftThreshold > 0
+      ? Math.floor(essenceBalance / craftThreshold)
+      : null;
 
   const teamsInPool = useMemo(() => {
     if (!craftPool) return [];
@@ -100,6 +131,43 @@ export function CraftTab({
     if (!craftPool) return null;
     return recommendBestCraftClue(craftPool.players, clues, collectionNeedSlugs);
   }, [clues, collectionNeedSlugs, craftPool]);
+
+  const drawDecisions = useMemo(() => {
+    if (!evaluation) return null;
+    const keep5Cost = Math.max(0, Math.round(Number(keep5CostDraft) || 0));
+    return evaluateCraftDrawDecisions(evaluation, {
+      drawType: activeDrawType,
+      craftCostEssence: craftThreshold,
+      keep5CostEssence: keep5Cost,
+      refundPct: 10,
+    });
+  }, [activeDrawType, craftThreshold, evaluation, keep5CostDraft]);
+
+  const shuffleEval = useMemo(() => {
+    const pulledCents = Math.max(0, Math.round((Number(pulledFloorDraft) || 0) * 100));
+    const missedCents = missedFloorsDraft
+      .split(/[,\s]+/)
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 0)
+      .slice(0, 9)
+      .map((n) => Math.round(n * 100));
+    const shuffleCost = Math.max(0, Math.round(Number(shuffleCostDraft) || 0));
+    return evaluateShuffleDecision({
+      pulledFloorCents: pulledCents,
+      missedBoardFloorsCents: missedCents,
+      shuffleCostEssence: shuffleCost,
+      essenceValuePer1000Cents: drawDecisions?.refund.essenceValuePer1000Cents ?? null,
+    });
+  }, [drawDecisions?.refund.essenceValuePer1000Cents, missedFloorsDraft, pulledFloorDraft, shuffleCostDraft]);
+
+  const excludedEntries = useMemo(() => {
+    if (!craftPool || clues.excludedPlayerSlugs.length === 0) return [];
+    const bySlug = new Map(craftPool.players.map((p) => [p.playerSlug, p.playerName]));
+    return clues.excludedPlayerSlugs.map((slug) => ({
+      slug,
+      name: bySlug.get(slug) ?? slug,
+    }));
+  }, [clues.excludedPlayerSlugs, craftPool]);
 
   const sortedCandidates = useMemo(() => {
     if (!evaluation) return [];
@@ -163,7 +231,16 @@ export function CraftTab({
   const excludePlayer = (slug: string) => {
     setClues((prev) => ({
       ...prev,
-      excludedPlayerSlugs: [...prev.excludedPlayerSlugs, slug],
+      excludedPlayerSlugs: prev.excludedPlayerSlugs.includes(slug)
+        ? prev.excludedPlayerSlugs
+        : [...prev.excludedPlayerSlugs, slug],
+    }));
+  };
+
+  const restoreExcludedPlayer = (slug: string) => {
+    setClues((prev) => ({
+      ...prev,
+      excludedPlayerSlugs: prev.excludedPlayerSlugs.filter((s) => s !== slug),
     }));
   };
 
@@ -197,13 +274,66 @@ export function CraftTab({
     );
   }
 
-  const top10UnpricedSlugs = sortedCandidates
+  const topUnpricedSlugs = sortedCandidates
     .filter((c) => c.player.floorCents === null)
-    .slice(0, 10)
+    .slice(0, 15)
     .map((c) => c.player.playerSlug);
 
   return (
     <div className="space-y-3">
+      {/* Craft Status & Draw Type Bar */}
+      <div className="space-y-2 rounded-2xl border border-white/8 bg-[#111726] p-2.5 text-[10.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Sparkles className={`h-3.5 w-3.5 ${rarityMeta.accentClass}`} />
+            <span className="font-semibold text-slate-100">
+              {rarityMeta.label} Card Factory
+            </span>
+            {typeof essenceBalance === "number" && (
+              <span className="rounded border border-white/10 bg-[#0b101b] px-1.5 py-px text-[10px] font-semibold tabular-nums text-slate-200">
+                {essenceBalance.toLocaleString()}E
+                {craftsAvailable !== null ? ` • ${craftsAvailable} craft${craftsAvailable === 1 ? "" : "s"}` : ""}
+              </span>
+            )}
+            {typeof cluesCount === "number" && cluesCount >= 0 && (
+              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-px text-[10px] font-semibold tabular-nums text-sky-200">
+                {cluesCount} Clue{cluesCount === 1 ? "" : "s"} synced
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => void openInActiveTab(buildCraftUrl())}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-100 hover:bg-sky-500/25"
+          >
+            Open Craft
+            <ExternalLink className="h-2.5 w-2.5" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+          <span className="text-slate-400">Draw:</span>
+          {DRAW_TYPE_OPTIONS.map((dt) => (
+            <button
+              key={dt.id}
+              type="button"
+              title={dt.hint}
+              onClick={() => {
+                setClues((prev) => ({ ...prev, drawType: dt.id }));
+                setKeep5CostDraft(dt.id === "standard" ? "1000" : "2000");
+              }}
+              className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold transition ${
+                activeDrawType === dt.id
+                  ? "border-amber-400/60 bg-amber-400/20 text-amber-100"
+                  : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {dt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* KPI Probability & Value Strip */}
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
@@ -296,7 +426,7 @@ export function CraftTab({
                 {formatMoney(evaluation.expectedValueCents, currency)}
               </div>
               <div className="text-[10px] text-slate-400">
-                Across {evaluation.pricedCount} priced pulls
+                Across {evaluation.pricedCount} priced ({evaluation.pricedSupplyCoveragePct}% supply)
               </div>
             </>
           ) : (
@@ -372,11 +502,11 @@ export function CraftTab({
             Revealed Clues
           </span>
           <div className="flex items-center gap-1.5">
-            {top10UnpricedSlugs.length > 0 && (
+            {topUnpricedSlugs.length > 0 && (
               <button
                 type="button"
                 disabled={isPricing}
-                onClick={() => onPriceTopCandidates(top10UnpricedSlugs)}
+                onClick={() => onPriceTopCandidates(topUnpricedSlugs)}
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
               >
                 {isPricing ? (
@@ -384,7 +514,7 @@ export function CraftTab({
                 ) : (
                   <DollarSign className="h-3 w-3" />
                 )}
-                Price Top {top10UnpricedSlugs.length}
+                Price Top {topUnpricedSlugs.length}
               </button>
             )}
             <button
@@ -438,8 +568,27 @@ export function CraftTab({
           })}
         </div>
 
-        {/* Conference, Team, Age, Min L10 */}
+        {/* Division, Conference, Team, Nationality, Stars, L10, Age */}
         <div className="grid grid-cols-12 gap-1.5 text-[11px]">
+          <select
+            value={clues.division ?? "ALL"}
+            aria-label="Filter by NBA division"
+            onChange={(e) =>
+              setClues((prev) => ({
+                ...prev,
+                division: e.target.value as NbaDivision | "ALL",
+              }))
+            }
+            className="col-span-4 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+          >
+            <option value="ALL">All Divisions</option>
+            {NBA_DIVISIONS.map((d) => (
+              <option key={d} value={d}>
+                {NBA_DIVISION_LABELS[d]}
+              </option>
+            ))}
+          </select>
+
           <select
             value={clues.conference}
             aria-label="Filter by conference"
@@ -470,6 +619,40 @@ export function CraftTab({
                 {t.name}
               </option>
             ))}
+          </select>
+
+          <select
+            value={clues.nationalityScope ?? "ALL"}
+            aria-label="Filter by nationality"
+            onChange={(e) =>
+              setClues((prev) => ({
+                ...prev,
+                nationalityScope: e.target.value as CraftClueFilter["nationalityScope"],
+              }))
+            }
+            className="col-span-4 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+          >
+            <option value="ALL">All Nations</option>
+            <option value="USA">USA Only</option>
+            <option value="INTL">International</option>
+          </select>
+
+          <select
+            value={clues.minStars ?? ""}
+            aria-label="Minimum star rating"
+            onChange={(e) =>
+              setClues((prev) => ({
+                ...prev,
+                minStars: e.target.value ? Number(e.target.value) : null,
+              }))
+            }
+            className="col-span-4 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+          >
+            <option value="">Any Stars</option>
+            <option value="2.5">2.5★+</option>
+            <option value="3">3.0★+</option>
+            <option value="3.5">3.5★+</option>
+            <option value="4">4.0★+</option>
           </select>
 
           <input
@@ -523,7 +706,184 @@ export function CraftTab({
             </span>
           )}
         </div>
+
+        {excludedEntries.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[9.5px]">
+            <span className="text-slate-400">Excluded:</span>
+            {excludedEntries.map((ex) => (
+              <button
+                key={ex.slug}
+                type="button"
+                onClick={() => restoreExcludedPlayer(ex.slug)}
+                title={`Restore ${ex.name} to craft pool`}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-400/35 bg-rose-500/10 px-1.5 py-px text-rose-200 hover:bg-rose-500/20"
+              >
+                <span>{ex.name}</span>
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* Draw Decisions: Keep Best 5, 10% Refund Break-Even & Shuffle EV */}
+      {drawDecisions && (
+        <details className="cascade-section rounded-2xl border border-white/8 bg-[#111726]">
+          <summary className="flex cursor-pointer items-center justify-between px-3 py-2 text-[11px] hover:bg-white/[0.03]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
+              <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <Shuffle className="h-3.5 w-3.5 text-amber-300" />
+              Draw Decisions: Keep Best 5, 10% Refund &amp; Shuffle EV
+            </span>
+            <span className="text-[10px] text-slate-400">
+              T0: {drawDecisions.keep5.baseTier0Pct}% -&gt; {drawDecisions.keep5.keep5Tier0Pct}%
+            </span>
+          </summary>
+          <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-2.5 text-[10.5px]">
+            {/* Keep Best 5 + 10% Refund */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="space-y-1 rounded-xl border border-white/8 bg-[#111726] p-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold text-sky-200">Keep Best 5 (10 -&gt; 5)</span>
+                  <span
+                    className={`rounded px-1.5 py-px text-[9px] font-bold ${
+                      drawDecisions.keep5.verdict === "USE_CLUE"
+                        ? "bg-emerald-500/20 text-emerald-200"
+                        : drawDecisions.keep5.verdict === "FREE_CLUE_ONLY"
+                          ? "bg-amber-500/20 text-amber-200"
+                          : "bg-white/10 text-slate-300"
+                    }`}
+                  >
+                    {drawDecisions.keep5.verdict === "USE_CLUE"
+                      ? "+EV Clue"
+                      : drawDecisions.keep5.verdict === "FREE_CLUE_ONLY"
+                        ? "Free Clue Only"
+                        : "Hold Essence"}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-300">
+                  T0: {drawDecisions.keep5.baseTier0Pct}% -&gt;{" "}
+                  <strong className="text-amber-300">{drawDecisions.keep5.keep5Tier0Pct}%</strong> • T0+T1:{" "}
+                  {drawDecisions.keep5.baseTopTwoPct}% -&gt;{" "}
+                  <strong className="text-emerald-300">{drawDecisions.keep5.keep5TopTwoPct}%</strong>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                  <label className="inline-flex items-center gap-1">
+                    <span>Cost (E):</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={250}
+                      value={keep5CostDraft}
+                      onChange={(e) => setKeep5CostDraft(e.target.value)}
+                      className="w-14 rounded border border-white/10 bg-[#0b101b] px-1 py-0.5 text-right text-[10px] font-semibold text-slate-100"
+                      aria-label="Keep Best 5 Essence cost"
+                    />
+                  </label>
+                  {drawDecisions.keep5.evLiftCents !== null ? (
+                    <span className="tabular-nums text-emerald-300">
+                      EV +{formatMoney(drawDecisions.keep5.evLiftCents, currency)}
+                      {drawDecisions.keep5.netEvAfterClueCents !== null
+                        ? ` (net ${drawDecisions.keep5.netEvAfterClueCents >= 0 ? "+" : ""}${formatMoney(drawDecisions.keep5.netEvAfterClueCents, currency)})`
+                        : ""}
+                    </span>
+                  ) : (
+                    <span>Price top pulls for EV lift</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1 rounded-xl border border-white/8 bg-[#111726] p-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold text-amber-200">
+                    10% Essence Refund Rule
+                  </span>
+                  <span className="rounded bg-white/10 px-1.5 py-px text-[9px] font-semibold text-slate-200">
+                    +{drawDecisions.refund.refundEssence}E back
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-300">
+                  {drawDecisions.refund.breakEvenFloorCents !== null ? (
+                    <>
+                      Refund any card worth under{" "}
+                      <strong className="text-emerald-300">
+                        {formatMoney(drawDecisions.refund.breakEvenFloorCents, currency)}
+                      </strong>{" "}
+                      (based on {formatMoney(drawDecisions.refund.essenceValuePer1000Cents ?? 0, currency)}/1,000E).
+                    </>
+                  ) : (
+                    <>Price top pulls above to compute the exact {currency} refund threshold.</>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Post-Pick Shuffle / Snowglobe Reshuffle Calculator */}
+            <div className="space-y-1.5 rounded-xl border border-white/8 bg-[#111726] p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-200">
+                  Post-Pick Shuffle / Snowglobe Reshuffle EV
+                </span>
+                <span
+                  className={`rounded px-1.5 py-px text-[9.5px] font-bold ${
+                    shuffleEval.verdict === "SHUFFLE"
+                      ? "bg-emerald-500/20 text-emerald-200"
+                      : "bg-slate-700 text-slate-300"
+                  }`}
+                >
+                  {shuffleEval.verdict} ({shuffleEval.netGainCents >= 0 ? "+" : ""}
+                  {formatMoney(shuffleEval.netGainCents, currency)})
+                </span>
+              </div>
+              <div className="grid grid-cols-12 gap-1.5 text-[10px]">
+                <label className="col-span-3 space-y-0.5 text-slate-400">
+                  <span>Pulled ({currency})</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={pulledFloorDraft}
+                    onChange={(e) => setPulledFloorDraft(e.target.value)}
+                    className="w-full rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-slate-100"
+                    aria-label="Pulled card floor"
+                  />
+                </label>
+                <label className="col-span-6 space-y-0.5 text-slate-400">
+                  <span>Revealed missed floors ({currency}, comma list)</span>
+                  <input
+                    type="text"
+                    value={missedFloorsDraft}
+                    onChange={(e) => setMissedFloorsDraft(e.target.value)}
+                    className="w-full rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-slate-100"
+                    aria-label="Revealed missed board card floors"
+                  />
+                </label>
+                <label className="col-span-3 space-y-0.5 text-slate-400">
+                  <span>Cost (E)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={250}
+                    value={shuffleCostDraft}
+                    onChange={(e) => setShuffleCostDraft(e.target.value)}
+                    className="w-full rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-slate-100"
+                    aria-label="Shuffle Essence cost"
+                  />
+                </label>
+              </div>
+              <div className="text-[9.5px] text-slate-400">
+                Board ({shuffleEval.boardSize} cards) avg{" "}
+                <strong className="text-slate-200">
+                  {formatMoney(shuffleEval.avgBoardFloorCents, currency)}
+                </strong>{" "}
+                • Max {formatMoney(shuffleEval.maxBoardFloorCents, currency)} •{" "}
+                {shuffleEval.betterCardChancePct}% chance to beat kept card after{" "}
+                {formatMoney(shuffleEval.shuffleCostCents, currency)} E cost.
+              </div>
+            </div>
+          </div>
+        </details>
+      )}
 
       {/* Sortable Candidate Table */}
       <div className="overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
@@ -599,8 +959,13 @@ export function CraftTab({
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
                       <span>
-                        {posText || "NBA"} • {c.player.age}y
+                        {posText || "NBA"} • {c.starCost}★ • {c.player.age}y
                       </span>
+                      {c.division && (
+                        <span className="rounded bg-white/5 px-1 text-[9px] text-slate-300">
+                          {NBA_DIVISION_LABELS[c.division]}
+                        </span>
+                      )}
                       {inj && inj.status !== "ACTIVE" && (
                         <span
                           className={`rounded border px-1 text-[9px] font-semibold ${
@@ -618,6 +983,15 @@ export function CraftTab({
                           Need
                         </span>
                       )}
+                      {c.questLabels.slice(0, 1).map((ql) => (
+                        <span
+                          key={ql}
+                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-semibold text-emerald-200"
+                          title="Crafting mints 1st-Owner cards eligible for this League Quest"
+                        >
+                          +{ql}
+                        </span>
+                      ))}
                     </div>
                   </div>
 

@@ -221,6 +221,20 @@ export type NbaPosition =
 
 export type NbaConference = "EAST" | "WEST";
 
+export type NbaDivision =
+  | "ATLANTIC"
+  | "CENTRAL"
+  | "SOUTHEAST"
+  | "NORTHWEST"
+  | "PACIFIC"
+  | "SOUTHWEST";
+
+export type CraftDrawType =
+  | "standard"
+  | "special_t2_plus"
+  | "special_aim_star"
+  | "special_full_star";
+
 export interface CraftPoolPlayer {
   playerSlug: string;
   playerName: string;
@@ -229,6 +243,10 @@ export interface CraftPoolPlayer {
   teamName: string | null;
   teamSlug: string | null;
   conference: NbaConference | null;
+  division?: NbaDivision | null;
+  countryCode?: string | null;
+  gameplayTier?: string | null;
+  starCost?: number | null;
   averageL10: number | null;
   qualityTier: CardQualityTier;
   availableSupply: number;
@@ -252,6 +270,11 @@ export interface CraftClueFilter {
   tiers: CardQualityTier[];
   positions: NbaPosition[];
   conference: NbaConference | "ALL";
+  division?: NbaDivision | "ALL";
+  drawType?: CraftDrawType;
+  nationalityScope?: "ALL" | "USA" | "INTL";
+  minStars?: number | null;
+  maxStars?: number | null;
   teamSlug: string; // "" for all
   ageMin: number | null;
   ageMax: number | null;

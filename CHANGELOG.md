@@ -2,6 +2,15 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp4 (2026-12-13)
+
+Added & Fixed:
+- Set / Pro Auto-Fill Lineup Idle Fix (`sorareDetector.ts`, `sorareDomParser.ts`, `background/index.ts`): excludes global header/nav search bars from `findDrawerSearchInput()`, supports inline Set lineup containers when no modal dialog is open, automatically opens empty lineup slots if no drawer is open yet, dispatches full pointer/mouse click events onto the primary inner card `<button>`, adds cancellation-safe `runSeq` gating, prevents silent false placement confirmations, and falls back after 6 attempts if an edition stamp differs slightly so Auto-Fill never hangs idle at 0 cards placed.
+- Upgraded NBA Card Factory Crafting Advisor (`craftAdvisorMath.ts`, `CraftTab.tsx`, `sorareClient.ts`, `constants.ts`, `types.ts`, `routes.ts`, `App.tsx`):
+  - **Draw Types:** switch between `Standard (10)`, `Special T2+`, `Aim for Star` (>=1 T0 guaranteed), and `Full Star (T1+)`.
+  - **Clues & EVOI:** added NBA **Division** clues (Atlantic, Central, Southeast, Northwest, Pacific, Southwest + Division EVOI ranking), **Nationality** (`All | USA | Intl`), **Min Star Rating**, **Excluded Player restore chips**, live candidate **Stars / Division / 1ST Collect Quest** tags, **Essence & Synced Clues** status bar with **`Open Craft`**, and priced-supply coverage (`Price Top 15`).
+  - **Draw Decisions Calculator:** models **Keep Best 5** (exact 10-to-5 Top-5 probability jump, EV lift, and net gain vs Essence cost), **10% Essence Refund** break-even card floor value, and **Post-Pick Shuffle / Snowglobe Reshuffle** net EV (`SHUFFLE` vs `KEEP`).
+
 ## 3.1.1-exp3 (2026-12-05)
 
 Fixed & Polished:

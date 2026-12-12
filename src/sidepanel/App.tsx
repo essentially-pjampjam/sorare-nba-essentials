@@ -2104,6 +2104,9 @@ export function App() {
               isPricing={isCraftPricing}
               collectionNeedSlugs={collectionNeedSlugs}
               injuriesByName={galleryResult?.injuriesByName ?? {}}
+              essenceBalance={activeEssence}
+              craftThreshold={settings.craftThreshold}
+              cluesCount={settings.walletBalance?.cluesCount ?? null}
               onLoadPool={(force) =>
                 void loadCraftPool(activeRarity, settings.currency, force)
               }

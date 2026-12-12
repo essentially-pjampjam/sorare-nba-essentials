@@ -3259,13 +3259,26 @@ async function handleMessage(
 
               let stamped = 0;
               const roots = Array.from(
-                document.querySelectorAll('[role="dialog"], [data-radix-popper-content-wrapper], main'),
+                document.querySelectorAll(
+                  '[role="dialog"], [aria-modal="true"], [data-radix-popper-content-wrapper], aside, [role="tabpanel"], main',
+                ),
               );
               const seen = new Set<HTMLElement>();
               for (const root of roots) {
+                if (
+                  root.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav")
+                ) {
+                  continue;
+                }
                 const els = root.querySelectorAll("button, a, article, [role='button']");
                 for (const el of Array.from(els)) {
                   if (!(el instanceof HTMLElement) || seen.has(el)) continue;
+                  if (
+                    el.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav") ||
+                    el.hasAttribute("data-jamassist-tag-btn")
+                  ) {
+                    continue;
+                  }
                   const r = el.getBoundingClientRect();
                   if (r.width < 56 || r.height < 56 || r.width > 520 || r.height > 620) continue;
                   const info = findCardPropsInFiber(el);
@@ -3275,6 +3288,26 @@ async function handleMessage(
                   el.setAttribute("data-jamassist-card-edition", info.edition);
                   if (info.power) el.setAttribute("data-jamassist-card-power", info.power);
                   stamped += 1;
+
+                  if (el.tagName !== "BUTTON" && el.tagName !== "A") {
+                    const innerButtons = Array.from(el.querySelectorAll("button, a"));
+                    for (const btn of innerButtons) {
+                      if (!(btn instanceof HTMLElement) || seen.has(btn)) continue;
+                      if (btn.hasAttribute("data-jamassist-tag-btn")) continue;
+                      const br = btn.getBoundingClientRect();
+                      const txt = (btn.textContent ?? "").trim().toLowerCase();
+                      if (
+                        br.width >= 36 &&
+                        br.height >= 28 &&
+                        !/^(?:info|details|close|tag|keep|sell|core|trade|×|x)$/i.test(txt)
+                      ) {
+                        seen.add(btn);
+                        btn.setAttribute("data-jamassist-card-slug", info.slug);
+                        btn.setAttribute("data-jamassist-card-edition", info.edition);
+                        if (info.power) btn.setAttribute("data-jamassist-card-power", info.power);
+                      }
+                    }
+                  }
                 }
               }
               return stamped;

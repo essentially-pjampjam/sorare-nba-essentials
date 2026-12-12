@@ -1,11 +1,23 @@
-import { QUALITY_TIER_META } from "../shared/constants";
+import {
+  getActiveNbaSeasonYear,
+  NBA_DIVISION_LABELS,
+  NBA_TEAM_DIVISION,
+  QUALITY_TIER_META,
+} from "../shared/constants";
 import type {
   CraftClueFilter,
+  CraftDrawType,
   CraftPoolPlayer,
+  NbaDivision,
 } from "../shared/types";
+import { computeStarCost } from "./lineupOptimizerMath";
+import { classifyListingQuestLabels } from "./questOptimizerMath";
 
 export interface CraftRankedCandidate {
   player: CraftPoolPlayer;
+  division: NbaDivision | null;
+  starCost: number;
+  questLabels: string[];
   pullChancePct: number;
   baselineChancePct: number;
   oddsMultiplier: number;
@@ -13,6 +25,7 @@ export interface CraftRankedCandidate {
 }
 
 export interface CraftPoolEvaluation {
+  drawType: CraftDrawType;
   totalPoolCount: number;
   totalPoolSupply: number;
   filteredCount: number;
@@ -25,6 +38,7 @@ export interface CraftPoolEvaluation {
   highL10ChancePct: number;
   highL10DeltaPct: number;
   expectedValueCents: number | null;
+  baselineExpectedValueCents: number | null;
   pricedCount: number;
   pricedSupplyCoveragePct: number;
   mostExpensivePlayer: CraftRankedCandidate | null;
@@ -37,6 +51,11 @@ export const DEFAULT_CRAFT_CLUES: CraftClueFilter = {
   tiers: [],
   positions: [],
   conference: "ALL",
+  division: "ALL",
+  drawType: "standard",
+  nationalityScope: "ALL",
+  minStars: null,
+  maxStars: null,
   teamSlug: "",
   ageMin: null,
   ageMax: null,
@@ -49,12 +68,39 @@ function playerWeight(player: CraftPoolPlayer): number {
   return player.availableSupply > 0 ? player.availableSupply : 1;
 }
 
+export function resolveCraftPlayerDivision(player: CraftPoolPlayer): NbaDivision | null {
+  if (player.division) return player.division;
+  return player.teamSlug ? NBA_TEAM_DIVISION[player.teamSlug] ?? null : null;
+}
+
+export function resolveCraftPlayerStars(player: CraftPoolPlayer): number {
+  if (typeof player.starCost === "number" && player.starCost > 0) return player.starCost;
+  return computeStarCost(player.averageL10);
+}
+
+function drawTypeAllowsPlayer(player: CraftPoolPlayer, drawType: CraftDrawType): boolean {
+  if (drawType === "special_t2_plus") {
+    return (
+      player.qualityTier === "TIER_0" ||
+      player.qualityTier === "TIER_1" ||
+      player.qualityTier === "TIER_2"
+    );
+  }
+  if (drawType === "special_full_star") {
+    return player.qualityTier === "TIER_0" || player.qualityTier === "TIER_1";
+  }
+  return true;
+}
+
 function matchesClues(
   player: CraftPoolPlayer,
   clues: CraftClueFilter,
   excludedSet: Set<string>,
 ): boolean {
   if (excludedSet.has(player.playerSlug)) return false;
+
+  const drawType: CraftDrawType = clues.drawType ?? "standard";
+  if (!drawTypeAllowsPlayer(player, drawType)) return false;
 
   if (clues.tiers.length > 0 && !clues.tiers.includes(player.qualityTier)) {
     return false;
@@ -68,6 +114,27 @@ function matchesClues(
   }
 
   if (clues.conference !== "ALL" && player.conference !== clues.conference) {
+    return false;
+  }
+
+  const divisionFilter = clues.division ?? "ALL";
+  if (divisionFilter !== "ALL" && resolveCraftPlayerDivision(player) !== divisionFilter) {
+    return false;
+  }
+
+  const natScope = clues.nationalityScope ?? "ALL";
+  if (natScope === "USA" && player.countryCode !== "US") {
+    return false;
+  }
+  if (natScope === "INTL" && (!player.countryCode || player.countryCode === "US")) {
+    return false;
+  }
+
+  const stars = resolveCraftPlayerStars(player);
+  if (typeof clues.minStars === "number" && clues.minStars > 0 && stars < clues.minStars - 1e-6) {
+    return false;
+  }
+  if (typeof clues.maxStars === "number" && clues.maxStars > 0 && stars > clues.maxStars + 1e-6) {
     return false;
   }
 
@@ -110,6 +177,40 @@ function sharePct(
   return (matching / totalWeight) * 100;
 }
 
+function computeImputedPoolEv(players: CraftPoolPlayer[]): {
+  expectedValueCents: number | null;
+  pricedCount: number;
+  pricedSupplyCoveragePct: number;
+} {
+  const totalWeight = players.reduce((s, p) => s + playerWeight(p), 0);
+  const priced = players.filter((p) => p.floorCents !== null);
+  if (priced.length === 0 || totalWeight <= 0) {
+    return { expectedValueCents: null, pricedCount: 0, pricedSupplyCoveragePct: 0 };
+  }
+  const imputeFor = (tierRank: number): number => {
+    const floors = priced
+      .filter((p) => QUALITY_TIER_META[p.qualityTier].rank >= tierRank)
+      .map((p) => p.floorCents ?? 0);
+    return floors.length > 0 ? Math.min(...floors) : 0;
+  };
+  let weightedSum = 0;
+  let pricedWeight = 0;
+  for (const p of players) {
+    const w = playerWeight(p);
+    if (p.floorCents !== null) {
+      weightedSum += p.floorCents * w;
+      pricedWeight += w;
+    } else {
+      weightedSum += imputeFor(QUALITY_TIER_META[p.qualityTier].rank) * w;
+    }
+  }
+  return {
+    expectedValueCents: Math.round(weightedSum / totalWeight),
+    pricedCount: priced.length,
+    pricedSupplyCoveragePct: Math.round((pricedWeight / totalWeight) * 1000) / 10,
+  };
+}
+
 /**
  * Pure probability, reveal delta, and EV analyzer for the Sorare NBA crafting pool.
  */
@@ -119,32 +220,44 @@ export function evaluateCraftPool(
   collectionNeedSlugs: Set<string> = new Set(),
 ): CraftPoolEvaluation {
   const excludedSet = new Set(clues.excludedPlayerSlugs);
+  const drawType: CraftDrawType = clues.drawType ?? "standard";
+  const drawBaselinePool = players.filter((p) => drawTypeAllowsPlayer(p, drawType));
 
-  const totalPoolSupply = players.reduce((s, p) => s + playerWeight(p), 0);
-  const baselineTier0Pct = sharePct(
-    players,
+  const totalPoolSupply = drawBaselinePool.reduce((s, p) => s + playerWeight(p), 0);
+  const rawBaselineTier0Pct = sharePct(
+    drawBaselinePool,
     totalPoolSupply,
     (p) => p.qualityTier === "TIER_0",
   );
+  const baselineTier0Pct =
+    drawType === "special_aim_star" && drawBaselinePool.some((p) => p.qualityTier === "TIER_0")
+      ? Math.max(rawBaselineTier0Pct, 10)
+      : rawBaselineTier0Pct;
   const baselineTopTwoPct = sharePct(
-    players,
+    drawBaselinePool,
     totalPoolSupply,
     (p) => p.qualityTier === "TIER_0" || p.qualityTier === "TIER_1",
   );
   const baselineHighL10Pct = sharePct(
-    players,
+    drawBaselinePool,
     totalPoolSupply,
     (p) => (p.averageL10 ?? 0) >= 45,
   );
+  const baselineEv = computeImputedPoolEv(drawBaselinePool);
 
   const filtered = players.filter((p) => matchesClues(p, clues, excludedSet));
   const filteredSupply = filtered.reduce((s, p) => s + playerWeight(p), 0);
 
-  const tier0ChancePct = sharePct(
+  const rawTier0Pct = sharePct(
     filtered,
     filteredSupply,
     (p) => p.qualityTier === "TIER_0",
   );
+  // "Aim for the Star" guarantees at least 1 Tier 0 card across the 10-card draw.
+  const tier0ChancePct =
+    drawType === "special_aim_star" && filtered.some((p) => p.qualityTier === "TIER_0")
+      ? Math.max(rawTier0Pct, 10)
+      : rawTier0Pct;
   const topTwoTierChancePct = sharePct(
     filtered,
     filteredSupply,
@@ -156,6 +269,7 @@ export function evaluateCraftPool(
     (p) => (p.averageL10 ?? 0) >= 45,
   );
 
+  const activeSeason = getActiveNbaSeasonYear();
   const candidates: CraftRankedCandidate[] = filtered.map((player) => {
     const w = playerWeight(player);
     const baselineChancePct =
@@ -163,9 +277,20 @@ export function evaluateCraftPool(
     const pullChancePct = filteredSupply > 0 ? (w / filteredSupply) * 100 : 0;
     const oddsMultiplier =
       baselineChancePct > 0 ? pullChancePct / baselineChancePct : 1;
+    const division = resolveCraftPlayerDivision(player);
+    const starCost = resolveCraftPlayerStars(player);
+    const questLabels = classifyListingQuestLabels(
+      player.playerSlug,
+      player.teamSlug,
+      activeSeason,
+      true,
+    );
 
     return {
       player,
+      division,
+      starCost,
+      questLabels,
       pullChancePct,
       baselineChancePct,
       oddsMultiplier,
@@ -185,34 +310,7 @@ export function evaluateCraftPool(
   });
 
   const priced = candidates.filter((c) => c.player.floorCents !== null);
-  let expectedValueCents: number | null = null;
-  let pricedWeight = 0;
-  if (priced.length > 0) {
-    // Selection-bias fix: unpriced players are mostly illiquid low-tier cards. Averaging only
-    // the priced ones over-states EV, so each unpriced player is imputed at the cheapest
-    // floor seen for its own or a lower quality tier, or 0 when no such market evidence exists.
-    const imputeFor = (tierRank: number): number => {
-      const floors = priced
-        .filter((c) => QUALITY_TIER_META[c.player.qualityTier].rank >= tierRank)
-        .map((c) => c.player.floorCents ?? 0);
-      return floors.length > 0 ? Math.min(...floors) : 0;
-    };
-    let weightedSum = 0;
-    let totalWeight = 0;
-    for (const c of candidates) {
-      const w = playerWeight(c.player);
-      totalWeight += w;
-      if (c.player.floorCents !== null) {
-        weightedSum += c.player.floorCents * w;
-        pricedWeight += w;
-      } else {
-        weightedSum += imputeFor(QUALITY_TIER_META[c.player.qualityTier].rank) * w;
-      }
-    }
-    expectedValueCents = totalWeight > 0 ? Math.round(weightedSum / totalWeight) : null;
-  }
-  const pricedSupplyCoveragePct =
-    filteredSupply > 0 ? Math.round((pricedWeight / filteredSupply) * 1000) / 10 : 0;
+  const filteredEv = computeImputedPoolEv(filtered);
 
   const mostExpensivePlayer =
     [...priced].sort(
@@ -235,7 +333,8 @@ export function evaluateCraftPool(
       })[0] ?? null;
 
   return {
-    totalPoolCount: players.length,
+    drawType,
+    totalPoolCount: drawBaselinePool.length,
     totalPoolSupply,
     filteredCount: filtered.length,
     filteredSupply,
@@ -247,9 +346,10 @@ export function evaluateCraftPool(
     topTwoTierDeltaPct: topTwoTierChancePct - baselineTopTwoPct,
     highL10ChancePct,
     highL10DeltaPct: highL10ChancePct - baselineHighL10Pct,
-    expectedValueCents,
-    pricedCount: priced.length,
-    pricedSupplyCoveragePct,
+    expectedValueCents: filteredEv.expectedValueCents,
+    baselineExpectedValueCents: baselineEv.expectedValueCents,
+    pricedCount: filteredEv.pricedCount,
+    pricedSupplyCoveragePct: filteredEv.pricedSupplyCoveragePct,
     mostExpensivePlayer,
     bestL10Player,
     bestCollectionNeedPlayer,
@@ -259,10 +359,12 @@ export function evaluateCraftPool(
 
 export type CraftClueDimensionId =
   | "quality_tier"
+  | "division"
   | "conference"
   | "position"
   | "team"
-  | "age_bracket";
+  | "age_bracket"
+  | "nationality";
 
 export interface CraftClueEvoiItem {
   id: CraftClueDimensionId;
@@ -345,6 +447,15 @@ export function recommendBestCraftClue(
       bucketOf: (p) => QUALITY_TIER_META[p.qualityTier].label,
     },
     {
+      id: "division",
+      label: "NBA Division (6 Divs)",
+      alreadyUsed: Boolean(clues.division && clues.division !== "ALL"),
+      bucketOf: (p) => {
+        const div = resolveCraftPlayerDivision(p);
+        return div ? NBA_DIVISION_LABELS[div] : "Other";
+      },
+    },
+    {
       id: "team",
       label: "NBA Team",
       alreadyUsed: Boolean(clues.teamSlug),
@@ -369,6 +480,15 @@ export function recommendBestCraftClue(
       bucketOf: (p) => (p.age <= 22 ? "U23" : p.age <= 27 ? "23-27" : "28+"),
     },
   ];
+  const hasCountryCount = pool.filter((p) => Boolean(p.countryCode)).length;
+  if (hasCountryCount >= 2) {
+    dimensions.push({
+      id: "nationality",
+      label: "Nationality (USA vs Intl)",
+      alreadyUsed: Boolean(clues.nationalityScope && clues.nationalityScope !== "ALL"),
+      bucketOf: (p) => (p.countryCode === "US" ? "USA" : "International"),
+    });
+  }
 
   const items: CraftClueEvoiItem[] = dimensions.map((dim) => {
     const groups = new Map<string, CraftPoolPlayer[]>();
@@ -445,4 +565,219 @@ export function recommendBestCraftClue(
     : "All high-signal clues are already applied to this pool.";
 
   return { bestClue, rankedClues, summary };
+}
+
+export interface CraftDrawDecisionSummary {
+  drawType: CraftDrawType;
+  craftCostEssence: number;
+  keep5: {
+    baseTier0Pct: number;
+    keep5Tier0Pct: number;
+    baseTopTwoPct: number;
+    keep5TopTwoPct: number;
+    baseEvCents: number | null;
+    keep5EvCents: number | null;
+    evLiftCents: number | null;
+    clueCostEssence: number;
+    clueCostCents: number | null;
+    netEvAfterClueCents: number | null;
+    verdict: "USE_CLUE" | "FREE_CLUE_ONLY" | "HOLD";
+  };
+  refund: {
+    refundPct: number;
+    refundEssence: number;
+    essenceValuePer1000Cents: number | null;
+    breakEvenFloorCents: number | null;
+  };
+}
+
+const BINOM_10: ReadonlyArray<number> = [1, 10, 45, 120, 210, 252, 210, 120, 45, 10, 1];
+const BINOM_9: ReadonlyArray<number> = [1, 9, 36, 84, 126, 126, 84, 36, 9, 1];
+
+/** Expected Top-5 hit probability out of a 10-card draw: E[min(K, 5) / 5] where K ~ Binomial(10, p). */
+function expectedTopFiveHitPct(basePct: number): number {
+  const p = Math.max(0, Math.min(1, basePct / 100));
+  let exp = 0;
+  for (let k = 1; k <= 10; k += 1) {
+    const probK = BINOM_10[k] * Math.pow(p, k) * Math.pow(1 - p, 10 - k);
+    exp += probK * (Math.min(k, 5) / 5);
+  }
+  return round1(Math.min(100, exp * 100));
+}
+
+/** Exact Top-5 of 10 selection density weight at rank quantile u in [0, 1] (integrates to 1). */
+function topFiveOrderWeight(u: number): number {
+  const oneMinusU = Math.max(0, Math.min(1, 1 - u));
+  const clampedU = 1 - oneMinusU;
+  let probAtMost4Better = 0;
+  for (let j = 0; j <= 4; j += 1) {
+    probAtMost4Better += BINOM_9[j] * Math.pow(oneMinusU, j) * Math.pow(clampedU, 9 - j);
+  }
+  return 2 * probAtMost4Better;
+}
+
+/**
+ * Computes analytics for Sorare NBA's post-reveal decisions:
+ * - **Keep Best 5:** analytical Top-5-of-10 tier odds, EV lift, and net gain vs Essence cost.
+ * - **10% Essence Refund:** break-even card value below which returning the card for 10% Essence wins EV.
+ */
+export function evaluateCraftDrawDecisions(
+  evaluation: CraftPoolEvaluation,
+  options: {
+    drawType?: CraftDrawType;
+    craftCostEssence?: number;
+    keep5CostEssence?: number;
+    refundPct?: number;
+  } = {},
+): CraftDrawDecisionSummary {
+  const drawType = options.drawType ?? evaluation.drawType;
+  const craftCostEssence = Math.max(100, Math.round(options.craftCostEssence ?? 1000));
+  const defaultKeep5Cost = drawType === "standard" ? 1000 : 2000;
+  const keep5CostEssence = Math.max(0, Math.round(options.keep5CostEssence ?? defaultKeep5Cost));
+  const refundPct = Math.max(1, Math.min(50, options.refundPct ?? 10));
+
+  const baseTier0Pct = round1(evaluation.tier0ChancePct);
+  const keep5Tier0Pct =
+    drawType === "special_aim_star" && baseTier0Pct > 0
+      ? Math.max(20, expectedTopFiveHitPct(baseTier0Pct))
+      : expectedTopFiveHitPct(baseTier0Pct);
+  const baseTopTwoPct = round1(evaluation.topTwoTierChancePct);
+  const keep5TopTwoPct = expectedTopFiveHitPct(baseTopTwoPct);
+
+  const priced = evaluation.candidates.filter((c) => c.player.floorCents !== null);
+  let keep5EvCents: number | null = null;
+  if (priced.length > 0 && evaluation.candidates.length > 0) {
+    const imputeFor = (tierRank: number): number => {
+      const floors = priced
+        .filter((c) => QUALITY_TIER_META[c.player.qualityTier].rank >= tierRank)
+        .map((c) => c.player.floorCents ?? 0);
+      return floors.length > 0 ? Math.min(...floors) : 0;
+    };
+    const items = evaluation.candidates.map((c) => ({
+      w: playerWeight(c.player),
+      tierRank: QUALITY_TIER_META[c.player.qualityTier].rank,
+      val:
+        c.player.floorCents !== null
+          ? c.player.floorCents
+          : imputeFor(QUALITY_TIER_META[c.player.qualityTier].rank),
+    }));
+    const totalW = items.reduce((s, it) => s + it.w, 0);
+    // Ascending by Sorare keep priority (lower tier rank & higher value sits near u = 1).
+    items.sort((a, b) => b.tierRank - a.tierRank || a.val - b.val);
+    let cum = 0;
+    let weightedKeep5Sum = 0;
+    let keep5WeightNorm = 0;
+    for (const it of items) {
+      const share = it.w / totalW;
+      const uMid = cum + share * 0.5;
+      cum += share;
+      const wTop5 = share * topFiveOrderWeight(uMid);
+      weightedKeep5Sum += wTop5 * it.val;
+      keep5WeightNorm += wTop5;
+    }
+    if (keep5WeightNorm > 0) {
+      keep5EvCents = Math.round(weightedKeep5Sum / keep5WeightNorm);
+    }
+  }
+
+  const baseEvCents = evaluation.expectedValueCents;
+  const evLiftCents =
+    baseEvCents !== null && keep5EvCents !== null ? keep5EvCents - baseEvCents : null;
+  const essenceValuePer1000Cents =
+    evaluation.baselineExpectedValueCents ?? evaluation.expectedValueCents;
+  const clueCostCents =
+    essenceValuePer1000Cents !== null
+      ? Math.round(essenceValuePer1000Cents * (keep5CostEssence / craftCostEssence))
+      : null;
+  const netEvAfterClueCents =
+    evLiftCents !== null && clueCostCents !== null ? evLiftCents - clueCostCents : null;
+
+  const verdict: CraftDrawDecisionSummary["keep5"]["verdict"] =
+    netEvAfterClueCents !== null
+      ? netEvAfterClueCents > 0
+        ? "USE_CLUE"
+        : evLiftCents !== null && evLiftCents > 0
+          ? "FREE_CLUE_ONLY"
+          : "HOLD"
+      : keep5Tier0Pct > baseTier0Pct + 2
+        ? "FREE_CLUE_ONLY"
+        : "HOLD";
+
+  const refundEssence = Math.round(craftCostEssence * (refundPct / 100));
+  const breakEvenFloorCents =
+    essenceValuePer1000Cents !== null
+      ? Math.round(essenceValuePer1000Cents * (refundEssence / 1000))
+      : null;
+
+  return {
+    drawType,
+    craftCostEssence,
+    keep5: {
+      baseTier0Pct,
+      keep5Tier0Pct,
+      baseTopTwoPct,
+      keep5TopTwoPct,
+      baseEvCents,
+      keep5EvCents,
+      evLiftCents,
+      clueCostEssence: keep5CostEssence,
+      clueCostCents,
+      netEvAfterClueCents,
+      verdict,
+    },
+    refund: {
+      refundPct,
+      refundEssence,
+      essenceValuePer1000Cents,
+      breakEvenFloorCents,
+    },
+  };
+}
+
+export interface ShuffleDecisionSummary {
+  boardSize: number;
+  pulledFloorCents: number;
+  avgBoardFloorCents: number;
+  maxBoardFloorCents: number;
+  shuffleCostCents: number;
+  netGainCents: number;
+  betterCardChancePct: number;
+  verdict: "SHUFFLE" | "KEEP";
+}
+
+/**
+ * Evaluates a post-pick Shuffle / Reshuffle clue (e.g. Snowglobe Shuffle across 5 or 10 revealed cards)
+ * comparing your current pulled card's market value against the board average minus shuffle Essence cost.
+ */
+export function evaluateShuffleDecision(args: {
+  pulledFloorCents: number;
+  missedBoardFloorsCents: number[];
+  shuffleCostEssence: number;
+  essenceValuePer1000Cents: number | null;
+}): ShuffleDecisionSummary {
+  const cleanMissed = args.missedBoardFloorsCents.filter(
+    (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
+  );
+  const pulled = Math.max(0, Math.round(args.pulledFloorCents));
+  const board = [pulled, ...cleanMissed.map((v) => Math.round(v))];
+  const boardSize = board.length;
+  const avgBoardFloorCents = Math.round(board.reduce((s, v) => s + v, 0) / boardSize);
+  const maxBoardFloorCents = Math.max(...board);
+  const shuffleCostCents =
+    args.essenceValuePer1000Cents !== null && args.shuffleCostEssence > 0
+      ? Math.round(args.essenceValuePer1000Cents * (args.shuffleCostEssence / 1000))
+      : 0;
+  const netGainCents = avgBoardFloorCents - shuffleCostCents - pulled;
+  const betterCount = board.filter((v) => v > pulled + shuffleCostCents).length;
+  const betterCardChancePct = Math.round((betterCount / boardSize) * 100);
+  return {
+    boardSize,
+    pulledFloorCents: pulled,
+    avgBoardFloorCents,
+    maxBoardFloorCents,
+    shuffleCostCents,
+    netGainCents,
+    betterCardChancePct,
+    verdict: netGainCents > 0 ? "SHUFFLE" : "KEEP",
+  };
 }

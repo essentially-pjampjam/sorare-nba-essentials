@@ -10,6 +10,7 @@ import type {
   CardQualityTier,
   EssenceMilestoneRule,
   NbaConference,
+  NbaDivision,
   NbaPosition,
   Rarity,
   UserSettings,
@@ -130,37 +131,37 @@ export const QUALITY_TIER_META: Record<
   { label: string; shortLabel: string; rank: number; badgeClass: string }
 > = {
   TIER_0: {
-    label: "Tier 0 (Star)",
+    label: "Tier 0 (Star / Icon)",
     shortLabel: "T0",
     rank: 0,
     badgeClass: "border-amber-400/50 bg-amber-400/20 text-amber-200",
   },
   TIER_1: {
-    label: "Tier 1",
+    label: "Tier 1 (Star)",
     shortLabel: "T1",
     rank: 1,
     badgeClass: "border-emerald-400/45 bg-emerald-500/15 text-emerald-200",
   },
   TIER_2: {
-    label: "Tier 2",
+    label: "Tier 2 (Key)",
     shortLabel: "T2",
     rank: 2,
     badgeClass: "border-sky-400/45 bg-sky-500/15 text-sky-200",
   },
   TIER_3: {
-    label: "Tier 3",
+    label: "Tier 3 (Roster+)",
     shortLabel: "T3",
     rank: 3,
     badgeClass: "border-indigo-400/40 bg-indigo-500/15 text-indigo-200",
   },
   TIER_4: {
-    label: "Tier 4",
+    label: "Tier 4 (Roster)",
     shortLabel: "T4",
     rank: 4,
     badgeClass: "border-slate-600 bg-slate-800/70 text-slate-300",
   },
   TIER_5: {
-    label: "Tier 5",
+    label: "Tier 5 (Reserve)",
     shortLabel: "T5",
     rank: 5,
     badgeClass: "border-slate-700 bg-slate-900 text-slate-400",
@@ -205,6 +206,58 @@ export const NBA_TEAM_CONFERENCE: Record<string, NbaConference> = {
   "sacramento-kings": "WEST",
   "san-antonio-spurs": "WEST",
   "utah-jazz": "WEST",
+};
+
+export const NBA_DIVISIONS: NbaDivision[] = [
+  "ATLANTIC",
+  "CENTRAL",
+  "SOUTHEAST",
+  "NORTHWEST",
+  "PACIFIC",
+  "SOUTHWEST",
+];
+
+export const NBA_DIVISION_LABELS: Record<NbaDivision, string> = {
+  ATLANTIC: "Atlantic",
+  CENTRAL: "Central",
+  SOUTHEAST: "Southeast",
+  NORTHWEST: "Northwest",
+  PACIFIC: "Pacific",
+  SOUTHWEST: "Southwest",
+};
+
+export const NBA_TEAM_DIVISION: Record<string, NbaDivision> = {
+  "boston-celtics": "ATLANTIC",
+  "brooklyn-nets": "ATLANTIC",
+  "new-york-knicks": "ATLANTIC",
+  "philadelphia-76ers": "ATLANTIC",
+  "toronto-raptors": "ATLANTIC",
+  "chicago-bulls": "CENTRAL",
+  "cleveland-cavaliers": "CENTRAL",
+  "detroit-pistons": "CENTRAL",
+  "indiana-pacers": "CENTRAL",
+  "milwaukee-bucks": "CENTRAL",
+  "atlanta-hawks": "SOUTHEAST",
+  "charlotte-hornets": "SOUTHEAST",
+  "miami-heat": "SOUTHEAST",
+  "orlando-magic": "SOUTHEAST",
+  "washington-wizards": "SOUTHEAST",
+  "denver-nuggets": "NORTHWEST",
+  "minnesota-timberwolves": "NORTHWEST",
+  "oklahoma-city-thunder": "NORTHWEST",
+  "portland-trail-blazers": "NORTHWEST",
+  "utah-jazz": "NORTHWEST",
+  "golden-state-warriors": "PACIFIC",
+  "la-clippers": "PACIFIC",
+  "los-angeles-clippers": "PACIFIC",
+  "los-angeles-lakers": "PACIFIC",
+  "phoenix-suns": "PACIFIC",
+  "sacramento-kings": "PACIFIC",
+  "dallas-mavericks": "SOUTHWEST",
+  "houston-rockets": "SOUTHWEST",
+  "memphis-grizzlies": "SOUTHWEST",
+  "new-orleans-pelicans": "SOUTHWEST",
+  "san-antonio-spurs": "SOUTHWEST",
 };
 
 export const NBA_TEAM_META: Record<string, { abbr: string; color: string }> = {

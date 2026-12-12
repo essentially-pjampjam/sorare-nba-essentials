@@ -13,6 +13,7 @@ import {
   extractPlayerSlugFromHref,
   formatDisplayPlayerName,
   isCardDetailLocation,
+  isGlobalSiteSearchInput,
   isPartialLineupPage,
   isPerCardScrapSelectButtonText,
   isSafeScrapTileMetadata,
@@ -21,6 +22,7 @@ import {
   isScrapModeEntryButtonText,
   isScrapSelectionBarText,
   isValidContentCardSlug,
+  pickCardClickTarget,
   shouldHideUnselectedScrapCards,
   shouldTreatAncestorAsScrapConfirmBar,
   type DomDocumentLike,
@@ -1721,5 +1723,17 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(extractEditionTierFromString("divination_shiny_base")).toBe("shiny");
     expect(extractEditionTierFromString("divination_standard_base")).toBe("standard");
     expect(extractEditionTierFromString("")).toBe("");
+
+    expect(isGlobalSiteSearchInput(true, "Search players...")).toBe(true);
+    expect(isGlobalSiteSearchInput(false, "Search Sorare")).toBe(true);
+    expect(isGlobalSiteSearchInput(false, "Search your cards")).toBe(false);
+
+    expect(
+      pickCardClickTarget([
+        { tagName: "BUTTON", text: "Tag", width: 42, height: 22, isJamAssist: true },
+        { tagName: "BUTTON", text: "Info", width: 40, height: 32, isJamAssist: false },
+        { tagName: "BUTTON", text: "Select Paolo Banchero", width: 140, height: 180, isJamAssist: false },
+      ]),
+    ).toBe(2);
   });
 });

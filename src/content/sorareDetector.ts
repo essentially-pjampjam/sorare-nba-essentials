@@ -17,6 +17,7 @@ import {
   extractScrapEssenceFromTileText,
   isCardDetailLocation,
   isCraftRoute as isCraftRouteUrl,
+  isGlobalSiteSearchInput,
   isNbaSorareUrl,
   isOwnCardsOrLineupsRoute,
   isPartialLineupPage,
@@ -29,6 +30,7 @@ import {
   normalizeNameForMatch,
   parseCollectQuestRowText,
   parseWalletButtonText,
+  pickCardClickTarget,
   shouldHideUnselectedScrapCards,
   shouldTreatAncestorAsScrapConfirmBar,
   type DomDetectedLineup,
@@ -3359,29 +3361,104 @@ import type {
     return rect.width > 0 && rect.height > 0;
   }
 
+  function isInsideExtensionOrNav(el: Element): boolean {
+    return Boolean(el.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav"));
+  }
+
   function findDrawerSearchInput(): HTMLInputElement | null {
-    const containers = Array.from(
-      document.querySelectorAll('[role="dialog"], [class*="drawer" i], [class*="modal" i], main'),
-    ).filter(isElementVisible);
-    const roots = containers.length > 0 ? [...containers, document.body] : [document.body];
+    const drawerRoots = getVisibleDrawerRoots();
+    const mainEl = document.querySelector("main");
+    const roots =
+      drawerRoots.length > 0
+        ? drawerRoots
+        : isElementVisible(mainEl ?? document.createElement("div")) && mainEl instanceof HTMLElement
+          ? [mainEl]
+          : [];
     for (const root of roots) {
       const inputs = Array.from(
         root.querySelectorAll('input[type="search"], input[type="text"], input:not([type])'),
-      ).filter(
-        (el): el is HTMLInputElement =>
-          el instanceof HTMLInputElement &&
-          isElementVisible(el) &&
-          !el.disabled &&
-          !el.readOnly,
-      );
+      ).filter((el): el is HTMLInputElement => {
+        if (!(el instanceof HTMLInputElement)) return false;
+        if (!isElementVisible(el) || el.disabled || el.readOnly) return false;
+        if (isInsideExtensionOrNav(el)) return false;
+        const hint = `${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.name}`;
+        return !isGlobalSiteSearchInput(false, hint);
+      });
       const hinted = inputs.find((inp) => {
         const hint = `${inp.placeholder} ${inp.getAttribute("aria-label") ?? ""} ${inp.name}`.toLowerCase();
         return /search|player|filter|name|card/.test(hint);
       });
       if (hinted) return hinted;
-      if (inputs.length > 0 && root !== document.body) return inputs[0];
+      if (inputs.length > 0) return inputs[0];
     }
     return null;
+  }
+
+  function clickCardTileSafely(tile: HTMLElement): void {
+    const tag = tile.tagName.toUpperCase();
+    let clickTarget: HTMLElement = tile;
+    if (tag !== "BUTTON" && tag !== "A") {
+      const nested = Array.from(
+        tile.querySelectorAll("button, a, [role='button']"),
+      ).filter((el): el is HTMLElement => isElementVisible(el));
+      if (nested.length > 0) {
+        const idx = pickCardClickTarget(
+          nested.map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              tagName: el.tagName,
+              text: el.textContent ?? "",
+              width: r.width,
+              height: r.height,
+              isJamAssist:
+                el.hasAttribute("data-jamassist-tag-btn") ||
+                Boolean(el.closest("#jamassist-sorare-root, #jamassist-lineup-hud")),
+            };
+          }),
+        );
+        if (idx >= 0) clickTarget = nested[idx];
+      }
+    }
+    try {
+      clickTarget.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    } catch {
+      // Fallback for synthetic environments without PointerEvent
+    }
+    clickTarget.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    clickTarget.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+    clickTarget.click();
+  }
+
+  function tryOpenEmptyLineupSlot(): boolean {
+    const mainEl = document.querySelector("main") ?? document.body;
+    if (!mainEl) return false;
+    const candidates = Array.from(
+      mainEl.querySelectorAll('button, [role="button"]'),
+    ).filter((el): el is HTMLElement => {
+      if (!(el instanceof HTMLElement) || !isElementVisible(el) || isInsideExtensionOrNav(el)) {
+        return false;
+      }
+      if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") {
+        return false;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 32 || r.height < 32 || r.width > 320 || r.height > 440) return false;
+      const meta = `${el.textContent ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("data-testid") ?? ""}`
+        .trim()
+        .toLowerCase();
+      return (
+        meta === "+" ||
+        meta.includes("empty-slot") ||
+        meta.includes("add player") ||
+        meta.includes("select card") ||
+        meta.includes("pick card") ||
+        /^(?:pg|sg|sf|pf|c|g|f|util|mvp|\+)$/i.test(meta) ||
+        /\b(?:add card|select player|choose card)\b/i.test(meta)
+      );
+    });
+    if (candidates.length === 0) return false;
+    clickCardTileSafely(candidates[0]);
+    return true;
   }
 
   function setReactInputValue(input: HTMLInputElement, value: string): void {
@@ -3425,9 +3502,18 @@ import type {
   function getVisibleDrawerRoots(): HTMLElement[] {
     return Array.from(
       document.querySelectorAll(
-        '[role="dialog"], [aria-modal="true"], [class*="drawer" i], [class*="modal" i]',
+        '[role="dialog"], [aria-modal="true"], [data-radix-popper-content-wrapper], [class*="drawer" i], [class*="modal" i]',
       ),
-    ).filter(isElementVisible);
+    ).filter((el): el is HTMLElement => {
+      if (!isElementVisible(el) || isInsideExtensionOrNav(el)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 200 || r.height < 160) return false;
+      return Boolean(
+        el.querySelector(
+          'input[type="search"], input[type="text"], img[src*="sorare"], img[src*="cloudinary"], [data-jamassist-card-slug], [data-card-slug], a[href*="/nba/cards/"], [aria-busy="true"], [role="progressbar"]',
+        ),
+      );
+    });
   }
 
   function isDrawerLoadingCards(): boolean {
@@ -3447,7 +3533,7 @@ import type {
       const hasAnyVisibleCard = drawerRoots.some((root) =>
         Array.from(
           root.querySelectorAll(
-            'img[src*="assets.sorare.com"], [data-card-slug], a[href*="/nba/cards/"]',
+            'img[src*="sorare"], img[src*="cloudinary"], [data-jamassist-card-slug], [data-card-slug], a[href*="/nba/cards/"]',
           ),
         ).some(isElementVisible),
       );
@@ -3456,7 +3542,10 @@ import type {
     return false;
   }
 
-  function findCardTile(slot: LineupHighlightSlot): HTMLElement | null {
+  function findCardTile(
+    slot: LineupHighlightSlot,
+    allowEditionFallback = false,
+  ): HTMLElement | null {
     const slugLower = slot.cardSlug.trim().toLowerCase();
     const normName = normalizeNameForMatch(slot.playerName);
     const playerSlug = slugLower
@@ -3466,9 +3555,14 @@ import type {
         : "";
 
     const drawerRoots = getVisibleDrawerRoots();
-    // When a Sorare slot drawer/dialog is open, restrict search strictly to the open drawer
-    // so we never click a background card on document.body while the drawer is loading cards.
-    const searchRoots = drawerRoots.length > 0 ? drawerRoots : [document.body];
+    const mainEl = document.querySelector("main");
+    // Restrict search to open drawer/modal roots when visible, otherwise inline Set/Pro main picker.
+    const searchRoots: HTMLElement[] =
+      drawerRoots.length > 0
+        ? drawerRoots
+        : mainEl instanceof HTMLElement
+          ? [mainEl]
+          : [document.body];
 
     const wantEditionTier = extractEditionTierFromString(slot.cardEdition);
     const wantBoostPct =
@@ -3482,7 +3576,7 @@ import type {
           "[data-jamassist-card-slug], img[src], a[href], [data-card-slug]",
         );
         for (const node of Array.from(mediaOrLinks)) {
-          if (!isElementVisible(node)) continue;
+          if (!isElementVisible(node) || isInsideExtensionOrNav(node)) continue;
           const stampedSlug = (node.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
           const src = (node.getAttribute("src") ?? "").toLowerCase();
           const href = (node.getAttribute("href") ?? "").toLowerCase();
@@ -3496,7 +3590,7 @@ import type {
             const tile = stampedSlug === slugLower && node instanceof HTMLElement
               ? node
               : pickClickableContainer(node);
-            if (tile) return tile;
+            if (tile && !isInsideExtensionOrNav(tile)) return tile;
           }
         }
       }
@@ -3510,7 +3604,7 @@ import type {
           "[data-jamassist-card-slug], img[src], img[alt], a[href], [data-card-slug], [aria-label]",
         );
         for (const node of Array.from(mediaOrLinks)) {
-          if (!isElementVisible(node)) continue;
+          if (!isElementVisible(node) || isInsideExtensionOrNav(node)) continue;
           const stampedSlug = (node.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
           const src = (node.getAttribute("src") ?? "").toLowerCase();
           const href = (node.getAttribute("href") ?? "").toLowerCase();
@@ -3531,7 +3625,7 @@ import type {
             const tile = stampedSlug && node instanceof HTMLElement
               ? node
               : pickClickableContainer(node);
-            if (tile && !seenTiles.has(tile)) {
+            if (tile && !isInsideExtensionOrNav(tile) && !seenTiles.has(tile)) {
               seenTiles.add(tile);
               matchedTiles.push(tile);
             }
@@ -3559,7 +3653,7 @@ import type {
           return wantEditionTier === "standard" && boostTxtPct === 0 ? 500 : boostTxtPct;
         };
 
-        if (wantEditionTier && wantEditionTier !== "standard") {
+        if (wantEditionTier && wantEditionTier !== "standard" && !allowEditionFallback) {
           const exactStamped = matchedTiles.filter((t) => {
             const ed = extractEditionTierFromString(
               t.getAttribute("data-jamassist-card-edition") ??
@@ -3590,7 +3684,7 @@ import type {
           'button, a, [role="button"], article, [data-testid*="card" i]',
         );
         for (const node of Array.from(clickables)) {
-          if (!isElementVisible(node)) continue;
+          if (!isElementVisible(node) || isInsideExtensionOrNav(node)) continue;
           const nodeNorm = normalizeNameForMatch(node.textContent ?? "");
           const nodeCompact = nodeNorm.replace(/\s+/g, "");
           const hasImgMatch = Array.from(
@@ -3765,8 +3859,10 @@ import type {
 
     let stepBusy = false;
     let autoFillActive = false;
+    let runSeq = 0;
     let activeTimers: number[] = [];
     function clearStepTimers(): void {
+      runSeq += 1;
       for (const timer of activeTimers) {
         window.clearTimeout(timer);
       }
@@ -3858,11 +3954,22 @@ import type {
      * disappears/detaches/disables) and the next slot's card list finishes loading before
      * unlocking the next step, preventing rapid clicks while the next slot drawer is loading.
      */
-    function waitForPlacementConfirm(clickedTile: HTMLElement, playerName: string, onDone: () => void): void {
+    function waitForPlacementConfirm(
+      clickedTile: HTMLElement,
+      playerName: string,
+      expectedSeq: number,
+      onDone: () => void,
+      onFail?: (msg: string) => void,
+    ): void {
       const startMs = Date.now();
       let sawTilePlaced = false;
       let placedAtMs = 0;
+      let retriedInnerClick = false;
       const poll = () => {
+        if (runSeq !== expectedSeq || !document.getElementById("jamassist-lineup-hud")) {
+          stepBusy = false;
+          return;
+        }
         const now = Date.now();
         const elapsed = now - startMs;
         if (!sawTilePlaced) {
@@ -3871,11 +3978,24 @@ import type {
             !isElementVisible(clickedTile) ||
             clickedTile.hasAttribute("disabled") ||
             clickedTile.getAttribute("aria-disabled") === "true" ||
-            clickedTile.getAttribute("aria-selected") === "true";
-          if (tileGone || elapsed >= 800) {
+            clickedTile.getAttribute("aria-selected") === "true" ||
+            clickedTile.getAttribute("data-selected") === "true";
+          if (tileGone) {
             sawTilePlaced = true;
             placedAtMs = now;
           } else {
+            if (!retriedInnerClick && elapsed >= 360) {
+              retriedInnerClick = true;
+              clickCardTileSafely(clickedTile);
+            }
+            if (elapsed >= 1350) {
+              stepBusy = false;
+              const failMsg = `Card click for ${playerName} did not register on Sorare - open a lineup slot drawer first.`;
+              statusEl.textContent = failMsg;
+              onFail?.(failMsg);
+              syncActiveRow();
+              return;
+            }
             fillNextBtn.textContent = "Placing...";
             statusEl.textContent = `Waiting for Sorare to place ${playerName}...`;
             const id = window.setTimeout(poll, 110);
@@ -3913,13 +4033,20 @@ import type {
     ): void {
       if (stepBusy) return;
       clearStepTimers();
+      const mySeq = runSeq;
 
       const scheduleRetryLoop = () => {
-        if (!document.getElementById("jamassist-lineup-hud")) {
+        if (runSeq !== mySeq || !document.getElementById("jamassist-lineup-hud")) {
           stepBusy = false;
           return;
         }
-        const searchInput = findDrawerSearchInput();
+        let searchInput = findDrawerSearchInput();
+        if (!searchInput && getVisibleDrawerRoots().length === 0) {
+          if (tryOpenEmptyLineupSlot()) {
+            statusEl.textContent = `Opening lineup slot for ${slot.playerName}...`;
+          }
+          searchInput = findDrawerSearchInput();
+        }
         stepBusy = true;
         fillNextBtn.textContent = "Loading cards...";
         syncActiveRow();
@@ -3936,12 +4063,15 @@ import type {
         let typedInSearch = Boolean(searchInput);
 
         const retryFind = async () => {
-          if (!document.getElementById("jamassist-lineup-hud")) {
+          if (runSeq !== mySeq || !document.getElementById("jamassist-lineup-hud")) {
             stepBusy = false;
             return;
           }
           attempts += 1;
           if (!typedInSearch) {
+            if (attempts === 2 && getVisibleDrawerRoots().length === 0) {
+              tryOpenEmptyLineupSlot();
+            }
             const lateInput = findDrawerSearchInput();
             if (lateInput) {
               setReactInputValue(lateInput, slot.playerName);
@@ -3951,20 +4081,26 @@ import type {
           }
           if (!isDrawerLoadingCards() || attempts >= 3) {
             await requestDrawerCellStamp();
-            if (!document.getElementById("jamassist-lineup-hud")) {
+            if (runSeq !== mySeq || !document.getElementById("jamassist-lineup-hud")) {
               stepBusy = false;
               return;
             }
-            const delayedTile = findCardTile(slot);
+            const delayedTile = findCardTile(slot, attempts >= 6);
             if (delayedTile) {
               highlightTile(delayedTile);
               if (andClick) {
                 fillNextBtn.textContent = "Placing...";
-                delayedTile.click();
-                waitForPlacementConfirm(delayedTile, slot.playerName, () => {
-                  onSuccess?.();
-                  syncActiveRow();
-                });
+                clickCardTileSafely(delayedTile);
+                waitForPlacementConfirm(
+                  delayedTile,
+                  slot.playerName,
+                  mySeq,
+                  () => {
+                    onSuccess?.();
+                    syncActiveRow();
+                  },
+                  onFail,
+                );
               } else {
                 stepBusy = false;
                 syncActiveRow();
@@ -4006,20 +4142,29 @@ import type {
       if (!hasStaleFilter && !isDrawerLoadingCards()) {
         stepBusy = true;
         void requestDrawerCellStamp().then(() => {
+          if (runSeq !== mySeq || !document.getElementById("jamassist-lineup-hud")) {
+            stepBusy = false;
+            return;
+          }
           stepBusy = false;
-          if (!document.getElementById("jamassist-lineup-hud")) return;
-          const immediateTile = findCardTile(slot);
+          const immediateTile = findCardTile(slot, false);
           if (immediateTile) {
             highlightTile(immediateTile);
             if (andClick) {
               stepBusy = true;
               fillNextBtn.textContent = "Placing...";
               syncActiveRow();
-              immediateTile.click();
-              waitForPlacementConfirm(immediateTile, slot.playerName, () => {
-                onSuccess?.();
-                syncActiveRow();
-              });
+              clickCardTileSafely(immediateTile);
+              waitForPlacementConfirm(
+                immediateTile,
+                slot.playerName,
+                mySeq,
+                () => {
+                  onSuccess?.();
+                  syncActiveRow();
+                },
+                onFail,
+              );
             } else {
               statusEl.textContent = `Highlighted ${slot.playerName}.`;
             }

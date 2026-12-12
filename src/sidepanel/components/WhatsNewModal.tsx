@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp4",
+    title: "v3.1.1-exp4: Card Factory Craft Overhaul & Auto-Fill Lineup Idle Fix",
+    items: [
+      "Fixed Set / Pro Auto-Fill sitting idle without placing cards: blocks global header search hijacking, supports Set inline pickers, auto-opens empty lineup slots when needed, clicks inner card buttons cleanly with pointer/mouse events, and adds edition fallback + real placement verification.",
+      "Upgraded Craft Advisor for Card Factory: added Draw Type modes (Standard, Special T2+, Aim for Star, Full Star), NBA Division & Nationality clues + EVOI, live Star Ratings & 1ST Collect Quest badges, single-player un-exclude chips, Keep Best 5 EV lift, 10% Essence Refund break-even threshold, and Post-Pick Shuffle / Snowglobe Reshuffle EV.",
+    ],
+  },
+  {
     version: "3.1.1-exp3",
     title: "v3.1.1-exp3: Green Set Gems Layout, Async Edition Auto-Select & Reactive Credits",
     items: [

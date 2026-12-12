@@ -8,6 +8,7 @@ import {
   getActiveNbaSeasonYear,
   NBA_26_DRAFT_TOP_30_SLUGS,
   NBA_TEAM_CONFERENCE,
+  NBA_TEAM_DIVISION,
   QUALITY_TIERS,
   SORARE_GRAPHQL_URL,
   SORARE_NBA_CARD_URL,
@@ -931,8 +932,10 @@ export class SorareClient {
             displayName
             age
             anyPositions
+            country { code }
             activeClub { name slug }
             averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
+            ... on NBAPlayer { gameplayTier }
           }
         }
       }
@@ -948,8 +951,10 @@ export class SorareClient {
           displayName: string;
           age: number;
           anyPositions: string[];
+          country?: { code?: string | null } | null;
           activeClub: { name: string; slug: string } | null;
           averageScore: number | null;
+          gameplayTier?: string | null;
         };
       }>;
     }
@@ -983,6 +988,9 @@ export class SorareClient {
             pos === "basketball_center",
         );
         const teamSlug = p.activeClub?.slug ?? null;
+        const avgL10 =
+          typeof p.averageScore === "number" ? Math.round(p.averageScore * 10) / 10 : null;
+        const rating = resolveStarRating(p.gameplayTier, avgL10);
         bySlug.set(p.slug, {
           playerSlug: p.slug,
           playerName: p.displayName,
@@ -991,8 +999,11 @@ export class SorareClient {
           teamName: p.activeClub?.name ?? null,
           teamSlug,
           conference: teamSlug ? NBA_TEAM_CONFERENCE[teamSlug] ?? null : null,
-          averageL10:
-            typeof p.averageScore === "number" ? Math.round(p.averageScore * 10) / 10 : null,
+          division: teamSlug ? NBA_TEAM_DIVISION[teamSlug] ?? null : null,
+          countryCode: p.country?.code ? p.country.code.trim().toUpperCase() : null,
+          gameplayTier: p.gameplayTier ?? null,
+          starCost: rating.stars,
+          averageL10: avgL10,
           qualityTier: tier,
           availableSupply: entry.availableSupply ?? 1,
           floorCents: null,

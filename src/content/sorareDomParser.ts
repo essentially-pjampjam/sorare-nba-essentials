@@ -2562,3 +2562,48 @@ export function extractEditionTierFromString(
   if (clean.includes("standard")) return "standard";
   return "";
 }
+
+/** True when an input belongs to global site search/header nav rather than a lineup picker drawer. */
+export function isGlobalSiteSearchInput(
+  inHeaderOrNav: boolean,
+  ariaOrPlaceholder: string,
+): boolean {
+  if (inHeaderOrNav) return true;
+  const clean = ariaOrPlaceholder.trim().toLowerCase();
+  return /search sorare|search managers|search market|global search/.test(clean);
+}
+
+/**
+ * Picks the best clickable inner button/link inside a matched card tile wrapper,
+ * avoiding small info/tag/close/favorite buttons. Returns -1 when the wrapper itself should be clicked.
+ */
+export function pickCardClickTarget(
+  candidates: ReadonlyArray<{
+    tagName: string;
+    text: string;
+    width: number;
+    height: number;
+    isJamAssist: boolean;
+  }>,
+): number {
+  let bestIdx = -1;
+  let bestArea = -1;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (c.isJamAssist) continue;
+    if (c.width < 32 || c.height < 28) continue;
+    const txt = c.text.trim().toLowerCase();
+    if (/^(?:info|details|close|favorite|heart|bookmark|tag|keep|sell|core|trade|×|x)$/.test(txt)) {
+      continue;
+    }
+    const tag = c.tagName.toUpperCase();
+    const isAction = tag === "BUTTON" || tag === "A";
+    const selectBoost = /\b(?:select|pick|choose|add|place)\b/.test(txt) ? 50_000 : 0;
+    const area = (isAction ? 10_000 : 0) + selectBoost + c.width * c.height;
+    if (area > bestArea) {
+      bestArea = area;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
