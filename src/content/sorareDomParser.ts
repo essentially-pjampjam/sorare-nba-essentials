@@ -3204,6 +3204,42 @@ export function parseEssenceDisplayText(
 }
 
 /**
+ * Parses an XP Reserve / Energy counter display string from Sorare sidebars, headers,
+ * or card modals (e.g. "125", "1,250 XP", "4 500 E", "1.2K") while rejecting fiat/crypto
+ * balances, percentages, progress fractions ("18/20"), and countdown timers ("18h 4m").
+ */
+export function parseXpOrEnergyDisplayText(
+  raw: string,
+): { value: number; isApproximate: boolean } | null {
+  if (!raw || /[/\$€£%]|\b(?:eth|sol|usd|eur|gbp)\b/i.test(raw)) return null;
+  if (/\b\d+\s*[dhm]\b|\b\d{1,2}:\d{2}\b/i.test(raw)) return null;
+  const clean = raw
+    .replace(/\b(?:xp\s*reserve|available\s*xp|xp\s*available|energy)\b/gi, "")
+    .replace(/[\s,\u00a0]+/g, "")
+    .trim();
+  if (!clean || clean.length > 24) return null;
+
+  const exactMatch = clean.match(/^(\d{1,6})(?:xp|e)?$/i);
+  if (exactMatch) {
+    const val = Number(exactMatch[1]);
+    if (Number.isFinite(val) && val >= 0 && val <= 250_000) {
+      return { value: val, isApproximate: false };
+    }
+    return null;
+  }
+
+  const compactMatch = clean.match(/^(\d{1,3}(?:\.\d{1,2})?)k(?:xp|e)?$/i);
+  if (compactMatch) {
+    const val = Math.round(Number(compactMatch[1]) * 1000);
+    if (Number.isFinite(val) && val >= 0 && val <= 250_000) {
+      return { value: val, isApproximate: true };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Detects purchase, auction-win, or milestone/reward claim confirmation copy inside
  * Sorare dialogs or toasts so collection/gallery caches can refresh automatically.
  */
@@ -3222,7 +3258,7 @@ export function detectPurchaseOrClaimConfirmationText(
   }
 
   if (
-    /\b(?:milestone completed|milestone reached|reward claimed|essence claimed|claimed your reward|you earned\s+\+?\d[\d,\s]*(?:e|essence))\b/i.test(
+    /\b(?:milestone completed|milestone reached|reward claimed|essence claimed|xp claimed|energy claimed|xp added|level up|boost applied|claimed your reward|you earned\s+\+?\d[\d,\s]*(?:e|essence|xp|energy))\b/i.test(
       clean,
     )
   ) {

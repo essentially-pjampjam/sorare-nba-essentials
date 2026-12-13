@@ -1,5 +1,9 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Layers, SlidersHorizontal, Sparkles } from "lucide-react";
+import { AlertTriangle, ChevronDown, Layers, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  getAllocatedEntryKey,
+  type GameweekPlanReplacementReport,
+} from "../../calculators/lineupReplacementMath";
 import type {
   AllocatedContestLineup,
   GameweekPortfolioPlan,
@@ -30,6 +34,7 @@ interface GameweekSuggestorPanelProps {
   starDisplayMode?: StarDisplayMode;
   avgMinutesByName?: Record<string, number>;
   openFixtureSlug?: string | null;
+  replacementReport?: GameweekPlanReplacementReport | null;
   onApplyEntry: (entry: AllocatedContestLineup) => void;
   onExcludeCard: (cardSlug: string) => void;
   filtersContent?: ReactNode;
@@ -76,6 +81,7 @@ export function GameweekSuggestorPanel({
   starDisplayMode = "vertical",
   avgMinutesByName,
   openFixtureSlug = null,
+  replacementReport = null,
   onApplyEntry,
   onExcludeCard,
   filtersContent,
@@ -111,6 +117,20 @@ export function GameweekSuggestorPanel({
 
   const useCompactFills =
     forceCompactFills !== null ? forceCompactFills : drawerLongShots.length > 6;
+
+  const urgentUnmatchedAlerts =
+    replacementReport?.unmatchedSubmittedAlerts.filter((a) => a.urgent) ?? [];
+  const totalReplaceCount =
+    (replacementReport?.replaceUrgentCount ?? 0) +
+    (replacementReport?.replaceUpgradeCount ?? 0);
+  const totalAlertCount = totalReplaceCount + urgentUnmatchedAlerts.length;
+  const hasUrgentAlerts =
+    (replacementReport?.replaceUrgentCount ?? 0) > 0 || urgentUnmatchedAlerts.length > 0;
+  const adviseItems = replacementReport
+    ? Object.values(replacementReport.adviceByEntryKey)
+        .filter((a) => a.status === "replace_urgent" || a.status === "replace_upgrade")
+        .sort((a, b) => (a.status === "replace_urgent" ? -1 : b.status === "replace_urgent" ? 1 : (b.scoreDelta ?? 0) - (a.scoreDelta ?? 0)))
+    : [];
 
   const openAndScrollToDrawer = () => {
     const el = drawerRef.current;
@@ -234,6 +254,64 @@ export function GameweekSuggestorPanel({
           >
             Skip Locked
           </button>
+        </div>
+      )}
+
+      {/* Replacement Warning Banner when submitted upcoming lineups have injuries or better options */}
+      {replacementReport && totalAlertCount > 0 && (
+        <div
+          className={`rounded-xl border px-3 py-2 text-[10.5px] ${
+            hasUrgentAlerts
+              ? "border-rose-400/45 bg-rose-500/12 text-rose-100"
+              : "border-amber-400/40 bg-amber-500/10 text-amber-100"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-bold">
+              {hasUrgentAlerts ? (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              )}
+              <span>
+                {totalAlertCount} Submitted Lineup{totalAlertCount === 1 ? "" : "s"} Advised to Replace
+              </span>
+            </div>
+            {replacementReport.drawerReplaceCount > 0 && (
+              <button
+                type="button"
+                onClick={openAndScrollToDrawer}
+                className={`shrink-0 cursor-pointer rounded-lg border px-2 py-0.5 text-[9.5px] font-bold ${
+                  hasUrgentAlerts
+                    ? "border-rose-300/45 bg-rose-500/20 text-white hover:bg-rose-500/30"
+                    : "border-amber-300/45 bg-amber-500/20 text-white hover:bg-amber-500/30"
+                }`}
+              >
+                View {replacementReport.drawerReplaceCount} in Free Fills
+              </button>
+            )}
+          </div>
+          <ul className="mt-1 space-y-0.5 text-[10px] text-slate-200">
+            {adviseItems.slice(0, 3).map((item) => (
+              <li key={item.entryKey} className="truncate">
+                <span className="font-semibold">
+                  {item.matchedSubmittedName ?? "Submitted Lineup"}:
+                </span>{" "}
+                {item.reasons[0] ?? item.headline}
+                {item.scoreDelta !== null && item.scoreDelta > 0
+                  ? ` (+${item.scoreDelta.toFixed(1)} pts)`
+                  : ""}
+              </li>
+            ))}
+            {urgentUnmatchedAlerts
+              .slice(0, Math.max(0, 3 - Math.min(3, adviseItems.length)))
+              .map((alert) => (
+                <li key={alert.lineupId} className="truncate text-rose-200">
+                  <span className="font-semibold">{alert.lineupName}:</span>{" "}
+                  {alert.reasons[0] ?? "Needs replacement"}
+                </li>
+              ))}
+          </ul>
         </div>
       )}
 
@@ -376,18 +454,23 @@ export function GameweekSuggestorPanel({
       {/* Instant Section: Solid-Chance Lineups */}
       {solidToDisplay.length > 0 && (
         <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
-          {solidToDisplay.map((entry) => (
-            <SuggestedPortfolioCard
-              key={`${entry.contestId}#${entry.entryIndex}`}
-              entry={entry}
-              starDisplayMode={starDisplayMode}
-              avgMinutesByName={avgMinutesByName}
-              openFixtureSlug={openFixtureSlug}
-              isPromotedFallback={Boolean(activePlan?.promotedFallback)}
-              onApplyEntry={onApplyEntry}
-              onExcludeCard={onExcludeCard}
-            />
-          ))}
+          {solidToDisplay.map((entry) => {
+            const entryKey = getAllocatedEntryKey(entry);
+            return (
+              <SuggestedPortfolioCard
+                key={entryKey}
+                entry={entry}
+                starDisplayMode={starDisplayMode}
+                avgMinutesByName={avgMinutesByName}
+                openFixtureSlug={openFixtureSlug}
+                isPromotedFallback={Boolean(activePlan?.promotedFallback)}
+                replacementAdvice={replacementReport?.adviceByEntryKey[entryKey] ?? null}
+                hasSubmittedLineups={Boolean(replacementReport?.hasSubmittedLineups)}
+                onApplyEntry={onApplyEntry}
+                onExcludeCard={onExcludeCard}
+              />
+            );
+          })}
         </div>
       )}
 
@@ -404,9 +487,22 @@ export function GameweekSuggestorPanel({
                 ? `Fill Remaining Players: +${drawerLongShots.length} Low-Chance Lineup${drawerLongShots.length === 1 ? "" : "s"} (${drawerCardsCount} cards)`
                 : `Unused Active Bench (${unusedCards.length} card${unusedCards.length === 1 ? "" : "s"})`}
             </span>
-            <span className="shrink-0 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300">
-              0 Energy · Free XP + upside
-            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {replacementReport && replacementReport.drawerReplaceCount > 0 && (
+                <span
+                  className={`rounded border px-1.5 py-0.5 text-[9.5px] font-bold ${
+                    hasUrgentAlerts
+                      ? "border-rose-400/45 bg-rose-500/20 text-rose-200"
+                      : "border-amber-400/45 bg-amber-500/20 text-amber-200"
+                  }`}
+                >
+                  {replacementReport.drawerReplaceCount} replace alert
+                </span>
+              )}
+              <span className="shrink-0 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300">
+                0 Energy · Free XP + upside
+              </span>
+            </div>
           </summary>
 
           <div className="space-y-2 border-t border-white/8 px-2.5 py-2">
@@ -434,18 +530,23 @@ export function GameweekSuggestorPanel({
                       : "grid grid-cols-1 gap-2 lg:grid-cols-2"
                   }
                 >
-                  {drawerLongShots.map((entry) => (
-                    <SuggestedPortfolioCard
-                      key={`${entry.contestId}#${entry.entryIndex}`}
-                      entry={entry}
-                      starDisplayMode={starDisplayMode}
-                      avgMinutesByName={avgMinutesByName}
-                      openFixtureSlug={openFixtureSlug}
-                      compactRowMode={useCompactFills}
-                      onApplyEntry={onApplyEntry}
-                      onExcludeCard={onExcludeCard}
-                    />
-                  ))}
+                  {drawerLongShots.map((entry) => {
+                    const entryKey = getAllocatedEntryKey(entry);
+                    return (
+                      <SuggestedPortfolioCard
+                        key={entryKey}
+                        entry={entry}
+                        starDisplayMode={starDisplayMode}
+                        avgMinutesByName={avgMinutesByName}
+                        openFixtureSlug={openFixtureSlug}
+                        compactRowMode={useCompactFills}
+                        replacementAdvice={replacementReport?.adviceByEntryKey[entryKey] ?? null}
+                        hasSubmittedLineups={Boolean(replacementReport?.hasSubmittedLineups)}
+                        onApplyEntry={onApplyEntry}
+                        onExcludeCard={onExcludeCard}
+                      />
+                    );
+                  })}
                 </div>
               </>
             )}

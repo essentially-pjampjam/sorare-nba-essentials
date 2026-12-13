@@ -176,4 +176,47 @@ describe("readAccountStateFromPage", () => {
     expect(merged.proClaimedToday).toBe(true);
     expect(merged.proCooldownLabel).toBe("18h 4m");
   });
+
+  it("extracts NBA Energy/XP from nested CurrentUser refs and ArenaEnergy/XpWallet cache entities while skipping non-NBA sports", () => {
+    const apolloCache = {
+      "CurrentUser:me": {
+        slug: "pjampjam",
+        nbaEnergy: { __ref: "EnergyBalance:nba" },
+        nbaUser: { __ref: "SportUser:nba" },
+      },
+      "EnergyBalance:nba": {
+        __typename: "EnergyBalance",
+        sport: "NBA",
+        balance: 125,
+      },
+      "SportUser:nba": {
+        __typename: "SportUser",
+        sport: "NBA",
+        availableXp: 125,
+      },
+      "XpWallet:rare": {
+        __typename: "XpWallet",
+        sport: "NBA",
+        rarity: "RARE",
+        available: 340,
+      },
+      "EnergyBalance:football": {
+        __typename: "EnergyBalance",
+        sport: "FOOTBALL",
+        balance: 9999,
+      },
+    };
+
+    vi.stubGlobal("window", {
+      __APOLLO_CLIENT__: { cache: { extract: () => apolloCache } },
+    });
+    vi.stubGlobal("location", { pathname: "/nba/play" });
+
+    const snap = readAccountStateFromPage();
+    expect("error" in snap).toBe(false);
+    if ("error" in snap) return;
+
+    expect(snap.energyAmount).toBe(125);
+    expect(snap.xpReserveByRarity.rare).toBe(340);
+  });
 });

@@ -421,17 +421,31 @@ async function syncAccountStateFromTabsHelper(): Promise<{
     onWallet: async (patch) => {
       const current = await loadSettings();
       const prev = current.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+      const nextXpByRarity = patch.xpReserveByRarity
+        ? { ...(prev.xpReserveByRarity ?? {}), ...patch.xpReserveByRarity }
+        : prev.xpReserveByRarity;
       const nextWallet = {
         ...prev,
         ...(typeof patch.energyAmount === "number" ? { energyAmount: patch.energyAmount } : {}),
         ...(typeof patch.gemsAmount === "number" ? { gemsAmount: patch.gemsAmount } : {}),
         ...(Array.isArray(patch.marketCredits) ? { marketCredits: patch.marketCredits } : {}),
-        ...(patch.xpReserveByRarity
-          ? { xpReserveByRarity: { ...(prev.xpReserveByRarity ?? {}), ...patch.xpReserveByRarity } }
-          : {}),
+        ...(patch.xpReserveByRarity ? { xpReserveByRarity: nextXpByRarity } : {}),
         updatedAt: Date.now(),
       };
-      await saveSettings({ walletBalance: nextWallet });
+      const xpChanged =
+        nextWallet.energyAmount !== (prev.energyAmount ?? null) ||
+        JSON.stringify(nextWallet.xpReserveByRarity ?? {}) !==
+          JSON.stringify(prev.xpReserveByRarity ?? {});
+      const walletChanged =
+        xpChanged ||
+        nextWallet.gemsAmount !== (prev.gemsAmount ?? null) ||
+        JSON.stringify(nextWallet.marketCredits ?? []) !==
+          JSON.stringify(prev.marketCredits ?? []);
+      if (!walletChanged) return;
+      await saveSettings({
+        walletBalance: nextWallet,
+        ...(xpChanged && current.energyBalance !== null ? { energyBalance: null } : {}),
+      });
       broadcastMessage({ type: "WALLET_UPDATED", walletBalance: nextWallet });
     },
   });
@@ -2547,6 +2561,29 @@ async function handleMessage(
         const incoming = msg.wallet ?? {};
         const current = await loadSettings();
         const prev = current.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+        let resolvedEnergy: number | null = prev.energyAmount ?? null;
+        if (
+          typeof incoming.energyAmount === "number" &&
+          Number.isFinite(incoming.energyAmount) &&
+          incoming.energyAmount >= 0 &&
+          incoming.energyAmount <= 250_000
+        ) {
+          const flooredEnergy = Math.floor(incoming.energyAmount);
+          const existingEnergy = prev.energyAmount ?? null;
+          const skipApproxEnergyClobber =
+            Boolean(msg.energyApproximate) &&
+            existingEnergy !== null &&
+            existingEnergy >= 1000 &&
+            (Math.floor(existingEnergy / 100) * 100 === flooredEnergy ||
+              Math.round(existingEnergy / 100) * 100 === flooredEnergy ||
+              Math.floor(existingEnergy / 1000) * 1000 === flooredEnergy);
+          if (!skipApproxEnergyClobber) {
+            resolvedEnergy = flooredEnergy;
+          }
+        }
+        const nextXpByRarity = incoming.xpReserveByRarity
+          ? { ...(prev.xpReserveByRarity ?? {}), ...incoming.xpReserveByRarity }
+          : prev.xpReserveByRarity;
         const nextWallet = {
           cashAmount:
             typeof incoming.cashAmount === "number" && Number.isFinite(incoming.cashAmount)
@@ -2564,10 +2601,7 @@ async function handleMessage(
             typeof incoming.cluesCount === "number" && Number.isFinite(incoming.cluesCount)
               ? incoming.cluesCount
               : prev.cluesCount,
-          energyAmount:
-            typeof incoming.energyAmount === "number" && Number.isFinite(incoming.energyAmount)
-              ? incoming.energyAmount
-              : prev.energyAmount ?? null,
+          energyAmount: resolvedEnergy,
           gemsAmount:
             typeof incoming.gemsAmount === "number" && Number.isFinite(incoming.gemsAmount)
               ? incoming.gemsAmount
@@ -2575,26 +2609,36 @@ async function handleMessage(
           marketCredits: Array.isArray(incoming.marketCredits)
             ? incoming.marketCredits
             : prev.marketCredits,
-          xpReserveByRarity: incoming.xpReserveByRarity
-            ? { ...(prev.xpReserveByRarity ?? {}), ...incoming.xpReserveByRarity }
-            : prev.xpReserveByRarity,
+          xpReserveByRarity: nextXpByRarity,
           updatedAt: Date.now(),
         };
+        const xpReserveChanged =
+          JSON.stringify(nextWallet.xpReserveByRarity ?? {}) !==
+          JSON.stringify(prev.xpReserveByRarity ?? {});
+        const xpChanged =
+          nextWallet.energyAmount !== (prev.energyAmount ?? null) || xpReserveChanged;
         const changed =
+          xpChanged ||
           nextWallet.cashAmount !== prev.cashAmount ||
           nextWallet.cashSymbol !== prev.cashSymbol ||
           nextWallet.ethAmount !== prev.ethAmount ||
           nextWallet.cluesCount !== prev.cluesCount ||
-          nextWallet.energyAmount !== (prev.energyAmount ?? null) ||
           nextWallet.gemsAmount !== (prev.gemsAmount ?? null) ||
           JSON.stringify(nextWallet.marketCredits ?? []) !==
             JSON.stringify(prev.marketCredits ?? []);
         if (changed) {
-          await saveSettings({ walletBalance: nextWallet });
+          await saveSettings({
+            walletBalance: nextWallet,
+            ...(xpChanged && current.energyBalance !== null ? { energyBalance: null } : {}),
+          });
           broadcastMessage({
             type: "WALLET_UPDATED",
             walletBalance: nextWallet,
           });
+          if (xpChanged) {
+            void syncAccountStateFromTabsHelper().catch(() => {});
+            scheduleEssenceFollowUpSync(950);
+          }
         }
         return { ok: true, data: nextWallet };
       }

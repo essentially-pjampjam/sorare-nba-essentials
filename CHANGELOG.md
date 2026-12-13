@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp2 (2026-12-13)
+
+Added & Improved:
+- **Suggested Lineup Replacement Advisor (`lineupReplacementMath.ts`, `GameweekSuggestorPanel.tsx`, `SuggestedPortfolioCard.tsx`, `LineupsTab.tsx`):** compares every suggested Gameweek Plan lineup (both Solid cards and Free XP Fills drawer entries) 1-to-1 against synced upcoming submitted lineups; surfaces a top alert banner when >= 1 submitted lineup needs attention, per-card urgent/upgrade replacement callouts with `Out -> In` player swaps and plain-English reasons (`OUT` / `GTD` / `0G` / `SEALED` / `SOLD` alerts, `+pts` upgrades, teammate-OUT usage boosts, multi-game schedules, higher EV contest switches), `Matches Submitted` / `New Entry` status pills, and drawer alert counters.
+- **Instant XP Reserve Detection & Live Animated Sync (`sorareDomParser.ts`, `sorareDetector.ts`, `accountStateScanner.ts`, `background/index.ts`, `App.tsx`, `LineupsTab.tsx`, `EnergyBoostAdvisorCard.tsx`):** detects Pro XP / Energy directly from Sorare's sidebar Essence-sibling buttons and modal/Apollo cache entities (`extractEnergyVal` across nested `CurrentUser` & cache refs, rejecting compact-K clobbers), triggers immediate + follow-up background syncs on XP changes and level-up toasts, clears stale manual overrides automatically when live XP updates, renders a clickable live rolling XP counter (`+N` delta chip) in the Pro header bar, and fixes `EnergyBoostAdvisorCard` so live Sorare XP syncs reliably including dropping to `0`.
+
 ## 3.1.2-exp1 (2026-12-13)
 
 Added & Improved:

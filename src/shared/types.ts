@@ -1308,6 +1308,7 @@ export type BackgroundRequest =
   | {
       type: "DETECTED_WALLET_FROM_CONTENT";
       wallet: Partial<WalletBalanceInfo>;
+      energyApproximate?: boolean;
     }
   | { type: "SYNC_DAILIES_FROM_OPEN_TABS" }
   | {

@@ -79,31 +79,62 @@ export function EnergyBoostAdvisorCard({
   const [energyFilter, setEnergyFilter] = useState<"all" | "affordable" | "save_for">("all");
   const [showAllRows, setShowAllRows] = useState(false);
 
-  const effectiveSavedEnergy =
-    typeof savedEnergyBalance === "number" && Number.isFinite(savedEnergyBalance) && savedEnergyBalance >= 0
-      ? Math.floor(savedEnergyBalance)
-      : typeof detectedEnergyAmount === "number" &&
-          Number.isFinite(detectedEnergyAmount) &&
-          detectedEnergyAmount >= 0
-        ? Math.floor(detectedEnergyAmount)
-        : null;
+  const hasDetectedEnergy =
+    typeof detectedEnergyAmount === "number" &&
+    Number.isFinite(detectedEnergyAmount) &&
+    detectedEnergyAmount >= 0;
+  const hasSavedEnergy =
+    typeof savedEnergyBalance === "number" &&
+    Number.isFinite(savedEnergyBalance) &&
+    savedEnergyBalance >= 0;
+  const effectiveSavedEnergy = hasSavedEnergy
+    ? Math.floor(savedEnergyBalance!)
+    : hasDetectedEnergy
+      ? Math.floor(detectedEnergyAmount!)
+      : null;
 
+  const [isManualBudget, setIsManualBudget] = useState<boolean>(
+    () =>
+      hasSavedEnergy &&
+      (!hasDetectedEnergy || Math.floor(savedEnergyBalance!) !== Math.floor(detectedEnergyAmount!)),
+  );
+  const prevDetectedRef = useRef<number | null>(
+    hasDetectedEnergy ? Math.floor(detectedEnergyAmount!) : null,
+  );
+  const prevSavedRef = useRef<number | null>(
+    hasSavedEnergy ? Math.floor(savedEnergyBalance!) : null,
+  );
   const [energyInput, setEnergyInput] = useState<string>(() =>
     effectiveSavedEnergy !== null ? String(effectiveSavedEnergy) : "",
   );
 
   useEffect(() => {
-    if (
-      typeof savedEnergyBalance === "number" &&
-      Number.isFinite(savedEnergyBalance) &&
-      savedEnergyBalance >= 0
-    ) {
-      setEnergyInput(String(Math.floor(savedEnergyBalance)));
-    } else if (savedEnergyBalance === null && energyInput === "" && detectedEnergyAmount) {
-      setEnergyInput(String(Math.floor(detectedEnergyAmount)));
+    const nextDetected = hasDetectedEnergy ? Math.floor(detectedEnergyAmount!) : null;
+    const nextSaved = hasSavedEnergy ? Math.floor(savedEnergyBalance!) : null;
+
+    if (nextDetected !== null && nextDetected !== prevDetectedRef.current) {
+      prevDetectedRef.current = nextDetected;
+      prevSavedRef.current = nextSaved;
+      setEnergyInput(String(nextDetected));
+      setIsManualBudget(false);
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedEnergyBalance, detectedEnergyAmount]);
+
+    if (nextSaved !== null && nextSaved !== prevSavedRef.current) {
+      prevSavedRef.current = nextSaved;
+      prevDetectedRef.current = nextDetected;
+      setEnergyInput(String(nextSaved));
+      setIsManualBudget(nextDetected === null || nextSaved !== nextDetected);
+      return;
+    }
+
+    if (nextSaved === null && !isManualBudget && nextDetected !== null) {
+      setEnergyInput(String(nextDetected));
+    }
+
+    prevDetectedRef.current = nextDetected;
+    prevSavedRef.current = nextSaved;
+  }, [detectedEnergyAmount, hasDetectedEnergy, hasSavedEnergy, isManualBudget, savedEnergyBalance]);
 
   const parsedEnergyBudget = useMemo(() => {
     const trimmed = energyInput.trim();
@@ -123,23 +154,41 @@ export function EnergyBoostAdvisorCard({
     [],
   );
 
-  const commitEnergyBudget = (raw: string) => {
+  const commitEnergyBudget = (raw: string, manualOverride = true) => {
     setEnergyInput(raw);
+    const trimmed = raw.trim();
+    const detectedFloor = hasDetectedEnergy ? Math.floor(detectedEnergyAmount!) : null;
+    const numericVal = trimmed ? Number(trimmed) : null;
+    const isManual =
+      manualOverride &&
+      trimmed !== "" &&
+      (detectedFloor === null || !Number.isFinite(numericVal) || Math.floor(numericVal!) !== detectedFloor);
+    setIsManualBudget(isManual);
+
     if (commitTimerRef.current !== null) {
       window.clearTimeout(commitTimerRef.current);
     }
-    const trimmed = raw.trim();
     commitTimerRef.current = window.setTimeout(() => {
       commitTimerRef.current = null;
-      if (!trimmed) {
+      if (!trimmed || !isManual) {
         onUpdateEnergyBalance?.(null);
         return;
       }
-      const num = Number(trimmed);
-      if (Number.isFinite(num) && num >= 0) {
-        onUpdateEnergyBalance?.(Math.min(250000, Math.floor(num)));
+      if (numericVal !== null && Number.isFinite(numericVal) && numericVal >= 0) {
+        onUpdateEnergyBalance?.(Math.min(250000, Math.floor(numericVal)));
       }
     }, 250);
+  };
+
+  const snapToLiveXp = () => {
+    if (!hasDetectedEnergy) return;
+    setIsManualBudget(false);
+    setEnergyInput(String(Math.floor(detectedEnergyAmount!)));
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    onUpdateEnergyBalance?.(null);
   };
 
   const activeContexts = useMemo(() => {
@@ -468,10 +517,20 @@ export function EnergyBoostAdvisorCard({
               aria-label="Available XP Reserve"
               className="w-24 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-1 text-right text-[10.5px] font-semibold tabular-nums text-amber-300 placeholder-slate-500 focus:border-amber-400/50 focus:outline-none"
             />
+            {isManualBudget && hasDetectedEnergy && (
+              <button
+                type="button"
+                onClick={snapToLiveXp}
+                className="cursor-pointer rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                title="Reset to live Sorare XP Reserve"
+              >
+                Live ({Math.floor(detectedEnergyAmount!)})
+              </button>
+            )}
             {energyInput.trim() !== "" && (
               <button
                 type="button"
-                onClick={() => commitEnergyBudget("")}
+                onClick={() => commitEnergyBudget("", true)}
                 className="cursor-pointer rounded border border-white/10 px-1.5 py-0.5 text-[9px] text-slate-400 hover:text-slate-200"
               >
                 Clear
@@ -502,17 +561,14 @@ export function EnergyBoostAdvisorCard({
                 Synced: {Math.floor(detectedEnergyAmount)} XP
               </span>
             )}
-            {typeof detectedEnergyAmount === "number" &&
-              detectedEnergyAmount > 0 &&
-              parsedEnergyBudget !== Math.floor(detectedEnergyAmount) && (
+            {hasDetectedEnergy &&
+              parsedEnergyBudget !== Math.floor(detectedEnergyAmount!) && (
                 <button
                   type="button"
-                  onClick={() =>
-                    commitEnergyBudget(String(Math.floor(detectedEnergyAmount)))
-                  }
+                  onClick={snapToLiveXp}
                   className="cursor-pointer rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-200"
                 >
-                  Use Synced ({Math.floor(detectedEnergyAmount)} XP)
+                  Use Synced ({Math.floor(detectedEnergyAmount!)} XP)
                 </button>
               )}
           </div>

@@ -88,6 +88,7 @@ import {
   type AllocatedContestLineup,
   type GameweekPortfolioPlan,
 } from "../../calculators/portfolioAllocatorMath";
+import { analyzePlanReplacements } from "../../calculators/lineupReplacementMath";
 import {
   BOOSTING_GUIDE_RULES,
   NBA_COMPETITION_DIRECTORY,
@@ -1013,6 +1014,75 @@ export function LineupsTab({
 
   const activePortfolioPlan = planChoices[selectedPlanIdx] ?? planChoices[0] ?? null;
 
+  const planReplacementReport = useMemo(() => {
+    if (!gallery || arenaMode !== "pro" || !activePortfolioPlan) return null;
+    const pageById = new Map(
+      (gallery.pageLineups?.lineups ?? []).map((pl) => [pl.id, pl]),
+    );
+    const mergedSubmitted = (gallery.currentLineups ?? []).map((cl) => {
+      const matchingPage = pageById.get(cl.id);
+      return matchingPage
+        ? { ...cl, fixtureState: matchingPage.fixtureState }
+        : cl;
+    });
+    const seenIds = new Set(mergedSubmitted.map((m) => m.id));
+    for (const pl of gallery.pageLineups?.lineups ?? []) {
+      if (pl.fixtureState !== "opened" || seenIds.has(pl.id)) continue;
+      mergedSubmitted.push({
+        id: pl.id,
+        name: pl.name,
+        leaderboardSlug: pl.leaderboardSlug,
+        leaderboardName: pl.leaderboardName,
+        draft: false,
+        cardSlugs: pl.cardSlugs,
+        captainCardSlug: pl.cardSlugs[0] ?? null,
+        playerNames: pl.playerNames,
+        teamSlugs: pl.teamSlugs,
+        source: "page",
+        fixtureState: pl.fixtureState,
+      });
+    }
+
+    const solid =
+      activePortfolioPlan.solidEntries.length > 0
+        ? activePortfolioPlan.solidEntries
+        : activePortfolioPlan.longShotEntries.length > 0
+          ? [activePortfolioPlan.longShotEntries[0]]
+          : [];
+    const drawer =
+      activePortfolioPlan.solidEntries.length > 0
+        ? activePortfolioPlan.longShotEntries
+        : activePortfolioPlan.longShotEntries.slice(1);
+
+    return analyzePlanReplacements({
+      solidEntries: solid,
+      drawerEntries: drawer,
+      currentLineups: mergedSubmitted,
+      cards: gallery.cards,
+      options: {
+        rarityFilter: effectiveRarityFilter,
+        allowedRarities: resolvedAllowedRarities,
+        projectionSource,
+        customProjectionsRaw,
+        injuriesByName: gallery.injuriesByName,
+        gamesPerTeam: gallery.gamesPerTeam,
+        scheduleByTeam: gallery.scheduleByTeam,
+        avgMinutesByName,
+        excludeSubmittedCards,
+      },
+    });
+  }, [
+    activePortfolioPlan,
+    arenaMode,
+    avgMinutesByName,
+    customProjectionsRaw,
+    effectiveRarityFilter,
+    excludeSubmittedCards,
+    gallery,
+    projectionSource,
+    resolvedAllowedRarities,
+  ]);
+
   const generatedLineupBoostContexts = useMemo(() => {
     if (!gallery) return [];
     const contexts: ReturnType<typeof lineupContextFromSuggestedLineup>[] = [];
@@ -1347,11 +1417,16 @@ export function LineupsTab({
                 <span className="font-semibold text-amber-100">
                   XP Reserve:{" "}
                   <strong className="tabular-nums text-amber-300">
-                    {typeof (energyBalance ?? effectiveRarityXp) === "number"
-                      ? `${Math.floor((energyBalance ?? effectiveRarityXp) as number).toLocaleString()} XP`
+                    {typeof (effectiveRarityXp ?? energyBalance) === "number"
+                      ? `${Math.floor((effectiveRarityXp ?? energyBalance) as number).toLocaleString()} XP`
                       : "Open Sorare to sync"}
                   </strong>
                 </span>
+                {typeof effectiveRarityXp === "number" && (
+                  <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[9px] font-semibold text-emerald-200">
+                    Live
+                  </span>
+                )}
                 <button
                   type="button"
                   disabled={xpSyncBusy}
@@ -2160,6 +2235,7 @@ export function LineupsTab({
               starDisplayMode={starDisplayMode}
               avgMinutesByName={avgMinutesByName}
               openFixtureSlug={openFixture?.aasmState === "opened" ? openFixture.slug : null}
+              replacementReport={planReplacementReport}
               onApplyEntry={(entry: AllocatedContestLineup) => {
                 const pl = entry.lineup;
                 void applyLineupHighlight(

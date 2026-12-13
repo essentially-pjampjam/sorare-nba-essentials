@@ -3686,7 +3686,7 @@ const LEADERBOARD_RARITY_KEYS: Array<[string, CardRarity]> = [
   ["rare", "rare"],
 ];
 
-function rarityFromLeaderboardSlug(slug: string): CardRarity | null {
+export function rarityFromLeaderboardSlug(slug: string): CardRarity | null {
   const s = slug.toLowerCase();
   for (const [key, rarity] of LEADERBOARD_RARITY_KEYS) {
     if (s.includes(`_${key}_`) || s.endsWith(`_${key}`)) return rarity;

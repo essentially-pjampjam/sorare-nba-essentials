@@ -13,6 +13,7 @@ import {
   parseEssenceDisplayText,
   parseWalletAmount,
   parseWalletButtonText,
+  parseXpOrEnergyDisplayText,
   pickCardClickTarget,
   rankLineupCardTileCandidates,
   type CardTileCandidateDescriptor,
@@ -354,8 +355,16 @@ describe("extractCardSamplePictureUuid & CardTile Identity Resolver", () => {
     expect(parseEssenceDisplayText("€12")).toBeNull();
     expect(parseEssenceDisplayText("0.05 ETH")).toBeNull();
 
+    expect(parseXpOrEnergyDisplayText("125")).toEqual({ value: 125, isApproximate: false });
+    expect(parseXpOrEnergyDisplayText("1,250 XP")).toEqual({ value: 1250, isApproximate: false });
+    expect(parseXpOrEnergyDisplayText("1.2K")).toEqual({ value: 1200, isApproximate: true });
+    expect(parseXpOrEnergyDisplayText("€0.07")).toBeNull();
+    expect(parseXpOrEnergyDisplayText("0 SOL")).toBeNull();
+    expect(parseXpOrEnergyDisplayText("18h 4m")).toBeNull();
+
     expect(detectPurchaseOrClaimConfirmationText("Purchase successful! Card added to your gallery.")).toBe("purchase");
     expect(detectPurchaseOrClaimConfirmationText("Milestone completed - you earned +500 Essence!")).toBe("claim");
+    expect(detectPurchaseOrClaimConfirmationText("Boost applied - level up!")).toBe("claim");
     expect(detectPurchaseOrClaimConfirmationText("Next Game Week starts in 1d 12h")).toBeNull();
 
     expect(

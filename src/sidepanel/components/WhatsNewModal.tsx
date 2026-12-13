@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp2",
+    title: "v3.1.2-exp2: Suggested Lineup Replacement Warnings & Instant Live XP Sync",
+    items: [
+      "Every suggested lineup in Gameweek Plan (both Solid cards and collapsed Free XP Fills) now compares against your synced upcoming submitted lineups and warns with concrete Out -> In swaps and reasons whenever a starter becomes OUT / 0G / Sealed / Sold or a better player / schedule upgrade is available.",
+      "Pro XP Reserve now auto-detects from Sorare's live sidebar & Apollo cache, avoids stale manual lockouts, rolls smoothly in a clickable header XP pill with live +N delta chips, and syncs directly into Overview and XP Boost & ROI.",
+    ],
+  },
+  {
     version: "3.1.2-exp1",
     title: "v3.1.2-exp1: Live Multi-Rarity Essence Gain Animations, Purchase/Collect Auto-Sync & Advent Cooldowns",
     items: [

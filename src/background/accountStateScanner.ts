@@ -109,6 +109,63 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     }
   };
 
+  const extractEnergyVal = (raw: unknown): number | null => {
+    const direct = num(raw);
+    if (direct !== null && direct >= 0 && direct <= 250_000) {
+      return Math.round(direct);
+    }
+    const obj = deref(raw);
+    if (!obj || typeof obj !== "object") return null;
+    const candidates = [
+      obj.amount,
+      obj.balance,
+      obj.count,
+      obj.points,
+      obj.value,
+      obj.remaining,
+      obj.available,
+      obj.xp,
+      obj.energy,
+      obj.xpAmount,
+      obj.energyAmount,
+      obj.total,
+    ];
+    for (const c of candidates) {
+      const n = num(c);
+      if (n !== null && n >= 0 && n <= 250_000) {
+        return Math.round(n);
+      }
+    }
+    return null;
+  };
+
+  const isEnergyOrXpKey = (kl: string): boolean => {
+    if (/(?:xpneeded|nextgrade|level|rank|neededfor|cooldown|multiplier|pct)/i.test(kl)) {
+      return false;
+    }
+    return (
+      kl === "energy" ||
+      kl === "nbaenergy" ||
+      kl === "arenaenergy" ||
+      kl === "energybalance" ||
+      kl === "energycount" ||
+      kl === "energypoints" ||
+      kl === "xpreserve" ||
+      kl === "xpbalance" ||
+      kl === "xpamount" ||
+      kl === "xppoints" ||
+      kl === "availablexp" ||
+      kl === "freexp" ||
+      kl === "nbaxp" ||
+      kl === "cardxp" ||
+      kl === "xpwallet" ||
+      kl.startsWith("energy(") ||
+      kl.startsWith("xpreserve(") ||
+      kl.startsWith("xpbalance(") ||
+      kl.startsWith("nbaenergy(")
+    );
+  };
+
   const recordChestNode = (node: Entity | null, keyHint: string): void => {
     if (!node) return;
     const sport = str(node.sport).toUpperCase();
@@ -222,14 +279,32 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     } else if (kl === "gems" || kl === "gemscount" || kl === "gembalance" || kl.startsWith("gems(")) {
       const g = num(val);
       if (g !== null && g >= 0 && g <= 1_000_000) gemsAmount = Math.round(g);
+    } else if (isEnergyOrXpKey(kl)) {
+      const e = extractEnergyVal(val);
+      if (e !== null) energyAmount = e;
     } else if (
-      kl === "energy" ||
-      kl === "xpreserve" ||
-      kl === "xpbalance" ||
-      kl.startsWith("xpreserve(")
+      (kl === "nbauser" ||
+        kl === "sportuser" ||
+        kl === "nbaprofile" ||
+        kl === "wallet" ||
+        kl === "account" ||
+        kl.startsWith("sportuser(") ||
+        kl.startsWith("nbauser(")) &&
+      val &&
+      typeof val === "object"
     ) {
-      const e = num(val);
-      if (e !== null && e >= 0 && e <= 250_000) energyAmount = Math.round(e);
+      const subObj = deref(val);
+      if (subObj) {
+        const subSport = str(subObj.sport).toUpperCase();
+        if (!subSport || subSport === "NBA") {
+          for (const [sk, sv] of Object.entries(subObj)) {
+            if (isEnergyOrXpKey(sk.toLowerCase())) {
+              const e = extractEnergyVal(sv);
+              if (e !== null) energyAmount = e;
+            }
+          }
+        }
+      }
     } else if (kl.includes("essence") && typeof val !== "object") {
       if (kl.includes("common") || kl.includes("set") || kl.includes("arcade")) {
         recordEssence("common", val);
@@ -327,29 +402,42 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
       continue;
     }
 
-    // Essence / Gem / XP reserve currency buckets
+    // Essence / Gem / XP reserve / Energy currency buckets
     if (
       tn.includes("essence") ||
       tn.includes("currencybalance") ||
       tn.includes("xpreserve") ||
+      tn.includes("xpbalance") ||
+      tn.includes("xpwallet") ||
+      tn.includes("xpchest") ||
+      tn.includes("userxp") ||
+      tn.includes("energy") ||
       kl.includes("essence") ||
-      kl.includes("xpreserve")
+      kl.includes("xpreserve") ||
+      kl.includes("xpbalance") ||
+      kl.includes("xpwallet") ||
+      kl.includes("arenaenergy") ||
+      kl.includes("energy")
     ) {
       const sport = str(entity.sport).toUpperCase();
       if (sport && sport !== "NBA") continue;
-      const labelStr = `${str(entity.rarity)} ${str(entity.type)} ${str(entity.currency)} ${str(entity.name)} ${key}`;
+      if (/(?:football|baseball|mlb|soccer)/i.test(`${tn} ${kl}`) && !/nba/i.test(`${tn} ${kl}`)) {
+        continue;
+      }
+      const labelStr = `${str(entity.rarity)} ${str(entity.type)} ${str(entity.currency)} ${str(entity.name)} ${tn} ${key}`;
       const amt = num(entity.amount) ?? num(entity.balance) ?? num(entity.value);
-      if (amt !== null && amt >= 0) {
-        if (/gem/i.test(labelStr)) {
-          gemsAmount = Math.round(amt);
-        } else if (/xp|energy/i.test(labelStr) && !/essence/i.test(labelStr)) {
+      if (/gem/i.test(labelStr)) {
+        if (amt !== null && amt >= 0) gemsAmount = Math.round(amt);
+      } else if (/xp|energy/i.test(labelStr) && !/essence/i.test(labelStr)) {
+        const xpVal = extractEnergyVal(entity);
+        if (xpVal !== null) {
           const r = normRarity(labelStr);
-          if (r && r !== "common") xpReserveByRarity[r] = Math.round(amt);
-          if (energyAmount === null) energyAmount = Math.round(amt);
-        } else {
-          const r = normRarity(labelStr) ?? (onSetRoute ? "common" : null);
-          if (r) recordEssence(r, amt);
+          if (r && r !== "common") xpReserveByRarity[r] = xpVal;
+          if (!r || energyAmount === null) energyAmount = xpVal;
         }
+      } else if (amt !== null && amt >= 0) {
+        const r = normRarity(labelStr) ?? (onSetRoute ? "common" : null);
+        if (r) recordEssence(r, amt);
       }
       continue;
     }

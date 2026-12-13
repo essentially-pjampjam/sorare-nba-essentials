@@ -274,6 +274,10 @@ export function App() {
   const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
   const gainSeqRef = useRef(0);
   const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
+  const xpDeltaSeqRef = useRef(0);
+  const xpDeltaClearTimerRef = useRef<number | null>(null);
+  const [xpDelta, setXpDelta] = useState<{ delta: number; key: number } | null>(null);
+  const latestXpRef = useRef<number | null>(null);
   const autoRefreshTimerRef = useRef<number | null>(null);
   const lastAutoRefreshAtRef = useRef<number>(0);
   const autoNoticeTimerRef = useRef<number | null>(null);
@@ -634,9 +638,30 @@ export function App() {
         }));
       },
       (walletBalance) => {
+        const curRarity = appLiveRef.current.activeRarity ?? "limited";
+        const nextXp =
+          walletBalance.xpReserveByRarity?.[curRarity] ?? walletBalance.energyAmount ?? null;
+        const prevXp = latestXpRef.current;
+        const liveXpChanged =
+          typeof nextXp === "number" && typeof prevXp === "number" && nextXp !== prevXp;
+        if (typeof nextXp === "number") {
+          if (typeof prevXp === "number" && nextXp !== prevXp) {
+            xpDeltaSeqRef.current += 1;
+            setXpDelta({ delta: nextXp - prevXp, key: xpDeltaSeqRef.current });
+            if (xpDeltaClearTimerRef.current !== null) {
+              window.clearTimeout(xpDeltaClearTimerRef.current);
+            }
+            xpDeltaClearTimerRef.current = window.setTimeout(() => {
+              xpDeltaClearTimerRef.current = null;
+              setXpDelta(null);
+            }, 3500);
+          }
+          latestXpRef.current = nextXp;
+        }
         setSettings((prev) => ({
           ...prev,
           walletBalance,
+          ...(liveXpChanged && prev.energyBalance !== null ? { energyBalance: null } : {}),
         }));
       },
       (watchlistAlerts) => {
@@ -1325,6 +1350,56 @@ export function App() {
     rafId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(rafId);
   }, [barAmount, barRarity, essenceInputFocused]);
+  const activeLiveXp =
+    settings.walletBalance?.xpReserveByRarity?.[activeRarity] ??
+    settings.walletBalance?.energyAmount ??
+    null;
+  latestXpRef.current = activeLiveXp;
+  const [animatedLiveXp, setAnimatedLiveXp] = useState<number | null>(activeLiveXp);
+  const animatedLiveXpRef = useRef<number | null>(activeLiveXp);
+
+  useEffect(() => {
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    if (
+      activeLiveXp === null ||
+      reducedMotion ||
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      animatedLiveXpRef.current = activeLiveXp;
+      setAnimatedLiveXp(activeLiveXp);
+      return undefined;
+    }
+
+    const startVal = animatedLiveXpRef.current;
+    if (startVal === null || startVal === activeLiveXp) {
+      animatedLiveXpRef.current = activeLiveXp;
+      setAnimatedLiveXp(activeLiveXp);
+      return undefined;
+    }
+    const diff = activeLiveXp - startVal;
+    const startTs = performance.now();
+    const durationMs = 650;
+    let rafId = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTs) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(startVal + diff * eased);
+      animatedLiveXpRef.current = val;
+      setAnimatedLiveXp(val);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        animatedLiveXpRef.current = activeLiveXp;
+        setAnimatedLiveXp(activeLiveXp);
+      }
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeLiveXp]);
+
   const anyLoading =
     isLoading ||
     isCraftLoading ||
@@ -1865,6 +1940,31 @@ export function App() {
                       {essenceGap.toLocaleString()} Essence to craft
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => navigateTab("lineups", "pro", "upgrades")}
+                    className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[10px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
+                    title="Live Pro XP Reserve synced from sorare.com (click to open XP Boost & ROI)"
+                  >
+                    <Zap className="h-2.5 w-2.5 shrink-0 text-amber-400" />
+                    <span>
+                      {typeof animatedLiveXp === "number"
+                        ? `${animatedLiveXp.toLocaleString()} XP`
+                        : "-- XP"}
+                    </span>
+                    {xpDelta && xpDelta.delta !== 0 && (
+                      <span
+                        key={xpDelta.key}
+                        className={`rounded px-1 py-0 text-[9px] font-bold ${
+                          xpDelta.delta > 0
+                            ? "bg-emerald-500/25 text-emerald-200"
+                            : "bg-rose-500/25 text-rose-200"
+                        }`}
+                      >
+                        {xpDelta.delta > 0 ? `+${xpDelta.delta}` : xpDelta.delta}
+                      </span>
+                    )}
+                  </button>
                   {settings.walletBalance?.cashAmount !== null &&
                     settings.walletBalance?.cashAmount !== undefined && (
                       <span

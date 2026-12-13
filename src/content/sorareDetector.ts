@@ -39,6 +39,7 @@ import {
   parseCollectQuestRowText,
   parseEssenceDisplayText,
   parseWalletButtonText,
+  parseXpOrEnergyDisplayText,
   pickCardClickTarget,
   rankLineupCardTileCandidates,
   shouldHideUnselectedScrapCards,
@@ -419,6 +420,7 @@ import type {
     ethAmount: number | null;
     cluesCount: number | null;
     energyAmount: number | null;
+    energyApproximate?: boolean;
     gemsAmount: number | null;
   } | null {
     let cashAmount: number | null = null;
@@ -426,7 +428,19 @@ import type {
     let ethAmount: number | null = null;
     let cluesCount: number | null = null;
     let energyAmount: number | null = null;
+    let energyApproximate = false;
     let gemsAmount: number | null = null;
+
+    const recordEnergyParsed = (parsed: { value: number; isApproximate: boolean } | null): void => {
+      if (!parsed) return;
+      if (energyAmount === null || (!parsed.isApproximate && energyApproximate)) {
+        energyAmount = parsed.value;
+        energyApproximate = parsed.isApproximate;
+      }
+    };
+
+    const setMode = isSetModePage();
+    let proEssenceBtn: HTMLElement | null = null;
 
     const buttons = document.querySelectorAll<HTMLElement>(
       "nav button, aside button, header button, nav a, aside a, header a",
@@ -442,6 +456,13 @@ import type {
         }
       }
 
+      const isEssenceCounterBtn = Boolean(
+        btn.querySelector('linearGradient[id*="essence" i], path[fill*="green-400" i]'),
+      );
+      if (isEssenceCounterBtn && !setMode && !proEssenceBtn) {
+        proEssenceBtn = btn;
+      }
+
       const hrefAttr = btn.getAttribute("href") || "";
       const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`;
       const hasGemSvg = Boolean(
@@ -451,7 +472,7 @@ import type {
           /\bgems?\b/i.test(ariaTitle) ||
           /\/gems?\b/i.test(hrefAttr),
       );
-      if (hasGemSvg && isSetModePage()) {
+      if (hasGemSvg && setMode) {
         const gemMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*gems?)?$/i);
         if (gemMatch) {
           const gVal = Number(gemMatch[1]);
@@ -461,24 +482,20 @@ import type {
         }
       }
       const hasEnergySvg =
-        !(isSetModePage() && hasGemSvg) &&
+        !(setMode && hasGemSvg) &&
+        !isEssenceCounterBtn &&
         Boolean(
           btn.querySelector(
-            'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
+            'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="bolt" i], linearGradient[id*="teal" i], linearGradient[id*="cyan" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[fill*="teal" i], path[fill*="cyan" i], path[fill*="emerald" i], path[fill*="mint" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i], svg[data-icon*="bolt" i], svg[data-icon*="zap" i], svg[data-icon*="lightning" i]',
           ),
         );
       if (
-        hasEnergySvg ||
-        /\/(energy|xp)\b/i.test(hrefAttr) ||
-        /(energy|xp\s*reserve)/i.test(ariaTitle)
+        !isEssenceCounterBtn &&
+        (hasEnergySvg ||
+          /\/(energy|xp)\b/i.test(hrefAttr) ||
+          /(energy|xp\s*reserve)/i.test(ariaTitle))
       ) {
-        const energyMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*(?:E|XP))?$/i);
-        if (energyMatch) {
-          const val = Number(energyMatch[1]);
-          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-            energyAmount = val;
-          }
-        }
+        recordEnergyParsed(parseXpOrEnergyDisplayText(text));
       }
 
       const parsed = parseWalletButtonText(text);
@@ -492,45 +509,60 @@ import type {
       }
     }
 
-    if (energyAmount === null) {
+    // Pro sidebar paired counter fallback: bottom-left Sorare wallet pairs Essence + XP Reserve side-by-side
+    if (energyAmount === null && !setMode && proEssenceBtn) {
+      let rowContainer: HTMLElement | null = proEssenceBtn.parentElement;
+      if (rowContainer && rowContainer.querySelectorAll("button, a").length <= 1) {
+        rowContainer = rowContainer.parentElement;
+      }
+      if (rowContainer) {
+        const siblings = Array.from(rowContainer.querySelectorAll<HTMLElement>("button, a"));
+        if (siblings.length >= 2 && siblings.length <= 4) {
+          for (const sib of siblings) {
+            if (sib === proEssenceBtn) continue;
+            if (sib.querySelector('linearGradient[id*="essence" i], path[fill*="green-400" i]')) {
+              continue;
+            }
+            const sibText = (sib.textContent || "").replace(/[\u00a0\u202f]/g, " ").trim();
+            if (!sibText || parseWalletButtonText(sibText)) continue;
+            if (/\b(sol|eth|deposit|gem|gems|clue|clues)\b/i.test(sibText)) continue;
+            const parsedXp = parseXpOrEnergyDisplayText(sibText);
+            if (parsedXp) {
+              recordEnergyParsed(parsedXp);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (energyAmount === null || energyApproximate) {
       const energyNodes = document.querySelectorAll<HTMLElement>(
         'a[href*="/energy" i], a[href*="/xp" i], [aria-label*="energy" i], [aria-label*="xp" i], [data-testid*="energy" i], [data-testid*="xp" i], [title*="energy" i], [title*="xp" i]',
       );
       for (const el of energyNodes) {
-        const raw = (el.textContent || "").replace(/[\s,\u00a0]+/g, "");
-        const m = raw.match(/^(\d{1,6})(?:e|xp|energy)?$/i);
-        if (m) {
-          const val = Number(m[1]);
-          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-            energyAmount = val;
-            break;
-          }
+        const raw = (el.textContent || "").replace(/[\u00a0\u202f]/g, " ").trim();
+        const parsed = parseXpOrEnergyDisplayText(raw);
+        if (parsed) {
+          recordEnergyParsed(parsed);
+          if (!energyApproximate) break;
         }
       }
     }
 
-    if (energyAmount === null) {
-      const sideContainers = document.querySelectorAll<HTMLElement>("aside, nav");
+    if (energyAmount === null || energyApproximate) {
+      const sideContainers = document.querySelectorAll<HTMLElement>('aside, nav, [role="dialog"], main');
       for (const sc of sideContainers) {
         const txt = (sc.textContent || "").replace(/[\u00a0\u202f]/g, " ");
-        const m = txt.match(/XP\s*RESERVE\s*(\d[\d,]{0,6})/i);
+        const m =
+          txt.match(/(?:XP\s*RESERVE|AVAILABLE\s*XP|YOUR\s*XP)\s*:?\s*([\d.,]+\s*k?(?:\s*xp)?)/i) ??
+          txt.match(/\b([\d.,]+\s*k?)\s*XP\s*available\b/i);
         if (m?.[1]) {
-          const val = Number(m[1].replace(/,/g, ""));
-          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-            energyAmount = val;
-            break;
+          const parsed = parseXpOrEnergyDisplayText(m[1]);
+          if (parsed) {
+            recordEnergyParsed(parsed);
+            if (!energyApproximate) break;
           }
-        }
-      }
-    }
-
-    if (energyAmount === null && /\/nba\/cards\//i.test(window.location.pathname)) {
-      const mainEl = document.querySelector("main") ?? document.body;
-      const m = (mainEl?.textContent || "").match(/\b(\d[\d,]{0,6})\s*XP\s*available\b/i);
-      if (m?.[1]) {
-        const val = Number(m[1].replace(/,/g, ""));
-        if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-          energyAmount = val;
         }
       }
     }
@@ -544,7 +576,15 @@ import type {
     ) {
       return null;
     }
-    return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount, gemsAmount };
+    return {
+      cashAmount,
+      cashSymbol,
+      ethAmount,
+      cluesCount,
+      energyAmount,
+      ...(energyAmount !== null ? { energyApproximate } : {}),
+      gemsAmount,
+    };
   }
 
   function parseCooldownMsFromLabel(label: string): number {
@@ -827,10 +867,12 @@ import type {
       const wSig = JSON.stringify(wallet);
       if (wSig !== lastSentWalletSig) {
         lastSentWalletSig = wSig;
+        const { energyApproximate, ...walletPayload } = wallet;
         try {
           chrome.runtime.sendMessage({
             type: "DETECTED_WALLET_FROM_CONTENT",
-            wallet,
+            wallet: walletPayload,
+            ...(energyApproximate ? { energyApproximate: true } : {}),
           });
         } catch {
           // Ignore
@@ -3346,10 +3388,12 @@ import type {
       const wSig = JSON.stringify(wallet);
       if (wSig !== lastSentWalletSig) {
         lastSentWalletSig = wSig;
+        const { energyApproximate, ...walletPayload } = wallet;
         try {
           chrome.runtime.sendMessage({
             type: "DETECTED_WALLET_FROM_CONTENT",
-            wallet,
+            wallet: walletPayload,
+            ...(energyApproximate ? { energyApproximate: true } : {}),
           });
         } catch {
           // Ignore
