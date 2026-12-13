@@ -204,4 +204,17 @@ describe("craftAdvisorMath", () => {
     expect(keepHit.verdict).toBe("KEEP");
     expect(keepHit.netGainCents).toBeLessThan(0);
   });
+
+  it("defaults Essence Refund rule to 20% (200E on 1,000E) when refundPct is omitted", () => {
+    const baseEval = evaluateCraftPool(pool, DEFAULT_CRAFT_CLUES);
+    const decisions = evaluateCraftDrawDecisions(baseEval, {
+      drawType: "standard",
+      craftCostEssence: 1000,
+    });
+    expect(decisions.refund.refundPct).toBe(20);
+    expect(decisions.refund.refundEssence).toBe(200);
+    expect(decisions.refund.breakEvenFloorCents).toBe(
+      Math.round((baseEval.expectedValueCents ?? 0) * 0.2),
+    );
+  });
 });

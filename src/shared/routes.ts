@@ -107,8 +107,33 @@ export function buildProPlayUrl(): string {
   return `${SORARE_ORIGIN}/nba/play`;
 }
 
-export function buildCraftUrl(): string {
-  return `${SORARE_ORIGIN}/nba/card-factory`;
+export type CraftRouteRarity = "limited" | "rare" | "super_rare" | "unique";
+
+const VALID_CRAFT_RARITIES = new Set<CraftRouteRarity>([
+  "limited",
+  "rare",
+  "super_rare",
+  "unique",
+]);
+
+function normalizeCraftRarity(rarity?: string | null): CraftRouteRarity {
+  const clean = (rarity ?? "").trim().toLowerCase().replace(/-/g, "_");
+  if (VALID_CRAFT_RARITIES.has(clean as CraftRouteRarity)) {
+    return clean as CraftRouteRarity;
+  }
+  return "limited";
+}
+
+export function buildCraftUrl(rarity?: string | null): string {
+  return `${SORARE_ORIGIN}/nba/essence/${normalizeCraftRarity(rarity)}`;
+}
+
+export function buildCraftPoolUrl(rarity?: string | null): string {
+  return `${SORARE_ORIGIN}/nba/rewards/essence/goat/${normalizeCraftRarity(rarity)}`;
+}
+
+export function buildEssenceHistoryUrl(): string {
+  return `${SORARE_ORIGIN}/my-sorare/transactions/essence`;
 }
 
 export function buildProLineupsUrl(): string {

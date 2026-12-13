@@ -19,6 +19,7 @@ import type {
   EssenceBalances,
   GalleryResult,
   LiveCollectQuestProgress,
+  LiveCraftOverlayPayload,
   Rarity,
   BargainListing,
   CardTag,
@@ -147,6 +148,18 @@ export function priceCraftCandidates(
     rarity,
     currency,
     playerSlugs,
+  });
+}
+
+export function scanLiveCraftState(): Promise<LiveCraftOverlayPayload> {
+  return sendBackground<LiveCraftOverlayPayload>({
+    type: "SCAN_LIVE_CRAFT_STATE",
+  });
+}
+
+export function getSavedLiveCraftState(): Promise<LiveCraftOverlayPayload> {
+  return sendBackground<LiveCraftOverlayPayload>({
+    type: "GET_SAVED_LIVE_CRAFT_STATE",
   });
 }
 
@@ -297,6 +310,7 @@ export function connectProgressPort(
   onPageLineups?: (snapshot: PageLineupSnapshot) => void,
   onCollectQuestsUpdated?: (progress: LiveCollectQuestProgress) => void,
   onOAuthExpired?: () => void,
+  onLiveCraftUpdated?: (payload: LiveCraftOverlayPayload) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -306,6 +320,7 @@ export function connectProgressPort(
     type?: string;
     progress?: ScanProgress | LiveCollectQuestProgress;
     result?: ScanResult;
+    payload?: LiveCraftOverlayPayload;
     tab?: "collections" | "craft" | "lineups" | "bargains" | "gallery";
     mode?: "pro" | "set";
     subTab?: "daily" | "packs" | "overview" | "upgrades";
@@ -361,6 +376,12 @@ export function connectProgressPort(
       onPageLineups(msg.snapshot);
     } else if (msg.type === "OAUTH_SESSION_EXPIRED" && onOAuthExpired) {
       onOAuthExpired();
+    } else if (
+      msg.type === "LIVE_CRAFT_STATE_UPDATED" &&
+      msg.payload &&
+      onLiveCraftUpdated
+    ) {
+      onLiveCraftUpdated(msg.payload);
     }
   };
 

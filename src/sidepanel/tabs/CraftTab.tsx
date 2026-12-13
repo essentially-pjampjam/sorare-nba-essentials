@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Layers,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Shuffle,
   Sparkles,
@@ -13,7 +14,7 @@ import {
   Trophy,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DEFAULT_CRAFT_CLUES,
   evaluateCraftDrawDecisions,
@@ -21,16 +22,29 @@ import {
   evaluateShuffleDecision,
   recommendBestCraftClue,
 } from "../../calculators/craftAdvisorMath";
+import {
+  evaluateLiveCraftBoard,
+  formatCraftEventCountdown,
+  getCraftEventsForRarity,
+  getOtherRarityCraftHighlights,
+} from "../../calculators/liveCraftMath";
 import { normalizePlayerName } from "../../calculators/lineupOptimizerMath";
 import {
+  LIVE_CRAFT_CLUE_CONFIGS,
+  LIVE_CRAFT_DRAW_CONFIGS,
   NBA_DIVISIONS,
   NBA_DIVISION_LABELS,
+  NBA_GAMEPLAY_TIER_META,
   NBA_POSITION_LABELS,
   QUALITY_TIERS,
   QUALITY_TIER_META,
   RARITY_META,
 } from "../../shared/constants";
-import { buildCraftUrl } from "../../shared/routes";
+import {
+  buildCraftPoolUrl,
+  buildCraftUrl,
+  buildEssenceHistoryUrl,
+} from "../../shared/routes";
 import type {
   CardQualityTier,
   CraftClueFilter,
@@ -38,6 +52,8 @@ import type {
   CraftPoolResult,
   Currency,
   InjuryReportEntry,
+  LiveCraftDrawType,
+  LiveCraftOverlayPayload,
   NbaDivision,
   NbaPosition,
   Rarity,
@@ -47,11 +63,27 @@ import { formatMoney } from "../utils/format";
 
 type CraftSortField = "tier" | "pullChance" | "floor" | "l10" | "supply" | "name";
 
-const DRAW_TYPE_OPTIONS: Array<{ id: CraftDrawType; label: string; hint: string }> = [
-  { id: "standard", label: "Standard (10)", hint: "Normal 10-card draw across Tiers 0-5 (75% of crafts)" },
-  { id: "special_t2_plus", label: "Special T2+", hint: "All 10 cards guaranteed Tier 2 (Key) or better" },
-  { id: "special_aim_star", label: "Aim for Star", hint: "At least 1 Tier 0 (Star/Icon) guaranteed in the 10-card draw" },
-  { id: "special_full_star", label: "Full Star (T1+)", hint: "All 10 cards guaranteed Tier 1 or Tier 0" },
+const DRAW_TYPE_OPTIONS: Array<{ id: LiveCraftDrawType; label: string; hint: string }> = [
+  {
+    id: "standard",
+    label: "Standard (80%)",
+    hint: LIVE_CRAFT_DRAW_CONFIGS.standard.hint,
+  },
+  {
+    id: "full_roster",
+    label: "Full Roster (10%)",
+    hint: LIVE_CRAFT_DRAW_CONFIGS.full_roster.hint,
+  },
+  {
+    id: "full_key",
+    label: "Full Key (5%)",
+    hint: LIVE_CRAFT_DRAW_CONFIGS.full_key.hint,
+  },
+  {
+    id: "special_star",
+    label: "Special Star (5%)",
+    hint: LIVE_CRAFT_DRAW_CONFIGS.special_star.hint,
+  },
 ];
 
 interface CraftTabProps {
@@ -65,6 +97,9 @@ interface CraftTabProps {
   essenceBalance?: number;
   craftThreshold?: number;
   cluesCount?: number | null;
+  liveCraft?: LiveCraftOverlayPayload | null;
+  isLiveCraftSyncing?: boolean;
+  onSyncLiveCraft?: () => void;
   onLoadPool: (forceRefresh?: boolean) => void;
   onPriceTopCandidates: (playerSlugs: string[]) => void;
 }
@@ -91,6 +126,9 @@ export function CraftTab({
   essenceBalance,
   craftThreshold = 1000,
   cluesCount = null,
+  liveCraft = null,
+  isLiveCraftSyncing = false,
+  onSyncLiveCraft,
   onLoadPool,
   onPriceTopCandidates,
 }: CraftTabProps) {
@@ -101,13 +139,100 @@ export function CraftTab({
   const [pulledFloorDraft, setPulledFloorDraft] = useState<string>("2.50");
   const [missedFloorsDraft, setMissedFloorsDraft] = useState<string>("12, 8, 5, 3, 2, 1.5, 1, 1, 1");
   const [shuffleCostDraft, setShuffleCostDraft] = useState<string>("0");
+  const [focusedLiveSlot, setFocusedLiveSlot] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const rarityMeta = RARITY_META[rarity];
   const activeDrawType: CraftDrawType = clues.drawType ?? "standard";
+  const liveDrawFallback: LiveCraftDrawType =
+    activeDrawType === "full_roster" ||
+    activeDrawType === "full_key" ||
+    activeDrawType === "special_star"
+      ? activeDrawType
+      : "standard";
+
+  const liveSnapshot = liveCraft?.snapshot ?? null;
+  const syncedChest = liveSnapshot?.chestsByRarity?.[rarity] ?? null;
+  const liveSyncedEssence =
+    syncedChest?.balance ??
+    (liveSnapshot && liveSnapshot.rarity === rarity ? liveSnapshot.essenceBalance : null);
+  const effectiveEssenceBalance =
+    liveSyncedEssence !== null
+      ? liveSyncedEssence
+      : typeof essenceBalance === "number"
+        ? essenceBalance
+        : null;
   const craftsAvailable =
-    typeof essenceBalance === "number" && craftThreshold > 0
-      ? Math.floor(essenceBalance / craftThreshold)
+    typeof effectiveEssenceBalance === "number" && craftThreshold > 0
+      ? Math.floor(effectiveEssenceBalance / craftThreshold)
       : null;
+
+  const { matchingEvents } = useMemo(
+    () => getCraftEventsForRarity(liveSnapshot, rarity, nowMs),
+    [liveSnapshot, nowMs, rarity],
+  );
+  const otherRarityHighlights = useMemo(
+    () => getOtherRarityCraftHighlights(liveSnapshot, rarity, nowMs),
+    [liveSnapshot, nowMs, rarity],
+  );
+  const hasLiveEventTimer =
+    matchingEvents.some((ev) => Boolean(ev.endDate || ev.startDate)) ||
+    otherRarityHighlights.some((h) => Boolean(h.countdownLabel));
+
+  useEffect(() => {
+    if (!hasLiveEventTimer) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [hasLiveEventTimer]);
+
+  const primaryEventName = matchingEvents[0]
+    ? matchingEvents[0].name || matchingEvents[0].title || matchingEvents[0].slug
+    : null;
+  const reshuffleDisplayName = primaryEventName
+    ? /shuffle/i.test(primaryEventName)
+      ? primaryEventName
+      : `${primaryEventName} Reshuffle`
+    : "Reshuffle";
+
+  const liveAnalysis = useMemo(() => {
+    const matchesRarity =
+      liveCraft?.analysis && liveCraft.analysis.rarity === rarity;
+    if (
+      matchesRarity &&
+      liveCraft.analysis &&
+      liveCraft.snapshot?.activePull &&
+      liveCraft.snapshot.activePull.rarity === rarity
+    ) {
+      return liveCraft.analysis;
+    }
+    if (!craftPool) return matchesRarity ? liveCraft?.analysis ?? null : null;
+    return evaluateLiveCraftBoard(craftPool.players, liveSnapshot, {
+      rarity,
+      collectionNeedSlugs,
+      craftCostEssence: craftThreshold,
+      fallbackDrawType: liveDrawFallback,
+      nowMs,
+    });
+  }, [
+    collectionNeedSlugs,
+    craftPool,
+    craftThreshold,
+    liveCraft,
+    liveDrawFallback,
+    liveSnapshot,
+    nowMs,
+    rarity,
+  ]);
+
+  const syncedClueBalances = useMemo(
+    () => (liveSnapshot?.clueBalances ?? []).filter((b) => b.rarity === rarity),
+    [liveSnapshot, rarity],
+  );
+
+  const syncedExtraClues = useMemo(
+    () => (liveSnapshot?.extraClues ?? []).filter((ec) => ec.rarity === rarity),
+    [liveSnapshot, rarity],
+  );
 
   const teamsInPool = useMemo(() => {
     if (!craftPool) return [];
@@ -135,13 +260,24 @@ export function CraftTab({
   const drawDecisions = useMemo(() => {
     if (!evaluation) return null;
     const keep5Cost = Math.max(0, Math.round(Number(keep5CostDraft) || 0));
+    const liveRefundShards =
+      liveSnapshot?.activePull &&
+      liveSnapshot.activePull.rarity === rarity &&
+      typeof liveSnapshot.activePull.refundAmountInShards === "number" &&
+      Number.isFinite(liveSnapshot.activePull.refundAmountInShards)
+        ? liveSnapshot.activePull.refundAmountInShards
+        : null;
+    const liveRefundPct =
+      liveRefundShards !== null && craftThreshold > 0
+        ? Math.round((liveRefundShards / craftThreshold) * 100)
+        : undefined;
     return evaluateCraftDrawDecisions(evaluation, {
       drawType: activeDrawType,
       craftCostEssence: craftThreshold,
       keep5CostEssence: keep5Cost,
-      refundPct: 10,
+      refundPct: liveRefundPct,
     });
-  }, [activeDrawType, craftThreshold, evaluation, keep5CostDraft]);
+  }, [activeDrawType, craftThreshold, evaluation, keep5CostDraft, liveSnapshot, rarity]);
 
   const shuffleEval = useMemo(() => {
     const pulledCents = Math.max(0, Math.round((Number(pulledFloorDraft) || 0) * 100));
@@ -244,24 +380,405 @@ export function CraftTab({
     }));
   };
 
-  if (!craftPool && !isLoading) {
+  const renderEventsAndOtherEssences = () => {
+    if (matchingEvents.length === 0 && otherRarityHighlights.length === 0) return null;
     return (
-      <div className="rounded-2xl border border-dashed border-white/10 bg-[#111726] p-5 text-center">
-        <Sparkles className={`mx-auto mb-2 h-7 w-7 ${rarityMeta.accentClass}`} />
-        <h3 className="text-sm font-semibold text-slate-100">
-          {rarityMeta.label} Craft Reveal & EV Advisor
-        </h3>
-        <p className="mt-1 text-xs text-slate-400">
-          Load Sorare&apos;s live NBA crafting pool across Tiers 0-5 to narrow
-          clues, track exact win-% shifts, and spot your best possible pull.
-        </p>
-        <button
-          type="button"
-          onClick={() => onLoadPool(false)}
-          className="mt-3 rounded-xl jam-btn-primary px-4 py-1.5 text-xs font-semibold text-slate-950 shadow-sm"
-        >
-          Load Live {rarityMeta.label} Pool
-        </button>
+      <div className="space-y-1">
+        {matchingEvents.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+            <span className="text-slate-400">Events:</span>
+            {matchingEvents.map((ev) => {
+              const cd = formatCraftEventCountdown(ev, nowMs);
+              const evName = ev.name || ev.title || ev.slug;
+              return (
+                <span
+                  key={ev.slug}
+                  title={ev.description ?? evName}
+                  className="rounded border border-amber-400/35 bg-amber-400/15 px-1.5 py-px font-semibold text-amber-200"
+                >
+                  {evName}
+                  {cd.label ? ` • ${cd.label}` : ""}
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {otherRarityHighlights.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+            <span className="text-slate-400">Other Essences:</span>
+            {otherRarityHighlights.map((h) => {
+              const parts = [
+                h.label,
+                h.balance !== null ? `${h.balance.toLocaleString()}E` : null,
+                h.eventLabel,
+                h.countdownLabel,
+              ].filter(Boolean);
+              const hasEvent = Boolean(h.eventLabel || h.countdownLabel);
+              return (
+                <span
+                  key={h.rarity}
+                  className={`rounded border px-1.5 py-px font-semibold ${
+                    hasEvent
+                      ? "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                      : "border-white/10 bg-[#0b101b] text-slate-300"
+                  }`}
+                >
+                  {parts.join(" • ")}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderLiveCraftPanel = () => {
+    if (!liveAnalysis) return null;
+    const focusedSlot =
+      focusedLiveSlot !== null
+        ? liveAnalysis.slots.find(
+            (s) => s.index === focusedLiveSlot && s.status === "selectable",
+          ) ?? null
+        : null;
+    const teams = focusedSlot ? focusedSlot.topTeams : liveAnalysis.topTeams;
+    const players = focusedSlot ? focusedSlot.topPlayers : liveAnalysis.topBestPlayers;
+    const ruledOut = focusedSlot ? focusedSlot.ruledOutTeams : liveAnalysis.ruledOutTeams;
+    const revealedSlots =
+      liveAnalysis.mode === "post_pick"
+        ? [...liveAnalysis.slots]
+            .filter((s) => s.revealedCard !== null)
+            .sort((a, b) => {
+              if (a.status === "picked" && b.status !== "picked") return -1;
+              if (b.status === "picked" && a.status !== "picked") return 1;
+              return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
+            })
+        : [];
+
+    return (
+      <div className="space-y-2 rounded-2xl border border-amber-400/25 bg-[#111726] p-2.5 text-[10.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded px-1.5 py-px text-[9px] font-bold uppercase ${
+                liveAnalysis.mode === "active_draw"
+                  ? "bg-emerald-500/20 text-emerald-200"
+                  : liveAnalysis.mode === "post_pick"
+                    ? "bg-amber-400/20 text-amber-200"
+                    : "bg-sky-500/15 text-sky-200"
+              }`}
+            >
+              {liveAnalysis.mode === "active_draw"
+                ? "Live Draw"
+                : liveAnalysis.mode === "post_pick"
+                  ? "Post-Pick"
+                  : "Pool Odds"}
+            </span>
+            <span className="font-semibold text-slate-100">
+              {liveAnalysis.drawName}
+            </span>
+            {liveAnalysis.activeClueLabels.map((lbl) => (
+              <span
+                key={lbl}
+                className="rounded border border-amber-400/35 bg-amber-400/15 px-1.5 py-px text-[9px] font-semibold text-amber-200"
+              >
+                {lbl}
+              </span>
+            ))}
+          </div>
+          {liveAnalysis.mode !== "post_pick" && (
+            <span className="text-[10px] tabular-nums text-slate-400">
+              5★ {liveAnalysis.boardGoatPct.toFixed(1)}% • 4★+ {liveAnalysis.boardStarPlusPct.toFixed(1)}%
+            </span>
+          )}
+        </div>
+
+        {liveAnalysis.mode === "post_pick" && liveAnalysis.postPick && (
+          <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-2 text-[10px] text-emerald-100">
+            <div className="font-semibold">
+              Picked: {liveAnalysis.postPick.pickedPlayerName}
+              {liveAnalysis.postPick.pickedTeamName ? ` (${liveAnalysis.postPick.pickedTeamName})` : ""}
+            </div>
+            <div className="mt-0.5 text-slate-200">
+              {liveAnalysis.postPick.refundPct}% Refund (+{liveAnalysis.postPick.refundEssence}E):{" "}
+              <strong>{liveAnalysis.postPick.refundVerdict}</strong> • {reshuffleDisplayName}:{" "}
+              <strong>{liveAnalysis.postPick.reshuffleVerdict}</strong>
+              {liveAnalysis.postPick.reshuffleNetGainCents !== null
+                ? ` (${liveAnalysis.postPick.reshuffleNetGainCents >= 0 ? "+" : ""}${formatMoney(liveAnalysis.postPick.reshuffleNetGainCents, currency)})`
+                : ""}
+            </div>
+          </div>
+        )}
+
+        {liveAnalysis.mode === "post_pick" ? (
+          revealedSlots.length > 0 && (
+            <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
+              <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+                <span>Revealed Board Cards</span>
+                <span>{revealedSlots.length} shown</span>
+              </div>
+              <div className="space-y-1">
+                {revealedSlots.slice(0, 6).map((s) => (
+                  <div key={s.cardId} className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <div className="flex min-w-0 items-center gap-1">
+                      {s.gameplayTier && (
+                        <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
+                          {NBA_GAMEPLAY_TIER_META[s.gameplayTier].stars}★
+                        </span>
+                      )}
+                      <span className="truncate font-medium text-slate-100">
+                        {s.revealedCard?.playerName}
+                      </span>
+                      {s.revealedCard?.teamName && (
+                        <span className="truncate text-[9px] text-slate-500">
+                          {s.revealedCard.teamName}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`shrink-0 text-[9.5px] font-bold tabular-nums ${
+                        s.status === "picked" ? "text-emerald-300" : "text-slate-400"
+                      }`}
+                    >
+                      {s.status === "picked"
+                        ? "PICKED"
+                        : s.revealedCard?.averageScore != null
+                          ? `L10 ${s.revealedCard.averageScore}`
+                          : `#${s.index + 1}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+        ) : (
+          <>
+            {liveAnalysis.mode === "active_draw" && liveAnalysis.slots.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                <button
+                  type="button"
+                  onClick={() => setFocusedLiveSlot(null)}
+                  className={`cursor-pointer rounded border px-1.5 py-0.5 font-semibold ${
+                    focusedSlot === null
+                      ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
+                      : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  All ({liveAnalysis.selectableSlotCount})
+                </button>
+                {liveAnalysis.slots.map((s) => {
+                  const isDisabled = s.status !== "selectable";
+                  const isSel = focusedSlot?.index === s.index;
+                  return (
+                    <button
+                      key={s.cardId}
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => setFocusedLiveSlot(s.index)}
+                      className={`rounded border px-1.5 py-0.5 font-semibold ${
+                        isDisabled
+                          ? "cursor-default border-white/5 bg-black/20 text-slate-600 line-through"
+                          : isSel
+                            ? "cursor-pointer border-sky-400/60 bg-sky-500/20 text-sky-100"
+                            : s.isBestSlot && liveAnalysis.slotsDifferentiated
+                              ? "cursor-pointer border-amber-400/60 bg-amber-400/15 text-amber-200"
+                              : "cursor-pointer border-white/10 bg-[#0b101b] text-slate-300 hover:text-white"
+                      }`}
+                    >
+                      #{s.index + 1}
+                      {s.division ? ` ${NBA_DIVISION_LABELS[s.division].slice(0, 3)}` : ""}
+                      {s.position ? `/${NBA_POSITION_LABELS[s.position]}` : ""}
+                      {s.isBestSlot && liveAnalysis.slotsDifferentiated ? " ★" : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
+                <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+                  <span>{focusedSlot ? `Card #${focusedSlot.index + 1} Top Teams` : "Best Team Odds"}</span>
+                  <span>{teams.length} active</span>
+                </div>
+                <div className="space-y-1">
+                  {teams.slice(0, 5).map((t) => (
+                    <div key={t.teamSlug} className="flex items-center justify-between gap-1.5 text-[10px]">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: t.color }}
+                        />
+                        <span className="truncate font-semibold text-slate-100">
+                          {t.abbr}
+                        </span>
+                        <span className="truncate text-[9.5px] text-slate-400">
+                          {t.topPlayers.slice(0, 2).join(", ")}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-bold tabular-nums text-amber-300">
+                        {t.probabilityPct.toFixed(1)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
+                <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+                  <span>{focusedSlot ? `Card #${focusedSlot.index + 1} Top Hits` : "Top Best Players"}</span>
+                  <span>Tier • Odds</span>
+                </div>
+                <div className="space-y-1">
+                  {players.slice(0, 5).map((p) => (
+                    <div key={p.playerSlug} className="flex items-center justify-between gap-1.5 text-[10px]">
+                      <div className="flex min-w-0 items-center gap-1">
+                        <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
+                          {NBA_GAMEPLAY_TIER_META[p.gameplayTier].stars}★
+                        </span>
+                        <span className="truncate font-medium text-slate-100">
+                          {p.playerName}
+                        </span>
+                        {p.teamAbbr && (
+                          <span className="shrink-0 text-[9px] text-slate-500">
+                            {p.teamAbbr}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-bold tabular-nums text-emerald-300">
+                        {p.probabilityPct.toFixed(2)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <details
+                open={ruledOut.length > 0 && ruledOut.length < 30}
+                className="col-span-full rounded-xl border border-rose-400/20 bg-[#0b101b] p-2"
+              >
+                <summary className="flex cursor-pointer items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-rose-300">
+                  <span>Won&apos;t Be For Sure (0%): {ruledOut.length} / 30 NBA Teams</span>
+                  <span className="text-[9px] text-slate-400">
+                    {ruledOut.length > 0 ? "Toggle" : "All 30 active"}
+                  </span>
+                </summary>
+                {ruledOut.length === 0 ? (
+                  <div className="mt-1 text-[9.5px] text-slate-400">
+                    All 30 NBA teams still possible. Use Division, Best Star Rank, or 50/50 on Sorare to rule teams out live.
+                  </div>
+                ) : (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {ruledOut.map((rt) => (
+                      <span
+                        key={rt.teamSlug}
+                        title={`${rt.teamName} (${rt.reason})`}
+                        className="rounded border border-rose-400/30 bg-rose-500/10 px-1.5 py-px text-[9px] font-bold text-rose-200"
+                      >
+                        {rt.abbr}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </details>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  if (!craftPool && !isLoading) {
+    const hasSyncedHeader =
+      matchingEvents.length > 0 ||
+      otherRarityHighlights.length > 0 ||
+      syncedClueBalances.length > 0 ||
+      syncedExtraClues.length > 0 ||
+      liveSyncedEssence !== null;
+    return (
+      <div className="space-y-3">
+        {hasSyncedHeader && (
+          <div className="space-y-1.5 rounded-2xl border border-amber-400/20 bg-[#111726] p-2.5 text-[10.5px]">
+            {liveSyncedEssence !== null && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
+                <span className="text-slate-400">{rarityMeta.label} Essence:</span>
+                <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px font-semibold text-emerald-200">
+                  {liveSyncedEssence.toLocaleString()}E
+                  {craftsAvailable !== null
+                    ? ` • ${craftsAvailable} craft${craftsAvailable === 1 ? "" : "s"}`
+                    : ""}
+                </span>
+              </div>
+            )}
+            {(syncedClueBalances.length > 0 || syncedExtraClues.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+                <span className="text-slate-400">Live Clues:</span>
+                {syncedClueBalances.map((cb) => (
+                  <span
+                    key={cb.clueType}
+                    className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-px font-semibold text-sky-200"
+                  >
+                    {LIVE_CRAFT_CLUE_CONFIGS[cb.clueType].shortLabel}: {cb.amount}
+                    {cb.cap ? `/${cb.cap}` : ""}
+                  </span>
+                ))}
+                {syncedExtraClues.map((ec) => (
+                  <span
+                    key={`pre-extra:${ec.key}`}
+                    className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-px font-semibold text-violet-200"
+                  >
+                    {ec.label}:{" "}
+                    {ec.amount !== null
+                      ? `${ec.amount}${ec.cap ? `/${ec.cap}` : ""}`
+                      : ec.essenceCost !== null
+                        ? `${ec.essenceCost}E`
+                        : "New"}
+                  </span>
+                ))}
+              </div>
+            )}
+            {renderEventsAndOtherEssences()}
+          </div>
+        )}
+        {renderLiveCraftPanel()}
+        <div className="rounded-2xl border border-dashed border-white/10 bg-[#111726] p-5 text-center">
+          <Sparkles className={`mx-auto mb-2 h-7 w-7 ${rarityMeta.accentClass}`} />
+          <h3 className="text-sm font-semibold text-slate-100">
+            {rarityMeta.label} Craft Reveal &amp; EV Advisor
+          </h3>
+          <p className="mt-1 text-xs text-slate-400">
+            Load Sorare&apos;s live NBA crafting pool across Tiers 0-5 to narrow
+            clues, track exact win-% shifts, and spot your best possible pull.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => onLoadPool(false)}
+              className="cursor-pointer rounded-xl jam-btn-primary px-4 py-1.5 text-xs font-semibold text-slate-950 shadow-sm"
+            >
+              Load Live {rarityMeta.label} Pool
+            </button>
+            {onSyncLiveCraft && (
+              <button
+                type="button"
+                disabled={isLiveCraftSyncing}
+                onClick={onSyncLiveCraft}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${isLiveCraftSyncing ? "animate-spin" : ""}`} />
+                Sync Craft
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void openInActiveTab(buildCraftUrl(rarity))}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/25"
+            >
+              Open Craft
+              <ExternalLink className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -289,9 +806,9 @@ export function CraftTab({
             <span className="font-semibold text-slate-100">
               {rarityMeta.label} Card Factory
             </span>
-            {typeof essenceBalance === "number" && (
+            {typeof effectiveEssenceBalance === "number" && (
               <span className="rounded border border-white/10 bg-[#0b101b] px-1.5 py-px text-[10px] font-semibold tabular-nums text-slate-200">
-                {essenceBalance.toLocaleString()}E
+                {effectiveEssenceBalance.toLocaleString()}E
                 {craftsAvailable !== null ? ` • ${craftsAvailable} craft${craftsAvailable === 1 ? "" : "s"}` : ""}
               </span>
             )}
@@ -301,15 +818,84 @@ export function CraftTab({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => void openInActiveTab(buildCraftUrl())}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-100 hover:bg-sky-500/25"
-          >
-            Open Craft
-            <ExternalLink className="h-2.5 w-2.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-1">
+            {onSyncLiveCraft && (
+              <button
+                type="button"
+                disabled={isLiveCraftSyncing}
+                onClick={onSyncLiveCraft}
+                title="Read live active craft pull & clue balances from your open Sorare craft tab"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-2.5 w-2.5 ${isLiveCraftSyncing ? "animate-spin" : ""}`} />
+                Sync Craft
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void openInActiveTab(buildCraftUrl(rarity))}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-100 hover:bg-sky-500/25"
+            >
+              Open Craft
+              <ExternalLink className="h-2.5 w-2.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void openInActiveTab(buildCraftPoolUrl(rarity))}
+              title="Open Sorare live crafting pool"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 hover:text-white"
+            >
+              Pool
+            </button>
+            <button
+              type="button"
+              onClick={() => void openInActiveTab(buildEssenceHistoryUrl())}
+              title="Open Sorare Essence transaction history"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 hover:text-white"
+            >
+              History
+            </button>
+          </div>
         </div>
+
+        {(syncedClueBalances.length > 0 || syncedExtraClues.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+            <span className="text-slate-400">Live Clues:</span>
+            {syncedClueBalances.map((cb) => (
+              <span
+                key={cb.clueType}
+                className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-px font-semibold text-sky-200"
+              >
+                {LIVE_CRAFT_CLUE_CONFIGS[cb.clueType].shortLabel}: {cb.amount}
+                {cb.cap ? `/${cb.cap}` : ""}
+              </span>
+            ))}
+            {syncedExtraClues.map((ec) => {
+              const tipParts = [
+                ec.amount !== null ? `${ec.amount}${ec.cap ? `/${ec.cap}` : ""} clues` : null,
+                ec.clueCost !== null ? `Cost: ${ec.clueCost} clues` : null,
+                ec.essenceCost !== null ? `${ec.essenceCost}E` : null,
+                ec.currencyKey,
+              ].filter(Boolean);
+              return (
+                <span
+                  key={`extra:${ec.key}`}
+                  title={tipParts.join(" • ")}
+                  className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-px font-semibold text-violet-200"
+                >
+                  {ec.label}:{" "}
+                  {ec.amount !== null
+                    ? `${ec.amount}${ec.cap ? `/${ec.cap}` : ""}`
+                    : ec.essenceCost !== null
+                      ? `${ec.essenceCost}E`
+                      : "New"}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {renderEventsAndOtherEssences()}
 
         <div className="flex flex-wrap items-center gap-1 text-[10px]">
           <span className="text-slate-400">Draw:</span>
@@ -333,6 +919,9 @@ export function CraftTab({
           ))}
         </div>
       </div>
+
+      {/* Live Craft Board Odds: Best Teams, Top Players & Ruled-Out Teams (0%) */}
+      {renderLiveCraftPanel()}
 
       {/* KPI Probability & Value Strip */}
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
@@ -726,21 +1315,21 @@ export function CraftTab({
         )}
       </div>
 
-      {/* Draw Decisions: Keep Best 5, 10% Refund Break-Even & Shuffle EV */}
+      {/* Draw Decisions: Keep Best 5, Dynamic Refund Break-Even & Shuffle EV */}
       {drawDecisions && (
         <details className="cascade-section rounded-2xl border border-white/8 bg-[#111726]">
           <summary className="flex cursor-pointer items-center justify-between px-3 py-2 text-[11px] hover:bg-white/[0.03]">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
               <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-300" />
               <Shuffle className="h-3.5 w-3.5 text-amber-300" />
-              Draw Decisions: Keep Best 5, 10% Refund &amp; Shuffle EV
+              Draw Decisions: Keep Best 5, {drawDecisions.refund.refundPct}% Refund &amp; Shuffle EV
             </span>
             <span className="text-[10px] text-slate-400">
               T0: {drawDecisions.keep5.baseTier0Pct}% -&gt; {drawDecisions.keep5.keep5Tier0Pct}%
             </span>
           </summary>
           <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-2.5 text-[10.5px]">
-            {/* Keep Best 5 + 10% Refund */}
+            {/* Keep Best 5 + Dynamic Refund */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="space-y-1 rounded-xl border border-white/8 bg-[#111726] p-2">
                 <div className="flex items-center justify-between gap-1">
@@ -796,7 +1385,7 @@ export function CraftTab({
               <div className="space-y-1 rounded-xl border border-white/8 bg-[#111726] p-2">
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-semibold text-amber-200">
-                    10% Essence Refund Rule
+                    {drawDecisions.refund.refundPct}% Essence Refund Rule
                   </span>
                   <span className="rounded bg-white/10 px-1.5 py-px text-[9px] font-semibold text-slate-200">
                     +{drawDecisions.refund.refundEssence}E back
@@ -818,11 +1407,11 @@ export function CraftTab({
               </div>
             </div>
 
-            {/* Post-Pick Shuffle / Snowglobe Reshuffle Calculator */}
+            {/* Post-Pick Event Reshuffle Calculator */}
             <div className="space-y-1.5 rounded-xl border border-white/8 bg-[#111726] p-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-200">
-                  Post-Pick Shuffle / Snowglobe Reshuffle EV
+                  Post-Pick {reshuffleDisplayName} EV
                 </span>
                 <span
                   className={`rounded px-1.5 py-px text-[9.5px] font-bold ${

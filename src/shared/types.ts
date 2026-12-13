@@ -229,11 +229,288 @@ export type NbaDivision =
   | "PACIFIC"
   | "SOUTHWEST";
 
-export type CraftDrawType =
+export type NbaGameplayTier =
+  | "GOAT"
+  | "STAR_PLUS"
+  | "STAR"
+  | "IMPACT_PLUS"
+  | "IMPACT"
+  | "ROSTER_PLUS"
+  | "ROSTER"
+  | "DNP_PLUS"
+  | "DNP";
+
+export type LiveCraftDrawType =
   | "standard"
+  | "full_roster"
+  | "full_key"
+  | "special_star";
+
+export type CraftDrawType =
+  | LiveCraftDrawType
   | "special_t2_plus"
   | "special_aim_star"
   | "special_full_star";
+
+export type LiveCraftClueType =
+  | "DIVISION"
+  | "POSITION"
+  | "FIFTY_FIFTY"
+  | "BEST_STAR_RANK"
+  | "RESHUFFLE";
+
+export type CraftChestRarity = Rarity | "common";
+
+export interface LiveCraftClueBalance {
+  clueType: LiveCraftClueType;
+  currencyKey: string;
+  rarity: Rarity;
+  amount: number;
+  cap: number | null;
+}
+
+export interface LiveCraftExtraClue {
+  /** Normalized key derived from propertyName / currency (e.g. "AGE_RANGE"). */
+  key: string;
+  /** Human-readable display label formatted from key/currency. */
+  label: string;
+  currencyKey: string | null;
+  rarity: Rarity;
+  amount: number | null;
+  cap: number | null;
+  clueCost: number | null;
+  essenceCost: number | null;
+}
+
+export interface LiveCraftRevealCost {
+  essenceCost: number | null;
+  clueCost: number | null;
+}
+
+export interface LiveCraftRevealedCard {
+  slug: string;
+  playerSlug: string;
+  playerName: string;
+  teamSlug: string | null;
+  teamName: string | null;
+  positions: NbaPosition[];
+  seasonYear: number | null;
+  serialNumber: number | null;
+  supply: number | null;
+  averageScore: number | null;
+}
+
+export interface LiveCraftCard {
+  index: number;
+  id: string;
+  picked: boolean;
+  /** null = 50/50 not used; true = kept in best 5; false = eliminated by 50/50. */
+  fiftyFiftySelected: boolean | null;
+  division: NbaDivision | null;
+  divisionLabel: string | null;
+  position: NbaPosition | null;
+  countryCode: string | null;
+  countryName: string | null;
+  quality: CardQualityTier | null;
+  gameplayTier: NbaGameplayTier | null;
+  revealedCard: LiveCraftRevealedCard | null;
+}
+
+export interface LiveCraftPull {
+  id: string;
+  rarity: Rarity;
+  drawType: LiveCraftDrawType;
+  drawName: string;
+  drawDescription: string | null;
+  expiresAt: string | null;
+  refundAmountInShards: number | null;
+  bestQuality: CardQualityTier | null;
+  bestGameplayTier: NbaGameplayTier | null;
+  reshuffled: boolean;
+  revealCosts: Partial<Record<LiveCraftClueType, LiveCraftRevealCost>>;
+  cards: LiveCraftCard[];
+}
+
+export interface LiveCraftPromoEvent {
+  slug: string;
+  name: string | null;
+  title?: string | null;
+  description?: string | null;
+  startDate?: string | null;
+  endDate: string | null;
+  /** Rarities affected by this event, or "all" when not restricted to specific rarities. */
+  rarities?: CraftChestRarity[] | "all";
+}
+
+export interface LiveCraftEssenceChest {
+  rarity: CraftChestRarity;
+  balance: number | null;
+  thresholdCount?: number | null;
+  drawNames?: string[];
+  cardSetName?: string | null;
+  cardSetSlug?: string | null;
+  cardSetEndDate?: string | null;
+}
+
+export interface LiveCraftSnapshot {
+  rarity: Rarity;
+  pageUrl: string;
+  userSlug: string | null;
+  essenceBalance: number | null;
+  activePull: LiveCraftPull | null;
+  clueBalances: LiveCraftClueBalance[];
+  /** Newly released or unrecognized crafting clues discovered dynamically from Apollo. */
+  extraClues?: LiveCraftExtraClue[];
+  promoEvent: LiveCraftPromoEvent | null;
+  /** All active or upcoming NBA crafting promotional events auto-detected from Apollo. */
+  promoEvents?: LiveCraftPromoEvent[];
+  /** Per-rarity Essence chests detected across Limited, Rare, Super Rare, Unique, and Common/Set. */
+  chestsByRarity?: Partial<Record<CraftChestRarity, LiveCraftEssenceChest>>;
+  scannedAt: number;
+}
+
+export interface LiveCraftTeamOdds {
+  teamSlug: string;
+  teamName: string;
+  abbr: string;
+  color: string;
+  division: NbaDivision | null;
+  /** Probability (%) that a single selectable pick (or focused card) is from this team. */
+  probabilityPct: number;
+  /** Probability (%) that at least one card across selectable slots belongs to this team. */
+  anyCardChancePct: number;
+  /** Probability (%) of landing a 4-star+ (STAR / STAR_PLUS / GOAT) player from this team. */
+  starPlusPct: number;
+  eligiblePlayerCount: number;
+  topPlayers: string[];
+}
+
+export interface LiveCraftRuledOutTeam {
+  teamSlug: string;
+  teamName: string;
+  abbr: string;
+  division: NbaDivision;
+  reason: string;
+}
+
+export interface LiveCraftPlayerOdds {
+  playerSlug: string;
+  playerName: string;
+  teamSlug: string | null;
+  teamName: string | null;
+  teamAbbr: string | null;
+  division: NbaDivision | null;
+  positions: NbaPosition[];
+  gameplayTier: NbaGameplayTier;
+  starCost: number;
+  averageL10: number | null;
+  floorCents: number | null;
+  marketUrl: string;
+  probabilityPct: number;
+  bestSlotIndex: number | null;
+  bestSlotProbabilityPct: number;
+  advancesCollection: boolean;
+  questLabels: string[];
+}
+
+export interface LiveCraftSlotAnalysis {
+  index: number;
+  cardId: string;
+  status: "selectable" | "eliminated_5050" | "revealed" | "picked";
+  division: NbaDivision | null;
+  divisionLabel: string | null;
+  position: NbaPosition | null;
+  countryCode: string | null;
+  gameplayTier: NbaGameplayTier | null;
+  revealedCard: LiveCraftRevealedCard | null;
+  eligibleCount: number;
+  goatPct: number;
+  starPlusPct: number;
+  keyPlusPct: number;
+  expectedL10: number | null;
+  expectedValueCents: number | null;
+  isBestSlot: boolean;
+  ruledOutTeamCount: number;
+  topTeams: LiveCraftTeamOdds[];
+  topPlayers: LiveCraftPlayerOdds[];
+  ruledOutTeams: LiveCraftRuledOutTeam[];
+}
+
+export interface LiveCraftClueAdvice {
+  clueType: LiveCraftClueType;
+  label: string;
+  used: boolean;
+  disabledReason: string | null;
+  clueCost: number;
+  clueBalance: number | null;
+  canUseFreeClues: boolean;
+  essenceCost: number;
+  impactLabel: string;
+  verdict: "RECOMMENDED" | "FREE_ONLY" | "WAIT" | "CAUTION";
+  reason: string;
+}
+
+export interface LiveCraftPostPickSummary {
+  pickedSlotIndex: number;
+  pickedPlayerName: string;
+  pickedPlayerSlug: string;
+  pickedTeamName: string | null;
+  pickedFloorCents: number | null;
+  pickedL10: number | null;
+  pickedQuestLabels: string[];
+  boardCount: number;
+  boardAvgFloorCents: number | null;
+  boardMaxFloorCents: number | null;
+  refundEssence: number;
+  refundPct: number;
+  refundBreakEvenCents: number | null;
+  refundVerdict: "REFUND" | "KEEP" | "NEED_PRICES";
+  canReshuffle: boolean;
+  reshuffleCostEssence: number;
+  reshuffleFreeCluesReady: boolean;
+  reshuffleNetGainCents: number | null;
+  reshuffleBetterChancePct: number | null;
+  reshuffleVerdict: "SHUFFLE" | "KEEP" | "UNAVAILABLE" | "NEED_PRICES";
+}
+
+export interface LiveCraftAnalysis {
+  mode: "pre_craft" | "active_draw" | "post_pick";
+  rarity: Rarity;
+  drawType: LiveCraftDrawType;
+  drawName: string;
+  totalPoolCount: number;
+  selectableSlotCount: number;
+  activeClueLabels: string[];
+  bestGameplayTier: NbaGameplayTier | null;
+  fiftyFiftyActive: boolean;
+  reshuffled: boolean;
+  slotsDifferentiated: boolean;
+  bestSlotIndex: number | null;
+  boardGoatPct: number;
+  boardStarPlusPct: number;
+  boardKeyPlusPct: number;
+  boardExpectedValueCents: number | null;
+  pricedPlayerCount: number;
+  topTeams: LiveCraftTeamOdds[];
+  ruledOutTeams: LiveCraftRuledOutTeam[];
+  topBestPlayers: LiveCraftPlayerOdds[];
+  mostLikelyPlayers: LiveCraftPlayerOdds[];
+  slots: LiveCraftSlotAnalysis[];
+  clueAdvice: LiveCraftClueAdvice[];
+  postPick: LiveCraftPostPickSummary | null;
+  tierProbabilities: Record<NbaGameplayTier, number>;
+}
+
+export interface LiveCraftOverlayPayload {
+  snapshot: LiveCraftSnapshot | null;
+  analysis: LiveCraftAnalysis | null;
+  currency: Currency;
+  poolStatus: "ready" | "loading" | "missing" | "error";
+  poolCount: number;
+  pricedCount: number;
+  error?: string;
+  updatedAt: number;
+}
 
 export interface CraftPoolPlayer {
   playerSlug: string;
@@ -1159,6 +1436,14 @@ export type BackgroundRequest =
   | { type: "STAMP_SCRAP_GALLERY_CELLS" }
   | { type: "STAMP_DRAWER_CARD_CELLS" }
   | { type: "SYNC_ACCOUNT_STATE_FROM_TABS" }
+  | {
+      type: "GET_LIVE_CRAFT_ANALYSIS";
+      rarity?: Rarity;
+      loadPoolIfMissing?: boolean;
+      forceRefreshPool?: boolean;
+    }
+  | { type: "SCAN_LIVE_CRAFT_STATE" }
+  | { type: "GET_SAVED_LIVE_CRAFT_STATE" }
   | { type: "GET_ADVENT_STATUS" }
   | { type: "GET_STORAGE_USAGE" }
   | { type: "RESET_LOCAL_HISTORY" };

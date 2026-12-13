@@ -9,8 +9,11 @@ import type {
   AppTheme,
   CardQualityTier,
   EssenceMilestoneRule,
+  LiveCraftClueType,
+  LiveCraftDrawType,
   NbaConference,
   NbaDivision,
+  NbaGameplayTier,
   NbaPosition,
   Rarity,
   UserSettings,
@@ -776,6 +779,308 @@ export const BOOSTING_GUIDE_RULES = [
       "Cards listed on the market do NOT count toward Team Collection Score thresholds while listed, and selling resets half of accumulated card XP. Delist before locking lineups or checking bonuses.",
   },
 ];
+
+export const NBA_GAMEPLAY_TIERS: readonly NbaGameplayTier[] = [
+  "GOAT",
+  "STAR_PLUS",
+  "STAR",
+  "IMPACT_PLUS",
+  "IMPACT",
+  "ROSTER_PLUS",
+  "ROSTER",
+  "DNP_PLUS",
+  "DNP",
+] as const;
+
+export const NBA_GAMEPLAY_TIER_META: Record<
+  NbaGameplayTier,
+  {
+    label: string;
+    shortLabel: string;
+    stars: number;
+    rank: number;
+    badgeClass: string;
+  }
+> = {
+  GOAT: {
+    label: "GOAT (5.0★)",
+    shortLabel: "5.0★ GOAT",
+    stars: 5.0,
+    rank: 0,
+    badgeClass: "border-amber-400/60 bg-amber-400/20 text-amber-200",
+  },
+  STAR_PLUS: {
+    label: "Star+ (4.5★)",
+    shortLabel: "4.5★ Star+",
+    stars: 4.5,
+    rank: 1,
+    badgeClass: "border-emerald-400/50 bg-emerald-500/20 text-emerald-200",
+  },
+  STAR: {
+    label: "Star (4.0★)",
+    shortLabel: "4.0★ Star",
+    stars: 4.0,
+    rank: 2,
+    badgeClass: "border-teal-400/45 bg-teal-500/15 text-teal-200",
+  },
+  IMPACT_PLUS: {
+    label: "Key+ (3.5★)",
+    shortLabel: "3.5★ Key+",
+    stars: 3.5,
+    rank: 3,
+    badgeClass: "border-sky-400/45 bg-sky-500/15 text-sky-200",
+  },
+  IMPACT: {
+    label: "Key (3.0★)",
+    shortLabel: "3.0★ Key",
+    stars: 3.0,
+    rank: 4,
+    badgeClass: "border-blue-400/40 bg-blue-500/15 text-blue-200",
+  },
+  ROSTER_PLUS: {
+    label: "Roster+ (2.5★)",
+    shortLabel: "2.5★ Ros+",
+    stars: 2.5,
+    rank: 5,
+    badgeClass: "border-indigo-400/40 bg-indigo-500/15 text-indigo-200",
+  },
+  ROSTER: {
+    label: "Roster (2.0★)",
+    shortLabel: "2.0★ Ros",
+    stars: 2.0,
+    rank: 6,
+    badgeClass: "border-slate-500/50 bg-slate-700/60 text-slate-200",
+  },
+  DNP_PLUS: {
+    label: "Reserve+ (1.5★)",
+    shortLabel: "1.5★ Rsv+",
+    stars: 1.5,
+    rank: 7,
+    badgeClass: "border-slate-600 bg-slate-800/70 text-slate-300",
+  },
+  DNP: {
+    label: "Reserve (1.0★)",
+    shortLabel: "1.0★ Rsv",
+    stars: 1.0,
+    rank: 8,
+    badgeClass: "border-slate-700 bg-slate-900 text-slate-400",
+  },
+};
+
+export interface LiveCraftDrawConfig {
+  id: LiveCraftDrawType;
+  label: string;
+  shortLabel: string;
+  rollChancePct: number;
+  craftCostEssence: number;
+  isSpecial: boolean;
+  hint: string;
+  /** Standard per-slot tier odds (%) across all 9 Gameplay Tiers. */
+  tierOddsPct: Record<NbaGameplayTier, number>;
+  /** When set, 1 of the 10 cards uses these guaranteed tier odds while the other 9 use `tierOddsPct`. */
+  guaranteedSlotOddsPct?: Partial<Record<NbaGameplayTier, number>>;
+}
+
+export const LIVE_CRAFT_DRAW_CONFIGS: Record<LiveCraftDrawType, LiveCraftDrawConfig> = {
+  standard: {
+    id: "standard",
+    label: "Standard Draw (80%)",
+    shortLabel: "Standard",
+    rollChancePct: 80,
+    craftCostEssence: 1000,
+    isSpecial: false,
+    hint: "80% roll chance: GOAT 0.3%, Star+ 0.4%, Star 1%, Key+ 5%, Key 6%, Roster+ 13%, Roster 15.5%, Reserve+ 17.8%, Reserve 41%.",
+    tierOddsPct: {
+      GOAT: 0.3,
+      STAR_PLUS: 0.4,
+      STAR: 1.0,
+      IMPACT_PLUS: 5.0,
+      IMPACT: 6.0,
+      ROSTER_PLUS: 13.0,
+      ROSTER: 15.5,
+      DNP_PLUS: 17.8,
+      DNP: 41.0,
+    },
+  },
+  full_roster: {
+    id: "full_roster",
+    label: "Full Roster (10%)",
+    shortLabel: "Full Roster",
+    rollChancePct: 10,
+    craftCostEssence: 1000,
+    isSpecial: true,
+    hint: "10% roll chance: 0% Reserve / Reserve+. GOAT 0.6%, Star+ 0.8%, Star 2.5%, Key+ 6%, Key 10%, Roster+ 32.5%, Roster 47.6%.",
+    tierOddsPct: {
+      GOAT: 0.6,
+      STAR_PLUS: 0.8,
+      STAR: 2.5,
+      IMPACT_PLUS: 6.0,
+      IMPACT: 10.0,
+      ROSTER_PLUS: 32.5,
+      ROSTER: 47.6,
+      DNP_PLUS: 0,
+      DNP: 0,
+    },
+  },
+  full_key: {
+    id: "full_key",
+    label: "Full Key (5%)",
+    shortLabel: "Full Key",
+    rollChancePct: 5,
+    craftCostEssence: 1000,
+    isSpecial: true,
+    hint: "5% roll chance: Key (3.0★) or better only. GOAT 1.2%, Star+ 1.5%, Star 5%, Key+ 23%, Key 69.3%.",
+    tierOddsPct: {
+      GOAT: 1.2,
+      STAR_PLUS: 1.5,
+      STAR: 5.0,
+      IMPACT_PLUS: 23.0,
+      IMPACT: 69.3,
+      ROSTER_PLUS: 0,
+      ROSTER: 0,
+      DNP_PLUS: 0,
+      DNP: 0,
+    },
+  },
+  special_star: {
+    id: "special_star",
+    label: "Special Star (5%)",
+    shortLabel: "Special Star",
+    rollChancePct: 5,
+    craftCostEssence: 1000,
+    isSpecial: true,
+    hint: "5% roll chance: 1 card guaranteed Star+ (11% GOAT / 30% Star+ / 59% Star), remaining 9 cards use Standard odds.",
+    tierOddsPct: {
+      GOAT: 0.3,
+      STAR_PLUS: 0.4,
+      STAR: 1.0,
+      IMPACT_PLUS: 5.0,
+      IMPACT: 6.0,
+      ROSTER_PLUS: 13.0,
+      ROSTER: 15.5,
+      DNP_PLUS: 17.8,
+      DNP: 41.0,
+    },
+    guaranteedSlotOddsPct: {
+      GOAT: 11.0,
+      STAR_PLUS: 30.0,
+      STAR: 59.0,
+    },
+  },
+};
+
+export interface LiveCraftClueConfig {
+  type: LiveCraftClueType;
+  label: string;
+  shortLabel: string;
+  currencySuffix: string;
+  clueCost: number;
+  standardEssenceCost: number;
+  specialEssenceCost: number;
+  description: string;
+}
+
+export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueConfig> = {
+  DIVISION: {
+    type: "DIVISION",
+    label: "Division",
+    shortLabel: "Div",
+    currencySuffix: "DIVISION_CRAFT_CLUE",
+    clueCost: 10,
+    standardEssenceCost: 500,
+    specialEssenceCost: 1000,
+    description: "View NBA Division of each of the 10 cards.",
+  },
+  POSITION: {
+    type: "POSITION",
+    label: "Position",
+    shortLabel: "Pos",
+    currencySuffix: "POSITION_CRAFT_CLUE",
+    clueCost: 10,
+    standardEssenceCost: 500,
+    specialEssenceCost: 1000,
+    description: "View Position (G / F / C) of each of the 10 cards.",
+  },
+  FIFTY_FIFTY: {
+    type: "FIFTY_FIFTY",
+    label: "Keep Best 5 (50/50)",
+    shortLabel: "50/50",
+    currencySuffix: "FIFTY_FIFTY_CRAFT_CLUE",
+    clueCost: 5,
+    standardEssenceCost: 1000,
+    specialEssenceCost: 2000,
+    description: "Keep the 5 highest-tier cards out of 10.",
+  },
+  BEST_STAR_RANK: {
+    type: "BEST_STAR_RANK",
+    label: "Best Star Rank",
+    shortLabel: "Best ★",
+    currencySuffix: "BEST_STAR_RANK_CRAFT_CLUE",
+    clueCost: 10,
+    standardEssenceCost: 300,
+    specialEssenceCost: 300,
+    description: "Display highest Gameplay Tier / Star Rank among the drawn cards.",
+  },
+  RESHUFFLE: {
+    type: "RESHUFFLE",
+    label: "Event Reshuffle",
+    shortLabel: "Shuffle",
+    currencySuffix: "SPECIAL_EVENT_CRAFT_CLUE",
+    clueCost: 10,
+    standardEssenceCost: 1000,
+    specialEssenceCost: 1000,
+    description: "Reshuffle & pick a 2nd time (disables clues once activated).",
+  },
+};
+
+export interface CanonicalNbaTeamInfo {
+  slug: string;
+  name: string;
+  abbr: string;
+  color: string;
+  division: NbaDivision;
+}
+
+export const NBA_CANONICAL_TEAMS: readonly CanonicalNbaTeamInfo[] = [
+  { slug: "boston-celtics", name: "Boston Celtics", abbr: "BOS", color: "#008348", division: "ATLANTIC" },
+  { slug: "brooklyn-nets", name: "Brooklyn Nets", abbr: "BKN", color: "#94A3B8", division: "ATLANTIC" },
+  { slug: "new-york-knicks", name: "New York Knicks", abbr: "NYK", color: "#F58426", division: "ATLANTIC" },
+  { slug: "philadelphia-76ers", name: "Philadelphia 76ers", abbr: "PHI", color: "#006BB6", division: "ATLANTIC" },
+  { slug: "toronto-raptors", name: "Toronto Raptors", abbr: "TOR", color: "#CE1141", division: "ATLANTIC" },
+  { slug: "chicago-bulls", name: "Chicago Bulls", abbr: "CHI", color: "#CE1141", division: "CENTRAL" },
+  { slug: "cleveland-cavaliers", name: "Cleveland Cavaliers", abbr: "CLE", color: "#860038", division: "CENTRAL" },
+  { slug: "detroit-pistons", name: "Detroit Pistons", abbr: "DET", color: "#C8102E", division: "CENTRAL" },
+  { slug: "indiana-pacers", name: "Indiana Pacers", abbr: "IND", color: "#FDBB30", division: "CENTRAL" },
+  { slug: "milwaukee-bucks", name: "Milwaukee Bucks", abbr: "MIL", color: "#00471B", division: "CENTRAL" },
+  { slug: "atlanta-hawks", name: "Atlanta Hawks", abbr: "ATL", color: "#E03A3E", division: "SOUTHEAST" },
+  { slug: "charlotte-hornets", name: "Charlotte Hornets", abbr: "CHA", color: "#00788C", division: "SOUTHEAST" },
+  { slug: "miami-heat", name: "Miami Heat", abbr: "MIA", color: "#98002E", division: "SOUTHEAST" },
+  { slug: "orlando-magic", name: "Orlando Magic", abbr: "ORL", color: "#0077C0", division: "SOUTHEAST" },
+  { slug: "washington-wizards", name: "Washington Wizards", abbr: "WAS", color: "#002B5C", division: "SOUTHEAST" },
+  { slug: "denver-nuggets", name: "Denver Nuggets", abbr: "DEN", color: "#FEC524", division: "NORTHWEST" },
+  { slug: "minnesota-timberwolves", name: "Minnesota Timberwolves", abbr: "MIN", color: "#236192", division: "NORTHWEST" },
+  { slug: "oklahoma-city-thunder", name: "Oklahoma City Thunder", abbr: "OKC", color: "#007AC1", division: "NORTHWEST" },
+  { slug: "portland-trail-blazers", name: "Portland Trail Blazers", abbr: "POR", color: "#E03A3E", division: "NORTHWEST" },
+  { slug: "utah-jazz", name: "Utah Jazz", abbr: "UTA", color: "#4E2A84", division: "NORTHWEST" },
+  { slug: "golden-state-warriors", name: "Golden State Warriors", abbr: "GSW", color: "#1D428A", division: "PACIFIC" },
+  { slug: "los-angeles-clippers", name: "LA Clippers", abbr: "LAC", color: "#C8102E", division: "PACIFIC" },
+  { slug: "los-angeles-lakers", name: "Los Angeles Lakers", abbr: "LAL", color: "#552583", division: "PACIFIC" },
+  { slug: "phoenix-suns", name: "Phoenix Suns", abbr: "PHX", color: "#E56020", division: "PACIFIC" },
+  { slug: "sacramento-kings", name: "Sacramento Kings", abbr: "SAC", color: "#5A2D81", division: "PACIFIC" },
+  { slug: "dallas-mavericks", name: "Dallas Mavericks", abbr: "DAL", color: "#00538C", division: "SOUTHWEST" },
+  { slug: "houston-rockets", name: "Houston Rockets", abbr: "HOU", color: "#CE1141", division: "SOUTHWEST" },
+  { slug: "memphis-grizzlies", name: "Memphis Grizzlies", abbr: "MEM", color: "#5D76A9", division: "SOUTHWEST" },
+  { slug: "new-orleans-pelicans", name: "New Orleans Pelicans", abbr: "NOP", color: "#0C2340", division: "SOUTHWEST" },
+  { slug: "san-antonio-spurs", name: "San Antonio Spurs", abbr: "SAS", color: "#94A3B8", division: "SOUTHWEST" },
+] as const;
+
+export function canonicalizeNbaTeamSlug(slug: string | null | undefined): string | null {
+  if (!slug) return null;
+  const clean = slug.trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === "la-clippers") return "los-angeles-clippers";
+  return clean;
+}
 
 export const SUPPORT_DONATION_INFO = {
   // Public club page (checked 2026-11-20; the old /nba/club/ path is "Page not found").

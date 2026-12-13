@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp5",
+    title: "v3.1.1-exp5: Live Read-Only Craft Advisor Overlay, Exact 9-Tier Odds & Fixed Essence Links",
+    items: [
+      "Added a draggable, read-only Live Craft Advisor Overlay & floating per-card badges on sorare.com/nba/essence/{rarity} showing Best Team Odds, Top Best Players, Teams Ruled Out (0% won't be for sure), Best Face-Down Card Slot, and live Clue Balances (including automatic support for newly released future clues) that recalculate automatically as you use Division, Position, 50/50, Best Star Rank, or Event Reshuffle clues.",
+      "Auto-detects all active & upcoming NBA crafting promo events with live countdown timers, per-rarity Essence chest balances & Common/Set expiry timers, dynamic 20% (+200E) Refund break-even math from live pull data, and live Sorare NBA tier UI labels (Key+, Key, Reserve+, Reserve).",
+      "Fixed the Open Craft URL to https://sorare.com/nba/essence/{rarity} (plus Pool & Essence History links), aligned Draw Types to Sorare's exact 4 live odds tables (Standard 80%, Full Roster 10%, Full Key 5%, Special Star 5%), and synchronized live active craft state directly into the Side Panel Craft tab.",
+    ],
+  },
+  {
     version: "3.1.1-exp4",
     title: "v3.1.1-exp4: Card Factory Craft Overhaul & Auto-Fill Lineup Idle Fix",
     items: [

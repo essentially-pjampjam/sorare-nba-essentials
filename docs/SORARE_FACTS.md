@@ -211,7 +211,19 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - **Set edition power bonuses:** Standard `+0%`, Shiny `+5%`, Holo `+10%`, Shiny Four Suits `+15%`, Holo Eclipse `+20%`, Legendary `+30%`.
 - **Injured star DNP-tier & scrap payout drop (observed 2026-12-05):** When an NBA star is injured/out over several games, Sorare can temporarily drop their live `gameplayTier` (e.g. down to `DNP` `1★` and `5E` Set scrap value) even while their `L10` remains star-level (`>= 2.5★`–`5★`); healthy star rating & Set scrap value recover once they return to action.
 
-## Card Factory Crafting Mechanics (verified 2026-12-13)
-- **Draw Types (1,000 Essence base, 10 face-down cards -> pick 1, other 9 reveal):** Standard Draw (75% odds across T0-T5) or Special Draws (25% total: Special T2+, Aim for the Star >=1 T0 guaranteed, Full Star T1+/T0).
-- **Crafting Clues & Modifiers:** NBA Division clues (6 divisions: Atlantic, Central, Southeast, Northwest, Pacific, Southwest), Position clues (`G / F / C`), Highest Tier / Stars, Keep Best 5 (narrows 10-card draw to the best 5 before picking; typical Essence cost 1,000E Standard / 2,000E Special), and seasonal Shuffle / Snowglobe Reshuffle clues (reshuffle revealed cards for a second pick; respects Keep Best 5 if active).
-- **10% Essence Refund:** Returning a crafted pick refunds 10% of crafting Essence (e.g. +100E per 1,000E craft). All crafted cards are minted First-Owner (`1ST`), making matching picks eligible for League Collect Quests.
+## Card Factory Crafting Mechanics (verified 2026-12-13, live Chrome Apollo cache)
+- **Live Crafting URLs:** Pro Craft page `https://sorare.com/nba/essence/{rarity}` (`limited`, `rare`, `super_rare`, `unique`), Crafting Pool `https://sorare.com/nba/rewards/essence/goat/{rarity}`, Essence History `https://sorare.com/my-sorare/transactions/essence`.
+- **9 Gameplay Tiers (`Config.gameplayTierRatings`):** `GOAT` (5.0★), `STAR_PLUS` (4.5★), `STAR` (4.0★), `IMPACT_PLUS` / UI `Key+` (3.5★), `IMPACT` / UI `Key` (3.0★), `ROSTER_PLUS` (2.5★), `ROSTER` (2.0★), `DNP_PLUS` / UI `Reserve+` (1.5★), `DNP` / UI `Reserve` (1.0★).
+- **Exact 4 Pro Draw Types (all 1,000 Essence, 10 cards drawn):**
+  - `standard` (80%): GOAT 0.3%, STAR_PLUS 0.4%, STAR 1%, Key+ 5%, Key 6%, Roster+ 13%, Roster 15.5%, Reserve+ 17.8%, Reserve 41%.
+  - `full_roster` (10%): GOAT 0.6%, STAR_PLUS 0.8%, STAR 2.5%, Key+ 6%, Key 10%, Roster+ 32.5%, Roster 47.6%, Reserve+ 0%, Reserve 0%.
+  - `full_key` (5%): GOAT 1.2%, STAR_PLUS 1.5%, STAR 5%, Key+ 23%, Key 69.3%, lower tiers 0%.
+  - `special_star` (5%): 1 card guaranteed Star+ (11% GOAT / 30% STAR_PLUS / 59% STAR), remaining 9 cards use Standard odds.
+- **Exact 5 Crafting Clues (`inGameCurrencyBalances` & `cardPullConfigs.revealCosts` using `propertyName`, `currency`, `amountInShards`, `amountInCurrency`):**
+  - `DIVISION` (`LIMITED_DIVISION_CRAFT_CLUE`): View Division of each card (10 clues, or 500E Standard / 1,000E Special).
+  - `POSITION` (`LIMITED_POSITION_CRAFT_CLUE`): View Position of each card (10 clues, or 500E Standard / 1,000E Special).
+  - `FIFTY_FIFTY` (`LIMITED_FIFTY_FIFTY_CRAFT_CLUE`): Keep the 5 highest-tier cards (5 clues, or 1,000E Standard / 2,000E Special).
+  - `BEST_STAR_RANK` (`LIMITED_BEST_STAR_RANK_CRAFT_CLUE`): Display highest Gameplay Tier / Star Rank among drawn cards (10 clues, or 300E).
+  - `RESHUFFLE` (`LIMITED_SPECIAL_EVENT_CRAFT_CLUE`, e.g. `wntr-shuffle-nba` until `2026-12-31T22:59:00Z`): reshuffle & pick a 2nd time; disables clues once activated (10 clues, or 1,000E). Future/new `*CRAFT_CLUE*` currencies & `revealCosts` are auto-detected dynamically.
+- **Live Apollo Cache & DOM Selectors:** `CurrentUser.cardPull({"sport":"NBA"})` exposes `id`, `rarity`, `expiresAt`, `refundAmountInShards`, `bestQuality`, `bestGameplayTier`, `reshuffled`, `pullConfig`, and `activePulledCards` (10 `CardPullCard` items); `CardShardsChest` stores live Essence balance in `cardShardsCount` (and Common/Set chests include `cardSet.name` / `cardSet.endDate`); `CardShardThresholdsPromotionalEvent` exposes live promo events with `slug`, `title`/`name`, `startDate`, `endDate`, and `eligibilityRules`; mystery/revealed card buttons use `button[data-revealing-card="true"]`.
+- **20% Essence Refund (dynamic via `refundAmountInShards`):** Live 1,000E Standard draws report `refundAmountInShards: 200` (20% = +200E per 1,000E craft; dynamically displayed from `CardPull.refundAmountInShards`). All crafted cards are minted First-Owner (`1ST`), making matching picks eligible for League Collect Quests.

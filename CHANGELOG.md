@@ -2,6 +2,15 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp5 (2026-12-13)
+
+Added & Fixed:
+- Live Read-Only On-Page Craft Advisor Overlay & Per-Card Badges (`liveCraftMath.ts`, `craftScanner.ts`, `sorareDetector.ts`, `background/index.ts`, `CraftTab.tsx`, `routes.ts`, `constants.ts`):
+  - **Verified Live Craft Routes:** fixed `buildCraftUrl(rarity)` to open `https://sorare.com/nba/essence/{rarity}` (`limited`, `rare`, `super_rare`, `unique`) and added direct `Pool` (`https://sorare.com/nba/rewards/essence/goat/{rarity}`) and `History` (`https://sorare.com/my-sorare/transactions/essence`) links.
+  - **Exact 9-Tier & 4-Draw Bayesian Engine (`liveCraftMath.ts`):** models all 9 Sorare NBA Gameplay Tiers (`GOAT` 5.0★ through `Reserve` 1.0★, matching live Sorare `Key+`/`Key`/`Reserve+`/`Reserve` UI labels) and exact verified Pro Draw Type odds (`Standard 80%`, `Full Roster 10%`, `Full Key 5%`, `Special Star 5%` with 1 guaranteed Star+ slot).
+  - **Live Apollo Cache Sync (`craftScanner.ts`):** strictly read-only inspection of `CurrentUser.cardPull`, `activePulledCards`, `CardPullConfig.revealCosts` (`propertyName` / `amountInShards` / `amountInCurrency`), `CardShardsChest.cardShardsCount` across all rarities (Limited, Rare, Super Rare, Unique, and Common/Set `cardSet` expiry timers), `inGameCurrencyBalances` (with automatic passthrough for newly released future crafting clues), and all active/upcoming `CardShardThresholdsPromotionalEvent` promo events with live countdowns and zero automated clicking.
+  - **Draggable Live Craft HUD & Floating Card Badges (`sorareDetector.ts`):** displays live **Best Team Odds**, **Top Best Players**, **Teams Ruled Out (0% - Won't Be For Sure)** out of all 30 canonical NBA teams, **Best Face-Down Card Slot** callout + interactive `All | #1..#10` slot inspector, `pointer-events: none` floating card pills over `button[data-revealing-card="true"]`, live Clue Balances (`Division`, `Position`, `50/50`, `Best Star Rank`, `Event Reshuffle`, plus any newly released clues), auto-detected per-rarity Event Countdowns & other-Essence timers, Smart Next Clue advice (warning that Reshuffle disables clues), and dynamic Post-Pick Refund (default 20% / +200E, live `refundAmountInShards`) & Reshuffle verdicts, synchronized live with the Side Panel Craft tab.
+
 ## 3.1.1-exp4 (2026-12-13)
 
 Added & Fixed:

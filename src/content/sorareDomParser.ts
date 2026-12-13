@@ -1,4 +1,12 @@
-import type { CurrentLineupEntry } from "../shared/types";
+import type {
+  CraftChestRarity,
+  CurrentLineupEntry,
+  LiveCraftExtraClue,
+  LiveCraftPostPickSummary,
+  LiveCraftPromoEvent,
+  LiveCraftSnapshot,
+  Rarity,
+} from "../shared/types";
 
 export type SorareRouteKind =
   | "craft"
@@ -2606,4 +2614,231 @@ export function pickCardClickTarget(
     }
   }
   return bestIdx;
+}
+
+const HUD_CRAFT_CHEST_LABELS: Record<CraftChestRarity, string> = {
+  limited: "Limited",
+  rare: "Rare",
+  super_rare: "Super Rare",
+  unique: "Unique",
+  common: "Set",
+};
+
+const HUD_CRAFT_CHEST_ORDER: readonly CraftChestRarity[] = [
+  "limited",
+  "rare",
+  "super_rare",
+  "unique",
+  "common",
+];
+
+/** Formats remaining duration cleanly for the on-page Live Craft HUD ("2d 4h", "3h 05m", "25m 10s", "45s"). */
+export function formatHudCraftDuration(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+  const days = Math.floor(safe / 86_400);
+  const hours = Math.floor((safe % 86_400) / 3_600);
+  const minutes = Math.floor((safe % 3_600) / 60);
+  const seconds = safe % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+  if (minutes > 0) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  return `${seconds}s`;
+}
+
+/** Formats a promotional craft event or CardSet expiry into a live HUD countdown status + label. */
+export function formatHudCraftEventCountdown(
+  event: Pick<LiveCraftPromoEvent, "startDate" | "endDate">,
+  nowMs: number,
+): {
+  status: "upcoming" | "active" | "ended" | "ongoing";
+  label: string | null;
+  remainingMs: number | null;
+} {
+  const startMs = event.startDate ? Date.parse(event.startDate) : NaN;
+  const endMs = event.endDate ? Date.parse(event.endDate) : NaN;
+  if (Number.isFinite(endMs) && endMs <= nowMs) {
+    return { status: "ended", label: null, remainingMs: 0 };
+  }
+  if (Number.isFinite(startMs) && startMs > nowMs) {
+    const rem = startMs - nowMs;
+    return { status: "upcoming", label: `Starts in ${formatHudCraftDuration(rem)}`, remainingMs: rem };
+  }
+  if (Number.isFinite(endMs) && endMs > nowMs) {
+    const rem = endMs - nowMs;
+    return { status: "active", label: `${formatHudCraftDuration(rem)} left`, remainingMs: rem };
+  }
+  return { status: "ongoing", label: "Active", remainingMs: null };
+}
+
+/** Splits promo events into matching events for `rarity` vs rarity-specific events on other rarities. */
+export function getHudCraftEventsForRarity(
+  snapshot: LiveCraftSnapshot | null,
+  rarity: CraftChestRarity,
+  nowMs: number,
+): {
+  matchingEvents: LiveCraftPromoEvent[];
+  otherRarityEvents: Array<{ event: LiveCraftPromoEvent; rarities: CraftChestRarity[] }>;
+} {
+  const rawList: LiveCraftPromoEvent[] =
+    snapshot?.promoEvents && snapshot.promoEvents.length > 0
+      ? snapshot.promoEvents
+      : snapshot?.promoEvent
+        ? [snapshot.promoEvent]
+        : [];
+  const matchingEvents: LiveCraftPromoEvent[] = [];
+  const otherRarityEvents: Array<{ event: LiveCraftPromoEvent; rarities: CraftChestRarity[] }> = [];
+  for (const ev of rawList) {
+    if (formatHudCraftEventCountdown(ev, nowMs).status === "ended") continue;
+    if (!ev.rarities || ev.rarities === "all" || ev.rarities.includes(rarity)) {
+      matchingEvents.push(ev);
+    } else if (ev.rarities.length > 0) {
+      otherRarityEvents.push({ event: ev, rarities: ev.rarities });
+    }
+  }
+  const sortEvents = (a: LiveCraftPromoEvent, b: LiveCraftPromoEvent): number => {
+    const ca = formatHudCraftEventCountdown(a, nowMs);
+    const cb = formatHudCraftEventCountdown(b, nowMs);
+    const aUp = ca.status === "upcoming";
+    const bUp = cb.status === "upcoming";
+    if (aUp !== bUp) return aUp ? 1 : -1;
+    return (ca.remainingMs ?? Number.MAX_SAFE_INTEGER) - (cb.remainingMs ?? Number.MAX_SAFE_INTEGER);
+  };
+  matchingEvents.sort(sortEvents);
+  otherRarityEvents.sort((a, b) => sortEvents(a.event, b.event));
+  return { matchingEvents, otherRarityEvents };
+}
+
+export interface HudOtherRarityHighlight {
+  rarity: CraftChestRarity;
+  label: string;
+  balance: number | null;
+  eventLabel: string | null;
+  countdownLabel: string | null;
+}
+
+/** Builds compact other-Essence highlights (balances, rarity-specific events, Set expiry timers) for the HUD. */
+export function getHudOtherRarityHighlights(
+  snapshot: LiveCraftSnapshot | null,
+  activeRarity: Rarity,
+  nowMs: number,
+): HudOtherRarityHighlight[] {
+  if (!snapshot) return [];
+  const chests = snapshot.chestsByRarity ?? {};
+  const { otherRarityEvents } = getHudCraftEventsForRarity(snapshot, activeRarity, nowMs);
+  const out: HudOtherRarityHighlight[] = [];
+  for (const r of HUD_CRAFT_CHEST_ORDER) {
+    if (r === activeRarity) continue;
+    const chest = chests[r] ?? null;
+    const rarityEvent = otherRarityEvents.find((e) => e.rarities.includes(r))?.event ?? null;
+    const setCd = chest?.cardSetEndDate
+      ? formatHudCraftEventCountdown({ endDate: chest.cardSetEndDate }, nowMs)
+      : null;
+    const activeSetTimer = setCd && setCd.status === "active" ? setCd.label : null;
+    const eventCd = rarityEvent ? formatHudCraftEventCountdown(rarityEvent, nowMs) : null;
+    const balance = chest?.balance ?? null;
+    if (!rarityEvent && !activeSetTimer && (balance === null || balance <= 0)) continue;
+    out.push({
+      rarity: r,
+      label:
+        r === "common" && chest?.cardSetName
+          ? `Set (${chest.cardSetName})`
+          : HUD_CRAFT_CHEST_LABELS[r],
+      balance,
+      eventLabel: rarityEvent ? (rarityEvent.name || rarityEvent.title || rarityEvent.slug) : null,
+      countdownLabel: eventCd?.label ?? activeSetTimer ?? null,
+    });
+  }
+  return out;
+}
+
+export interface LiveCraftHudMetaView {
+  displayEssenceBalance: number | null;
+  activeChestThresholdCount: number | null;
+  matchingEvents: Array<{
+    slug: string;
+    label: string;
+    description: string | null;
+    hasTimer: boolean;
+  }>;
+  otherHighlights: HudOtherRarityHighlight[];
+  rarityExtraClues: LiveCraftExtraClue[];
+  hasLiveTimer: boolean;
+  reshuffleEventLabel: string;
+}
+
+/** Pure view-model builder for the on-page Live Craft Advisor HUD meta strip & event copy. */
+export function buildLiveCraftHudMetaView(
+  snapshot: LiveCraftSnapshot | null,
+  activeRarity: Rarity,
+  nowMs: number,
+): LiveCraftHudMetaView {
+  const activeChest = snapshot?.chestsByRarity?.[activeRarity] ?? null;
+  const displayEssenceBalance =
+    activeChest?.balance ??
+    (snapshot && snapshot.rarity === activeRarity ? snapshot.essenceBalance : null);
+  const { matchingEvents: rawEvents } = getHudCraftEventsForRarity(snapshot, activeRarity, nowMs);
+  const matchingEvents = rawEvents.map((ev) => {
+    const cd = formatHudCraftEventCountdown(ev, nowMs);
+    const evName = ev.name || ev.title || ev.slug;
+    return {
+      slug: ev.slug,
+      label: cd.label ? `${evName} • ${cd.label}` : evName,
+      description: ev.description ?? null,
+      hasTimer: Boolean(ev.endDate || ev.startDate),
+    };
+  });
+  const otherHighlights = getHudOtherRarityHighlights(snapshot, activeRarity, nowMs);
+  const rarityExtraClues = (snapshot?.extraClues ?? []).filter((ec) => ec.rarity === activeRarity);
+  const hasLiveTimer =
+    matchingEvents.some((ev) => ev.hasTimer) ||
+    otherHighlights.some((h) => Boolean(h.countdownLabel));
+
+  const primaryEv = rawEvents[0];
+  const primaryName = primaryEv ? (primaryEv.name || primaryEv.title || "").trim() : "";
+  const reshuffleEventLabel = primaryName
+    ? /shuffle/i.test(primaryName)
+      ? primaryName
+      : `${primaryName} Reshuffle`
+    : "Reshuffle";
+
+  return {
+    displayEssenceBalance,
+    activeChestThresholdCount: activeChest?.thresholdCount ?? null,
+    matchingEvents,
+    otherHighlights,
+    rarityExtraClues,
+    hasLiveTimer,
+    reshuffleEventLabel,
+  };
+}
+
+/** Formats the post-pick Refund + Event Reshuffle summary line for the Live Craft HUD. */
+export function formatHudPostPickVerdictLine(
+  pp: LiveCraftPostPickSummary,
+  currency: "USD" | "EUR",
+  reshuffleEventLabel: string,
+): string {
+  const fmtMoney = (cents: number | null): string => {
+    if (cents === null || !Number.isFinite(cents)) return "--";
+    const sym = currency === "EUR" ? "€" : "$";
+    const sign = cents < 0 ? "-" : "";
+    const abs = Math.abs(cents) / 100;
+    return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
+  };
+  const refundPrefix = `${pp.refundPct}% Refund (+${pp.refundEssence}E)`;
+  const refundTxt =
+    pp.refundVerdict === "REFUND"
+      ? `${refundPrefix}: REFUND (floor ${fmtMoney(pp.pickedFloorCents)} < ${fmtMoney(pp.refundBreakEvenCents)})`
+      : pp.refundVerdict === "KEEP"
+        ? `${refundPrefix}: KEEP (floor ${fmtMoney(pp.pickedFloorCents)} >= ${fmtMoney(pp.refundBreakEvenCents)})`
+        : `${refundPrefix}: Price cards in Side Panel for exact break-even.`;
+  const shufTxt =
+    pp.reshuffleVerdict === "SHUFFLE"
+      ? `${reshuffleEventLabel}: SHUFFLE (+${fmtMoney(pp.reshuffleNetGainCents)} EV, ${pp.reshuffleBetterChancePct ?? 0}% beat)`
+      : pp.reshuffleVerdict === "KEEP"
+        ? `${reshuffleEventLabel}: KEEP (${fmtMoney(pp.reshuffleNetGainCents)} net vs ${pp.boardCount}-card avg ${fmtMoney(pp.boardAvgFloorCents)})`
+        : pp.reshuffleVerdict === "UNAVAILABLE"
+          ? `${reshuffleEventLabel}: Already used on this draw.`
+          : `${reshuffleEventLabel}: Price board cards in Side Panel for Shuffle EV.`;
+  return `${refundTxt} | ${shufTxt}`;
 }

@@ -43,6 +43,7 @@ import type {
   Currency,
   EssenceMilestoneRule,
   GalleryResult,
+  LiveCraftOverlayPayload,
   ProjectionSource,
   Rarity,
   SavedRosterPreset,
@@ -62,6 +63,7 @@ import {
   fetchCraftPool,
   fetchGalleryForLineups,
   getDetectedUsername,
+  getSavedLiveCraftState,
   getSetPackAdvisor,
   getSettings,
   getUpdateStatus,
@@ -75,6 +77,7 @@ import {
   runWatchlistCheck,
   saveSettings,
   scanCollections,
+  scanLiveCraftState,
   syncAccountStateFromTabs,
 } from "./api";
 import { LoadingStage } from "./components/LoadingStage";
@@ -145,6 +148,8 @@ export function App() {
   );
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [craftPool, setCraftPool] = useState<CraftPoolResult | null>(null);
+  const [liveCraft, setLiveCraft] = useState<LiveCraftOverlayPayload | null>(null);
+  const [isLiveCraftSyncing, setIsLiveCraftSyncing] = useState(false);
   const [galleryResult, setGalleryResult] = useState<GalleryResult | null>(
     null,
   );
@@ -592,7 +597,19 @@ export function App() {
       () => {
         setOAuthExpired(true);
       },
+      (payload) => {
+        setLiveCraft(payload);
+      },
     );
+
+    void (async () => {
+      try {
+        const saved = await getSavedLiveCraftState();
+        if (saved?.snapshot || saved?.analysis) setLiveCraft(saved);
+      } catch {
+        // Ignore
+      }
+    })();
 
     void getUpdateStatus()
       .then(setUpdateState)
@@ -2107,6 +2124,21 @@ export function App() {
               essenceBalance={activeEssence}
               craftThreshold={settings.craftThreshold}
               cluesCount={settings.walletBalance?.cluesCount ?? null}
+              liveCraft={liveCraft}
+              isLiveCraftSyncing={isLiveCraftSyncing}
+              onSyncLiveCraft={() => {
+                setIsLiveCraftSyncing(true);
+                void (async () => {
+                  try {
+                    const fresh = await scanLiveCraftState();
+                    setLiveCraft(fresh);
+                  } catch {
+                    // Ignore when no craft tab is open
+                  } finally {
+                    setIsLiveCraftSyncing(false);
+                  }
+                })();
+              }}
               onLoadPool={(force) =>
                 void loadCraftPool(activeRarity, settings.currency, force)
               }

@@ -38,6 +38,9 @@ import {
   buildProPlayUrl,
   isAllowedSorareUrl as isVerifiedSorareNavUrl,
 } from "../shared/routes";
+import {
+  evaluateLiveCraftBoard,
+} from "../calculators/liveCraftMath";
 import type {
   AccountCashFlowSummary,
   AccountDealRecord,
@@ -57,6 +60,8 @@ import type {
   GalleryCard,
   GalleryResult,
   LiveCollectQuestProgress,
+  LiveCraftOverlayPayload,
+  LiveCraftSnapshot,
   MissingSlot,
   PortfolioPnlResult,
   PortfolioRarityScope,
@@ -105,6 +110,11 @@ import {
   syncAccountStateFromOpenTabs,
   watchAccountStatePages,
 } from "./accountStateScanner";
+import {
+  getSavedLiveCraftSnapshot,
+  scanLiveCraftFromOpenTabs,
+  scanLiveCraftFromTab,
+} from "./craftScanner";
 import {
   checkForExtensionUpdate,
   ensureUpdateCheckAlarm,
@@ -180,6 +190,8 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "STAMP_SCRAP_GALLERY_CELLS",
   "STAMP_DRAWER_CARD_CELLS",
   "SYNC_ACCOUNT_STATE_FROM_TABS",
+  "GET_LIVE_CRAFT_ANALYSIS",
+  "SCAN_LIVE_CRAFT_STATE",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -1253,6 +1265,7 @@ async function fetchCraftPoolResult(
   rarity: Rarity,
   currency: Currency,
   forceRefresh = false,
+  options: { background?: boolean } = {},
 ): Promise<CraftPoolResult> {
   const cacheKey = `craft_pool_v1:${rarity}:${currency}`;
   if (!forceRefresh) {
@@ -1265,29 +1278,37 @@ async function fetchCraftPoolResult(
   await loadSettings();
   await assertNoCooldown();
 
-  cancelActiveScan();
+  const isBg = Boolean(options.background);
   const controller = new AbortController();
-  currentScanAbort = controller;
-
-  broadcastProgress({
-    phase: "market",
-    completed: 0,
-    total: 6,
-    message: `Loading live ${rarity.replace("_", " ")} NBA crafting pool...`,
-  });
+  if (!isBg) {
+    cancelActiveScan();
+    currentScanAbort = controller;
+    broadcastProgress({
+      phase: "market",
+      completed: 0,
+      total: 6,
+      message: `Loading live ${rarity.replace("_", " ")} NBA crafting pool...`,
+    });
+  }
 
   const { computedAt, players } = await sorareClient.fetchCraftPool(
     rarity,
     controller.signal,
-    (done, total, tier) => {
-      broadcastProgress({
-        phase: "market",
-        completed: done,
-        total,
-        message: `Loading craft pool (${tier.replace("_", " ")} • ${done}/${total})...`,
-      });
-    },
+    isBg
+      ? undefined
+      : (done, total, tier) => {
+          broadcastProgress({
+            phase: "market",
+            completed: done,
+            total,
+            message: `Loading craft pool (${tier.replace("_", " ")} • ${done}/${total})...`,
+          });
+        },
   );
+
+  if (controller.signal.aborted) {
+    throw new Error("Craft pool load cancelled.");
+  }
 
   const result: CraftPoolResult = {
     rarity,
@@ -1299,8 +1320,8 @@ async function fetchCraftPoolResult(
     fromCache: false,
   };
 
-  if (!controller.signal.aborted) {
-    await setCached(cacheKey, result);
+  await setCached(cacheKey, result);
+  if (!isBg) {
     broadcastProgress({
       phase: "done",
       completed: 1,
@@ -1374,7 +1395,231 @@ async function priceCraftCandidates(
     total: 1,
     message: "Craft prices updated",
   });
+  void pushUpdatedLiveCraftIfCached(rarity, currency, merged).catch(() => {});
   return merged;
+}
+
+const craftPoolBgFetchInFlight = new Map<string, Promise<CraftPoolResult | null>>();
+const craftPoolBgFailBackoff = new Map<string, { until: number; message: string }>();
+const CRAFT_POOL_BG_BACKOFF_MS = 60_000;
+
+function extractCraftRarityFromTabUrl(rawUrl: string | undefined): Rarity {
+  if (!rawUrl) return "limited";
+  const m = rawUrl.match(/\/nba\/essence\/(limited|rare|super[_-]rare|unique)\b/i);
+  if (!m?.[1]) return "limited";
+  const norm = m[1].toLowerCase().replace(/-/g, "_");
+  if (norm === "rare" || norm === "super_rare" || norm === "unique") return norm;
+  return "limited";
+}
+
+async function getCachedCollectionNeedSlugs(
+  rarity: Rarity,
+  currency: Currency,
+): Promise<Set<string>> {
+  const needs = new Set<string>();
+  const settings = await loadSettings();
+  if (!settings.username) return needs;
+  const key = buildScanCacheKey(settings.username, rarity, currency, settings.inSeasonOnly);
+  const cached = await getCached<ScanResult>(key);
+  if (!cached) return needs;
+  for (const slots of Object.values(cached.value.missingSlotsByCollection ?? {})) {
+    for (const s of slots) {
+      if (s.playerSlug) needs.add(s.playerSlug);
+    }
+  }
+  return needs;
+}
+
+async function pushUpdatedLiveCraftIfCached(
+  rarity: Rarity,
+  currency: Currency,
+  pool: CraftPoolResult,
+  targetTabId?: number,
+): Promise<void> {
+  const settings = await loadSettings();
+  const snapshot = await getSavedLiveCraftSnapshot();
+  const needs = await getCachedCollectionNeedSlugs(rarity, currency);
+  const analysis = evaluateLiveCraftBoard(pool.players, snapshot, {
+    rarity,
+    collectionNeedSlugs: needs,
+    craftCostEssence: settings.craftThreshold,
+  });
+  const payload: LiveCraftOverlayPayload = {
+    snapshot,
+    analysis,
+    currency,
+    poolStatus: "ready",
+    poolCount: pool.players.length,
+    pricedCount: pool.pricedSlugs.length,
+    updatedAt: Date.now(),
+  };
+  broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+  if (typeof targetTabId === "number") {
+    chrome.tabs.sendMessage(targetTabId, {
+      type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+      payload,
+    }).catch(() => {});
+  } else {
+    const craftTabs = await chrome.tabs
+      .query({
+        url: [
+          "https://sorare.com/nba/essence*",
+          "https://sorare.com/*/nba/essence*",
+        ],
+      })
+      .catch(() => []);
+    for (const t of craftTabs) {
+      if (t.id !== undefined && extractCraftRarityFromTabUrl(t.url) === rarity) {
+        chrome.tabs.sendMessage(t.id, {
+          type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+          payload,
+        }).catch(() => {});
+      }
+    }
+  }
+}
+
+async function buildLiveCraftOverlayPayload(args: {
+  tabId?: number;
+  tabUrl?: string;
+  requestedRarity?: Rarity;
+  loadPoolIfMissing?: boolean;
+  forceRefreshPool?: boolean;
+  useSavedOnly?: boolean;
+}): Promise<LiveCraftOverlayPayload> {
+  const settings = await loadSettings();
+  let snapshot: LiveCraftSnapshot | null = null;
+  if (args.useSavedOnly) {
+    snapshot = await getSavedLiveCraftSnapshot();
+  } else if (args.tabId !== undefined && isAllowedSorareUrl(args.tabUrl)) {
+    snapshot = await scanLiveCraftFromTab(args.tabId);
+  } else {
+    snapshot = (await scanLiveCraftFromOpenTabs()) ?? (await getSavedLiveCraftSnapshot());
+  }
+
+  const rarity: Rarity =
+    args.requestedRarity ??
+    snapshot?.activePull?.rarity ??
+    snapshot?.rarity ??
+    settings.selectedRarity;
+  const currency = settings.currency;
+  const cacheKey = `craft_pool_v1:${rarity}:${currency}`;
+  const cachedPool = args.forceRefreshPool
+    ? null
+    : await getCached<CraftPoolResult>(cacheKey);
+  const needs = await getCachedCollectionNeedSlugs(rarity, currency);
+
+  if (cachedPool) {
+    const analysis = evaluateLiveCraftBoard(cachedPool.value.players, snapshot, {
+      rarity,
+      collectionNeedSlugs: needs,
+      craftCostEssence: settings.craftThreshold,
+    });
+    const payload: LiveCraftOverlayPayload = {
+      snapshot,
+      analysis,
+      currency,
+      poolStatus: "ready",
+      poolCount: cachedPool.value.players.length,
+      pricedCount: cachedPool.value.pricedSlugs.length,
+      updatedAt: Date.now(),
+    };
+    broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+    return payload;
+  }
+
+  const shouldLoad = Boolean(args.loadPoolIfMissing || args.forceRefreshPool);
+  const flightKey = `${rarity}:${currency}`;
+  const nowMs = Date.now();
+  const activeBackoff = args.forceRefreshPool
+    ? undefined
+    : craftPoolBgFailBackoff.get(flightKey);
+  const inBackoff = Boolean(activeBackoff && activeBackoff.until > nowMs);
+
+  let poolStatus: LiveCraftOverlayPayload["poolStatus"] = inBackoff
+    ? "error"
+    : shouldLoad
+      ? "loading"
+      : "missing";
+  const errMsg = inBackoff ? activeBackoff?.message : undefined;
+
+  if (shouldLoad && !inBackoff) {
+    if (args.forceRefreshPool) {
+      craftPoolBgFailBackoff.delete(flightKey);
+    }
+    if (!craftPoolBgFetchInFlight.has(flightKey)) {
+      const p = (async (): Promise<CraftPoolResult | null> => {
+        try {
+          const freshPool = await fetchCraftPoolResult(
+            rarity,
+            currency,
+            Boolean(args.forceRefreshPool),
+            { background: true },
+          );
+          craftPoolBgFailBackoff.delete(flightKey);
+          await pushUpdatedLiveCraftIfCached(rarity, currency, freshPool, args.tabId);
+          return freshPool;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to load craft pool.";
+          craftPoolBgFailBackoff.set(flightKey, {
+            until: Date.now() + CRAFT_POOL_BG_BACKOFF_MS,
+            message: msg,
+          });
+          const errPayload: LiveCraftOverlayPayload = {
+            snapshot,
+            analysis: snapshot
+              ? evaluateLiveCraftBoard([], snapshot, {
+                  rarity,
+                  collectionNeedSlugs: needs,
+                  craftCostEssence: settings.craftThreshold,
+                })
+              : null,
+            currency,
+            poolStatus: "error",
+            poolCount: 0,
+            pricedCount: 0,
+            error: msg,
+            updatedAt: Date.now(),
+          };
+          broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload: errPayload });
+          if (args.tabId !== undefined) {
+            try {
+              await chrome.tabs.sendMessage(args.tabId, {
+                type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+                payload: errPayload,
+              });
+            } catch {
+              // Tab closed or navigated
+            }
+          }
+          return null;
+        } finally {
+          craftPoolBgFetchInFlight.delete(flightKey);
+        }
+      })();
+      craftPoolBgFetchInFlight.set(flightKey, p);
+    }
+  }
+
+  const partialAnalysis = snapshot
+    ? evaluateLiveCraftBoard([], snapshot, {
+        rarity,
+        collectionNeedSlugs: needs,
+        craftCostEssence: settings.craftThreshold,
+      })
+    : null;
+  const payload: LiveCraftOverlayPayload = {
+    snapshot,
+    analysis: partialAnalysis,
+    currency,
+    poolStatus,
+    poolCount: 0,
+    pricedCount: 0,
+    ...(errMsg ? { error: errMsg } : {}),
+    updatedAt: Date.now(),
+  };
+  broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+  return payload;
 }
 
 function mergeCurrentLineups(
@@ -3195,6 +3440,31 @@ async function handleMessage(
       case "SYNC_ACCOUNT_STATE_FROM_TABS": {
         const res = await syncAccountStateFromTabsHelper();
         return { ok: true, data: res };
+      }
+      case "GET_LIVE_CRAFT_ANALYSIS": {
+        const payload = await buildLiveCraftOverlayPayload({
+          tabId: sender?.tab?.id,
+          tabUrl: sender?.tab?.url,
+          requestedRarity: msg.rarity,
+          loadPoolIfMissing: msg.loadPoolIfMissing,
+          forceRefreshPool: msg.forceRefreshPool,
+        });
+        return { ok: true, data: payload };
+      }
+      case "SCAN_LIVE_CRAFT_STATE": {
+        const payload = await buildLiveCraftOverlayPayload({
+          tabId: sender?.tab?.id,
+          tabUrl: sender?.tab?.url,
+          loadPoolIfMissing: true,
+        });
+        return { ok: true, data: payload };
+      }
+      case "GET_SAVED_LIVE_CRAFT_STATE": {
+        const payload = await buildLiveCraftOverlayPayload({
+          useSavedOnly: true,
+          loadPoolIfMissing: false,
+        });
+        return { ok: true, data: payload };
       }
       case "GET_ADVENT_STATUS": {
         return { ok: true, data: await getSavedAdventStatus() };

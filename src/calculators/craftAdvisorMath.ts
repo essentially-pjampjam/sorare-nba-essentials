@@ -79,6 +79,27 @@ export function resolveCraftPlayerStars(player: CraftPoolPlayer): number {
 }
 
 function drawTypeAllowsPlayer(player: CraftPoolPlayer, drawType: CraftDrawType): boolean {
+  const gTier = player.gameplayTier?.trim().toUpperCase() ?? null;
+  if (drawType === "full_roster") {
+    if (gTier) return gTier !== "DNP" && gTier !== "DNP_PLUS";
+    return player.qualityTier !== "TIER_5";
+  }
+  if (drawType === "full_key") {
+    if (gTier) {
+      return (
+        gTier === "GOAT" ||
+        gTier === "STAR_PLUS" ||
+        gTier === "STAR" ||
+        gTier === "IMPACT_PLUS" ||
+        gTier === "IMPACT"
+      );
+    }
+    return (
+      player.qualityTier === "TIER_0" ||
+      player.qualityTier === "TIER_1" ||
+      player.qualityTier === "TIER_2"
+    );
+  }
   if (drawType === "special_t2_plus") {
     return (
       player.qualityTier === "TIER_0" ||
@@ -229,15 +250,28 @@ export function evaluateCraftPool(
     totalPoolSupply,
     (p) => p.qualityTier === "TIER_0",
   );
+  const isGuaranteedStarDraw =
+    drawType === "special_aim_star" || drawType === "special_star";
   const baselineTier0Pct =
-    drawType === "special_aim_star" && drawBaselinePool.some((p) => p.qualityTier === "TIER_0")
-      ? Math.max(rawBaselineTier0Pct, 10)
+    isGuaranteedStarDraw && drawBaselinePool.some((p) => p.qualityTier === "TIER_0")
+      ? Math.max(rawBaselineTier0Pct, drawType === "special_star" ? 1.4 : 10)
       : rawBaselineTier0Pct;
-  const baselineTopTwoPct = sharePct(
-    drawBaselinePool,
-    totalPoolSupply,
-    (p) => p.qualityTier === "TIER_0" || p.qualityTier === "TIER_1",
-  );
+  const baselineTopTwoPct =
+    drawType === "special_star" &&
+    drawBaselinePool.some((p) => p.qualityTier === "TIER_0" || p.qualityTier === "TIER_1")
+      ? Math.max(
+          sharePct(
+            drawBaselinePool,
+            totalPoolSupply,
+            (p) => p.qualityTier === "TIER_0" || p.qualityTier === "TIER_1",
+          ),
+          10,
+        )
+      : sharePct(
+          drawBaselinePool,
+          totalPoolSupply,
+          (p) => p.qualityTier === "TIER_0" || p.qualityTier === "TIER_1",
+        );
   const baselineHighL10Pct = sharePct(
     drawBaselinePool,
     totalPoolSupply,
@@ -253,16 +287,21 @@ export function evaluateCraftPool(
     filteredSupply,
     (p) => p.qualityTier === "TIER_0",
   );
-  // "Aim for the Star" guarantees at least 1 Tier 0 card across the 10-card draw.
+  // "Special Star" / "Aim for the Star" guarantees at least 1 Star+ card across the 10-card draw.
   const tier0ChancePct =
-    drawType === "special_aim_star" && filtered.some((p) => p.qualityTier === "TIER_0")
-      ? Math.max(rawTier0Pct, 10)
+    isGuaranteedStarDraw && filtered.some((p) => p.qualityTier === "TIER_0")
+      ? Math.max(rawTier0Pct, drawType === "special_star" ? 1.4 : 10)
       : rawTier0Pct;
-  const topTwoTierChancePct = sharePct(
+  const rawTopTwoPct = sharePct(
     filtered,
     filteredSupply,
     (p) => p.qualityTier === "TIER_0" || p.qualityTier === "TIER_1",
   );
+  const topTwoTierChancePct =
+    drawType === "special_star" &&
+    filtered.some((p) => p.qualityTier === "TIER_0" || p.qualityTier === "TIER_1")
+      ? Math.max(rawTopTwoPct, 10)
+      : rawTopTwoPct;
   const highL10ChancePct = sharePct(
     filtered,
     filteredSupply,
@@ -619,7 +658,7 @@ function topFiveOrderWeight(u: number): number {
 /**
  * Computes analytics for Sorare NBA's post-reveal decisions:
  * - **Keep Best 5:** analytical Top-5-of-10 tier odds, EV lift, and net gain vs Essence cost.
- * - **10% Essence Refund:** break-even card value below which returning the card for 10% Essence wins EV.
+ * - **Essence Refund (default 20%):** break-even card value below which returning the card for Essence wins EV.
  */
 export function evaluateCraftDrawDecisions(
   evaluation: CraftPoolEvaluation,
@@ -634,7 +673,7 @@ export function evaluateCraftDrawDecisions(
   const craftCostEssence = Math.max(100, Math.round(options.craftCostEssence ?? 1000));
   const defaultKeep5Cost = drawType === "standard" ? 1000 : 2000;
   const keep5CostEssence = Math.max(0, Math.round(options.keep5CostEssence ?? defaultKeep5Cost));
-  const refundPct = Math.max(1, Math.min(50, options.refundPct ?? 10));
+  const refundPct = Math.max(0, Math.min(100, options.refundPct ?? 20));
 
   const baseTier0Pct = round1(evaluation.tier0ChancePct);
   const keep5Tier0Pct =
@@ -642,7 +681,10 @@ export function evaluateCraftDrawDecisions(
       ? Math.max(20, expectedTopFiveHitPct(baseTier0Pct))
       : expectedTopFiveHitPct(baseTier0Pct);
   const baseTopTwoPct = round1(evaluation.topTwoTierChancePct);
-  const keep5TopTwoPct = expectedTopFiveHitPct(baseTopTwoPct);
+  const keep5TopTwoPct =
+    drawType === "special_star" && baseTopTwoPct > 0
+      ? Math.max(20, expectedTopFiveHitPct(baseTopTwoPct))
+      : expectedTopFiveHitPct(baseTopTwoPct);
 
   const priced = evaluation.candidates.filter((c) => c.player.floorCents !== null);
   let keep5EvCents: number | null = null;
