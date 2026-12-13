@@ -2,6 +2,19 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp8 (2026-12-13)
+
+Added & Fixed:
+- Live `skinEdition` / `cardSet` GraphQL Sync & `gallery_v8` Cache (`types.ts`, `sorareClient.ts`, `index.ts`, `alertTracker.ts`):
+  - **Live Common `skinEdition` + `cardSet`:** queries `cardSet { slug name }` and `skinEdition { skin skinName variant variantName bonus }` on Set/Common cards within Sorare's 500 unauthenticated complexity cap (and on Fast-mode Pro queries) so live `divination_shiny_variant_1` (`Four Suits +15%`), `divination_holo_variant_1` (`Eclipse +20%`), and `divination_holo_variant_2` (`Action Shot +20%`) receive exact multipliers instead of falling back to `+5%` / `+10%`.
+  - **Common Pagination & Cache Invalidation:** expands Set/Common pagination headroom up to 1,500 cards in Fast mode (and `first: 8` per page in Safe mode) and bumps gallery cache keys (`gallery_v8` / `gallery_common_v2`) so stale pre-exp8 boost values never trigger false Auto-Fill rejections.
+- `/compose-team` Split-Pane Auto-Fill & Distinct-Card Matching (`sorareDomParser.ts`, `sorareDetector.ts`, `index.ts`):
+  - **Split-Pane Picker & Search Input Fix:** distinguishes top-level site `<nav>`/`<header>` bars from split-pane picker `<header>` search bars, enables `getVisibleDrawerRoots` + `STAMP_DRAWER_CARD_CELLS` on `/compose-team` (where `<main>` is absent), excludes `[data-field-card="true"]` court cards, and stops `[aria-busy="true"]` infinite-scroll progressbars from blocking once card tiles are rendered.
+  - **Holo Double-Count, Stacked Copies & Boost Badge Fixes:** counts distinct card identities (`pictureUuid` / `cardSlug` / `href`) instead of raw `<video>` + `--mask-shape` nodes so single Holo cards resolve cleanly; allows interchangeable stacked Common copies sharing the same `cardsamplepicture/<UUID>`; skips `power === "1.000"` poisoning on Common fibers while preserving 3-decimal Pro powers; ignores footer `+4` matchup deltas; and fixes `"P.J. Washington"` slug matching.
+- Dynamic Edition Protection & Sorare Palette Alignment (`commonSetMath.ts`, `duplicateAdvisorMath.ts`, `LineupCardStrip.tsx`, `LineupsTab.tsx`, `DuplicateAdvisorSection.tsx`, `GuidesModal.tsx`):
+  - Protects `divination_shiny_variant_1` (`Four Suits +15%`) and all non-standard Set variants against auto-scrap across `Keep 1 Best`, `scrapExcessShinyCap`, and DOM Scrap (`<video>` + variant guards now unconditional regardless of exact slug), while restoring scrapping for plain Standard 4★/5★ extras.
+  - Aligns badge colors across Side Panel strips, Slot breakdowns, and Duplicate Advisor to Sorare's live palette (Violet = Legendary `+30%`, Amber/Orange = Holo `+10%` / Eclipse `+20%` / Action Shot `+20%`, Cyan = Shiny `+5%` / Four Suits `+15%`) and updates Guides Modal copy.
+
 ## 3.1.1-exp7 (2026-12-13)
 
 Added & Fixed:

@@ -59,13 +59,21 @@ function rarityFrameClass(rarity: CardRarity): string {
 
 function badgeColorClass(badge?: string | null): string {
   const clean = (badge ?? "").trim().toUpperCase();
-  if (clean === "LEG" || clean === "LEGENDARY") {
+  if (clean === "LEG" || clean === "LEGENDARY" || clean === "MYTHIC") {
+    return "bg-violet-400/90 text-slate-950";
+  }
+  if (
+    clean === "HOLO" ||
+    clean === "ECLIPSE" ||
+    clean === "ACTION" ||
+    clean === "ACTION SHOT" ||
+    clean === "PROPHECY" ||
+    clean === "FULL ART" ||
+    clean === "SPECIAL"
+  ) {
     return "bg-amber-400/90 text-slate-950";
   }
-  if (clean === "HOLO") {
-    return "bg-fuchsia-400/90 text-slate-950";
-  }
-  if (clean === "SHINY") {
+  if (clean === "SHINY" || clean === "4 SUITS" || clean === "FOUR SUITS") {
     return "bg-cyan-300/90 text-slate-950";
   }
   if (clean === "TODAY" || clean === "TMRW" || clean === "GW") {

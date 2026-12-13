@@ -1647,9 +1647,15 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
       ),
     ).toBe(false);
 
-    // Never scrap Holo, Legendary, Shiny (unless opt-in), Sealed, or In Lineup
+    // Never scrap Holo, Legendary, Four Suits / Action Shot / Variant, +15%+, Sealed, or In Lineup
     expect(
       isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_holo_base", allowExcessShiny: true }),
+    ).toBe(false);
+    expect(
+      isSafeScrapTileMetadata({ text: "Moussa Diabate", alt: "divination_shiny_variant_1", allowExcessShiny: true }),
+    ).toBe(false);
+    expect(
+      isSafeScrapTileMetadata({ text: "Franz Wagner", alt: "divination_holo_variant_2 action_shot +20%", allowExcessShiny: true }),
     ).toBe(false);
     expect(
       isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_standard_base" }),

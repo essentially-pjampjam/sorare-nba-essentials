@@ -436,11 +436,11 @@ export function DuplicateAdvisorSection({
                   {g.cards.map((a) => {
                     const edRank = editionRank(a.card);
                     const edColorClass =
-                      edRank >= 4
-                        ? "text-amber-300 font-semibold"
-                        : edRank === 3
-                          ? "text-fuchsia-300 font-semibold"
-                          : edRank === 2
+                      edRank >= 6
+                        ? "text-violet-300 font-semibold"
+                        : edRank === 5 || edRank === 3
+                          ? "text-amber-300 font-semibold"
+                          : edRank === 4 || edRank === 2
                             ? "text-cyan-300 font-semibold"
                             : "text-slate-400";
                     return (

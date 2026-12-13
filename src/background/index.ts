@@ -421,11 +421,13 @@ ensureUpdateCheckAlarm();
 ensurePortfolioSnapshotAlarm();
 void pruneExpiredCache().catch(() => {});
 
+const GALLERY_CACHE_PREFIX = "gallery_v8";
+
 async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
   const settings = await loadSettings();
   const cleanUser = settings.username?.trim().toLowerCase();
   if (!cleanUser) return;
-  const cached = await getCached<GalleryResult>(`gallery_v7:${cleanUser}`);
+  const cached = await getCached<GalleryResult>(`${GALLERY_CACHE_PREFIX}:${cleanUser}`);
   if (!cached || !cached.value.cards.length) return;
   await recordGalleryPortfolioSnapshots(cached.value.cards, settings.currency ?? "EUR");
 }
@@ -1705,7 +1707,7 @@ async function fetchGalleryForLineups(
     throw new Error("Enter a Sorare username or slug first.");
   }
 
-  const cacheKey = `gallery_v7:${cleanUser}`;
+  const cacheKey = `${GALLERY_CACHE_PREFIX}:${cleanUser}`;
   const staleFloorSnapshot = await getCached<GalleryResult>(cacheKey).catch(() => null);
   if (!forceRefresh) {
     const cached = staleFloorSnapshot;
@@ -1937,7 +1939,7 @@ async function priceGalleryRaritiesAndRecordSnapshots(
     fromCache: false,
   };
   if (!signal?.aborted) {
-    await setCached(`gallery_v7:${cleanUser}`, updatedGallery);
+    await setCached(`${GALLERY_CACHE_PREFIX}:${cleanUser}`, updatedGallery);
     await recordGalleryPortfolioSnapshots(workingCards, currency);
   }
   return { updatedGallery };
@@ -3359,8 +3361,43 @@ async function handleMessage(
                 if (typeof raw !== "string") return "";
                 const m = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
                 if (m?.[1]) return m[1].toLowerCase();
+                const mCard = raw.match(/\/card\/([0-9a-f-]{8,})/i);
+                if (mCard?.[1]) return mCard[1].toLowerCase();
                 const m2 = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
                 return m2?.[1] ? m2[1].toLowerCase() : "";
+              };
+              const resolveBonusStr = (
+                isCommon: boolean,
+                benchBonus: unknown,
+                skinBonus: unknown,
+                skinStr: string,
+                cardPower: unknown,
+              ): string => {
+                const normPwr = (raw: unknown): number | null => {
+                  if (raw === null || raw === undefined || raw === "") return null;
+                  const n = Number(raw);
+                  if (!Number.isFinite(n) || n <= 0) return null;
+                  return n > 1.5 ? 1 + n / 100 : n;
+                };
+                const sNum = normPwr(skinBonus);
+                const bNum = normPwr(benchBonus);
+                const bestBonus =
+                  sNum !== null && sNum > 1.0001
+                    ? sNum
+                    : bNum !== null && bNum > 1.0001
+                      ? bNum
+                      : null;
+                if (bestBonus !== null) {
+                  return Number(bestBonus.toFixed(3)).toString();
+                }
+                const pNum = normPwr(cardPower);
+                if (pNum !== null && (!isCommon || pNum > 1.0001)) {
+                  return Number(pNum.toFixed(3)).toString();
+                }
+                if (isCommon && skinStr === "standard") {
+                  return "1";
+                }
+                return "";
               };
               const findCardPropsInFiber = (
                 el: Element,
@@ -3369,6 +3406,7 @@ async function handleMessage(
                 player: string;
                 edition: string;
                 skin: string;
+                variant: string;
                 power: string;
                 uuid: string;
                 sealed: boolean;
@@ -3393,25 +3431,36 @@ async function handleMessage(
                       (typeof bench.slug === "string" && bench.slug) ||
                       "";
                     if (slug && /-common-|-\d{4}-/.test(slug)) {
+                      const slugLower = slug.trim().toLowerCase();
                       const editionRaw =
                         anyCard?.cardEditionName ??
                         anyCard?.editionName ??
                         skinEd?.skin ??
                         anyCard?.cardSkin ??
                         "";
-                      const skinRaw = String(skinEd?.skin ?? anyCard?.cardSkin ?? "").trim().toLowerCase();
-                      const bonusNum = Number(bench.bonus ?? skinEd?.bonus ?? anyCard?.power);
-                      const powerStr =
-                        Number.isFinite(bonusNum) && bonusNum > 0 ? bonusNum.toFixed(2) : "";
+                      const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? anyCard?.cardSkin ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const powerStr = resolveBonusStr(
+                        slugLower.includes("-common-"),
+                        bench.bonus,
+                        skinEd?.bonus,
+                        skinRaw,
+                        anyCard?.power,
+                      );
                       const uuid =
                         uuidOf(bench.pictureUrl) ||
                         uuidOf(anyCard?.pictureUrl) ||
                         uuidOf(anyCard?.picture);
                       return {
-                        slug: slug.trim().toLowerCase(),
+                        slug: slugLower,
                         player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
                         edition: String(editionRaw ?? "").trim().toLowerCase(),
                         skin: skinRaw,
+                        variant: variantRaw,
                         power: powerStr,
                         uuid,
                         sealed: Boolean(anyCard?.sealed ?? bench.sealed),
@@ -3433,6 +3482,7 @@ async function handleMessage(
                         ? props
                         : null;
                   if (cand && typeof cand.slug === "string" && /-common-|-\d{4}-/.test(cand.slug)) {
+                    const slugLower = cand.slug.trim().toLowerCase();
                     const editionObj = deref(cand.cardEdition);
                     const slot = deref(cand.myCardCollectionSlot);
                     const skinEd = deref(cand.skinEdition) ?? deref(slot?.skinEdition);
@@ -3444,16 +3494,26 @@ async function handleMessage(
                       skinEd?.skin ??
                       cand.cardSkin ??
                       "";
-                    const skinRaw = String(skinEd?.skin ?? cand.cardSkin ?? "").trim().toLowerCase();
-                    const pwrNum = Number(skinEd?.bonus ?? cand.bonus ?? cand.powerMultiplier ?? cand.power);
-                    const powerStr =
-                      Number.isFinite(pwrNum) && pwrNum > 0 ? pwrNum.toFixed(2) : "";
+                    const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? cand.cardSkin ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const powerStr = resolveBonusStr(
+                      slugLower.includes("-common-"),
+                      cand.bonus,
+                      skinEd?.bonus,
+                      skinRaw,
+                      cand.powerMultiplier ?? cand.power,
+                    );
                     const uuid = uuidOf(cand.pictureUrl) || uuidOf(cand.picture);
                     return {
-                      slug: cand.slug.trim().toLowerCase(),
+                      slug: slugLower,
                       player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
                       edition: String(editionRaw ?? "").trim().toLowerCase(),
                       skin: skinRaw,
+                      variant: variantRaw,
                       power: powerStr,
                       uuid,
                       sealed: Boolean(cand.sealed),
@@ -3464,10 +3524,35 @@ async function handleMessage(
                 return null;
               };
 
+              const distinctCardsIn = (container: Element): number => {
+                const keys = new Set<string>();
+                const addUuid = (raw: string | null | undefined) => {
+                  const u = uuidOf(raw);
+                  if (u) keys.add(`u:${u}`);
+                };
+                container.querySelectorAll("[data-jamassist-card-slug], [data-card-slug]").forEach((n) => {
+                  const s = (n.getAttribute("data-jamassist-card-slug") ?? n.getAttribute("data-card-slug") ?? "")
+                    .trim()
+                    .toLowerCase();
+                  if (s) keys.add(`s:${s}`);
+                });
+                container.querySelectorAll('a[href*="card="], a[href*="/nba/cards/"]').forEach((a) => {
+                  const h = (a.getAttribute("href") ?? "").trim().toLowerCase();
+                  if (h) keys.add(`h:${h}`);
+                });
+                container
+                  .querySelectorAll('video, img[src*="cardsamplepicture"], img[src*="/card/"], [style*="--mask-shape"]')
+                  .forEach((m) => {
+                    addUuid(m.getAttribute("src"));
+                    addUuid(m.getAttribute("poster"));
+                    addUuid(m.getAttribute("style"));
+                  });
+                return keys.size;
+              };
               let stamped = 0;
               const seenCells = new Set<HTMLElement>();
               const nodes = document.querySelectorAll(
-                'main video[poster], main video[style*="cardsamplepicture"], main img[src*="assets.sorare.com"], main [style*="--mask-shape"], main a[href*="card="], main button',
+                'main video, main img[src*="assets.sorare.com"], main [style*="--mask-shape"], main a[href*="card="], main button',
               );
               for (const node of Array.from(nodes)) {
                 if (!(node instanceof Element)) continue;
@@ -3479,10 +3564,7 @@ async function handleMessage(
                   if (tag === "main" || tag === "body" || tag === "html") break;
                   const r = cell.getBoundingClientRect();
                   if (r.width > 460 || r.height > 760) break;
-                  const mediaCount = cell.querySelectorAll(
-                    'video[poster], video[style*="cardsamplepicture"], img[src*="cardsamplepicture"], img[src*="card"], [style*="--mask-shape"]',
-                  ).length;
-                  if (mediaCount > 1) break;
+                  if (distinctCardsIn(cell) > 1) break;
                   if (r.width >= 100 && r.height >= 150) {
                     bestCell = cell;
                   }
@@ -3508,6 +3590,8 @@ async function handleMessage(
                 else bestCell.removeAttribute("data-jamassist-card-player");
                 if (info.skin) bestCell.setAttribute("data-jamassist-card-skin", info.skin);
                 else bestCell.removeAttribute("data-jamassist-card-skin");
+                if (info.variant) bestCell.setAttribute("data-jamassist-card-variant", info.variant);
+                else bestCell.removeAttribute("data-jamassist-card-variant");
                 if (info.power) bestCell.setAttribute("data-jamassist-card-power", info.power);
                 else bestCell.removeAttribute("data-jamassist-card-power");
                 if (info.uuid) bestCell.setAttribute("data-jamassist-card-uuid", info.uuid);
@@ -3594,8 +3678,63 @@ async function handleMessage(
                 if (typeof raw !== "string") return "";
                 const m = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
                 if (m?.[1]) return m[1].toLowerCase();
+                const mCard = raw.match(/\/card\/([0-9a-f-]{8,})/i);
+                if (mCard?.[1]) return mCard[1].toLowerCase();
                 const m2 = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
                 return m2?.[1] ? m2[1].toLowerCase() : "";
+              };
+              const isTopSiteHeader = (hdr: Element): boolean => {
+                if (hdr.closest('[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"]')) {
+                  return false;
+                }
+                if (
+                  hdr.querySelector(
+                    'nav, a[href="/"], a[href="/nba"], a[href*="/deposit"], button[aria-label*="Deposit" i]',
+                  )
+                ) {
+                  return true;
+                }
+                const r = hdr.getBoundingClientRect();
+                const vw = typeof window !== "undefined" ? window.innerWidth : 0;
+                return vw >= 700 && r.width >= vw * 0.82 && r.top <= 12 && r.height <= 96;
+              };
+              const isSiteChrome = (el: Element): boolean => {
+                if (el.closest("#jamassist-sorare-root, #jamassist-lineup-hud, nav")) return true;
+                const hdr = el.closest("header");
+                return Boolean(hdr && isTopSiteHeader(hdr));
+              };
+              const resolveBonusStr = (
+                isCommon: boolean,
+                benchBonus: unknown,
+                skinBonus: unknown,
+                skinStr: string,
+                cardPower: unknown,
+              ): string => {
+                const normPwr = (raw: unknown): number | null => {
+                  if (raw === null || raw === undefined || raw === "") return null;
+                  const n = Number(raw);
+                  if (!Number.isFinite(n) || n <= 0) return null;
+                  return n > 1.5 ? 1 + n / 100 : n;
+                };
+                const sNum = normPwr(skinBonus);
+                const bNum = normPwr(benchBonus);
+                const bestBonus =
+                  sNum !== null && sNum > 1.0001
+                    ? sNum
+                    : bNum !== null && bNum > 1.0001
+                      ? bNum
+                      : null;
+                if (bestBonus !== null) {
+                  return Number(bestBonus.toFixed(3)).toString();
+                }
+                const pNum = normPwr(cardPower);
+                if (pNum !== null && (!isCommon || pNum > 1.0001)) {
+                  return Number(pNum.toFixed(3)).toString();
+                }
+                if (isCommon && skinStr === "standard") {
+                  return "1";
+                }
+                return "";
               };
               const findCardPropsInFiber = (
                 el: Element,
@@ -3604,6 +3743,7 @@ async function handleMessage(
                 player: string;
                 edition: string;
                 skin: string;
+                variant: string;
                 power: string;
                 uuid: string;
                 selected: boolean;
@@ -3628,25 +3768,36 @@ async function handleMessage(
                       (typeof bench.slug === "string" && bench.slug) ||
                       "";
                     if (slug && /-common-|-\d{4}-/.test(slug)) {
+                      const slugLower = slug.trim().toLowerCase();
                       const editionRaw =
                         anyCard?.cardEditionName ??
                         anyCard?.editionName ??
                         skinEd?.skin ??
                         anyCard?.cardSkin ??
                         "";
-                      const skinRaw = String(skinEd?.skin ?? anyCard?.cardSkin ?? "").trim().toLowerCase();
-                      const bonusNum = Number(bench.bonus ?? skinEd?.bonus ?? anyCard?.power);
-                      const powerStr =
-                        Number.isFinite(bonusNum) && bonusNum > 0 ? bonusNum.toFixed(2) : "";
+                      const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? anyCard?.cardSkin ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const powerStr = resolveBonusStr(
+                        slugLower.includes("-common-"),
+                        bench.bonus,
+                        skinEd?.bonus,
+                        skinRaw,
+                        anyCard?.power,
+                      );
                       const uuid =
                         uuidOf(bench.pictureUrl) ||
                         uuidOf(anyCard?.pictureUrl) ||
                         uuidOf(anyCard?.picture);
                       return {
-                        slug: slug.trim().toLowerCase(),
+                        slug: slugLower,
                         player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
                         edition: String(editionRaw ?? "").trim().toLowerCase(),
                         skin: skinRaw,
+                        variant: variantRaw,
                         power: powerStr,
                         uuid,
                         selected: Boolean(props?.selected === true || bench.selected === true),
@@ -3668,6 +3819,7 @@ async function handleMessage(
                         ? props
                         : null;
                   if (cand && typeof cand.slug === "string" && /-common-|-\d{4}-/.test(cand.slug)) {
+                    const slugLower = cand.slug.trim().toLowerCase();
                     const editionObj = deref(cand.cardEdition);
                     const slot = deref(cand.myCardCollectionSlot);
                     const skinEd = deref(cand.skinEdition) ?? deref(slot?.skinEdition);
@@ -3679,16 +3831,26 @@ async function handleMessage(
                       skinEd?.skin ??
                       cand.cardSkin ??
                       "";
-                    const skinRaw = String(skinEd?.skin ?? cand.cardSkin ?? "").trim().toLowerCase();
-                    const pwrNum = Number(skinEd?.bonus ?? cand.bonus ?? cand.powerMultiplier ?? cand.power);
-                    const powerStr =
-                      Number.isFinite(pwrNum) && pwrNum > 0 ? pwrNum.toFixed(2) : "";
+                    const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? cand.cardSkin ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const powerStr = resolveBonusStr(
+                      slugLower.includes("-common-"),
+                      cand.bonus,
+                      skinEd?.bonus,
+                      skinRaw,
+                      cand.powerMultiplier ?? cand.power,
+                    );
                     const uuid = uuidOf(cand.pictureUrl) || uuidOf(cand.picture);
                     return {
-                      slug: cand.slug.trim().toLowerCase(),
+                      slug: slugLower,
                       player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
                       edition: String(editionRaw ?? "").trim().toLowerCase(),
                       skin: skinRaw,
+                      variant: variantRaw,
                       power: powerStr,
                       uuid,
                       selected: Boolean(props?.selected === true || cand.selected === true),
@@ -3699,24 +3861,54 @@ async function handleMessage(
                 return null;
               };
 
+              const distinctCardsIn = (container: Element): number => {
+                const keys = new Set<string>();
+                const addUuid = (raw: string | null | undefined) => {
+                  const u = uuidOf(raw);
+                  if (u) keys.add(`u:${u}`);
+                };
+                container.querySelectorAll("[data-jamassist-card-slug], [data-card-slug]").forEach((n) => {
+                  const s = (n.getAttribute("data-jamassist-card-slug") ?? n.getAttribute("data-card-slug") ?? "")
+                    .trim()
+                    .toLowerCase();
+                  if (s) keys.add(`s:${s}`);
+                });
+                container.querySelectorAll('a[href*="card="], a[href*="/nba/cards/"]').forEach((a) => {
+                  const h = (a.getAttribute("href") ?? "").trim().toLowerCase();
+                  if (h) keys.add(`h:${h}`);
+                });
+                container
+                  .querySelectorAll('video, img[src*="cardsamplepicture"], img[src*="/card/"], [style*="--mask-shape"]')
+                  .forEach((m) => {
+                    addUuid(m.getAttribute("src"));
+                    addUuid(m.getAttribute("poster"));
+                    addUuid(m.getAttribute("style"));
+                  });
+                return keys.size;
+              };
               let stamped = 0;
-              const roots = Array.from(
+              const explicitRoots = Array.from(
                 document.querySelectorAll(
                   '[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"], main',
                 ),
-              );
+              ).filter((el) => {
+                if (isSiteChrome(el)) return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              });
+              // On split-pane /compose-team (main is null, [role="dialog"] is 0x0), scan body
+              // while strictly excluding left-court [data-field-card="true"] slots.
+              const roots = explicitRoots.length > 0 ? explicitRoots : [document.body];
               const seenCells = new Set<HTMLElement>();
               for (const root of roots) {
-                if (root.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav")) {
-                  continue;
-                }
                 const mediaNodes = root.querySelectorAll(
-                  'video[poster], video[style*="cardsamplepicture"], img[src*="cardsamplepicture"], img[src*="assets.sorare.com"], [style*="--mask-shape"], .c4aesdd50, button, a[href*="card="]',
+                  'video, [style*="--mask-shape"], img[src*="cardsamplepicture"], img[src*="assets.sorare.com"], [data-testid*="card" i], .c4aesdd50, button, a[href*="card="]',
                 );
                 for (const node of Array.from(mediaNodes)) {
                   if (!(node instanceof Element)) continue;
                   if (
-                    node.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav") ||
+                    isSiteChrome(node) ||
+                    node.closest('[data-field-card="true"]') ||
                     node.hasAttribute("data-jamassist-tag-btn")
                   ) {
                     continue;
@@ -3734,16 +3926,20 @@ async function handleMessage(
                     }
                     const r = cell.getBoundingClientRect();
                     if (r.width > 560 || r.height > 760) break;
-                    const mediaCount = cell.querySelectorAll(
-                      'video[poster], video[style*="cardsamplepicture"], img[src*="cardsamplepicture"], [style*="--mask-shape"]',
-                    ).length;
-                    if (mediaCount > 1) break;
+                    if (distinctCardsIn(cell) > 1) break;
                     if (r.width >= 30 && r.height >= 30) {
                       bestCell = cell;
                     }
                     cell = cell.parentElement;
                   }
-                  if (!bestCell || seenCells.has(bestCell)) continue;
+                  if (
+                    !bestCell ||
+                    seenCells.has(bestCell) ||
+                    isSiteChrome(bestCell) ||
+                    bestCell.closest('[data-field-card="true"]')
+                  ) {
+                    continue;
+                  }
                   seenCells.add(bestCell);
 
                   let info = findCardPropsInFiber(node) ?? findCardPropsInFiber(bestCell);
@@ -3759,6 +3955,7 @@ async function handleMessage(
                       bestCell.removeAttribute("data-jamassist-card-player");
                       bestCell.removeAttribute("data-jamassist-card-edition");
                       bestCell.removeAttribute("data-jamassist-card-skin");
+                      bestCell.removeAttribute("data-jamassist-card-variant");
                       bestCell.removeAttribute("data-jamassist-card-power");
                       bestCell.removeAttribute("data-jamassist-card-uuid");
                       bestCell.removeAttribute("data-jamassist-card-selected");
@@ -3771,6 +3968,8 @@ async function handleMessage(
                   else bestCell.removeAttribute("data-jamassist-card-player");
                   if (info.skin) bestCell.setAttribute("data-jamassist-card-skin", info.skin);
                   else bestCell.removeAttribute("data-jamassist-card-skin");
+                  if (info.variant) bestCell.setAttribute("data-jamassist-card-variant", info.variant);
+                  else bestCell.removeAttribute("data-jamassist-card-variant");
                   if (info.power) bestCell.setAttribute("data-jamassist-card-power", info.power);
                   else bestCell.removeAttribute("data-jamassist-card-power");
                   if (info.uuid) bestCell.setAttribute("data-jamassist-card-uuid", info.uuid);

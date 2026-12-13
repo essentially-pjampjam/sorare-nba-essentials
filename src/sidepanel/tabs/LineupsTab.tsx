@@ -122,6 +122,28 @@ import { HeadToHeadCompareBox } from "../components/HeadToHeadCompareBox";
 import { PlayerCardRow } from "../components/PlayerCardRow";
 import { formatMoney } from "../utils/format";
 
+function compactSetBadgeLabel(
+  card: { skinEdition?: { variantName?: string | null } | null },
+  tier: ReturnType<typeof extractSetEditionTier>,
+): string | null {
+  const variant = card.skinEdition?.variantName?.trim().toUpperCase();
+  if (variant) {
+    if (variant === "FOUR SUITS") return "4 SUITS";
+    if (variant === "ACTION SHOT") return "ACTION";
+    return variant;
+  }
+  if (tier === "legendary") return "LEG";
+  if (tier === "holo") return "HOLO";
+  if (tier === "shiny") return "SHINY";
+  return null;
+}
+
+function setTierPillClass(tier: ReturnType<typeof extractSetEditionTier>): string {
+  if (tier === "legendary") return "bg-violet-500/25 text-violet-200";
+  if (tier === "holo") return "bg-amber-400/25 text-amber-200";
+  return "bg-cyan-500/25 text-cyan-200";
+}
+
 interface LineupsTabProps {
   gallery: GalleryResult | null;
   bargains?: BargainsResult | null;
@@ -2760,6 +2782,8 @@ export function LineupsTab({
                                   teamSlug: sl.evaluated.card.teamSlug,
                                   cardEdition: sl.evaluated.card.cardEditionName ?? null,
                                   powerMultiplier: sl.evaluated.card.powerMultiplier ?? null,
+                                  skin: sl.evaluated.card.skinEdition?.skin ?? null,
+                                  variantName: sl.evaluated.card.skinEdition?.variantName ?? null,
                                 })),
                               )
                             }
@@ -2796,13 +2820,7 @@ export function LineupsTab({
                                 : isTomorrow
                                   ? "TMRW"
                                   : "GW"
-                              : edition === "legendary"
-                                ? "LEG"
-                                : edition === "holo"
-                                  ? "HOLO"
-                                  : edition === "shiny"
-                                    ? "SHINY"
-                                    : null,
+                              : compactSetBadgeLabel(sl.evaluated.card, edition),
                           isCaptain: false,
                         }))}
                       />
@@ -2883,15 +2901,9 @@ export function LineupsTab({
                                     </span>
                                     {edition !== "standard" && (
                                       <span
-                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${
-                                          edition === "legendary"
-                                            ? "bg-amber-400/25 text-amber-200"
-                                            : edition === "holo"
-                                              ? "bg-fuchsia-500/25 text-fuchsia-200"
-                                              : "bg-cyan-500/25 text-cyan-200"
-                                        }`}
+                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${setTierPillClass(edition)}`}
                                       >
-                                        {edition}
+                                        {sl.evaluated.card.skinEdition?.variantName ?? edition}
                                       </span>
                                     )}
                                     {boostPct > 0 && (
@@ -3122,6 +3134,8 @@ export function LineupsTab({
                                   teamSlug: s.evaluated.card.teamSlug,
                                   cardEdition: s.evaluated.card.cardEditionName ?? null,
                                   powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                                  skin: s.evaluated.card.skinEdition?.skin ?? null,
+                                  variantName: s.evaluated.card.skinEdition?.variantName ?? null,
                                 })),
                               )
                             }
@@ -3154,14 +3168,7 @@ export function LineupsTab({
                             avgMinutes:
                               dailyPool?.statsByName?.[normalizePlayerName(s.evaluated.card.playerName)]?.avgMinutes ??
                               null,
-                            badge:
-                              edition === "legendary"
-                                ? "LEG"
-                                : edition === "holo"
-                                  ? "HOLO"
-                                  : edition === "shiny"
-                                    ? "SHINY"
-                                    : null,
+                            badge: compactSetBadgeLabel(s.evaluated.card, edition),
                             isCaptain: false,
                           };
                         })}
@@ -3220,15 +3227,9 @@ export function LineupsTab({
                                     </span>
                                     {edition !== "standard" && (
                                       <span
-                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${
-                                          edition === "legendary"
-                                            ? "bg-amber-400/25 text-amber-200"
-                                            : edition === "holo"
-                                              ? "bg-fuchsia-500/25 text-fuchsia-200"
-                                              : "bg-cyan-500/25 text-cyan-200"
-                                        }`}
+                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${setTierPillClass(edition)}`}
                                       >
-                                        {edition}
+                                        {s.evaluated.card.skinEdition?.variantName ?? edition}
                                       </span>
                                     )}
                                     {boostPct > 0 && (
@@ -4911,6 +4912,8 @@ export function LineupsTab({
                                   teamSlug: s.evaluated.card.teamSlug,
                                   cardEdition: s.evaluated.card.cardEditionName ?? null,
                                   powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                                  skin: s.evaluated.card.skinEdition?.skin ?? null,
+                                  variantName: s.evaluated.card.skinEdition?.variantName ?? null,
                                 })),
                               )
                             }
@@ -4973,6 +4976,8 @@ export function LineupsTab({
                                   teamSlug: s.evaluated.card.teamSlug,
                                   cardEdition: s.evaluated.card.cardEditionName ?? null,
                                   powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                                  skin: s.evaluated.card.skinEdition?.skin ?? null,
+                                  variantName: s.evaluated.card.skinEdition?.variantName ?? null,
                                 })),
                               )
                             }

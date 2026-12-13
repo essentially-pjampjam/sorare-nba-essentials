@@ -254,15 +254,42 @@ describe("commonSetMath", () => {
     expect(res.soloTeams[0].projectedTotal).toBeCloseTo(140, 1);
   });
 
-  it("extracts Set slugs & tiers for Full Art, Eclipse, Four Suits, Prophecy, and numeric boosts", () => {
+  it("extracts Set slugs & tiers for live skinEdition, variant_1/2, Full Art, and numeric boosts", () => {
+    expect(
+      extractSetSlugFromCard({
+        cardEditionName: "divination_shiny_variant_1",
+        cardSet: { slug: "divination", name: "Divination" },
+      }),
+    ).toBe("divination");
     expect(extractSetSlugFromCard({ cardEditionName: "divination_shiny_four_suits" })).toBe("divination");
     expect(extractSetSlugFromCard({ cardEditionName: "divination_holo_eclipse" })).toBe("divination");
     expect(extractSetSlugFromCard({ cardEditionName: "divination_full_art" })).toBe("divination");
 
     expect(extractSetEditionTier({ cardEditionName: "divination_legendary_base" })).toBe("legendary");
-    expect(extractSetEditionTier({ cardEditionName: "FULL_ART" })).toBe("legendary");
-    expect(extractSetEditionTier({ cardEditionName: "divination_holo_eclipse", powerMultiplier: 1.2 })).toBe("legendary");
+    // Franz Wagner Action Shot +20% (divination_holo_variant_2) and Eclipse +20% belong to Holo tier in Sorare UI
+    expect(
+      extractSetEditionTier({
+        cardEditionName: "divination_holo_variant_2",
+        skinEdition: { skin: "HOLO", variant: "VARIANT_2", variantName: "Action Shot", bonus: 1.2 },
+        powerMultiplier: 1.2,
+      }),
+    ).toBe("holo");
+    expect(
+      extractSetEditionTier({
+        cardEditionName: "divination_holo_variant_1",
+        skinEdition: { skin: "HOLO", variant: "VARIANT_1", variantName: "Eclipse", bonus: 1.2 },
+        powerMultiplier: 1.2,
+      }),
+    ).toBe("holo");
+    expect(extractSetEditionTier({ cardEditionName: "divination_holo_eclipse", powerMultiplier: 1.2 })).toBe("holo");
     expect(extractSetEditionTier({ cardEditionName: "divination_holo_base", powerMultiplier: 1.1 })).toBe("holo");
+    expect(
+      extractSetEditionTier({
+        cardEditionName: "divination_shiny_variant_1",
+        skinEdition: { skin: "SHINY", variant: "VARIANT_1", variantName: "Four Suits", bonus: 1.15 },
+        powerMultiplier: 1.15,
+      }),
+    ).toBe("shiny");
     expect(extractSetEditionTier({ cardEditionName: "divination_shiny_four_suits", powerMultiplier: 1.15 })).toBe("shiny");
     expect(extractSetEditionTier({ cardEditionName: null, powerMultiplier: 1.2 })).toBe("holo");
     expect(extractSetEditionTier({ cardEditionName: "divination_standard_base", powerMultiplier: 1.0 })).toBe("standard");

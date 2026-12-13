@@ -401,4 +401,76 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
       expect(plan.targets.some((t) => t.cardSlugs.includes("franz-prophecy-20"))).toBe(false);
     }
   });
+
+  it("protects live divination_shiny_variant_1 (Four Suits +15%) and divination_holo_variant_2 (Action Shot +20%) while allowing 2000E Standard 4★ extras to scrap", () => {
+    const diabateCards = [
+      makeCommonCard("diabate-holo-base", {
+        playerSlug: "moussa-diabate",
+        playerName: "Moussa Diabate",
+        cardEditionName: "divination_holo_base",
+        skinEdition: { skin: "HOLO", skinName: "Holo", variant: "BASE", variantName: null, bonus: 1.1 },
+        powerMultiplier: 1.1,
+        pictureUrl: "https://assets.sorare.com/cardsamplepicture/aaaa1111-1111-4111-8111-111111111111/picture/tinified.png",
+      }),
+      makeCommonCard("diabate-four-suits-15", {
+        playerSlug: "moussa-diabate",
+        playerName: "Moussa Diabate",
+        cardEditionName: "divination_shiny_variant_1",
+        skinEdition: { skin: "SHINY", skinName: "Shiny", variant: "VARIANT_1", variantName: "Four Suits", bonus: 1.15 },
+        powerMultiplier: 1.15,
+        pictureUrl: "https://assets.sorare.com/cardsamplepicture/bbbb2222-2222-4222-8222-222222222222/picture/tinified.png",
+      }),
+      makeCommonCard("diabate-std-1", {
+        playerSlug: "moussa-diabate",
+        playerName: "Moussa Diabate",
+        cardEditionName: "divination_standard_base",
+        skinEdition: { skin: "STANDARD", skinName: "Standard", variant: "BASE", variantName: null, bonus: 1 },
+        powerMultiplier: 1,
+        pictureUrl: "https://assets.sorare.com/cardsamplepicture/cccc3333-3333-4333-8333-333333333333/picture/tinified.png",
+      }),
+    ];
+    expect(editionRank(diabateCards[1])).toBe(4);
+    expect(editionLabel(diabateCards[1])).toBe("Four Suits");
+
+    // Even under keep_one_best, keep_boosted_only, or tight scrapExcessShinyCap, +15% Four Suits (rank 4) MUST be kept!
+    for (const opts of [
+      { keepStrategy: "keep_one_best" as const },
+      { keepStrategy: "keep_boosted_only" as const },
+      {
+        keepStrategy: "smart_default" as const,
+        keepPerPlayer: 1,
+        countSpecialEditionsTowardKeep: true,
+        scrapExcessShinyCap: 1,
+      },
+    ]) {
+      const groups = buildDuplicateAdvice(diabateCards, opts);
+      const bySlug = new Map(groups[0].cards.map((a) => [a.card.slug, a.action]));
+      expect(bySlug.get("diabate-four-suits-15")).toBe("keep");
+      expect(bySlug.get("diabate-holo-base")).toBe("keep");
+      expect(bySlug.get("diabate-std-1")).toBe("scrap");
+      const plan = buildScrapHelperPlan(groups);
+      expect(plan.targets[0]?.cardSlugs).toEqual(["diabate-std-1"]);
+      expect(plan.targets[0]?.pictureUuids).toEqual(["cccc3333-3333-4333-8333-333333333333"]);
+    }
+
+    // Franz Wagner live divination_holo_variant_2 -> rank 5, "Action Shot"
+    const wagnerVar2 = makeCommonCard("wagner-action-20", {
+      cardEditionName: "divination_holo_variant_2",
+      skinEdition: { skin: "HOLO", skinName: "Holo", variant: "VARIANT_2", variantName: "Action Shot", bonus: 1.2 },
+      powerMultiplier: 1.2,
+    });
+    expect(editionRank(wagnerVar2)).toBe(5);
+    expect(editionLabel(wagnerVar2)).toBe("Action Shot");
+
+    // Plain Standard 4★ duplicates with exactScrap >= 2000E remain scrappable (never misheld as "+20% special").
+    const stdStars = [
+      makeCommonCard("star-std-1", { starCost: 4, l10: 37, playerAge: 28 }),
+      makeCommonCard("star-std-2", { starCost: 4, l10: 37, playerAge: 28 }),
+    ];
+    const starGroups = buildDuplicateAdvice(stdStars, {
+      keepPerPlayer: 1,
+      exactScrapBySlug: { "star-std-1": 2000, "star-std-2": 2000 },
+    });
+    expect(starGroups[0].cards.map((a) => a.action)).toEqual(["keep", "scrap"]);
+  });
 });

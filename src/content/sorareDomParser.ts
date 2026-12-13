@@ -2232,9 +2232,10 @@ export function isSafeScrapTileMetadata(meta: {
 }): boolean {
   const combined = `${meta.text} ${meta.alt ?? ""} ${meta.ariaLabel ?? ""} ${meta.src ?? ""} ${meta.href ?? ""}`.toLowerCase();
   if (
-    /(?:^|[\s_-])(?:holo|holographic|legendary|mythic|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)(?:$|[\s_-])/.test(
+    /(?:^|[\s_-])(?:holo|holographic|legendary|mythic|full[\s_-]?art|prophecy|eclipse|four[\s_-]?suits|action[\s_-]?shot|variant(?:_\d+)?|special|foil|prism|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)(?:$|[\s_-])/.test(
       combined,
-    )
+    ) ||
+    /\+(?:1\d|2\d|3\d)\s*%/.test(combined)
   ) {
     return false;
   }
@@ -2861,9 +2862,56 @@ export function extractCardSamplePictureUuid(raw?: string | null): string | null
   if (!raw || typeof raw !== "string") return null;
   const picMatch = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
   if (picMatch?.[1]) return picMatch[1].toLowerCase();
+  const cardMatch = raw.match(/\/card\/([0-9a-f-]{8,})/i);
+  if (cardMatch?.[1]) return cardMatch[1].toLowerCase();
   const tinifiedMatch = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
   if (tinifiedMatch?.[1]) return tinifiedMatch[1].toLowerCase();
   return null;
+}
+
+/** Parses an exact boost badge pill string (`"+20"`, `"+15%"`, `"+10"`, `"+5"`, `"+0"`), ignoring score deltas like `"+4"` or `"29 +4"`. */
+export function extractBoostPctFromPillText(raw?: string | null): number | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/\s+/g, " ").trim();
+  const m = clean.match(/^\+\s*(0|5|10|15|20|25|30)\s*%?$/);
+  if (!m?.[1]) return null;
+  const num = Number(m[1]);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Identifies top-level Sorare site navigation `<header>` chrome while allowing panel-local
+ * sticky `<header>` bars inside dialogs, asides, tabpanels, and `/compose-team` pickers.
+ */
+export function isTopLevelSiteHeaderElement(
+  header: {
+    closest?: (selector: string) => Element | null;
+    querySelector?: (selector: string) => Element | null;
+    getBoundingClientRect?: () => { top: number; width: number; height: number };
+  },
+  viewportWidth = typeof window !== "undefined" ? window.innerWidth : 0,
+): boolean {
+  if (header.closest?.('[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"]')) {
+    return false;
+  }
+  if (
+    header.querySelector?.(
+      'nav, a[href="/"], a[href="/nba"], a[href*="/deposit"], button[aria-label*="Deposit" i]',
+    )
+  ) {
+    return true;
+  }
+  const rect = header.getBoundingClientRect?.();
+  if (
+    rect &&
+    viewportWidth >= 700 &&
+    rect.width >= viewportWidth * 0.82 &&
+    rect.top <= 12 &&
+    rect.height <= 96
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Parses boost badge strings such as `"+20"`, `"+15%"`, `"+10"`, `"+5"`, `"+0"`. */
@@ -2881,16 +2929,19 @@ export function extractBoostPctFromText(raw?: string | null): number | null {
   return null;
 }
 
-/** Normalizes Sorare Set/Pro skin or edition names into canonical tokens without dropping future names. */
+/** Normalizes Sorare Set/Pro skin or edition names into canonical tokens without dropping live variants or future names. */
 export function normalizeSkinEditionToken(raw?: string | null): string | null {
   if (!raw || typeof raw !== "string") return null;
   const clean = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
   if (!clean) return null;
   if (clean.includes("legendary") || clean.includes("mythic")) return "legendary";
   if (clean.includes("full_art")) return "full_art";
+  if (clean.includes("action_shot") || clean.includes("holo_variant_2")) return "action_shot";
   if (clean.includes("prophecy")) return "prophecy";
-  if (clean.includes("eclipse")) return "eclipse";
-  if (clean.includes("four_suits")) return "four_suits";
+  if (clean.includes("eclipse") || clean.includes("holo_variant_1")) return "eclipse";
+  if (clean.includes("four_suits") || clean.includes("shiny_variant_1")) return "four_suits";
+  if (clean.includes("holo") && clean.includes("variant")) return "holo_variant";
+  if (clean.includes("shiny") && clean.includes("variant")) return "shiny_variant";
   if (clean.includes("holo")) return "holo";
   if (clean.includes("shiny")) return "shiny";
   if (clean.includes("standard") || clean === "base") return "standard";
@@ -2941,8 +2992,16 @@ function inferWantBoostPct(target: LineupCardTileTarget, wantSkin: string | null
   }
   if (!wantSkin) return target.rarity === "common" ? 0 : null;
   if (wantSkin === "legendary") return 30;
-  if (wantSkin === "full_art" || wantSkin === "eclipse" || wantSkin === "prophecy") return 20;
-  if (wantSkin === "four_suits") return 15;
+  if (
+    wantSkin === "full_art" ||
+    wantSkin === "eclipse" ||
+    wantSkin === "prophecy" ||
+    wantSkin === "action_shot" ||
+    wantSkin === "holo_variant"
+  ) {
+    return 20;
+  }
+  if (wantSkin === "four_suits" || wantSkin === "shiny_variant") return 15;
   if (wantSkin === "holo") return 10;
   if (wantSkin === "shiny") return 5;
   if (wantSkin === "standard") return 0;
@@ -2952,22 +3011,19 @@ function inferWantBoostPct(target: LineupCardTileTarget, wantSkin: string | null
 function skinsCompatible(wantSkin: string | null, candSkin: string | null): boolean {
   if (!wantSkin || !candSkin) return true;
   if (wantSkin === candSkin) return true;
-  // Sorare returns skin: "HOLO" on both +10% Holos and +20% Eclipse/Prophecy special cards.
-  if (
-    (wantSkin === "eclipse" || wantSkin === "prophecy" || wantSkin === "four_suits") &&
-    candSkin === "holo"
-  ) {
-    return true;
-  }
-  if (wantSkin === "four_suits" && candSkin === "shiny") return true;
-  if (wantSkin === "holo" && (candSkin === "eclipse" || candSkin === "prophecy")) return true;
+  const holoFamily = new Set(["holo", "holo_variant", "eclipse", "prophecy", "action_shot", "full_art"]);
+  const shinyFamily = new Set(["shiny", "shiny_variant", "four_suits"]);
+  if (holoFamily.has(wantSkin) && holoFamily.has(candSkin)) return true;
+  if (shinyFamily.has(wantSkin) && shinyFamily.has(candSkin)) return true;
+  // Four Suits / future variant can appear on either Shiny or Holo skins depending on edition string.
+  if (wantSkin === "four_suits" && candSkin === "holo") return true;
   return false;
 }
 
 /**
  * Unified pure ranker for Auto-Fill lineup tile matching.
- * Supports `<video>` Holo / Franz Wagner Prophecy (`cardsamplepicture/<UUID>`), stamped `cardSlug`,
- * and fail-closed edition + numeric boost matching so wrong same-player copies are never chosen.
+ * Supports `<video>` Holo / Action Shot / Eclipse (`cardsamplepicture/<UUID>`), stamped `cardSlug`,
+ * stacked interchangeable Set copies, and fail-closed edition + numeric boost matching.
  */
 export function rankLineupCardTileCandidates<T extends CardTileCandidateDescriptor>(
   candidates: readonly T[],
@@ -2977,7 +3033,14 @@ export function rankLineupCardTileCandidates<T extends CardTileCandidateDescript
   const allowFallback = options.allowSamePlayerFallback === true;
   const targetSlugLower = target.cardSlug?.trim().toLowerCase() || "";
   const targetPicUuid = extractCardSamplePictureUuid(target.pictureUrl);
-  const targetPlayerSlugGuess = normalizeMatchTokens(target.playerName).join("-");
+  const slugGuesses = Array.from(
+    new Set(
+      [
+        normalizeMatchTokens(target.playerName).join("-"),
+        normalizeMatchTokens(target.playerName.replace(/\./g, "")).join("-"),
+      ].filter(Boolean),
+    ),
+  );
   const nameTokens = normalizeMatchTokens(target.playerName);
   const lastName = nameTokens[nameTokens.length - 1] ?? "";
   const firstName = nameTokens[0] ?? "";
@@ -3003,8 +3066,26 @@ export function rankLineupCardTileCandidates<T extends CardTileCandidateDescript
     if (c.disabled || c.alreadySelected) continue;
 
     const candSlug = c.cardSlug?.trim().toLowerCase() || "";
+    const candUuids = (c.pictureUuids ?? []).map((u) => u.toLowerCase());
+    const candBoost =
+      typeof c.boostPct === "number" && Number.isFinite(c.boostPct) ? c.boostPct : null;
+    const candSkin = normalizeSkinEditionToken(c.skin ?? c.cardEdition);
+
+    const exactCommonUuidMatch =
+      target.rarity === "common" &&
+      targetPicUuid !== null &&
+      candUuids.includes(targetPicUuid) &&
+      (wantBoostPct === null || candBoost === null || Math.abs(candBoost - wantBoostPct) <= 1);
+
     // Hard rejection whenever a tile's explicit cardSlug disagrees with target.cardSlug
-    if (targetSlugLower && candSlug && candSlug !== targetSlugLower && !allowFallback) {
+    // (except stacked identical Common copies sharing the exact artwork/edition UUID).
+    if (
+      targetSlugLower &&
+      candSlug &&
+      candSlug !== targetSlugLower &&
+      !allowFallback &&
+      !exactCommonUuidMatch
+    ) {
       continue;
     }
 
@@ -3013,23 +3094,31 @@ export function rankLineupCardTileCandidates<T extends CardTileCandidateDescript
       return c;
     }
 
-    // Tier 2: Exact cardsamplepicture/<UUID> match (works for <video> Holo/Prophecy & lazy tiles!)
-    const candUuids = (c.pictureUuids ?? []).map((u) => u.toLowerCase());
+    // Tier 2: Exact cardsamplepicture/<UUID> match (works for <video> Holo/Action Shot & stacked Set tiles!)
     if (targetPicUuid && candUuids.includes(targetPicUuid)) {
-      const score = 90_000;
-      if (!best || score > best.score) {
-        best = { cand: c, score };
+      if (
+        allowFallback ||
+        wantBoostPct === null ||
+        candBoost === null ||
+        Math.abs(candBoost - wantBoostPct) <= 1
+      ) {
+        const score = 90_000;
+        if (!best || score > best.score) {
+          best = { cand: c, score };
+        }
+        continue;
       }
-      continue;
     }
 
     // Tier 3: Player slug / name match with strict Edition & Numeric Boost verification
     const candPlayerSlug = c.playerSlug?.trim().toLowerCase() || "";
     const candTokens = normalizeMatchTokens(c.nameText ?? "");
     const candJoined = candTokens.join(" ");
-    const slugMatches =
-      Boolean(candPlayerSlug && targetPlayerSlugGuess && candPlayerSlug.startsWith(targetPlayerSlugGuess)) ||
-      Boolean(candSlug && targetPlayerSlugGuess && candSlug.startsWith(`${targetPlayerSlugGuess}-`));
+    const slugMatches = slugGuesses.some(
+      (g) =>
+        Boolean(candPlayerSlug && candPlayerSlug.startsWith(g)) ||
+        Boolean(candSlug && candSlug.startsWith(`${g}-`)),
+    );
     const fullNameMatches = Boolean(fullPhrase && candJoined.includes(fullPhrase));
     const tokenMatches =
       nameTokens.length >= 2 &&
@@ -3037,10 +3126,6 @@ export function rankLineupCardTileCandidates<T extends CardTileCandidateDescript
       candTokens.includes(lastName);
 
     if (!slugMatches && !fullNameMatches && !tokenMatches) continue;
-
-    const candSkin = normalizeSkinEditionToken(c.skin ?? c.cardEdition);
-    const candBoost =
-      typeof c.boostPct === "number" && Number.isFinite(c.boostPct) ? c.boostPct : null;
 
     if (!allowFallback) {
       if (wantsBoostedOrSpecial) {

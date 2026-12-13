@@ -26,12 +26,16 @@ export const SET_SQUAD_CONTRIBUTION_TARGETS = [150, 195, 220, 245, 270] as const
 
 export type SetEditionTier = "standard" | "shiny" | "holo" | "legendary";
 
-/** Extracts the Set slug prefix from a Common cardEditionName (e.g. "divination_shiny_base" -> "divination"). */
-export function extractSetSlugFromCard(card: Pick<GalleryCard, "cardEditionName">): string | null {
+/** Extracts the Set slug prefix from live `cardSet.slug` or Common `cardEditionName` (e.g. "divination_shiny_base" -> "divination"). */
+export function extractSetSlugFromCard(
+  card: Pick<GalleryCard, "cardEditionName" | "cardSet">,
+): string | null {
+  const liveSlug = card.cardSet?.slug?.trim().toLowerCase() ?? "";
+  if (liveSlug && /^[a-z0-9-]+$/.test(liveSlug)) return liveSlug;
   const raw = card.cardEditionName?.trim().toLowerCase() ?? "";
   if (!raw) return null;
   const cleaned = raw.replace(
-    /_(?:standard|shiny|holo|holographic|full_art|eclipse|four_suits|prophecy|legendary|mythic|base|foil|special).*$/i,
+    /_(?:standard|shiny|holo|holographic|full_art|eclipse|four_suits|prophecy|action_shot|legendary|mythic|variant(?:_\d+)?|base|foil|special).*$/i,
     "",
   );
   return cleaned && /^[a-z0-9-]+$/.test(cleaned) ? cleaned : null;
@@ -55,31 +59,54 @@ export function listAvailableSetSlugs(commonCards: GalleryCard[]): Array<{ slug:
     }));
 }
 
-/** Detects the visual edition tier of a Common Set card from edition string and boost power. */
+/** Detects the visual edition tier of a Common Set card matching Sorare's live skin palette (Legendary/Holo/Shiny/Standard). */
 export function extractSetEditionTier(
-  card: Pick<GalleryCard, "cardEditionName"> & { powerMultiplier?: number | null },
+  card: Pick<GalleryCard, "cardEditionName" | "skinEdition"> & { powerMultiplier?: number | null },
 ): SetEditionTier {
+  const skin = (card.skinEdition?.skin ?? "").trim().toUpperCase();
   const raw = card.cardEditionName?.trim().toLowerCase() ?? "";
+  const bonus =
+    typeof card.skinEdition?.bonus === "number" && Number.isFinite(card.skinEdition.bonus)
+      ? card.skinEdition.bonus
+      : 1;
+  const pwr = Math.max(
+    typeof card.powerMultiplier === "number" && Number.isFinite(card.powerMultiplier)
+      ? card.powerMultiplier
+      : 1,
+    bonus,
+  );
+
   if (
+    skin === "LEGENDARY" ||
+    skin === "MYTHIC" ||
     raw.includes("legendary") ||
-    raw.includes("mythic") ||
-    raw.includes("full_art") ||
-    raw.includes("full art") ||
-    raw.includes("prophecy") ||
-    raw.includes("eclipse")
+    raw.includes("mythic")
   ) {
     return "legendary";
   }
-  if (raw.includes("holo")) return "holo";
-  if (raw.includes("shiny") || raw.includes("four_suits") || raw.includes("four suits")) {
+  if (
+    skin === "HOLO" ||
+    raw.includes("holo") ||
+    raw.includes("eclipse") ||
+    raw.includes("prophecy") ||
+    raw.includes("full_art") ||
+    raw.includes("full art") ||
+    raw.includes("action_shot")
+  ) {
+    return "holo";
+  }
+  if (
+    skin === "SHINY" ||
+    raw.includes("shiny") ||
+    raw.includes("four_suits") ||
+    raw.includes("four suits")
+  ) {
     return "shiny";
   }
-  if (raw.includes("standard")) return "standard";
+  if (skin === "STANDARD" || raw.includes("standard")) {
+    return "standard";
+  }
 
-  const pwr =
-    typeof card.powerMultiplier === "number" && Number.isFinite(card.powerMultiplier)
-      ? card.powerMultiplier
-      : 1;
   if (pwr >= 1.25) return "legendary";
   if (pwr >= 1.08) return "holo";
   if (pwr >= 1.03) return "shiny";

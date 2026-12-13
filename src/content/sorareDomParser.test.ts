@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractBoostPctFromPillText,
   extractBoostPctFromText,
   extractCardSamplePictureUuid,
   isNbaSorareUrl,
   isOwnCardsOrLineupsRoute,
+  isTopLevelSiteHeaderElement,
   normalizeSkinEditionToken,
   parseCollectQuestRowText,
   parseWalletAmount,
@@ -273,5 +275,69 @@ describe("extractCardSamplePictureUuid & CardTile Identity Resolver", () => {
         { tagName: "BUTTON", text: "", width: 129, height: 209, hasCardMedia: true, isJamAssist: false },
       ]),
     ).toBe(3);
+
+    // 7. exp8: Punctuated initials ("P.J. Washington"), stacked interchangeable Common UUIDs,
+    //    strict boost pill parser (+4 delta rejection), & split-pane /compose-team header allowance
+    expect(extractCardSamplePictureUuid("https://assets.sorare.com/card/12345678-abcd-ef01-2345-6789abcdef01/picture/tinified.png")).toBe(
+      "12345678-abcd-ef01-2345-6789abcdef01",
+    );
+    expect(
+      rankLineupCardTileCandidates(
+        [
+          { index: 0, cardSlug: "pj-washington-2025-limited-1", nameText: "P.J. Washington", seasonYear: 2025 },
+        ],
+        { playerName: "P.J. Washington", cardSlug: "pj-washington-2025-limited-1", seasonYear: 2025 },
+      )?.index,
+    ).toBe(0);
+    // Stacked Common copies (different serial slug, exact same artwork UUID & boost) match cleanly
+    expect(
+      rankLineupCardTileCandidates(
+        [
+          {
+            index: 0,
+            cardSlug: "brandin-podziemski-2025-common-999",
+            pictureUuids: ["99887766-1111-4111-8111-222233334444"],
+            boostPct: 10,
+            skin: "holo",
+          },
+        ],
+        {
+          cardSlug: "brandin-podziemski-2025-common-111",
+          playerName: "Brandin Podziemski",
+          rarity: "common",
+          pictureUrl: "https://assets.sorare.com/cardsamplepicture/99887766-1111-4111-8111-222233334444/picture.png",
+          cardEdition: "divination_holo_base",
+          powerMultiplier: 1.1,
+        },
+      )?.index,
+    ).toBe(0);
+
+    expect(extractBoostPctFromPillText("+0")).toBe(0);
+    expect(extractBoostPctFromPillText("+15%")).toBe(15);
+    expect(extractBoostPctFromPillText("+20")).toBe(20);
+    expect(extractBoostPctFromPillText("+4")).toBeNull();
+    expect(extractBoostPctFromPillText("29 +4")).toBeNull();
+
+    expect(
+      isTopLevelSiteHeaderElement(
+        {
+          closest: () => null,
+          querySelector: (sel) => (sel.includes("nav") ? ({} as Element) : null),
+          getBoundingClientRect: () => ({ top: 0, width: 1200, height: 64 }),
+        },
+        1200,
+      ),
+    ).toBe(true);
+    // Right-pane sticky picker header inside /compose-team must NOT be treated as global site nav
+    expect(
+      isTopLevelSiteHeaderElement(
+        {
+          closest: () => null,
+          querySelector: () => null,
+          getBoundingClientRect: () => ({ top: 64, width: 620, height: 72 }),
+        },
+        1200,
+      ),
+    ).toBe(false);
   });
 });

@@ -152,46 +152,81 @@ export function buildLiveTierScrapMap(
   return out;
 }
 
-/** Legendary 6 > Full Art / Prophecy / Holo +20% 5 > Four Suits 4 > Holo +10% 3 > Shiny 2 > Standard 1. */
+/** Legendary 6 > Holo Variant/Special +20% 5 > Shiny Variant/Four Suits +15% 4 > Holo +10% 3 > Shiny +5% 2 > Standard 1. Fails closed on unknown skins. */
 export function editionRank(card: GalleryCard): number {
+  const skin = (card.skinEdition?.skin ?? "").trim().toUpperCase();
+  const variant = (card.skinEdition?.variant ?? "").trim().toUpperCase();
   const e = (card.cardEditionName ?? "").toLowerCase();
-  const pwr =
+  const skinBonus =
+    typeof card.skinEdition?.bonus === "number" && Number.isFinite(card.skinEdition.bonus)
+      ? card.skinEdition.bonus
+      : 1;
+  const pwr = Math.max(
     typeof card.powerMultiplier === "number" && Number.isFinite(card.powerMultiplier)
       ? card.powerMultiplier
-      : 1;
-  if (e.includes("legendary") || e.includes("mythic")) return 6;
+      : 1,
+    skinBonus,
+  );
+  const hasVariant = (variant !== "" && variant !== "BASE") || /\bvariant(?:_\d+)?\b/.test(e) || e.includes("_variant");
+
+  if (skin === "LEGENDARY" || skin === "MYTHIC" || e.includes("legendary") || e.includes("mythic") || pwr >= 1.25) {
+    return 6;
+  }
   if (
     e.includes("full_art") ||
     e.includes("full art") ||
     e.includes("prophecy") ||
-    e.includes("eclipse")
+    e.includes("eclipse") ||
+    e.includes("action_shot") ||
+    ((skin === "HOLO" || e.includes("holo")) && (pwr >= 1.18 || hasVariant)) ||
+    pwr >= 1.18
   ) {
     return 5;
   }
-  if (e.includes("four_suits") || e.includes("four suits")) return e.includes("holo") ? 5 : 4;
-  if (e.includes("holo")) return pwr >= 1.18 ? 5 : 3;
-  if (e.includes("shiny")) return 2;
-  if (e.includes("standard")) return 1;
-
-  if (pwr >= 1.25) return 6;
-  if (pwr >= 1.18) return 5;
-  if (pwr >= 1.13) return 4;
-  if (pwr >= 1.08) return 3;
-  if (pwr >= 1.03) return 2;
-  return 1;
+  if (
+    e.includes("four_suits") ||
+    e.includes("four suits") ||
+    ((skin === "SHINY" || e.includes("shiny")) && (pwr >= 1.13 || hasVariant)) ||
+    hasVariant ||
+    pwr >= 1.13
+  ) {
+    return 4;
+  }
+  if (skin === "HOLO" || e.includes("holo") || pwr >= 1.08) return 3;
+  if (skin === "SHINY" || e.includes("shiny") || pwr >= 1.03) return 2;
+  if (
+    skin === "STANDARD" ||
+    e.includes("standard") ||
+    ((!skin || skin === "BASE") && (!e || e === "rookie" || e === "classic") && pwr <= 1.001)
+  ) {
+    return 1;
+  }
+  // Fail closed on unrecognized non-standard future Set skins/editions so they are never auto-scrapped.
+  return card.rarity === "common" ? 4 : 1;
 }
 
 export function editionLabel(card: GalleryCard): string {
+  const variantName = card.skinEdition?.variantName?.trim();
+  if (variantName) return variantName;
   const r = editionRank(card);
+  const skinName = card.skinEdition?.skinName?.trim();
+  if (skinName && r <= 3) return skinName;
   const e = (card.cardEditionName ?? "").toLowerCase();
   if (r === 6) return "Legendary";
   if (r === 5) {
     if (e.includes("full_art") || e.includes("full art")) return "Full Art";
     if (e.includes("prophecy")) return "Prophecy";
     if (e.includes("eclipse")) return "Eclipse +20%";
+    if (e.includes("action_shot") || e.includes("holo_variant_2")) return "Action Shot";
+    if (e.includes("holo_variant_1")) return "Eclipse";
     return "Special +20%";
   }
-  if (r === 4) return "Four Suits";
+  if (r === 4) {
+    if (e.includes("four_suits") || e.includes("four suits") || e.includes("shiny_variant_1")) {
+      return "Four Suits";
+    }
+    return "Special Variant";
+  }
   if (r === 3) return "Holo";
   if (r === 2) return "Shiny";
   return "Standard";
@@ -202,7 +237,7 @@ export function deriveSetSlugFromEdition(editionName?: string | null): string | 
   if (!editionName) return null;
   const clean = editionName.trim().toLowerCase();
   const match = clean.match(
-    /^([a-z0-9-]+)_(?:standard|shiny|holo|full_art|eclipse|four_suits|prophecy|legendary|base|foil|prism)/,
+    /^([a-z0-9-]+)_(?:standard|shiny|holo|holographic|full_art|eclipse|four_suits|prophecy|action_shot|legendary|mythic|special|variant|base|foil|prism)/,
   );
   if (match && match[1] && match[1] !== "nba" && match[1] !== "common") {
     return match[1];
@@ -398,24 +433,9 @@ export function buildDuplicateAdvice(
       }
 
       const rank = editionRank(card);
-      const exactScrap =
-        options.exactScrapBySlug?.[card.slug.toLowerCase()] ?? options.exactScrapBySlug?.[card.slug];
-      if (
-        card.rarity === "common" &&
-        ((rank >= 5 && keptTotalCount > 0) ||
-          (typeof exactScrap === "number" && exactScrap >= 1000 && keptTotalCount > 0))
-      ) {
+      if (card.rarity === "common" && rank >= 5 && keptTotalCount > 0) {
         if (options.countSpecialEditionsTowardKeep) keptTowardQuota += 1;
         return make("hold", "High-tier special / +20% edition: protected from scrap");
-      }
-      if (
-        card.rarity === "common" &&
-        typeof exactScrap === "number" &&
-        exactScrap >= 1000 &&
-        keptTotalCount === 0
-      ) {
-        keptTowardQuota += 1;
-        return make("keep", `High-value special (${exactScrap.toLocaleString()}E)`);
       }
       const isBoostedFivePlus = (card.powerMultiplier ?? 1) >= 1.045 || rank >= 2;
 
@@ -506,7 +526,9 @@ export function buildDuplicateAdvice(
     const scrapFlagged = advice.filter((a) => a.action === "scrap");
     const setSlug =
       first.rarity === "common"
-        ? sorted.map((c) => deriveSetSlugFromEdition(c.cardEditionName)).find(Boolean) ?? null
+        ? sorted
+            .map((c) => c.cardSet?.slug?.trim().toLowerCase() || deriveSetSlugFromEdition(c.cardEditionName))
+            .find(Boolean) ?? null
         : null;
     const depressedTier =
       first.rarity === "common" && depressed !== null
@@ -567,12 +589,24 @@ export function buildScrapHelperPlan(groups: DuplicateGroup[]): ScrapHelperPlan 
     if (g.setSlug) {
       setCounts.set(g.setSlug, (setCounts.get(g.setSlug) ?? 0) + toScrap.length);
     }
+    const pictureUuids = Array.from(
+      new Set(
+        toScrap
+          .map((a) => {
+            const url = a.card.pictureUrl ?? "";
+            const m = url.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+            return m?.[1] ? m[1].toLowerCase() : null;
+          })
+          .filter((u): u is string => Boolean(u)),
+      ),
+    );
     targets.push({
       playerSlug: g.playerSlug,
       playerName: g.playerName,
       count: toScrap.length,
       allowExcessShiny: toScrap.some((a) => editionRank(a.card) === 2),
       cardSlugs: toScrap.map((a) => a.card.slug),
+      ...(pictureUuids.length > 0 ? { pictureUuids } : {}),
       estimatedEssence: toScrap.reduce((s, a) => s + (a.scrapEssence ?? 0), 0),
       hasEstimates: toScrap.some((a) => a.scrapEssenceEstimated),
     });

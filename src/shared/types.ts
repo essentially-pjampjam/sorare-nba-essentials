@@ -600,6 +600,17 @@ export interface GalleryCard {
   isFirstOwner?: boolean;
   playerAge?: number | null;
   cardEditionName?: string | null;
+  cardSet?: {
+    slug: string;
+    name?: string | null;
+  } | null;
+  skinEdition?: {
+    skin: string | null;
+    skinName?: string | null;
+    variant?: string | null;
+    variantName?: string | null;
+    bonus?: number | null;
+  } | null;
   acquisitionType?: string | null;
   lowestAskCents?: number | null;
   lowestAskCurrency?: Currency;
@@ -1267,6 +1278,8 @@ export type BackgroundRequest =
         teamSlug?: string | null;
         cardEdition?: string | null;
         powerMultiplier?: number | null;
+        skin?: string | null;
+        variantName?: string | null;
       }>;
       /** Optional verified Sorare route to open before showing the HUD (Go actions). */
       targetUrl?: string;
@@ -1462,6 +1475,7 @@ export interface ScrapTargetPlayer {
   count: number;
   allowExcessShiny: boolean;
   cardSlugs: string[];
+  pictureUuids?: string[];
   estimatedEssence: number;
   hasEstimates: boolean;
 }

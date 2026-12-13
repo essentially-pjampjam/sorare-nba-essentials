@@ -232,6 +232,8 @@ export function applyLineupHighlight(
     teamSlug?: string | null;
     cardEdition?: string | null;
     powerMultiplier?: number | null;
+    skin?: string | null;
+    variantName?: string | null;
   }>,
   options?: { targetUrl?: string; autoHighlightFirst?: boolean },
 ): Promise<boolean> {

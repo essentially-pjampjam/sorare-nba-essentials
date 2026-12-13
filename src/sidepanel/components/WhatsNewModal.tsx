@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp8",
+    title: "v3.1.1-exp8: Live skinEdition Sync, /compose-team Auto-Fill Fix, Variant Scrap Protection & Sorare Palette",
+    items: [
+      "Queries Sorare's live NBACard cardSet and skinEdition (skin, variantName, bonus) within the 500 unauthenticated complexity limit, raises Set pagination caps up to 1,500 cards, and bumps gallery_v8 so +15% Four Suits (variant_1), +20% Eclipse, and +20% Action Shot (Franz Wagner variant_2) always keep exact boosts.",
+      "Unblocks /compose-team split-pane Auto-Fill search & MAIN-world fiber stamping (allowing panel sticky <header> search inputs, scanning split-pane pickers without <main>, ignoring infinite-scroll [aria-busy=true] progressbars once cards render, fixing Holo double-count on <video>+--mask-shape, matching interchangeable stacked Common copies by UUID, and preventing cand.power=1.000 from hiding +20%/+15%/+10% badges).",
+      "Fixes Moussa Diabate Four Suits (+15%) and variant scrap protection unconditionally in both Duplicate Advisor and Set Auto-Scrap (plus P.J. Washington slugs and 2000E Standard 4★ scrap eligibility), and aligns UI badge colors everywhere to Sorare's live palette (Violet Legendary, Amber Holo/Special +20%, Cyan Shiny/Four Suits +15%).",
+    ],
+  },
+  {
     version: "3.1.1-exp7",
     title: "v3.1.1-exp7: Unified Video/UUID Auto-Fill & Scrap Matcher, Special Protection & pjampjam Pro Ref",
     items: [

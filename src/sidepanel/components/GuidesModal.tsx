@@ -506,7 +506,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                     <strong className="text-slate-100">Set Squad:</strong> Submit 1 team (16★ cap) in a 10-manager squad. The best 3 teams count toward each stage target; failing resets the squad to stage 1.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Packs &amp; Scrapping:</strong> Keep 2 copies of core starters, protect Shiny (+10%) / Holo (+20%) editions, and scrap surplus base duplicates for Set Essence (Bronze pack = 1,000E).
+                    <strong className="text-slate-100">Packs &amp; Scrapping:</strong> Keep 2 copies of core starters, protect Shiny (+5% / +15%), Holo (+10% / +20%), and Legendary (+30%) editions, and scrap surplus base duplicates for Set Essence (Bronze pack = 1,000E).
                   </li>
                   <li>
                     <strong className="text-slate-100">Divination &amp; Pro Transition:</strong> Seasonal Set editions reset on Divination cycles. Convert Arena/Pro rewards and League Collect Essence into a 4 In-Season + 1 Classic Limited Contender 11★ lineup.
