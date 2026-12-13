@@ -3361,9 +3361,9 @@ import type {
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
       autoOpenedThisRoute = false;
-      if (isNbaSorareUrl(window.location.href)) {
-        checkPendingLineupHud();
-      }
+    }
+    if (isNbaSorareUrl(window.location.href)) {
+      checkPendingLineupHud();
     }
     syncBottomLauncherVisibility(true);
     reportContext();
@@ -4192,6 +4192,21 @@ import type {
       });
   }
 
+  function promoteHostToTopLayer(host: HTMLElement): void {
+    host.setAttribute("popover", "manual");
+    host.style.cssText =
+      "margin:0;padding:0;border:0;background:transparent;overflow:visible;inset:auto;position:fixed;z-index:2147483647;";
+    const h = host as HTMLElement & { showPopover?: () => void; hidePopover?: () => void };
+    try {
+      if (typeof h.showPopover === "function") {
+        if (host.matches(":popover-open")) h.hidePopover?.();
+        h.showPopover();
+      }
+    } catch {
+      // Fallback to z-index positioning when Top-Layer Popover API is unavailable
+    }
+  }
+
   function showLineupChecklist(
     playerNames: string[],
     formatLabel: string,
@@ -4361,12 +4376,23 @@ import type {
     };
     window.addEventListener("keydown", onKeyDown);
 
+    let hudLayerTimer: number | null = null;
+    let hudLayerObserver: MutationObserver | null = null;
+    let hudDisposed = false;
+
     const teardownHud = () => {
+      hudDisposed = true;
       autoFillActive = false;
       pendingAutoResume = false;
       stepBusy = false;
       clearStepTimers();
       clearActiveTileHighlight();
+      if (hudLayerTimer !== null) {
+        clearTimeout(hudLayerTimer);
+        hudLayerTimer = null;
+      }
+      hudLayerObserver?.disconnect();
+      hudLayerObserver = null;
       window.removeEventListener("keydown", onKeyDown);
       if (activeHudCleanup === teardownHud) activeHudCleanup = null;
     };
@@ -4894,6 +4920,32 @@ import type {
     hud.append(hdr, list, footer);
     shadow.append(style, hud);
     document.body.appendChild(host);
+    promoteHostToTopLayer(host);
+
+    if (typeof MutationObserver === "function") {
+      let lastDialogCount = document.querySelectorAll("dialog[open]").length;
+      hudLayerObserver = new MutationObserver(() => {
+        if (hudDisposed || hudLayerTimer !== null) return;
+        hudLayerTimer = window.setTimeout(() => {
+          hudLayerTimer = null;
+          if (hudDisposed || !document.body) return;
+          const dialogCount = document.querySelectorAll("dialog[open]").length;
+          if (!host.isConnected) {
+            document.body.appendChild(host);
+            promoteHostToTopLayer(host);
+          } else if (dialogCount > 0 && dialogCount !== lastDialogCount) {
+            promoteHostToTopLayer(host);
+          }
+          lastDialogCount = dialogCount;
+        }, 120);
+      });
+      hudLayerObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["open"],
+      });
+    }
 
     if (autoHighlightFirst && resolvedSlots[0]) {
       const firstSlot = resolvedSlots[0];
@@ -6373,6 +6425,7 @@ import type {
     hud.append(hdr, safetyBanner, stepPromptEl, list, footer);
     shadow.append(style, hud);
     document.body.appendChild(host);
+    promoteHostToTopLayer(host);
     syncUi();
   }
 

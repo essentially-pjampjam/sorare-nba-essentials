@@ -2988,17 +2988,36 @@ async function handleMessage(
               url: targetUrl ?? buildProPlayUrl(),
             });
           } else {
-            await chrome.storage.local.remove(PENDING_LINEUP_HUD_KEY);
-            void chrome.tabs
-              .sendMessage(activeTab.id, {
-                type: "SHOW_LINEUP_CHECKLIST",
-                playerNames: msg.playerNames,
-                slots: msg.slots,
-                formatLabel: msg.formatLabel,
-                projectedTotal: msg.projectedTotal,
-                autoHighlightFirst,
-              })
-              .catch(() => {});
+            const hudPayload = {
+              type: "SHOW_LINEUP_CHECKLIST" as const,
+              playerNames: msg.playerNames,
+              slots: msg.slots,
+              formatLabel: msg.formatLabel,
+              projectedTotal: msg.projectedTotal,
+              autoHighlightFirst,
+            };
+            let delivered = false;
+            try {
+              await chrome.tabs.sendMessage(activeTab.id, hudPayload);
+              delivered = true;
+            } catch {
+              // Content script may be disconnected after extension reload; inject and retry once.
+              try {
+                if (chrome.scripting?.executeScript) {
+                  await chrome.scripting.executeScript({
+                    target: { tabId: activeTab.id },
+                    files: ["content/sorareDetector.js"],
+                  });
+                  await chrome.tabs.sendMessage(activeTab.id, hudPayload);
+                  delivered = true;
+                }
+              } catch {
+                // Leave PENDING_LINEUP_HUD_KEY staged so checkPendingLineupHud() consumes it on load.
+              }
+            }
+            if (delivered) {
+              await chrome.storage.local.remove(PENDING_LINEUP_HUD_KEY);
+            }
           }
         }
         return { ok: true, data: true };

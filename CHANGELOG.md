@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp4 (2026-12-13)
+
+Fixed:
+- **Honest Submitted-Lineup Matching (`lineupReplacementMath.ts`):** requires genuine player overlap in Pass 1 (`>= 2` shared starters, or `>= 1` in the same contest scope and star cap) and restricts `in_sync` (`Matches Submitted`) strictly to matching starters rather than pairing `0`-overlap unsubmitted / Free Fill entries with unrelated submitted lineups.
+- **Reliable `Apply` Auto-Fill HUD (`sorareDetector.ts`, `background/index.ts`):** promotes `#jamassist-lineup-hud` (and `#jamassist-scrap-hud`) into Chrome's Top Layer (`popover="manual"` + `showPopover()`) so Sorare's Lineup Composer dialogs never hide it, re-promotes/re-attaches when modals open, checks pending HUDs across SPA route changes, and automatically injects `sorareDetector.js` + retries when a Sorare tab wasn't refreshed after reloading the extension.
+
 ## 3.1.2-exp3 (2026-12-13)
 
 Added & Improved:

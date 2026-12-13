@@ -430,6 +430,8 @@ export function analyzePlanReplacements(params: {
     subIdx: number;
     score: number;
     overlapCount: number;
+    sameScope: boolean;
+    sameCap: boolean;
   }
 
   const pairs: PairCandidate[] = [];
@@ -454,7 +456,14 @@ export function analyzePlanReplacements(params: {
         (sameCap ? 20 : 0) +
         (isSolid ? 5 : 0);
 
-      pairs.push({ entryIdx: ei, subIdx: si, score: pairScore, overlapCount });
+      pairs.push({
+        entryIdx: ei,
+        subIdx: si,
+        score: pairScore,
+        overlapCount,
+        sameScope,
+        sameCap,
+      });
     }
   }
 
@@ -466,20 +475,30 @@ export function analyzePlanReplacements(params: {
   const usedEntries = new Set<number>();
   const usedSubs = new Set<number>();
 
-  // Pass 1: strong matches (card overlap >= 1 OR matching contest scope/cap)
+  // Pass 1: genuine lineup matches (2+ shared players OR same contest with >= 1 shared player).
+  // Never pair 0-overlap unsubmitted / Free Fill entries with unrelated submitted lineups!
   for (const p of pairs) {
-    if (p.score < 20) break;
+    if (p.overlapCount < 2 && !(p.overlapCount >= 1 && p.sameScope && p.sameCap)) {
+      continue;
+    }
     if (usedEntries.has(p.entryIdx) || usedSubs.has(p.subIdx)) continue;
     usedEntries.add(p.entryIdx);
     usedSubs.add(p.subIdx);
     matchedSubByEntry.set(p.entryIdx, p.subIdx);
   }
 
-  // Pass 2 (full-overhaul fallback): match remaining Solid entries 1-to-1 against remaining submitted
-  // lineups so a 5-card replacement upgrade still surfaces as a replacement instead of being hidden.
+  // Pass 2 (full-overhaul fallback): only match an unmatched Solid entry against an unmatched
+  // same-contest submitted lineup if that submitted lineup has an urgent injury/0G/Vault issue OR
+  // the Solid entry meaningfully beats it (+2.5 pts) - never match weaker 0-overlap Free Fills.
   for (const p of pairs) {
-    const entryKey = getAllocatedEntryKey(allSuggested[p.entryIdx]);
+    const entry = allSuggested[p.entryIdx];
+    const entryKey = getAllocatedEntryKey(entry);
     if (!solidKeySet.has(entryKey)) continue;
+    if (!p.sameScope || !p.sameCap) continue;
+    const sub = resolvedSubmitted[p.subIdx];
+    const isMeaningfulOverhaul =
+      sub.hasUrgentIssue || entry.lineup.totalScore >= sub.projectedScore + 2.5;
+    if (!isMeaningfulOverhaul) continue;
     if (usedEntries.has(p.entryIdx) || usedSubs.has(p.subIdx)) continue;
     usedEntries.add(p.entryIdx);
     usedSubs.add(p.subIdx);
@@ -629,7 +648,10 @@ export function analyzePlanReplacements(params: {
           : `Move ${sub.displayName} to ${entry.label}`;
       replaceUpgradeCount += 1;
       if (drawerKeySet.has(entryKey)) drawerReplaceCount += 1;
-    } else {
+    } else if (
+      (cardsOut.length === 0 && cardsIn.length === 0 && !contestChanged) ||
+      (cardsOut.length <= 1 && Math.abs(scoreDelta) < 2.5 && !contestChanged)
+    ) {
       status = "in_sync";
       headline = `Matches ${sub.displayName}`;
       if (cardsOut.length === 0 && !contestChanged) {
@@ -641,6 +663,22 @@ export function analyzePlanReplacements(params: {
         );
       }
       inSyncCount += 1;
+    } else {
+      newEntryCount += 1;
+      adviceByEntryKey[entryKey] = {
+        entryKey,
+        status: "new_entry",
+        matchedSubmittedId: null,
+        matchedSubmittedName: null,
+        matchedSubmittedScore: null,
+        scoreDelta: null,
+        contestChanged: false,
+        cardsOut: [],
+        cardsIn: [],
+        reasons: ["Additional lineup not yet submitted"],
+        headline: "New lineup entry",
+      };
+      continue;
     }
 
     adviceByEntryKey[entryKey] = {

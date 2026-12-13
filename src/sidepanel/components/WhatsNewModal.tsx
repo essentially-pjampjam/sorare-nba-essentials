@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp4",
+    title: "v3.1.2-exp4: Apply Window Top-Layer Fix & Honest Submitted Matching",
+    items: [
+      "Fixed Apply sometimes not showing the Auto-Fill All / Fill Next window inside Sorare lineup modals by promoting the HUD to Chrome's Top Layer above dialogs and auto-injecting after extension reloads.",
+      "Fixed unsubmitted Free Fill lineups with 0 overlapping starters falsely showing Matches Submitted.",
+    ],
+  },
+  {
     version: "3.1.2-exp3",
     title: "v3.1.2-exp3: Persistent Compact Craft HUD, Live Snowglobe Advisor & Instant Pick Sync",
     items: [

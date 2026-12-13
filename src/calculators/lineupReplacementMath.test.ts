@@ -446,4 +446,90 @@ describe("analyzePlanReplacements", () => {
     expect(report.hasSubmittedLineups).toBe(false);
     expect(report.adviceByEntryKey[getAllocatedEntryKey(suggested)].status).toBe("new_entry");
   });
+
+  it("never labels 0-overlap Free Fill entries as Matches Submitted just because another lineup shares contest scope/cap", () => {
+    const subChampCards = [
+      makeCard(1, { sorareClassicProjected: 18 }),
+      makeCard(2, { sorareClassicProjected: 18 }),
+      makeCard(3, { sorareClassicProjected: 18 }),
+      makeCard(4, { sorareClassicProjected: 18 }),
+      makeCard(5, { sorareClassicProjected: 18 }),
+    ];
+    const subContenderCards = [
+      makeCard(6, { sorareClassicProjected: 26 }),
+      makeCard(7, { sorareClassicProjected: 26 }),
+      makeCard(8, { sorareClassicProjected: 26 }),
+      makeCard(9, { sorareClassicProjected: 26 }),
+      makeCard(10, { sorareClassicProjected: 26 }),
+    ];
+    const fill1Cards = [makeCard(11), makeCard(12), makeCard(13), makeCard(14), makeCard(15)];
+    const fill2Cards = [makeCard(16), makeCard(17), makeCard(18), makeCard(19), makeCard(20)];
+    const fill3Cards = [makeCard(21), makeCard(22), makeCard(23), makeCard(24), makeCard(25)];
+
+    const subChamp = makeSubmittedLineup(subChampCards, {
+      id: "champ-sub",
+      leaderboardSlug: "nba_in_season_champion_limited",
+      leaderboardName: "In-Season Champion",
+      starCap: 16,
+    });
+    const subContender = makeSubmittedLineup(subContenderCards, {
+      id: "cont-sub",
+      leaderboardSlug: "nba_in_season_contender_limited",
+      leaderboardName: "In-Season Contender",
+      starCap: 11,
+    });
+
+    const exactChampEntry = makeAllocatedEntry(subChampCards, {
+      contestId: "in_season_champion",
+      format: "champion_16",
+      label: "In-Season Champion 16★",
+      entryIndex: 1,
+    });
+    const fillEntry2 = makeAllocatedEntry(fill1Cards, {
+      contestId: "in_season_champion",
+      format: "champion_16",
+      label: "In-Season Champion 16★",
+      entryIndex: 2,
+      tier: "long_shot",
+      isFreeFill: true,
+    });
+    const fillEntry3 = makeAllocatedEntry(fill2Cards, {
+      contestId: "in_season_champion",
+      format: "champion_16",
+      label: "In-Season Champion 16★",
+      entryIndex: 3,
+      tier: "long_shot",
+      isFreeFill: true,
+    });
+    const fillEntry4 = makeAllocatedEntry(fill3Cards, {
+      contestId: "in_season_champion",
+      format: "champion_16",
+      label: "In-Season Champion 16★",
+      entryIndex: 4,
+      tier: "long_shot",
+      isFreeFill: true,
+    });
+
+    const report = analyzePlanReplacements({
+      solidEntries: [exactChampEntry],
+      drawerEntries: [fillEntry2, fillEntry3, fillEntry4],
+      currentLineups: [subChamp, subContender],
+      cards: [...subChampCards, ...subContenderCards, ...fill1Cards, ...fill2Cards, ...fill3Cards],
+      options: {
+        rarityFilter: "limited",
+        projectionSource: "sorare_projected",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: DEFAULT_GAMES,
+        excludeSubmittedCards: false,
+      },
+    });
+
+    expect(report.inSyncCount).toBe(1);
+    expect(report.newEntryCount).toBe(3);
+    expect(report.adviceByEntryKey[getAllocatedEntryKey(exactChampEntry)].status).toBe("in_sync");
+    expect(report.adviceByEntryKey[getAllocatedEntryKey(fillEntry2)].status).toBe("new_entry");
+    expect(report.adviceByEntryKey[getAllocatedEntryKey(fillEntry3)].status).toBe("new_entry");
+    expect(report.adviceByEntryKey[getAllocatedEntryKey(fillEntry4)].status).toBe("new_entry");
+  });
 });
