@@ -406,4 +406,143 @@ describe("CraftTab", () => {
     expect(html).toContain("Rare Bonus");
     expect(html).toContain("Set (Divination)");
   });
+
+  it("renders Snowglobe Decision Advisor verdict, upgrade odds, board avg, and top target", () => {
+    const snap: LiveCraftSnapshot = {
+      rarity: "limited",
+      pageUrl: "https://sorare.com/nba/essence/limited",
+      userSlug: "pjampjam",
+      essenceBalance: 0,
+      activePull: {
+        id: "pull-sg-ui",
+        rarity: "limited",
+        drawType: "standard",
+        drawName: "Standard",
+        drawDescription: null,
+        expiresAt: null,
+        refundAmountInShards: 200,
+        bestQuality: null,
+        bestGameplayTier: null,
+        reshuffled: false,
+        canReshuffle: true,
+        revealCosts: {},
+        cards: [
+          {
+            index: 0,
+            id: "c0",
+            picked: true,
+            fiftyFiftySelected: null,
+            division: null,
+            divisionLabel: null,
+            position: null,
+            countryCode: null,
+            countryName: null,
+            quality: "TIER_5",
+            gameplayTier: "DNP",
+            revealedCard: {
+              slug: "maliq-1",
+              playerSlug: "maliq-brown",
+              playerName: "Maliq Brown",
+              teamSlug: "san-antonio-spurs",
+              teamName: "San Antonio Spurs",
+              positions: ["basketball_forward"],
+              seasonYear: 2026,
+              serialNumber: 100,
+              supply: 1000,
+              averageScore: 1,
+            },
+          },
+          {
+            index: 1,
+            id: "c1",
+            picked: false,
+            fiftyFiftySelected: null,
+            division: null,
+            divisionLabel: null,
+            position: null,
+            countryCode: null,
+            countryName: null,
+            quality: "TIER_1",
+            gameplayTier: "STAR_PLUS",
+            revealedCard: {
+              slug: "donovan-1",
+              playerSlug: "donovan-mitchell",
+              playerName: "Donovan Mitchell",
+              teamSlug: "cleveland-cavaliers",
+              teamName: "Cleveland Cavaliers",
+              positions: ["basketball_guard"],
+              seasonYear: 2026,
+              serialNumber: 200,
+              supply: 1000,
+              averageScore: 43,
+            },
+          },
+          {
+            index: 2,
+            id: "c2",
+            picked: false,
+            fiftyFiftySelected: null,
+            division: null,
+            divisionLabel: null,
+            position: null,
+            countryCode: null,
+            countryName: null,
+            quality: "TIER_2",
+            gameplayTier: "IMPACT",
+            revealedCard: {
+              slug: "mikal-1",
+              playerSlug: "mikal-bridges",
+              playerName: "Mikal Bridges",
+              teamSlug: "new-york-knicks",
+              teamName: "New York Knicks",
+              positions: ["basketball_forward"],
+              seasonYear: 2026,
+              serialNumber: 300,
+              supply: 1000,
+              averageScore: 31,
+            },
+          },
+        ],
+      },
+      clueBalances: [],
+      promoEvent: {
+        slug: "wntr-shuffle-nba",
+        name: "WNTR SHUFFLE",
+        endDate: new Date(Date.now() + 86_400_000).toISOString(),
+        rarities: "all",
+      },
+      scannedAt: Date.now(),
+    };
+    const analysis = evaluateLiveCraftBoard(POOL_PLAYERS, snap);
+    const liveCraft: LiveCraftOverlayPayload = {
+      snapshot: snap,
+      analysis,
+      currency: "USD",
+      poolStatus: "ready",
+      poolCount: POOL_PLAYERS.length,
+      pricedCount: 2,
+      updatedAt: Date.now(),
+    };
+
+    const html = renderToStaticMarkup(
+      <CraftTab
+        craftPool={CRAFT_POOL}
+        rarity="limited"
+        currency="USD"
+        isLoading={false}
+        isPricing={false}
+        collectionNeedSlugs={new Set()}
+        liveCraft={liveCraft}
+        onSyncLiveCraft={() => {}}
+        onLoadPool={() => {}}
+        onPriceTopCandidates={() => {}}
+      />,
+    );
+
+    expect(html).toContain("Use Snowglobe");
+    expect(html).toContain("Upgrade Odds");
+    expect(html).toContain("Donovan Mitchell");
+    expect(html).toContain("50.0%");
+    expect(html).toContain("UPGRADE");
+  });
 });

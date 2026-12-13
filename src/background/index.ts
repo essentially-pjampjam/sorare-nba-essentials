@@ -1630,6 +1630,24 @@ async function buildLiveCraftOverlayPayload(args: {
       updatedAt: Date.now(),
     };
     broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+    if (args.tabId === undefined && chrome.tabs?.query) {
+      const craftTabs = await chrome.tabs
+        .query({
+          url: [
+            "https://sorare.com/nba/essence*",
+            "https://sorare.com/*/nba/essence*",
+          ],
+        })
+        .catch(() => []);
+      for (const t of craftTabs) {
+        if (t.id !== undefined && extractCraftRarityFromTabUrl(t.url) === rarity) {
+          chrome.tabs.sendMessage(t.id, {
+            type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+            payload,
+          }).catch(() => {});
+        }
+      }
+    }
     return payload;
   }
 

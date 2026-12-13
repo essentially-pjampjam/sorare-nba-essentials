@@ -168,6 +168,7 @@ import type {
   let craftBadgeRafId: number | null = null;
   let craftMoveAnnounceTimer: number | null = null;
   let craftCountdownTimer: number | null = null;
+  let craftClickPollTimer: number | null = null;
   let craftHudHostEl: HTMLDivElement | null = null;
   let craftHudShadowRoot: ShadowRoot | null = null;
   let craftBadgeHostEl: HTMLDivElement | null = null;
@@ -3435,6 +3436,19 @@ import type {
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) reportEssenceFast();
     });
+    document.addEventListener(
+      "click",
+      () => {
+        if (!isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+        if (craftClickPollTimer !== null) window.clearTimeout(craftClickPollTimer);
+        craftClickPollTimer = window.setTimeout(() => {
+          craftClickPollTimer = null;
+          lastCraftPollAt = 0;
+          pollLiveCraftAnalysis(false);
+        }, 280);
+      },
+      true,
+    );
   }
   if (typeof window.setInterval === "function") {
     window.setInterval(() => {
@@ -6459,6 +6473,9 @@ import type {
   function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
     if (!isContextValid() || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
     const now = Date.now();
+    if (craftOverlayPollInFlight && now - lastCraftPollAt > 6000) {
+      craftOverlayPollInFlight = false;
+    }
     if (!forceRefreshPool && (craftOverlayPollInFlight || now - lastCraftPollAt < 900)) return;
     craftOverlayPollInFlight = true;
     lastCraftPollAt = now;
@@ -6501,7 +6518,7 @@ import type {
       ch: payload.snapshot?.chestsByRarity,
       es: payload.snapshot?.essenceBalance,
       pp: payload.analysis?.postPick
-        ? `${payload.analysis.postPick.refundVerdict}:${payload.analysis.postPick.refundPct}:${payload.analysis.postPick.refundEssence}:${payload.analysis.postPick.reshuffleVerdict}:${payload.analysis.postPick.pickedFloorCents}`
+        ? `${payload.analysis.postPick.primaryAction ?? ""}:${payload.analysis.postPick.refundVerdict}:${payload.analysis.postPick.refundPct}:${payload.analysis.postPick.refundEssence}:${payload.analysis.postPick.reshuffleVerdict}:${payload.analysis.postPick.snowglobeUpgradeChancePct ?? ""}:${payload.analysis.postPick.snowglobeAlreadyUsed ? 1 : 0}:${payload.analysis.postPick.snowglobePoolCount ?? 0}:${payload.analysis.postPick.pickedPlayerName}:${payload.analysis.postPick.pickedFloorCents ?? ""}`
         : null,
       err: payload.error,
       slots: payload.analysis?.slots.map(
@@ -6519,7 +6536,7 @@ import type {
     ) {
       craftOverlayFocusedSlot = null;
     }
-    if (sig !== lastCraftPayloadSig || !craftHudHostEl) {
+    if (sig !== lastCraftPayloadSig || !craftHudHostEl || !craftHudHostEl.isConnected) {
       lastCraftPayloadSig = sig;
       if (craftOverlayDragging) {
         craftRenderDeferredDuringDrag = true;
@@ -6545,7 +6562,7 @@ import type {
       craftOverlayPayload = null;
     }
     lastCraftOverlayRarity = routeRarity;
-    if (!craftHudHostEl || craftOverlayPayload === null) {
+    if (!craftHudHostEl || !craftHudHostEl.isConnected || craftOverlayPayload === null) {
       renderLiveCraftOverlay();
     }
     pollLiveCraftAnalysis(false);
@@ -6719,9 +6736,17 @@ import type {
   function renderLiveCraftOverlay(): void {
     if (!document.body || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
 
+    if (craftHudHostEl && !craftHudHostEl.isConnected) {
+      craftHudHostEl = null;
+      craftHudShadowRoot = null;
+    }
+
     if (!craftHudHostEl || !craftHudShadowRoot) {
       const host = document.createElement("div");
       host.id = "jamassist-craft-hud";
+      host.setAttribute("popover", "manual");
+      host.style.cssText =
+        "margin:0;padding:0;border:0;background:transparent;overflow:visible;inset:auto;position:fixed;z-index:2147483647;";
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent = `
@@ -6741,29 +6766,30 @@ import type {
         }
         .craft-hud {
           position: fixed;
-          top: 72px;
-          right: 16px;
-          width: 332px;
-          max-height: calc(100vh - 94px);
-          z-index: 2147483646;
+          top: 68px;
+          right: 14px;
+          width: 296px;
+          max-width: calc(100vw - 24px);
+          max-height: calc(100vh - 88px);
+          z-index: 2147483647;
           display: flex;
           flex-direction: column;
-          border-radius: 16px;
+          border-radius: 14px;
           border: 1px solid rgba(255, 255, 255, 0.14);
-          background: linear-gradient(180deg, rgba(20, 23, 31, 0.94) 0%, rgba(11, 14, 21, 0.97) 100%);
+          background: linear-gradient(180deg, rgba(18, 22, 31, 0.94) 0%, rgba(10, 13, 20, 0.97) 100%);
           box-shadow:
             inset 0 1px 0 rgba(255, 255, 255, 0.14),
-            0 20px 48px -12px rgba(0, 0, 0, 0.82);
+            0 18px 42px -12px rgba(0, 0, 0, 0.85);
           backdrop-filter: blur(18px) saturate(145%);
           -webkit-backdrop-filter: blur(18px) saturate(145%);
           color: #f1f5f9;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
-          font-size: 11px;
+          font-size: 10.5px;
           overflow: hidden;
         }
         .craft-hud.collapsed {
           width: auto;
-          max-width: 270px;
+          max-width: 256px;
           border-radius: 999px;
         }
         .hdr {
@@ -6771,7 +6797,7 @@ import type {
           align-items: center;
           justify-content: space-between;
           gap: 6px;
-          padding: 9px 10px;
+          padding: 7px 9px;
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
           background: rgba(255, 255, 255, 0.025);
         }
@@ -6838,10 +6864,10 @@ import type {
         .icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
         .body {
           overflow-y: auto;
-          padding: 9px 10px;
+          padding: 8px 9px;
           display: flex;
           flex-direction: column;
-          gap: 8px;
+          gap: 6px;
         }
         .pill-row { display: flex; flex-wrap: wrap; gap: 4px; }
         .chip {
@@ -6889,8 +6915,18 @@ import type {
           border-color: rgba(52, 211, 153, 0.45);
           background: rgba(16, 185, 129, 0.12);
         }
+        .callout.globe {
+          border-color: rgba(167, 139, 250, 0.55);
+          background: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(245, 158, 11, 0.14));
+        }
+        .callout.refund {
+          border-color: rgba(56, 189, 248, 0.5);
+          background: rgba(14, 165, 233, 0.14);
+        }
         .callout-title { font-size: 10.5px; font-weight: 700; color: #fde68a; }
         .callout.post .callout-title { color: #a7f3d0; }
+        .callout.globe .callout-title { color: #ede9fe; }
+        .callout.refund .callout-title { color: #bae6fd; }
         .callout-sub { font-size: 9.5px; color: #e2e8f0; line-height: 1.3; }
         .slot-bar {
           display: flex;
@@ -7023,6 +7059,24 @@ import type {
       document.body.appendChild(host);
       craftHudHostEl = host;
       craftHudShadowRoot = shadow;
+    }
+
+    // Re-promote above any newly opened Sorare modal dialog (Top Layer) without losing state
+    if (craftHudHostEl) {
+      const hostWithPopover = craftHudHostEl as HTMLDivElement & {
+        showPopover?: () => void;
+        hidePopover?: () => void;
+      };
+      try {
+        if (typeof hostWithPopover.showPopover === "function") {
+          if (craftHudHostEl.matches(":popover-open")) {
+            hostWithPopover.hidePopover?.();
+          }
+          hostWithPopover.showPopover();
+        }
+      } catch {
+        // Fallback z-index positioning when top-layer Popover API is unavailable
+      }
     }
 
     const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
@@ -7319,71 +7373,179 @@ import type {
     }
 
     if (analysis) {
-      // Post-pick verdict banner & revealed board
+      // Post-pick verdict banner & Snowglobe Decision Matrix
       if (analysis.mode === "post_pick" && analysis.postPick) {
         const pp = analysis.postPick;
         const box = document.createElement("div");
-        box.className = "callout post";
+        box.className =
+          pp.primaryAction === "USE_SNOWGLOBE"
+            ? "callout globe"
+            : pp.primaryAction === "REFUND_ESSENCE"
+              ? "callout refund"
+              : "callout post";
         const ct = document.createElement("div");
         ct.className = "callout-title";
-        ct.textContent = `Picked: ${pp.pickedPlayerName}${pp.pickedTeamName ? ` (${pp.pickedTeamName})` : ""}`;
+        const actionHeadline =
+          pp.primaryActionLabel ??
+          `Picked: ${pp.pickedPlayerName}${pp.pickedTeamName ? ` (${pp.pickedTeamName})` : ""}`;
+        const pickedMetaParts = [
+          pp.pickedStars ? `${pp.pickedStars}★` : null,
+          pp.pickedL10 !== null ? `L10 ${pp.pickedL10}` : null,
+          pp.pickedFloorCents !== null ? formatCraftMoney(pp.pickedFloorCents, currency) : null,
+        ].filter(Boolean);
+        ct.textContent = `${actionHeadline}${pickedMetaParts.length > 0 ? ` · ${pickedMetaParts.join(" · ")}` : ""}`;
         const cs = document.createElement("div");
         cs.className = "callout-sub";
-        cs.textContent = formatHudPostPickVerdictLine(pp, currency, reshuffleEventLabel);
+        cs.textContent = pp.primaryActionReason ?? formatHudPostPickVerdictLine(pp, currency, reshuffleEventLabel);
         box.append(ct, cs);
         body.appendChild(box);
 
-        // Revealed board cards (picked + missed cards eligible for reshuffle)
-        const revealedSlots = analysis.slots
-          .filter((s) => s.revealedCard !== null)
-          .sort((a, b) => {
-            if (a.status === "picked" && b.status !== "picked") return -1;
-            if (b.status === "picked" && a.status !== "picked") return 1;
-            return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
-          });
-        if (revealedSlots.length > 0) {
+        if ((pp.snowglobePoolCount ?? 0) > 0) {
+          const sgKpis = document.createElement("div");
+          sgKpis.className = "kpi-grid";
+          const addSgKpi = (lbl: string, val: string, cls = "") => {
+            const k = document.createElement("div");
+            k.className = "kpi";
+            const l = document.createElement("div");
+            l.className = "kpi-lbl";
+            l.textContent = lbl;
+            const v = document.createElement("div");
+            v.className = `kpi-val${cls ? ` ${cls}` : ""}`;
+            v.textContent = val;
+            k.append(l, v);
+            sgKpis.appendChild(k);
+          };
+          addSgKpi(
+            pp.snowglobeAlreadyUsed ? "Used" : "Upgrade",
+            pp.snowglobeAlreadyUsed
+              ? "Shuffled"
+              : `${(pp.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`,
+            pp.snowglobeAlreadyUsed
+              ? ""
+              : (pp.snowglobeUpgradeChancePct ?? 0) >= 50
+                ? "green"
+                : "gold",
+          );
+          const avgTxt = [
+            pp.snowglobeAvgStars !== null && pp.snowglobeAvgStars !== undefined
+              ? `${pp.snowglobeAvgStars.toFixed(1)}★`
+              : null,
+            pp.snowglobeAvgL10 !== null && pp.snowglobeAvgL10 !== undefined
+              ? `L${Math.round(pp.snowglobeAvgL10)}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" ");
+          addSgKpi("Globe Avg", avgTxt || "--");
+          const bestHit = pp.snowglobeBestTarget;
+          addSgKpi(
+            "Best Hit",
+            bestHit
+              ? `${bestHit.playerName.split(" ").slice(-1)[0]} ${(bestHit.hitChancePct).toFixed(0)}%`
+              : "--",
+            "gold",
+          );
+          body.appendChild(sgKpis);
+        }
+
+        // Remaining snowglobe board targets (sorted best -> worst) + picked status
+        const topTargets = pp.snowglobeTopTargets ?? [];
+        if (topTargets.length > 0) {
           const revSec = document.createElement("div");
           revSec.className = "sec";
           const revHdr = document.createElement("div");
           revHdr.className = "sec-hdr";
           const rLeft = document.createElement("span");
-          rLeft.textContent = "Revealed Board";
+          rLeft.textContent = pp.snowglobeAlreadyUsed
+            ? "Missed Board Cards"
+            : `Snowglobe Targets (${pp.snowglobePoolCount ?? topTargets.length})`;
           const rRight = document.createElement("span");
-          rRight.textContent = `${revealedSlots.length} cards`;
+          rRight.textContent = `${(pp.snowglobePerCardChancePct ?? 0).toFixed(1)}% each`;
           revHdr.append(rLeft, rRight);
           revSec.appendChild(revHdr);
 
-          for (const s of revealedSlots.slice(0, 6)) {
-            const rc = s.revealedCard;
-            if (!rc) continue;
+          for (const t of topTargets.slice(0, 5)) {
             const r = document.createElement("div");
             r.className = "row";
             const rl = document.createElement("div");
             rl.className = "row-left";
+            const dot = document.createElement("span");
+            dot.className = "dot";
+            dot.style.backgroundColor = t.betterThanPicked ? "#34d399" : "#64748b";
             const nc = document.createElement("div");
             nc.className = "name-col";
             const nm = document.createElement("div");
             nm.className = "name";
-            const tierPrefix = s.gameplayTier ? `${CRAFT_TIER_SHORT[s.gameplayTier] ?? ""} ` : "";
-            nm.textContent = `${tierPrefix}${rc.playerName}${s.status === "picked" ? " (Picked)" : ""}`;
+            nm.textContent = `${t.starCost}★ ${t.playerName}`;
             const mt = document.createElement("div");
             mt.className = "meta";
             mt.textContent = [
-              rc.teamName ?? "",
-              rc.averageScore !== null ? `L10 ${rc.averageScore}` : "",
-              s.status === "eliminated_5050" ? "50/50 Cut" : "",
+              t.teamAbbr ?? "",
+              t.l10 !== null ? `L10 ${t.l10}` : "",
+              t.floorCents !== null ? formatCraftMoney(t.floorCents, currency) : "",
             ]
               .filter(Boolean)
               .join(" • ");
             nc.append(nm, mt);
-            rl.appendChild(nc);
+            rl.append(dot, nc);
             const tag = document.createElement("span");
-            tag.className = `pct${s.status === "picked" ? " green" : ""}`;
-            tag.textContent = s.status === "picked" ? "PICKED" : `#${s.index + 1}`;
+            tag.className = `pct${t.betterThanPicked ? " green" : ""}`;
+            tag.textContent = `${t.hitChancePct.toFixed(1)}%`;
             r.append(rl, tag);
             revSec.appendChild(r);
           }
           body.appendChild(revSec);
+        } else {
+          const revealedSlots = analysis.slots
+            .filter((s) => s.revealedCard !== null)
+            .sort((a, b) => {
+              if (a.status === "picked" && b.status !== "picked") return -1;
+              if (b.status === "picked" && a.status !== "picked") return 1;
+              return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
+            });
+          if (revealedSlots.length > 0) {
+            const revSec = document.createElement("div");
+            revSec.className = "sec";
+            const revHdr = document.createElement("div");
+            revHdr.className = "sec-hdr";
+            const rLeft = document.createElement("span");
+            rLeft.textContent = "Revealed Board";
+            const rRight = document.createElement("span");
+            rRight.textContent = `${revealedSlots.length} cards`;
+            revHdr.append(rLeft, rRight);
+            revSec.appendChild(revHdr);
+
+            for (const s of revealedSlots.slice(0, 5)) {
+              const rc = s.revealedCard;
+              if (!rc) continue;
+              const r = document.createElement("div");
+              r.className = "row";
+              const rl = document.createElement("div");
+              rl.className = "row-left";
+              const nc = document.createElement("div");
+              nc.className = "name-col";
+              const nm = document.createElement("div");
+              nm.className = "name";
+              const tierPrefix = s.gameplayTier ? `${CRAFT_TIER_SHORT[s.gameplayTier] ?? ""} ` : "";
+              nm.textContent = `${tierPrefix}${rc.playerName}${s.status === "picked" ? " (Picked)" : ""}`;
+              const mt = document.createElement("div");
+              mt.className = "meta";
+              mt.textContent = [
+                rc.teamName ?? "",
+                rc.averageScore !== null ? `L10 ${rc.averageScore}` : "",
+              ]
+                .filter(Boolean)
+                .join(" • ");
+              nc.append(nm, mt);
+              rl.appendChild(nc);
+              const tag = document.createElement("span");
+              tag.className = `pct${s.status === "picked" ? " green" : ""}`;
+              tag.textContent = s.status === "picked" ? "PICKED" : `#${s.index + 1}`;
+              r.append(rl, tag);
+              revSec.appendChild(r);
+            }
+            body.appendChild(revSec);
+          }
         }
       }
 
@@ -7394,7 +7556,8 @@ import type {
             ? analysis.slots.find((s) => s.index === craftOverlayFocusedSlot && s.status === "selectable") ?? null
             : null;
 
-        // Best Slot Callout when clues differentiate cards
+        // Compact 1-line Recommended Action Callout (Best Card or Next Best Clue)
+        const recClue = analysis.clueAdvice.find((c) => !c.used && c.verdict === "RECOMMENDED");
         if (
           analysis.mode === "active_draw" &&
           analysis.slotsDifferentiated &&
@@ -7407,7 +7570,7 @@ import type {
             const ct = document.createElement("div");
             ct.className = "callout-title";
             const tagParts = [
-              `Best Card: #${bestSlot.index + 1}`,
+              `Pick Card #${bestSlot.index + 1}`,
               bestSlot.divisionLabel ?? bestSlot.division ?? "",
               bestSlot.position ? CRAFT_POS_SHORT[bestSlot.position] ?? "" : "",
             ].filter(Boolean);
@@ -7415,12 +7578,23 @@ import type {
             const cs = document.createElement("div");
             cs.className = "callout-sub";
             const topHit = bestSlot.topPlayers[0]
-              ? `Top hit: ${bestSlot.topPlayers[0].playerName} (${bestSlot.topPlayers[0].probabilityPct.toFixed(1)}%)`
+              ? `Top: ${bestSlot.topPlayers[0].playerName} (${bestSlot.topPlayers[0].probabilityPct.toFixed(1)}%)`
               : "";
-            cs.textContent = `5★ GOAT: ${bestSlot.goatPct.toFixed(1)}% • 4★+: ${bestSlot.starPlusPct.toFixed(1)}%${topHit ? ` • ${topHit}` : ""}`;
+            cs.textContent = `5★ ${bestSlot.goatPct.toFixed(1)}% • 4★+ ${bestSlot.starPlusPct.toFixed(1)}%${topHit ? ` • ${topHit}` : ""}`;
             box.append(ct, cs);
             body.appendChild(box);
           }
+        } else if (recClue) {
+          const box = document.createElement("div");
+          box.className = "callout";
+          const ct = document.createElement("div");
+          ct.className = "callout-title";
+          ct.textContent = `Suggested Clue: ${recClue.label}${recClue.canUseFreeClues ? ` (${recClue.clueBalance}/${recClue.clueCost} free)` : ""}`;
+          const cs = document.createElement("div");
+          cs.className = "callout-sub";
+          cs.textContent = recClue.reason;
+          box.append(ct, cs);
+          body.appendChild(box);
         }
 
         // Card Slot Selector Chips (during active draw)
@@ -7512,7 +7686,7 @@ import type {
               : "No matching teams in pool.";
           teamSec.appendChild(empty);
         } else {
-          for (const t of activeTeams.slice(0, 5)) {
+          for (const t of activeTeams.slice(0, 3)) {
             const r = document.createElement("div");
             r.className = "row";
             const rl = document.createElement("div");
@@ -7562,7 +7736,7 @@ import type {
               : "No matching players.";
           playerSec.appendChild(empty);
         } else {
-          for (const p of activePlayers.slice(0, 5)) {
+          for (const p of activePlayers.slice(0, 3)) {
             const r = document.createElement("div");
             r.className = "row";
             const rl = document.createElement("div");

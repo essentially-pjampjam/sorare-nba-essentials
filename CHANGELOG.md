@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp3 (2026-12-13)
+
+Added & Improved:
+- **Snowglobe Decision Advisor & Compact Post-Pick Layout (`liveCraftMath.ts`, `CraftTab.tsx`, `sorareDetector.ts`, `types.ts`):** models post-pick Snowglobe/Reshuffle EV with exact per-card equal hit odds (`11.1%` on 9 cards), overall `Upgrade Odds`, `Globe Avg` (`★` & `L10`), `Top Target`, sorted upgrade/missed board cards, 20% refund floor safety net, and clear `Use Snowglobe` / `Claim <Player>` / `Return & Get +200E` recommendations even before market floor prices load; reorganizes `CraftTab` with the Hero Verdict & Snowglobe Advisor upfront and manual clue filters collapsed during post-pick reviews.
+- **Persistent Top-Layer Craft HUD & Live Pick/Snowglobe Auto-Sync (`sorareDetector.ts`, `craftScanner.ts`, `background/index.ts`, `App.tsx`):** promotes the on-page Craft Advisor HUD via Top-Layer `popover="manual"` + `isConnected` auto-reattach & `6s` stale-flight recovery so Sorare craft modals/transitions never hide it; shrinks the HUD to a compact `296px` action-first card; adds fast `280ms` click sync, `2s` live polling while viewing `Craft`, broader Apollo `pulledCards`/`card`/`pickedCard` & DOM post-pick/Snowglobe reveal fallback, and bidirectional background pushes.
+
 ## 3.1.2-exp2 (2026-12-13)
 
 Added & Improved:

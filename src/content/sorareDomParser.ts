@@ -2837,6 +2837,9 @@ export function formatHudPostPickVerdictLine(
     return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
   };
   const refundPrefix = `${pp.refundPct}% Refund (+${pp.refundEssence}E)`;
+  if (pp.primaryActionLabel && pp.primaryActionReason) {
+    return `${pp.primaryActionLabel} (${refundPrefix}): ${pp.primaryActionReason}`;
+  }
   const refundTxt =
     pp.refundVerdict === "REFUND"
       ? `${refundPrefix}: REFUND (floor ${fmtMoney(pp.pickedFloorCents)} < ${fmtMoney(pp.refundBreakEvenCents)})`

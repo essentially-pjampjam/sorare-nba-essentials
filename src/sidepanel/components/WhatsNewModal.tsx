@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp3",
+    title: "v3.1.2-exp3: Persistent Compact Craft HUD, Live Snowglobe Advisor & Instant Pick Sync",
+    items: [
+      "Fixed the on-page Live Craft Advisor disappearing behind Sorare modals (Top-Layer promotion + auto-reattach) and trimmed it into a compact 296px card synced on every click and 2s poll.",
+      "Added a full Snowglobe Decision Advisor for Post-Pick & WNTR Shuffle draws: calculates your exact per-card odds (e.g. 11.1%), Upgrade Odds, Globe Avg stars/L10, Best Hit target, and 20% refund floor safety net to advise Use Snowglobe vs Claim Player vs Return & Get +200E.",
+      "Reorganized the Craft panel so the live verdict banner, Snowglobe matrix, and clue recommendations stay upfront while manual filter dropdowns tuck cleanly underneath.",
+    ],
+  },
+  {
     version: "3.1.2-exp2",
     title: "v3.1.2-exp2: Suggested Lineup Replacement Warnings & Instant Live XP Sync",
     items: [

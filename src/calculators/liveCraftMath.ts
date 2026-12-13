@@ -24,6 +24,7 @@ import type {
   LiveCraftRuledOutTeam,
   LiveCraftSlotAnalysis,
   LiveCraftSnapshot,
+  LiveCraftSnowglobeTarget,
   LiveCraftTeamOdds,
   NbaDivision,
   NbaGameplayTier,
@@ -69,6 +70,32 @@ function round1(n: number): number {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+function estimateStarsFromL10(l10: number | null): number | null {
+  if (l10 === null || !Number.isFinite(l10)) return null;
+  if (l10 >= 46) return 5;
+  if (l10 >= 41) return 4.5;
+  if (l10 >= 36) return 4;
+  if (l10 >= 32) return 3.5;
+  if (l10 >= 27) return 3;
+  if (l10 >= 22) return 2.5;
+  if (l10 >= 16) return 2;
+  if (l10 >= 10) return 1.5;
+  return 1;
+}
+
+function gameplayTierFromStars(stars: number | null): NbaGameplayTier | null {
+  if (stars === null || !Number.isFinite(stars)) return null;
+  if (stars >= 5) return "GOAT";
+  if (stars >= 4.5) return "STAR_PLUS";
+  if (stars >= 4) return "STAR";
+  if (stars >= 3.5) return "IMPACT_PLUS";
+  if (stars >= 3) return "IMPACT";
+  if (stars >= 2.5) return "ROSTER_PLUS";
+  if (stars >= 2) return "ROSTER";
+  if (stars >= 1.5) return "DNP_PLUS";
+  return "DNP";
 }
 
 function playerSupplyWeight(player: CraftPoolPlayer): number {
@@ -532,7 +559,8 @@ export function evaluateLiveCraftBoard(
 
   const cards: LiveCraftCard[] = pull?.cards ?? [];
   const hasCards = cards.length > 0;
-  const hasPickedCard = hasCards && cards.some((c) => c.picked);
+  const revealedCardCount = hasCards ? cards.filter((c) => c.revealedCard !== null).length : 0;
+  const hasPickedCard = hasCards && (cards.some((c) => c.picked) || revealedCardCount >= 2);
   const fiftyFiftyActive = hasCards && cards.some((c) => c.fiftyFiftySelected === true);
   const bestGameplayTier: NbaGameplayTier | null =
     pull?.bestGameplayTier ??
@@ -1276,29 +1304,154 @@ export function evaluateLiveCraftBoard(
   // Post-Pick Refund & Snowglobe Reshuffle Analysis
   let postPick: LiveCraftPostPickSummary | null = null;
   if (mode === "post_pick") {
-    const pickedCard = cards.find((c) => c.picked);
+    const pickedCard =
+      cards.find((c) => c.picked) ??
+      cards.find((c) => c.revealedCard !== null && (!fiftyFiftyActive || c.fiftyFiftySelected === true)) ??
+      cards.find((c) => c.revealedCard !== null);
     if (pickedCard) {
       const pickedRev = pickedCard.revealedCard;
       const pickedSlug = pickedRev?.playerSlug ?? "";
       const matchedPicked = pickedSlug ? indexedBySlug.get(pickedSlug) ?? null : null;
       const pickedFloorCents = matchedPicked?.player.floorCents ?? null;
       const pickedL10 = pickedRev?.averageScore ?? matchedPicked?.player.averageL10 ?? null;
+      const pickedStars =
+        matchedPicked?.starCost ??
+        (pickedCard.gameplayTier ? NBA_GAMEPLAY_TIER_META[pickedCard.gameplayTier].stars : null) ??
+        estimateStarsFromL10(pickedL10);
+      const pickedGameplayTier =
+        pickedCard.gameplayTier ??
+        matchedPicked?.gameplayTier ??
+        gameplayTierFromStars(pickedStars);
       const pickedQuestLabels = matchedPicked?.questLabels ?? [];
 
       // Collect missed cards on the eligible reshuffle board (respects 50/50 if active)
       const boardCards = cards.filter((c) => !fiftyFiftyActive || c.fiftyFiftySelected === true);
+      const remainingBoardCards = boardCards.filter((c) => c.index !== pickedCard.index);
+      const poolCount = remainingBoardCards.length;
+      const perCardChancePct = poolCount > 0 ? round1(100 / poolCount) : 0;
+
+      interface ResolvedBoardTarget {
+        playerName: string;
+        playerSlug: string;
+        teamAbbr: string | null;
+        starCost: number;
+        gameplayTier: NbaGameplayTier | null;
+        l10: number | null;
+        floorCents: number | null;
+        betterThanPicked: boolean;
+        worseThanPicked: boolean;
+      }
+
+      const resolvedRemaining: ResolvedBoardTarget[] = [];
       const missedFloors: number[] = [];
       let allBoardFloorsKnown = pickedFloorCents !== null;
-      for (const bc of boardCards) {
-        if (bc.index === pickedCard.index) continue;
-        const mSlug = bc.revealedCard?.playerSlug ?? "";
-        const mFloor = mSlug ? indexedBySlug.get(mSlug)?.player.floorCents ?? null : null;
+
+      for (const bc of remainingBoardCards) {
+        const rev = bc.revealedCard;
+        const slug = rev?.playerSlug ?? "";
+        const matched = slug ? indexedBySlug.get(slug) ?? null : null;
+        const mFloor = matched?.player.floorCents ?? null;
         if (mFloor !== null) {
           missedFloors.push(mFloor);
         } else {
           allBoardFloorsKnown = false;
         }
+        const mL10 = rev?.averageScore ?? matched?.player.averageL10 ?? null;
+        const mStars =
+          matched?.starCost ??
+          (bc.gameplayTier ? NBA_GAMEPLAY_TIER_META[bc.gameplayTier].stars : null) ??
+          estimateStarsFromL10(mL10) ??
+          1;
+        const mTier = bc.gameplayTier ?? matched?.gameplayTier ?? gameplayTierFromStars(mStars);
+        const canonicalTeam = rev?.teamSlug ? canonicalizeNbaTeamSlug(rev.teamSlug) : null;
+        const mAbbr =
+          matched?.teamAbbr ??
+          (canonicalTeam ? NBA_TEAM_META[canonicalTeam]?.abbr ?? null : null);
+
+        let betterThanPicked = false;
+        let worseThanPicked = false;
+        if (mFloor !== null && pickedFloorCents !== null) {
+          betterThanPicked = mFloor > pickedFloorCents;
+          worseThanPicked = mFloor < pickedFloorCents;
+        } else if (pickedStars !== null) {
+          const starDiff = mStars - pickedStars;
+          if (starDiff >= 0.45) {
+            betterThanPicked = true;
+          } else if (starDiff <= -0.45) {
+            worseThanPicked = true;
+          } else if (mL10 !== null && pickedL10 !== null) {
+            if (mL10 > pickedL10 + 1) betterThanPicked = true;
+            else if (mL10 < pickedL10 - 1) worseThanPicked = true;
+          }
+        } else if (mL10 !== null && pickedL10 !== null) {
+          betterThanPicked = mL10 > pickedL10 + 1;
+          worseThanPicked = mL10 < pickedL10 - 1;
+        }
+
+        resolvedRemaining.push({
+          playerName: rev?.playerName ?? matched?.player.playerName ?? `Card #${bc.index + 1}`,
+          playerSlug: slug || `slot-${bc.index}`,
+          teamAbbr: mAbbr,
+          starCost: mStars,
+          gameplayTier: mTier,
+          l10: mL10,
+          floorCents: mFloor,
+          betterThanPicked,
+          worseThanPicked,
+        });
       }
+
+      const sortedTargets = [...resolvedRemaining].sort((a, b) => {
+        if (a.floorCents !== null && b.floorCents !== null && a.floorCents !== b.floorCents) {
+          return b.floorCents - a.floorCents;
+        }
+        if (Math.abs(a.starCost - b.starCost) > 0.05) {
+          return b.starCost - a.starCost;
+        }
+        return (b.l10 ?? -1) - (a.l10 ?? -1);
+      });
+
+      const snowglobeTopTargets: LiveCraftSnowglobeTarget[] = sortedTargets
+        .slice(0, 5)
+        .map((t) => ({
+          playerName: t.playerName,
+          playerSlug: t.playerSlug,
+          teamAbbr: t.teamAbbr,
+          starCost: t.starCost,
+          gameplayTier: t.gameplayTier,
+          l10: t.l10,
+          floorCents: t.floorCents,
+          hitChancePct: perCardChancePct,
+          betterThanPicked: t.betterThanPicked,
+        }));
+      const snowglobeBestTarget = snowglobeTopTargets[0] ?? null;
+
+      const upgradeCount = resolvedRemaining.filter((r) => r.betterThanPicked).length;
+      const downgradeCount = resolvedRemaining.filter((r) => r.worseThanPicked).length;
+      const starPlusCount = resolvedRemaining.filter((r) => r.starCost >= 4.0).length;
+      const keyPlusCount = resolvedRemaining.filter((r) => r.starCost >= 3.0).length;
+      const snowglobeUpgradeChancePct =
+        poolCount > 0 ? round1((upgradeCount / poolCount) * 100) : 0;
+      const snowglobeDowngradeChancePct =
+        poolCount > 0 ? round1((downgradeCount / poolCount) * 100) : 0;
+      const snowglobeStarPlusChancePct =
+        poolCount > 0 ? round1((starPlusCount / poolCount) * 100) : 0;
+      const snowglobeKeyPlusChancePct =
+        poolCount > 0 ? round1((keyPlusCount / poolCount) * 100) : 0;
+
+      const knownL10s = resolvedRemaining
+        .map((r) => r.l10)
+        .filter((v): v is number => v !== null && Number.isFinite(v));
+      const snowglobeAvgL10 =
+        knownL10s.length > 0
+          ? round1(knownL10s.reduce((s, v) => s + v, 0) / knownL10s.length)
+          : null;
+      const snowglobeAvgStars =
+        resolvedRemaining.length > 0
+          ? round1(
+              resolvedRemaining.reduce((s, r) => s + r.starCost, 0) / resolvedRemaining.length,
+            )
+          : null;
 
       const refundEssence =
         typeof pull?.refundAmountInShards === "number" && Number.isFinite(pull.refundAmountInShards)
@@ -1323,12 +1476,22 @@ export function evaluateLiveCraftBoard(
       const reshuffleBal = clueBalances.get("RESHUFFLE")?.amount ?? null;
       const reshuffleFreeCluesReady =
         reshuffleBal !== null && reshuffleBal >= reshuffleCost.clueCost;
-      const canReshuffle = !reshuffled;
+      const canReshuffle = !reshuffled && pull?.canReshuffle !== false;
+      const hasSnowglobePromo = Boolean(
+        matchingPromoEvent &&
+          /shuffle|snowglobe|wntr/i.test(
+            `${matchingPromoEvent.slug} ${matchingPromoEvent.name ?? ""} ${matchingPromoEvent.title ?? ""}`,
+          ),
+      );
+      const snowglobeDetected =
+        canReshuffle &&
+        (pull?.canReshuffle === true || reshuffleFreeCluesReady || hasSnowglobePromo);
 
       let boardAvgFloorCents: number | null = null;
       let boardMaxFloorCents: number | null = null;
       let reshuffleNetGainCents: number | null = null;
-      let reshuffleBetterChancePct: number | null = null;
+      let reshuffleBetterChancePct: number | null =
+        poolCount > 0 ? Math.round(snowglobeUpgradeChancePct) : null;
       let reshuffleVerdict: LiveCraftPostPickSummary["reshuffleVerdict"] = canReshuffle
         ? "NEED_PRICES"
         : "UNAVAILABLE";
@@ -1340,22 +1503,108 @@ export function evaluateLiveCraftBoard(
           shuffleCostEssence: reshuffleFreeCluesReady ? 0 : reshuffleCost.essenceCost,
           essenceValuePer1000Cents: baselineEssenceValuePer1000Cents,
         });
+        const refundFloor = refundBreakEvenCents ?? 0;
+        const currentSafeVal = Math.max(pickedFloorCents, refundFloor);
+        const evWithRefundSafety =
+          missedFloors.length > 0
+            ? Math.round(
+                missedFloors.reduce((s, f) => s + Math.max(f, refundFloor), 0) /
+                  missedFloors.length,
+              ) - evalRes.shuffleCostCents
+            : evalRes.avgBoardFloorCents;
+        const safetyNetGain = evWithRefundSafety - currentSafeVal;
         boardAvgFloorCents = evalRes.avgBoardFloorCents;
         boardMaxFloorCents = evalRes.maxBoardFloorCents;
-        if (canReshuffle && (allBoardFloorsKnown || missedFloors.length >= Math.max(1, boardCards.length - 2))) {
-          reshuffleNetGainCents = evalRes.netGainCents;
+        if (
+          canReshuffle &&
+          (allBoardFloorsKnown || missedFloors.length >= Math.max(1, boardCards.length - 2))
+        ) {
+          reshuffleNetGainCents = Math.max(evalRes.netGainCents, safetyNetGain);
           reshuffleBetterChancePct = evalRes.betterCardChancePct;
-          reshuffleVerdict = evalRes.verdict;
+          reshuffleVerdict = reshuffleNetGainCents > 0 ? "SHUFFLE" : "KEEP";
+        }
+      } else if (canReshuffle && poolCount > 0 && pickedStars !== null) {
+        const isFreeGlobe =
+          reshuffleFreeCluesReady || hasSnowglobePromo || pull?.canReshuffle === true;
+        if (isFreeGlobe) {
+          const avgBeatsPick =
+            (snowglobeAvgStars !== null && snowglobeAvgStars > pickedStars + 0.15) ||
+            (pickedStars <= 2.0 && snowglobeUpgradeChancePct >= 45) ||
+            (snowglobeUpgradeChancePct >= 50 &&
+              snowglobeAvgL10 !== null &&
+              pickedL10 !== null &&
+              snowglobeAvgL10 > pickedL10 + 1.5);
+          reshuffleVerdict = avgBeatsPick ? "SHUFFLE" : "KEEP";
+        } else {
+          reshuffleVerdict =
+            pickedStars <= 1.5 &&
+            snowglobeStarPlusChancePct >= 20 &&
+            snowglobeUpgradeChancePct >= 65
+              ? "SHUFFLE"
+              : "KEEP";
+        }
+      }
+
+      const pickedName =
+        pickedRev?.playerName ?? matchedPicked?.player.playerName ?? "Picked Card";
+      const avgSummaryParts = [
+        snowglobeAvgStars !== null ? `${snowglobeAvgStars.toFixed(1)}★` : null,
+        snowglobeAvgL10 !== null ? `L10 ${snowglobeAvgL10.toFixed(0)}` : null,
+      ].filter(Boolean);
+      const bestTargetSummary = snowglobeBestTarget
+        ? `${snowglobeBestTarget.playerName} (${snowglobeBestTarget.starCost}★, ${perCardChancePct.toFixed(1)}%)`
+        : null;
+
+      let primaryAction: LiveCraftPostPickSummary["primaryAction"];
+      let primaryActionLabel: string;
+      let primaryActionReason: string;
+
+      if (canReshuffle && snowglobeDetected && reshuffleVerdict === "SHUFFLE") {
+        primaryAction = "USE_SNOWGLOBE";
+        primaryActionLabel = "Use Snowglobe";
+        const parts = [
+          `${Math.round(snowglobeUpgradeChancePct)}% chance to upgrade`,
+          avgSummaryParts.length > 0
+            ? `globe avg ${avgSummaryParts.join(" · ")} vs ${pickedStars ?? "?"}★`
+            : null,
+          bestTargetSummary ? `best hit ${bestTargetSummary}` : null,
+          `+${refundEssence}E refund safety net if worse`,
+        ].filter(Boolean);
+        primaryActionReason = parts.join(" | ");
+      } else if (
+        refundVerdict === "REFUND" ||
+        (refundVerdict === "NEED_PRICES" &&
+          pickedStars !== null &&
+          pickedStars <= 1.5 &&
+          (pickedL10 === null || pickedL10 <= 14))
+      ) {
+        primaryAction = "REFUND_ESSENCE";
+        primaryActionLabel = `Return & Get +${refundEssence}E`;
+        primaryActionReason =
+          refundVerdict === "REFUND"
+            ? `${pickedName} floor is below your +${refundEssence}E (${refundPct}%) refund break-even.`
+            : `Low ${pickedStars ?? 1}★ card: taking +${refundEssence}E (${refundPct}%) back toward the next craft beats keeping.`;
+      } else {
+        primaryAction = "CLAIM_PLAYER";
+        primaryActionLabel = `Claim ${pickedName}`;
+        if (reshuffled) {
+          primaryActionReason = `Snowglobe used (${pickedStars ?? ""}★${pickedL10 !== null ? ` · L10 ${pickedL10}` : ""}). Claim your card above the +${refundEssence}E refund floor.`;
+        } else if (canReshuffle && snowglobeDetected) {
+          primaryActionReason = `Only ${Math.round(snowglobeUpgradeChancePct)}% of remaining cards beat ${pickedName}${bestTargetSummary ? ` (best ${bestTargetSummary})` : ""}. Keep the stronger pull!`;
+        } else {
+          primaryActionReason = `${pickedName} clears your +${refundEssence}E refund floor - claim to roster.`;
         }
       }
 
       postPick = {
         pickedSlotIndex: pickedCard.index,
-        pickedPlayerName: pickedRev?.playerName ?? matchedPicked?.player.playerName ?? "Picked Card",
+        pickedPlayerName: pickedName,
         pickedPlayerSlug: pickedSlug,
         pickedTeamName: pickedRev?.teamName ?? matchedPicked?.player.teamName ?? null,
         pickedFloorCents,
         pickedL10,
+        pickedStars,
+        pickedGameplayTier,
         pickedQuestLabels,
         boardCount: boardCards.length,
         boardAvgFloorCents,
@@ -1370,6 +1619,21 @@ export function evaluateLiveCraftBoard(
         reshuffleNetGainCents,
         reshuffleBetterChancePct,
         reshuffleVerdict,
+        snowglobeDetected,
+        snowglobeAlreadyUsed: reshuffled,
+        snowglobePoolCount: poolCount,
+        snowglobePerCardChancePct: perCardChancePct,
+        snowglobeUpgradeChancePct,
+        snowglobeDowngradeChancePct,
+        snowglobeStarPlusChancePct,
+        snowglobeKeyPlusChancePct,
+        snowglobeAvgL10,
+        snowglobeAvgStars,
+        snowglobeBestTarget,
+        snowglobeTopTargets,
+        primaryAction,
+        primaryActionLabel,
+        primaryActionReason,
       };
     }
   }

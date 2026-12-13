@@ -740,6 +740,12 @@ export function App() {
       }
     })();
 
+    void scanLiveCraftState()
+      .then((fresh) => {
+        if (fresh?.snapshot || fresh?.analysis) setLiveCraft(fresh);
+      })
+      .catch(() => {});
+
     void getUpdateStatus()
       .then(setUpdateState)
       .catch(() => {});
@@ -893,6 +899,34 @@ export function App() {
       cancelled = true;
     };
   }, [playMode]);
+
+  // Keep Craft tab live-synced with open sorare.com/nba/essence tabs (clues, picks, Snowglobe)
+  useEffect(() => {
+    if (activeTab !== "craft" || playMode !== "pro") return undefined;
+    let cancelled = false;
+    let inFlight = false;
+    const syncOnce = () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      inFlight = true;
+      void scanLiveCraftState()
+        .then((fresh) => {
+          if (!cancelled && (fresh?.snapshot || fresh?.analysis)) {
+            setLiveCraft(fresh);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    syncOnce();
+    const id = window.setInterval(syncOnce, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [activeTab, playMode]);
 
   // Longevity auto-sync: quietly refresh stale live data (>15m old) when returning to the side panel
   useEffect(() => {

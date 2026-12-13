@@ -454,6 +454,40 @@ export function CraftTab({
               return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
             })
         : [];
+    const postPick = liveAnalysis.mode === "post_pick" ? liveAnalysis.postPick : null;
+    const actionCallout =
+      liveAnalysis.mode === "active_draw"
+        ? liveAnalysis.slotsDifferentiated && liveAnalysis.bestSlotIndex !== null
+          ? (() => {
+              const bestSlot = liveAnalysis.slots.find(
+                (s) => s.index === liveAnalysis.bestSlotIndex,
+              );
+              if (!bestSlot) return null;
+              const topHit = bestSlot.topPlayers[0];
+              return {
+                title: `Pick Card #${bestSlot.index + 1}${bestSlot.divisionLabel ? ` (${bestSlot.divisionLabel})` : ""}`,
+                detail: `5★ ${bestSlot.goatPct.toFixed(1)}% • 4★+ ${bestSlot.starPlusPct.toFixed(1)}%${
+                  topHit
+                    ? ` • Top: ${topHit.playerName} (${topHit.probabilityPct.toFixed(1)}%)`
+                    : ""
+                }`,
+              };
+            })()
+          : (() => {
+              const recClue = liveAnalysis.clueAdvice.find(
+                (c) => !c.used && c.verdict === "RECOMMENDED",
+              );
+              if (!recClue) return null;
+              return {
+                title: `Suggested Next Clue: ${recClue.label}${
+                  recClue.canUseFreeClues
+                    ? ` (${recClue.clueBalance}/${recClue.clueCost} free)`
+                    : ""
+                }`,
+                detail: recClue.reason,
+              };
+            })()
+        : null;
 
     return (
       <div className="space-y-2 rounded-2xl border border-amber-400/25 bg-[#111726] p-2.5 text-[10.5px]">
@@ -493,19 +527,128 @@ export function CraftTab({
           )}
         </div>
 
-        {liveAnalysis.mode === "post_pick" && liveAnalysis.postPick && (
-          <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-2 text-[10px] text-emerald-100">
-            <div className="font-semibold">
-              Picked: {liveAnalysis.postPick.pickedPlayerName}
-              {liveAnalysis.postPick.pickedTeamName ? ` (${liveAnalysis.postPick.pickedTeamName})` : ""}
+        {actionCallout && (
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px]">
+            <div className="font-bold text-amber-200">{actionCallout.title}</div>
+            <div className="text-slate-200">{actionCallout.detail}</div>
+          </div>
+        )}
+
+        {postPick && (
+          <div
+            className={`space-y-1.5 rounded-xl border p-2 text-[10px] ${
+              postPick.primaryAction === "USE_SNOWGLOBE"
+                ? "border-violet-400/45 bg-gradient-to-br from-violet-500/15 to-amber-500/10 text-violet-100"
+                : postPick.primaryAction === "REFUND_ESSENCE"
+                  ? "border-sky-400/45 bg-sky-500/12 text-sky-100"
+                  : "border-emerald-400/40 bg-emerald-500/12 text-emerald-100"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`rounded px-1.5 py-px text-[9.5px] font-extrabold uppercase tracking-wide ${
+                    postPick.primaryAction === "USE_SNOWGLOBE"
+                      ? "bg-amber-400/25 text-amber-200"
+                      : postPick.primaryAction === "REFUND_ESSENCE"
+                        ? "bg-sky-500/25 text-sky-100"
+                        : "bg-emerald-500/25 text-emerald-200"
+                  }`}
+                >
+                  {postPick.primaryActionLabel ?? "Claim Pull"}
+                </span>
+                <span className="font-semibold text-white">
+                  Picked: {postPick.pickedPlayerName}
+                  {postPick.pickedStars ? ` (${postPick.pickedStars}★` : ""}
+                  {postPick.pickedL10 !== null
+                    ? `${postPick.pickedStars ? " · " : " ("}L10 ${postPick.pickedL10})`
+                    : postPick.pickedStars
+                      ? ")"
+                      : ""}
+                </span>
+              </div>
+              <span className="rounded border border-white/15 bg-black/25 px-1.5 py-px text-[9px] font-semibold tabular-nums text-slate-200">
+                {postPick.refundPct}% Refund (+{postPick.refundEssence}E): {postPick.refundVerdict}
+              </span>
             </div>
-            <div className="mt-0.5 text-slate-200">
-              {liveAnalysis.postPick.refundPct}% Refund (+{liveAnalysis.postPick.refundEssence}E):{" "}
-              <strong>{liveAnalysis.postPick.refundVerdict}</strong> • {reshuffleDisplayName}:{" "}
-              <strong>{liveAnalysis.postPick.reshuffleVerdict}</strong>
-              {liveAnalysis.postPick.reshuffleNetGainCents !== null
-                ? ` (${liveAnalysis.postPick.reshuffleNetGainCents >= 0 ? "+" : ""}${formatMoney(liveAnalysis.postPick.reshuffleNetGainCents, currency)})`
-                : ""}
+
+            {postPick.primaryActionReason && (
+              <div className="text-[10px] leading-snug text-slate-100">
+                {postPick.primaryActionReason}
+              </div>
+            )}
+
+            {(postPick.snowglobePoolCount ?? 0) > 0 && (
+              <div className="grid grid-cols-3 gap-1.5 pt-0.5 text-center tabular-nums">
+                <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
+                  <div className="text-[8.5px] uppercase tracking-wide text-slate-400">
+                    {postPick.snowglobeAlreadyUsed ? "Snowglobe" : "Upgrade Odds"}
+                  </div>
+                  <div
+                    className={`text-[11px] font-bold ${
+                      postPick.snowglobeAlreadyUsed
+                        ? "text-slate-300"
+                        : (postPick.snowglobeUpgradeChancePct ?? 0) >= 50
+                          ? "text-emerald-300"
+                          : "text-amber-300"
+                    }`}
+                  >
+                    {postPick.snowglobeAlreadyUsed
+                      ? "Used"
+                      : `${(postPick.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`}
+                  </div>
+                  <div className="text-[8.5px] text-slate-400">
+                    {postPick.snowglobePoolCount} left ({(postPick.snowglobePerCardChancePct ?? 0).toFixed(1)}% ea)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
+                  <div className="text-[8.5px] uppercase tracking-wide text-slate-400">
+                    Globe Avg
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-100">
+                    {postPick.snowglobeAvgStars !== null && postPick.snowglobeAvgStars !== undefined
+                      ? `${postPick.snowglobeAvgStars.toFixed(1)}★`
+                      : "--"}
+                    {postPick.snowglobeAvgL10 !== null && postPick.snowglobeAvgL10 !== undefined
+                      ? ` · L${Math.round(postPick.snowglobeAvgL10)}`
+                      : ""}
+                  </div>
+                  <div className="text-[8.5px] text-slate-400">
+                    {postPick.boardAvgFloorCents !== null
+                      ? `Avg ${formatMoney(postPick.boardAvgFloorCents, currency)}`
+                      : `4★+ ${(postPick.snowglobeStarPlusChancePct ?? 0).toFixed(0)}%`}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
+                  <div className="text-[8.5px] uppercase tracking-wide text-slate-400">
+                    Top Target
+                  </div>
+                  <div className="truncate text-[10.5px] font-bold text-amber-300">
+                    {postPick.snowglobeBestTarget?.playerName ?? "--"}
+                  </div>
+                  <div className="text-[8.5px] text-slate-400">
+                    {postPick.snowglobeBestTarget
+                      ? `${postPick.snowglobeBestTarget.starCost}★ · ${postPick.snowglobeBestTarget.hitChancePct.toFixed(1)}%`
+                      : reshuffleDisplayName}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] text-slate-300">
+              <span>
+                {reshuffleDisplayName}: <strong>{postPick.reshuffleVerdict}</strong>
+                {postPick.reshuffleNetGainCents !== null
+                  ? ` (${postPick.reshuffleNetGainCents >= 0 ? "+" : ""}${formatMoney(postPick.reshuffleNetGainCents, currency)})`
+                  : ""}
+              </span>
+              {postPick.snowglobeAlreadyUsed ? (
+                <span className="text-slate-400">Snowglobe already used on this draw</span>
+              ) : postPick.snowglobeDetected ? (
+                <span className="text-violet-200">
+                  {postPick.snowglobePerCardChancePct?.toFixed(1)}% equal odds across remaining cards
+                </span>
+              ) : null}
             </div>
           </div>
         )}
@@ -518,36 +661,57 @@ export function CraftTab({
                 <span>{revealedSlots.length} shown</span>
               </div>
               <div className="space-y-1">
-                {revealedSlots.slice(0, 6).map((s) => (
-                  <div key={s.cardId} className="flex items-center justify-between gap-1.5 text-[10px]">
-                    <div className="flex min-w-0 items-center gap-1">
-                      {s.gameplayTier && (
-                        <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
-                          {NBA_GAMEPLAY_TIER_META[s.gameplayTier].stars}★
+                {revealedSlots.slice(0, 6).map((s) => {
+                  const targetMatch = (postPick?.snowglobeTopTargets ?? []).find(
+                    (t) =>
+                      t.playerSlug === s.revealedCard?.playerSlug ||
+                      t.playerName === s.revealedCard?.playerName,
+                  );
+                  return (
+                    <div key={s.cardId} className="flex items-center justify-between gap-1.5 text-[10px]">
+                      <div className="flex min-w-0 items-center gap-1">
+                        {s.gameplayTier && (
+                          <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
+                            {NBA_GAMEPLAY_TIER_META[s.gameplayTier].stars}★
+                          </span>
+                        )}
+                        <span className="truncate font-medium text-slate-100">
+                          {s.revealedCard?.playerName}
                         </span>
-                      )}
-                      <span className="truncate font-medium text-slate-100">
-                        {s.revealedCard?.playerName}
+                        {s.revealedCard?.teamName && (
+                          <span className="truncate text-[9px] text-slate-500">
+                            {s.revealedCard.teamName}
+                          </span>
+                        )}
+                        {targetMatch?.betterThanPicked && !postPick?.snowglobeAlreadyUsed && (
+                          <span className="shrink-0 rounded bg-emerald-500/20 px-1 text-[8px] font-bold text-emerald-300">
+                            UPGRADE
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 text-[9.5px] font-bold tabular-nums ${
+                          s.status === "picked"
+                            ? "text-emerald-300"
+                            : targetMatch?.betterThanPicked
+                              ? "text-amber-300"
+                              : "text-slate-400"
+                        }`}
+                      >
+                        {s.status === "picked"
+                          ? "PICKED"
+                          : [
+                              s.revealedCard?.averageScore != null
+                                ? `L10 ${s.revealedCard.averageScore}`
+                                : `#${s.index + 1}`,
+                              targetMatch ? `${targetMatch.hitChancePct.toFixed(1)}%` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
                       </span>
-                      {s.revealedCard?.teamName && (
-                        <span className="truncate text-[9px] text-slate-500">
-                          {s.revealedCard.teamName}
-                        </span>
-                      )}
                     </div>
-                    <span
-                      className={`shrink-0 text-[9.5px] font-bold tabular-nums ${
-                        s.status === "picked" ? "text-emerald-300" : "text-slate-400"
-                      }`}
-                    >
-                      {s.status === "picked"
-                        ? "PICKED"
-                        : s.revealedCard?.averageScore != null
-                          ? `L10 ${s.revealedCard.averageScore}`
-                          : `#${s.index + 1}`}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )
@@ -602,7 +766,7 @@ export function CraftTab({
                   <span>{teams.length} active</span>
                 </div>
                 <div className="space-y-1">
-                  {teams.slice(0, 5).map((t) => (
+                  {teams.slice(0, 4).map((t) => (
                     <div key={t.teamSlug} className="flex items-center justify-between gap-1.5 text-[10px]">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <span
@@ -630,7 +794,7 @@ export function CraftTab({
                   <span>Tier • Odds</span>
                 </div>
                 <div className="space-y-1">
-                  {players.slice(0, 5).map((p) => (
+                  {players.slice(0, 4).map((p) => (
                     <div key={p.playerSlug} className="flex items-center justify-between gap-1.5 text-[10px]">
                       <div className="flex min-w-0 items-center gap-1">
                         <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
@@ -1084,38 +1248,51 @@ export function CraftTab({
         </div>
       )}
 
-      {/* Clue Reveal Controls */}
-      <div className="space-y-2 rounded-xl border border-white/8 bg-[#111726] p-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-            Revealed Clues
+      {/* Collapsible Manual Clue Reveal Controls & Pool Filters */}
+      <details
+        open={liveAnalysis?.mode !== "post_pick"}
+        className="cascade-section rounded-xl border border-white/8 bg-[#111726]"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-[10.5px] hover:bg-white/[0.03]">
+          <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-300">
+            <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-300" />
+            Revealed Clues &amp; Manual Filters
           </span>
-          <div className="flex items-center gap-1.5">
-            {topUnpricedSlugs.length > 0 && (
+          <span className="text-[10px] tabular-nums text-slate-400">
+            {evaluation.filteredCount} / {evaluation.totalPoolCount} players
+          </span>
+        </summary>
+        <div className="space-y-2 border-t border-white/8 p-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Filter by Clue or Attribute
+            </span>
+            <div className="flex items-center gap-1.5">
+              {topUnpricedSlugs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={isPricing}
+                  onClick={() => onPriceTopCandidates(topUnpricedSlugs)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                >
+                  {isPricing ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <DollarSign className="h-3 w-3" />
+                  )}
+                  Price Top {topUnpricedSlugs.length}
+                </button>
+              )}
               <button
                 type="button"
-                disabled={isPricing}
-                onClick={() => onPriceTopCandidates(topUnpricedSlugs)}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                onClick={() => setClues(DEFAULT_CRAFT_CLUES)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
               >
-                {isPricing ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <DollarSign className="h-3 w-3" />
-                )}
-                Price Top {topUnpricedSlugs.length}
+                <RotateCcw className="h-2.5 w-2.5" />
+                Reset
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setClues(DEFAULT_CRAFT_CLUES)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
-            >
-              <RotateCcw className="h-2.5 w-2.5" />
-              Reset
-            </button>
+            </div>
           </div>
-        </div>
 
         {/* Quality Tier Clues */}
         <div className="flex flex-wrap gap-1">
@@ -1313,7 +1490,8 @@ export function CraftTab({
             ))}
           </div>
         )}
-      </div>
+        </div>
+      </details>
 
       {/* Draw Decisions: Keep Best 5, Dynamic Refund Break-Even & Shuffle EV */}
       {drawDecisions && (

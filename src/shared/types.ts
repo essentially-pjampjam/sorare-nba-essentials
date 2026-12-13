@@ -327,6 +327,7 @@ export interface LiveCraftPull {
   bestQuality: CardQualityTier | null;
   bestGameplayTier: NbaGameplayTier | null;
   reshuffled: boolean;
+  canReshuffle?: boolean | null;
   revealCosts: Partial<Record<LiveCraftClueType, LiveCraftRevealCost>>;
   cards: LiveCraftCard[];
 }
@@ -450,6 +451,18 @@ export interface LiveCraftClueAdvice {
   reason: string;
 }
 
+export interface LiveCraftSnowglobeTarget {
+  playerName: string;
+  playerSlug: string;
+  teamAbbr: string | null;
+  starCost: number;
+  gameplayTier: NbaGameplayTier | null;
+  l10: number | null;
+  floorCents: number | null;
+  hitChancePct: number;
+  betterThanPicked: boolean;
+}
+
 export interface LiveCraftPostPickSummary {
   pickedSlotIndex: number;
   pickedPlayerName: string;
@@ -457,6 +470,8 @@ export interface LiveCraftPostPickSummary {
   pickedTeamName: string | null;
   pickedFloorCents: number | null;
   pickedL10: number | null;
+  pickedStars?: number | null;
+  pickedGameplayTier?: NbaGameplayTier | null;
   pickedQuestLabels: string[];
   boardCount: number;
   boardAvgFloorCents: number | null;
@@ -471,6 +486,21 @@ export interface LiveCraftPostPickSummary {
   reshuffleNetGainCents: number | null;
   reshuffleBetterChancePct: number | null;
   reshuffleVerdict: "SHUFFLE" | "KEEP" | "UNAVAILABLE" | "NEED_PRICES";
+  snowglobeDetected?: boolean;
+  snowglobeAlreadyUsed?: boolean;
+  snowglobePoolCount?: number;
+  snowglobePerCardChancePct?: number;
+  snowglobeUpgradeChancePct?: number;
+  snowglobeDowngradeChancePct?: number;
+  snowglobeStarPlusChancePct?: number;
+  snowglobeKeyPlusChancePct?: number;
+  snowglobeAvgL10?: number | null;
+  snowglobeAvgStars?: number | null;
+  snowglobeBestTarget?: LiveCraftSnowglobeTarget | null;
+  snowglobeTopTargets?: LiveCraftSnowglobeTarget[];
+  primaryAction?: "USE_SNOWGLOBE" | "CLAIM_PLAYER" | "REFUND_ESSENCE";
+  primaryActionLabel?: string;
+  primaryActionReason?: string;
 }
 
 export interface LiveCraftAnalysis {
