@@ -113,15 +113,21 @@ function maxTwoNormals(
 }
 
 /**
- * Computes E[max(X_1, ..., X_k)] for independent game scores X_i ~ N(mu_i, (mu_i * cv)^2)
- * using recursive Clark moment matching. Exact for k=1 and k=2, and within <1% for k=3..4.
- * Used for Sorare NBA "best single game of the Game Week" scoring with per-game Vegas/B2B multipliers.
+ * Computes both mean and standard deviation (plus effective CV) of
+ * max(X_1, ..., X_k) for independent game scores X_i ~ N(mu_i, (mu_i * cv)^2)
+ * using recursive Clark moment matching.
  */
-export function computePeakOrderStatistic(gameMeans: number[], cv = 0.35): number {
+export function computePeakOrderStatisticMoments(
+  gameMeans: number[],
+  cv = 0.35,
+): { mean: number; sd: number; effectiveCv: number } {
   const valid = gameMeans.filter((m) => Number.isFinite(m) && m > 0);
-  if (valid.length === 0) return 0;
-  if (valid.length === 1) return valid[0];
+  if (valid.length === 0) return { mean: 0, sd: 0, effectiveCv: cv };
   const safeCv = Math.max(0.05, Math.min(0.8, cv));
+  if (valid.length === 1) {
+    const mean = valid[0];
+    return { mean, sd: mean * safeCv, effectiveCv: safeCv };
+  }
   // Sort descending so recursive Clark approximation stays maximally accurate
   const sorted = [...valid].sort((a, b) => b - a);
   let accMean = sorted[0];
@@ -133,7 +139,32 @@ export function computePeakOrderStatistic(gameMeans: number[], cv = 0.35): numbe
     accMean = next.mean;
     accSd = next.sd;
   }
-  return accMean;
+  return {
+    mean: accMean,
+    sd: accSd,
+    effectiveCv: accMean > 0 ? accSd / accMean : safeCv,
+  };
+}
+
+/**
+ * Computes E[max(X_1, ..., X_k)] for independent game scores X_i ~ N(mu_i, (mu_i * cv)^2)
+ * using recursive Clark moment matching. Exact for k=1 and k=2, and within <1% for k=3..4.
+ * Used for Sorare NBA "best single game of the Game Week" scoring with per-game Vegas/B2B multipliers.
+ */
+export function computePeakOrderStatistic(gameMeans: number[], cv = 0.35): number {
+  return computePeakOrderStatisticMoments(gameMeans, cv).mean;
+}
+
+/**
+ * Peak-of-k order statistics compress relative spread (sd / mean) as a player gets
+ * multiple games in a Game Week. Blends exact Clark compression with ~0.25 within-week
+ * form correlation so multi-game slates show tighter, more realistic variance.
+ */
+export function peakSlateCvFactor(gamesInSlate: number): number {
+  if (gamesInSlate <= 1) return 1.0;
+  if (gamesInSlate === 2) return 0.86;
+  if (gamesInSlate === 3) return 0.78;
+  return 0.73;
 }
 
 export interface PerGamePeakInput {

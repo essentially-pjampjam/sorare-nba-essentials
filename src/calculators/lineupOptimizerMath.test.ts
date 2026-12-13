@@ -1376,4 +1376,34 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     expect(byName["Idle Player"]).toBe("0 games in selected slate");
     expect(byName["Expensive Star"]).toMatch(/Star cap fit/);
   });
+
+  it("compresses multi-game player CV relative to 1-game players and matches recommendBestFormat stdDev", () => {
+    const c = makeCard("cv-1", "Guard A", 32, 32, { starCost: 3.0 });
+    const oneGame = evaluateCardForLineup(c, "sorare_l10", new Map(), {}, { [c.teamSlug!]: 1 });
+    const threeGames = evaluateCardForLineup(c, "sorare_l10", new Map(), {}, { [c.teamSlug!]: 3 });
+    expect(threeGames.cv).toBeLessThan(oneGame.cv);
+
+    const rec = recommendBestFormat(
+      [
+        makeCard("r1", "G1", 32, 32, { starCost: 2.5 }),
+        makeCard("r2", "G2", 30, 30, { starCost: 2.5 }),
+        makeCard("r3", "G3", 28, 28, { starCost: 2.0 }),
+        makeCard("r4", "G4", 26, 26, { starCost: 2.0 }),
+        makeCard("r5", "G5", 24, 24, { starCost: 2.0 }),
+      ],
+      {
+        rarityFilter: "limited",
+        projectionSource: "sorare_projected",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        excludeOut: true,
+        excludeQuestionable: false,
+        inSeasonOnly: false,
+        minInSeasonCards: 0,
+        disjointAcrossLineups: false,
+      },
+    );
+    expect(rec.candidates.some((cand) => cand.label === "Arena Room Uncapped")).toBe(true);
+  });
 });

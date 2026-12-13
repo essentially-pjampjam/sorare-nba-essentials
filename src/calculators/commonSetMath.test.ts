@@ -215,4 +215,40 @@ describe("commonSetMath", () => {
       expect(teamsToday).toContain(slot.evaluated.card.teamSlug);
     }
   });
+
+  it("clamps multi-game GW teams to single-game scoring in Set Solo all_days mode", () => {
+    const oneGame = Array.from({ length: 5 }, (_, i) => ({
+      ...makeCommon(`g1-${i}`, `One Game ${i}`, 28, 28, 28),
+      teamSlug: `team-1g-${i}`,
+      starCost: 2.5,
+    }));
+    const fourGame = Array.from({ length: 5 }, (_, i) => ({
+      ...makeCommon(`g4-${i}`, `Four Game ${i}`, 25, 25, 25),
+      teamSlug: `team-4g-${i}`,
+      starCost: 2.5,
+    }));
+
+    const res = buildSetTeams([...oneGame, ...fourGame], {
+      mode: "solo",
+      teamCount: 1,
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: Object.fromEntries(
+        [...oneGame, ...fourGame].map((c) => [c.teamSlug!, c.slug.startsWith("g4") ? 4 : 1]),
+      ),
+      allGamesPerTeam: Object.fromEntries(
+        [...oneGame, ...fourGame].map((c) => [c.teamSlug!, c.slug.startsWith("g4") ? 4 : 1]),
+      ),
+      excludeOut: true,
+      disjointAcrossTeams: true,
+      soloTiming: "all_days",
+    });
+
+    // Without single-game clamping, 25 * 1.24 = 31.0 would wrongly beat 28.0!
+    // With single-game clamping, true 28.0 single-game players beat 25.0 players cleanly.
+    const names = res.soloTeams[0].lineup.slots.map((s) => s.evaluated.card.playerName);
+    expect(names.every((n) => n.startsWith("One Game"))).toBe(true);
+    expect(res.soloTeams[0].projectedTotal).toBeCloseTo(140, 1);
+  });
 });

@@ -362,6 +362,10 @@ export function buildSetTeams(
     for (const t of [...today, ...later]) {
       if ((mergedAll[t] ?? 0) < 1) mergedAll[t] = 1;
     }
+    // Set Solo/Squad scores from 1 single game per card, never multi-game GW peaks.
+    for (const t of Object.keys(mergedAll)) {
+      if (mergedAll[t] > 0) mergedAll[t] = 1;
+    }
     if (Object.keys(mergedAll).length > 0) {
       activeGames = mergedAll;
     }
@@ -380,6 +384,7 @@ export function buildSetTeams(
   const evalExtra = {
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam,
+    singleGameScoring: true,
   };
 
   if (options.mode === "solo") {
@@ -432,6 +437,7 @@ export function buildSetTeams(
       scheduleByTeam: options.scheduleByTeam,
       avgMinutesByName: options.avgMinutesByName,
       usageBoostPctByTeam,
+      singleGameScoring: true,
       scoreWeightByTeam: weights,
       excludeOut: options.excludeOut,
       excludeQuestionable: Boolean(options.excludeQuestionable),
@@ -473,6 +479,7 @@ export function buildSetTeams(
     scheduleByTeam: options.scheduleByTeam,
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam,
+    singleGameScoring: true,
     excludeOut: options.excludeOut,
     excludeQuestionable: Boolean(options.excludeQuestionable),
     inSeasonOnly: false,

@@ -2,6 +2,16 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp6 (2026-12-13)
+
+Added & Fixed:
+- Lineup Math & Simulation Audit Fixes (`vegasMath.ts`, `lineupOptimizerMath.ts`, `commonSetMath.ts`, `monteCarloMath.ts`):
+  - **Multi-Game CV Compression & Variance Consistency:** compresses per-player CV across 2-4 game peak-of-week slates via `peakSlateCvFactor` so `p10Floor` / cash odds reflect multi-game stability, and aligns `recommendBestFormat` `stdDev` + adds `Arena Room Uncapped`.
+  - **Set Solo & Squad Single-Game Clamping:** fixes Set Solo `all_days` mode from inflating 2G-4G teams with Pro's peak-of-week multiplier since Set modes score from 1 single game per card.
+  - **Monte Carlo Teammate Equicorrelation:** replaces positive week-long shocks with exact closed-form per-game `-0.05` teammate correlation.
+- Optimal Multi-Lineup Gameweek Allocator (`portfolioAllocatorMath.ts`, `LineupsTab.tsx`):
+  - **Joint Contest + Split Solver:** compares 1-lineup vs 2-5 disjoint lineup splits across `In-Season Champion 16★`, `In-Season Contender 11★`, `Classic Champion 16★`, `Classic Contender 11★`, and Arena Rooms (`75E / 150E / 200E` with pod win-rate hurdle), refines splits via 1-for-1, bench, and 2-for-2 cross-lineup swaps, enforces per-contest `minInSeasonCards` & `maxEntries`, and adds 1-click `Apply` + `Go` controls inside Recommended Entry & Builder Portfolio.
+
 ## 3.1.1-exp5 (2026-12-13)
 
 Added & Fixed:

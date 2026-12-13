@@ -85,12 +85,16 @@ import {
   simulateLineupMonteCarlo,
 } from "../../calculators/monteCarloMath";
 import {
+  planOptimalGameweekPortfolio,
+  type GameweekPortfolioPlan,
+} from "../../calculators/portfolioAllocatorMath";
+import {
   BOOSTING_GUIDE_RULES,
   NBA_COMPETITION_DIRECTORY,
   NBA_POSITION_LABELS,
   RARITY_META,
 } from "../../shared/constants";
-import { buildArenaLineupsUrl, buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
+import { buildArenaLineupsUrl, buildArenaOngoingUrl, buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
 import type {
   AdventCalendarStatus,
   BargainListing,
@@ -347,6 +351,8 @@ export function LineupsTab({
   const lineupsResultRef = useRef<HTMLDivElement>(null);
   const [budgetCents, setBudgetCents] = useState<number>(1000);
   const [includeOwnedInBudget, setIncludeOwnedInBudget] = useState<boolean>(true);
+  const [includeArenaInPlan, setIncludeArenaInPlan] = useState<boolean>(true);
+  const [selectedPlanIdx, setSelectedPlanIdx] = useState<number>(0);
 
   const strictInSeasonOnly = seasonRule === "5_in_season";
   // Live entry caps: Arena / In-Season up to 5, Classic 3 (Limited) per competition.
@@ -962,6 +968,62 @@ export function LineupsTab({
     resolvedAllowedRarities,
     strictInSeasonOnly,
   ]);
+
+  const portfolioPlan = useMemo(() => {
+    if (!gallery || arenaMode !== "pro") return null;
+    void buildSeed;
+    return planOptimalGameweekPortfolio(gallery.cards, {
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
+      projectionSource,
+      customProjectionsRaw,
+      injuriesByName: gallery.injuriesByName,
+      gamesPerTeam: gallery.gamesPerTeam,
+      scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
+      excludeOut,
+      excludeQuestionable,
+      excludeSubmittedCards,
+      excludedCardSlugs: effectiveExcludedCardSlugs,
+      ageFilter,
+      captainBonusPct: 0,
+      benchmarks: gallery.leaderboardBenchmarks,
+      includeArena: includeArenaInPlan,
+      arenaEnergyBudget: null,
+      lobbyRarity: effectiveLobbyRarity,
+    });
+  }, [
+    ageFilter,
+    arenaMode,
+    avgMinutesByName,
+    buildSeed,
+    customProjectionsRaw,
+    effectiveExcludedCardSlugs,
+    effectiveLobbyRarity,
+    effectiveRarityFilter,
+    excludeOut,
+    excludeQuestionable,
+    excludeSubmittedCards,
+    gallery,
+    includeArenaInPlan,
+    projectionSource,
+    resolvedAllowedRarities,
+  ]);
+
+  const planChoices = useMemo<GameweekPortfolioPlan[]>(() => {
+    if (!portfolioPlan?.recommendedPlan) return [];
+    const raw = [portfolioPlan.recommendedPlan, ...portfolioPlan.alternativePlans];
+    const seen = new Set<string>();
+    return raw.filter((p) => {
+      if (seen.has(p.planId)) return false;
+      seen.add(p.planId);
+      return true;
+    });
+  }, [portfolioPlan]);
+
+  useEffect(() => {
+    setSelectedPlanIdx(0);
+  }, [portfolioPlan?.recommendedPlan?.planId]);
 
   const sortedSchedule = useMemo(() => {
     const map = gallery?.scheduleByTeam ?? {};
@@ -1981,6 +2043,168 @@ export function LineupsTab({
               })()}
             </div>
           )}
+
+          {portfolioPlan?.recommendedPlan && planChoices.length > 0 && (() => {
+            const activePlan = planChoices[selectedPlanIdx] ?? planChoices[0];
+            return (
+              <div className="mt-3 space-y-2 border-t border-white/8 pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10.5px] font-semibold text-violet-200">
+                      Optimal Gameweek Plan: Play {activePlan.lineupCount}{" "}
+                      {activePlan.lineupCount === 1 ? "Lineup" : "Lineups"} ({activePlan.label})
+                    </span>
+                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+                      {activePlan.atLeastOneRewardPct}% &gt;=1 Reward
+                    </span>
+                    <span className="rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-200">
+                      Exp. {activePlan.expectedRewardsCount.toFixed(2)} Rewards
+                    </span>
+                    <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] text-slate-300">
+                      Cards {activePlan.cardsUsedCount}/{portfolioPlan.activeCardCount}
+                    </span>
+                    {activePlan.totalArenaEnergyCost > 0 && (
+                      <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
+                        {activePlan.totalArenaEnergyCost} Energy
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIncludeArenaInPlan((v) => !v)}
+                    className={`rounded-md border px-2 py-0.5 text-[9.5px] font-semibold ${
+                      includeArenaInPlan
+                        ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                        : "border-white/15 bg-white/5 text-slate-400"
+                    }`}
+                  >
+                    {includeArenaInPlan ? "Include Arena: ON" : "Include Arena: OFF"}
+                  </button>
+                </div>
+
+                {activePlan.whyBetterThanSingle && (
+                  <p className="text-[10px] leading-snug text-emerald-200">
+                    {activePlan.whyBetterThanSingle}
+                  </p>
+                )}
+
+                {planChoices.length > 1 && (
+                  <div className="flex flex-wrap gap-1">
+                    {planChoices.map((plan, idx) => {
+                      const isBestSingle =
+                        portfolioPlan.bestSinglePlan?.planId === plan.planId && idx > 0;
+                      const chipPrefix =
+                        idx === 0
+                          ? "Best Plan"
+                          : isBestSingle
+                            ? "Best Single"
+                            : `Alt ${idx}`;
+                      return (
+                        <button
+                          key={plan.planId}
+                          type="button"
+                          onClick={() => setSelectedPlanIdx(idx)}
+                          className={`rounded-lg border px-2 py-0.5 text-[9.5px] font-medium transition ${
+                            selectedPlanIdx === idx
+                              ? "border-violet-400/60 bg-violet-500/20 text-violet-100"
+                              : "border-white/10 bg-[#0b101b] text-slate-300 hover:bg-white/5"
+                          }`}
+                        >
+                          {chipPrefix}: {plan.lineupCount}× ({plan.totalNetEvScore.toFixed(0)} EV)
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  {activePlan.entries.map((entry) => {
+                    const entryPlayers = entry.lineup.slots.map(
+                      (s) => s.evaluated.card.playerName,
+                    );
+                    const entryGoUrl =
+                      entry.seasonScope === "arena"
+                        ? buildArenaOngoingUrl()
+                        : buildProPlayUrl();
+                    const starCapLabel = entry.lineup.capLimit
+                      ? `${entry.lineup.capUsed}/${entry.lineup.capLimit}★`
+                      : `${entry.lineup.totalStars}★`;
+                    return (
+                      <div
+                        key={`${entry.contestId}-${entry.entryIndex}`}
+                        className="rounded-xl border border-white/8 bg-[#0b101b] px-2.5 py-2 text-[10px]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-violet-200">
+                              {entry.label}
+                              {entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""}
+                            </span>
+                            <span className="text-slate-400">
+                              {starCapLabel} • {entry.lineup.totalScore.toFixed(1)} pts
+                            </span>
+                            <span className="font-semibold text-emerald-300">
+                              {entry.cashProb.toFixed(0)}% Reward
+                              {entry.moneyProb !== null
+                                ? ` / ${entry.moneyProb.toFixed(0)}% $`
+                                : ""}
+                              {entry.podiumProb > 0
+                                ? ` / ${entry.podiumProb.toFixed(0)}% Pod`
+                                : ""}
+                            </span>
+                            {entry.energyCost > 0 && (
+                              <span className="rounded border border-amber-400/30 bg-amber-500/15 px-1 py-px text-[9px] font-semibold text-amber-200">
+                                {entry.energyCost}E
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void applyLineupHighlight(
+                                  entryPlayers,
+                                  entry.label,
+                                  entry.lineup.totalScore,
+                                  entry.lineup.slots.map((s) => ({
+                                    slotLabel: s.slotLabel,
+                                    cardSlug: s.evaluated.card.slug,
+                                    playerName: s.evaluated.card.playerName,
+                                    rarity: s.evaluated.card.rarity,
+                                    seasonYear: s.evaluated.card.seasonYear,
+                                    isCaptain: s.isCaptainOrMvp,
+                                    pictureUrl: s.evaluated.card.pictureUrl,
+                                    starCost: s.evaluated.card.starCost,
+                                    projectedPts: s.slotScore,
+                                    teamSlug: s.evaluated.card.teamSlug,
+                                    cardEdition: s.evaluated.card.cardEditionName ?? null,
+                                    powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                                  })),
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                            >
+                              <Send className="h-2.5 w-2.5" />
+                              Apply
+                            </button>
+                            <GoButton url={entryGoUrl} title={`Open ${entry.label} on Sorare`} />
+                          </div>
+                        </div>
+                        <div className="mt-1 text-[9.5px] text-slate-300">
+                          {entry.lineup.slots
+                            .map(
+                              (s) =>
+                                `${s.evaluated.card.playerName} (${s.evaluated.card.starCost}★)`,
+                            )
+                            .join(" • ")}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </details>
       )}
         </div>
@@ -4583,98 +4807,189 @@ export function LineupsTab({
         hidden={proSubTab !== "builder"}
         className={proSubTab === "builder" ? "jam-panel-enter space-y-3" : "hidden"}
       >
-      {portfolio && portfolio.lineups.length > 0 && (
+      {((portfolioPlan?.recommendedPlan && portfolioPlan.recommendedPlan.entries.length > 0) ||
+        (portfolio && portfolio.lineups.length > 0)) && (() => {
+        const recPlan =
+          portfolioPlan?.recommendedPlan && portfolioPlan.recommendedPlan.entries.length > 0
+            ? portfolioPlan.recommendedPlan
+            : null;
+        return (
         <details className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
           <summary className="flex w-full items-center justify-between px-3 py-2.5 text-left text-xs hover:bg-white/[0.03]">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
               <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-violet-400" />
               <Layers className="h-3.5 w-3.5 text-violet-400" />
-              Multi-Competition Portfolio ({portfolio.lineups.length} Disjoint)
+              {recPlan
+                ? `Multi-Competition Portfolio (${recPlan.lineupCount} Disjoint: ${recPlan.label})`
+                : `Multi-Competition Portfolio (${portfolio?.lineups.length ?? 0} Disjoint)`}
             </span>
             <span className="text-[10px] font-semibold text-emerald-300">
-              ≥1 Essence: {portfolio.atLeastOneEssencePct}%
+              ≥1 Reward: {recPlan ? recPlan.atLeastOneRewardPct : portfolio?.atLeastOneEssencePct ?? 0}%
             </span>
           </summary>
 
           <div className="space-y-2 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-400/20 bg-[#111726] px-2.5 py-1.5 text-[10px] text-slate-300">
               <span>
-                Uses <strong className="text-slate-100">{portfolio.cardsUsedCount}</strong>{" "}
-                unique cards across {portfolio.lineups.length} competitions
+                Uses{" "}
+                <strong className="text-slate-100">
+                  {recPlan ? recPlan.cardsUsedCount : portfolio?.cardsUsedCount ?? 0}
+                </strong>{" "}
+                unique cards across{" "}
+                {recPlan ? recPlan.lineupCount : portfolio?.lineups.length ?? 0}{" "}
+                {(recPlan ? recPlan.lineupCount : portfolio?.lineups.length ?? 0) === 1
+                  ? "competition"
+                  : "competitions"}
+                {recPlan && recPlan.totalArenaEnergyCost > 0
+                  ? ` (${recPlan.totalArenaEnergyCost} Energy)`
+                  : ""}
               </span>
               <span>
                 Combined:{" "}
                 <strong className="text-amber-300">
-                  {portfolio.totalProjectedPts.toFixed(1)} pts
+                  {(recPlan
+                    ? recPlan.totalProjectedPts
+                    : portfolio?.totalProjectedPts ?? 0
+                  ).toFixed(1)}{" "}
+                  pts
                 </strong>
               </span>
             </div>
 
-            {portfolio.lineups.map((pl) => {
-              const fmtTitle =
-                FORMAT_OPTIONS.find((f) => f.id === pl.format)?.label ?? pl.format;
-              const pNames = pl.slots.map((s) => s.evaluated.card.playerName);
-              return (
-                <div
-                  key={pl.format}
-                  className="rounded-xl border border-white/8 bg-[#111726] p-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <span className="font-semibold text-violet-200">
-                        {fmtTitle}
-                      </span>{" "}
-                      <span className="text-[10px] text-slate-400">
-                        • {pl.totalScore.toFixed(1)} pts •{" "}
-                        {pl.capLimit ? `${pl.capUsed}/${pl.capLimit}★` : `${pl.totalStars}★`}
-                      </span>
+            {recPlan
+              ? recPlan.entries.map((entry) => {
+                  const pl = entry.lineup;
+                  const pNames = pl.slots.map((s) => s.evaluated.card.playerName);
+                  const entryGoUrl =
+                    entry.seasonScope === "arena"
+                      ? buildArenaOngoingUrl()
+                      : buildProPlayUrl();
+                  return (
+                    <div
+                      key={`${entry.contestId}-${entry.entryIndex}`}
+                      className="rounded-xl border border-white/8 bg-[#111726] p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-violet-200">
+                            {entry.label}
+                            {entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""}
+                          </span>{" "}
+                          <span className="text-[10px] text-slate-400">
+                            • {pl.totalScore.toFixed(1)} pts •{" "}
+                            {pl.capLimit ? `${pl.capUsed}/${pl.capLimit}★` : `${pl.totalStars}★`}
+                            {entry.energyCost > 0 ? ` • ${entry.energyCost}E` : ""}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-semibold text-emerald-300">
+                            {entry.cashProb.toFixed(0)}% Reward
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void applyLineupHighlight(
+                                pNames,
+                                entry.label,
+                                pl.totalScore,
+                                pl.slots.map((s) => ({
+                                  slotLabel: s.slotLabel,
+                                  cardSlug: s.evaluated.card.slug,
+                                  playerName: s.evaluated.card.playerName,
+                                  rarity: s.evaluated.card.rarity,
+                                  seasonYear: s.evaluated.card.seasonYear,
+                                  isCaptain: s.isCaptainOrMvp,
+                                  pictureUrl: s.evaluated.card.pictureUrl,
+                                  starCost: s.evaluated.card.starCost,
+                                  projectedPts: s.slotScore,
+                                  teamSlug: s.evaluated.card.teamSlug,
+                                  cardEdition: s.evaluated.card.cardEditionName ?? null,
+                                  powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                                })),
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                          >
+                            <Send className="h-2.5 w-2.5" />
+                            Apply
+                          </button>
+                          <GoButton url={entryGoUrl} title={`Open ${entry.label} on Sorare`} />
+                        </div>
+                      </div>
+                      <div className="mt-1 text-[10px] text-slate-300">
+                        {pl.slots
+                          .map((s) => `${s.slotLabel}: ${s.evaluated.card.playerName}`)
+                          .join(" • ")}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-semibold text-emerald-300">
-                        {pl.odds.essencePct}% Ess
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void applyLineupHighlight(
-                            pNames,
-                            fmtTitle,
-                            pl.totalScore,
-                            pl.slots.map((s) => ({
-                              slotLabel: s.slotLabel,
-                              cardSlug: s.evaluated.card.slug,
-                              playerName: s.evaluated.card.playerName,
-                              rarity: s.evaluated.card.rarity,
-                              seasonYear: s.evaluated.card.seasonYear,
-                              isCaptain: s.isCaptainOrMvp,
-                              pictureUrl: s.evaluated.card.pictureUrl,
-                              starCost: s.evaluated.card.starCost,
-                              projectedPts: s.slotScore,
-                              teamSlug: s.evaluated.card.teamSlug,
-                              cardEdition: s.evaluated.card.cardEditionName ?? null,
-                              powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
-                            })),
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
-                      >
-                        <Send className="h-2.5 w-2.5" />
-                        Apply
-                      </button>
-                      <GoButton url={proGoUrl} title="Open the Sorare lineup page" />
+                  );
+                })
+              : portfolio?.lineups.map((pl) => {
+                  const fmtTitle =
+                    FORMAT_OPTIONS.find((f) => f.id === pl.format)?.label ?? pl.format;
+                  const pNames = pl.slots.map((s) => s.evaluated.card.playerName);
+                  return (
+                    <div
+                      key={pl.format}
+                      className="rounded-xl border border-white/8 bg-[#111726] p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-violet-200">
+                            {fmtTitle}
+                          </span>{" "}
+                          <span className="text-[10px] text-slate-400">
+                            • {pl.totalScore.toFixed(1)} pts •{" "}
+                            {pl.capLimit ? `${pl.capUsed}/${pl.capLimit}★` : `${pl.totalStars}★`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-semibold text-emerald-300">
+                            {pl.odds.essencePct}% Ess
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void applyLineupHighlight(
+                                pNames,
+                                fmtTitle,
+                                pl.totalScore,
+                                pl.slots.map((s) => ({
+                                  slotLabel: s.slotLabel,
+                                  cardSlug: s.evaluated.card.slug,
+                                  playerName: s.evaluated.card.playerName,
+                                  rarity: s.evaluated.card.rarity,
+                                  seasonYear: s.evaluated.card.seasonYear,
+                                  isCaptain: s.isCaptainOrMvp,
+                                  pictureUrl: s.evaluated.card.pictureUrl,
+                                  starCost: s.evaluated.card.starCost,
+                                  projectedPts: s.slotScore,
+                                  teamSlug: s.evaluated.card.teamSlug,
+                                  cardEdition: s.evaluated.card.cardEditionName ?? null,
+                                  powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                                })),
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                          >
+                            <Send className="h-2.5 w-2.5" />
+                            Apply
+                          </button>
+                          <GoButton url={proGoUrl} title="Open the Sorare lineup page" />
+                        </div>
+                      </div>
+                      <div className="mt-1 text-[10px] text-slate-300">
+                        {pl.slots
+                          .map((s) => `${s.slotLabel}: ${s.evaluated.card.playerName}`)
+                          .join(" • ")}
+                      </div>
                     </div>
-                  </div>
-                  <div className="mt-1 text-[10px] text-slate-300">
-                    {pl.slots
-                      .map((s) => `${s.slotLabel}: ${s.evaluated.card.playerName}`)
-                      .join(" • ")}
-                  </div>
-                </div>
-              );
-            })}
+                  );
+                })}
           </div>
         </details>
-      )}
+        );
+      })()}
 
       {/* Hybrid Budget Lineup Builder (Owned Cards + Market Buys) */}
       <details

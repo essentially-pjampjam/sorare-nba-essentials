@@ -8,7 +8,7 @@ import {
   lineupStdDev,
   probabilityAtLeast,
 } from "./entryEvMath";
-import { computePerGamePeakMultiplier } from "./vegasMath";
+import { computePerGamePeakMultiplier, peakSlateCvFactor } from "./vegasMath";
 import type {
   BargainListing,
   NbaPosition,
@@ -274,6 +274,8 @@ export interface AutoBuildOptions {
   avgMinutesByName?: Record<string, number>;
   /** Optional teammate-OUT usage boost pct per NBA team slug (auto-derived if omitted). */
   usageBoostPctByTeam?: Record<string, number>;
+  /** True for single-game modes (Set Solo / Set Squad) where only 1 game counts per card. */
+  singleGameScoring?: boolean;
   /** Live Instant Buy / auction listings for buy-target notes. */
   marketListings?: BargainListing[];
   targets?: {
@@ -598,6 +600,7 @@ function buildCardAnalytics(args: {
   if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
   if (context.backToBack) cv += 0.05;
   if (context.blowout) cv += 0.05;
+  cv *= peakSlateCvFactor(gamesInSlate);
   cv = Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
 
   let p10Floor = 0;
@@ -675,6 +678,7 @@ export function evaluateCardForLineup(
   extra?: {
     avgMinutesByName?: Record<string, number>;
     usageBoostPctByTeam?: Record<string, number>;
+    singleGameScoring?: boolean;
   },
 ): EvaluatedLineupCard {
   const normName = normalizePlayerName(card.playerName);
@@ -683,6 +687,11 @@ export function evaluateCardForLineup(
   const hasSchedule = Object.keys(gamesPerTeam).length > 0;
   // With a known schedule, a player without a team (free agent) has no game.
   const gamesInSlate = hasSchedule ? (card.teamSlug ? (gamesPerTeam[card.teamSlug] ?? 0) : 0) : 1;
+  const effectiveGamesForPeak = extra?.singleGameScoring
+    ? gamesInSlate > 0
+      ? 1
+      : 0
+    : gamesInSlate;
 
   const rawClassic =
     typeof card.sorareClassicProjected === "number" && Number.isFinite(card.sorareClassicProjected)
@@ -701,7 +710,10 @@ export function evaluateCardForLineup(
   const sched = card.teamSlug ? scheduleByTeam?.[card.teamSlug] : undefined;
   const context = slateContextAdjustments(sched);
   const usePerGameOrderStats =
-    hasSchedule && Array.isArray(sched?.gameContexts) && sched.gameContexts.length > 0;
+    !extra?.singleGameScoring &&
+    hasSchedule &&
+    Array.isArray(sched?.gameContexts) &&
+    sched!.gameContexts!.length > 0;
   const peakMult = usePerGameOrderStats
     ? computePerGamePeakMultiplier(sched!.gameContexts!, {
         leagueAvgTotal: LEAGUE_AVG_TEAM_TOTAL,
@@ -712,7 +724,7 @@ export function evaluateCardForLineup(
         cv: BASE_PLAYER_CV,
       })
     : hasSchedule
-      ? slatePeakMultiplier(gamesInSlate)
+      ? slatePeakMultiplier(effectiveGamesForPeak)
       : 1;
   const avgAdjL10 = l10 !== null ? l10 * peakMult : null;
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
@@ -835,7 +847,7 @@ export function evaluateCardForLineup(
     card,
     effectiveScore,
     injuryStatus,
-    gamesInSlate,
+    gamesInSlate: effectiveGamesForPeak,
     noGame,
     staleZeroProjActiveForm: isStaleZeroWithActiveForm && !noGame,
     context,
@@ -1087,6 +1099,7 @@ export function generateTopLineups(
   const evalExtra = {
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam: effectiveUsageBoostByTeam,
+    singleGameScoring: options.singleGameScoring,
   };
   const evaluatedPool = cards
     .filter((card) => {
@@ -1665,6 +1678,7 @@ const RECOMMENDATION_CONTESTS: Array<{
   { format: "champion_16", scope: "classic", label: "Classic Champion 16★", minInSeasonCards: 0 },
   { format: "arena_contender_12", scope: "arena", label: "Arena Room Contender 11★", minInSeasonCards: 0 },
   { format: "arena_champion_15", scope: "arena", label: "Arena Room Champion 16★", minInSeasonCards: 0 },
+  { format: "uncapped", scope: "arena", label: "Arena Room Uncapped", minInSeasonCards: 0 },
 ];
 
 /**
@@ -1709,14 +1723,10 @@ export function recommendBestFormat(
       fallbackTop20: targets.tier1Target,
       fallbackPodium: targets.podiumTarget,
     });
-    const sd = top
-      ? lineupStdDev(
-          top.slots.map((s) => ({
-            projectedScore: s.slotScore,
-            teamSlug: s.evaluated.card.teamSlug,
-          })),
-        )
-      : 0;
+    const sd =
+      top && typeof top.stdDev === "number" && Number.isFinite(top.stdDev) && top.stdDev > 0
+        ? top.stdDev
+        : 0;
     const ev = evaluateContestEv(top ? top.totalScore : null, sd, thresholds);
     const tierEv =
       top && bm?.rewardTiers?.length

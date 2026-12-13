@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp6",
+    title: "v3.1.1-exp6: Lineup Math Audit Fixes & Optimal Multi-Lineup Gameweek Allocator",
+    items: [
+      "Added Optimal Gameweek Plan inside Recommended Entry & Builder: jointly evaluates 1-lineup vs multi-lineup splits across In-Season Champion (16★), In-Season Contender (11★), Classic Champion/Contender, and Arena Rooms (with Arena toggle, Energy hurdle, and cross-lineup swaps) so 10+ card galleries know when splitting half Champion / half Contender beats playing a single lineup.",
+      "Fixed multi-game Set Solo inflation (single-game clamping), added multi-game CV compression (peakSlateCvFactor), aligned recommendBestFormat to correlation-aware stdDev + Arena Uncapped, and upgraded Monte Carlo teammate correlation to exact per-game -0.05 equicorrelation.",
+    ],
+  },
+  {
     version: "3.1.1-exp5",
     title: "v3.1.1-exp5: Live Read-Only Craft Advisor Overlay, Exact 9-Tier Odds & Fixed Essence Links",
     items: [
