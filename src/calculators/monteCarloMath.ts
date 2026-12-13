@@ -107,9 +107,7 @@ export function simulateLineupMonteCarlo(
   options: { samples?: number; teamCorrelation?: number } = {},
 ): MonteCarloLineupResult {
   const samples = Math.max(200, Math.min(5000, Math.floor(options.samples ?? 2000)));
-  const rho = Math.max(0, Math.min(0.6, options.teamCorrelation ?? 0.22));
-  const sqrtRho = Math.sqrt(rho);
-  const sqrtOneMinusRho = Math.sqrt(1 - rho);
+  const rho = Math.max(-0.25, Math.min(0.45, options.teamCorrelation ?? -0.05));
 
   if (slots.length === 0) {
     return {
@@ -135,7 +133,7 @@ export function simulateLineupMonteCarlo(
 
   // Precompute log-normal parameters per slot:
   // If X ~ LogNormal(mu, sigma^2), E[X] = exp(mu + sigma^2 / 2) = mean, CV^2 = exp(sigma^2) - 1.
-  const prepped = slots.map((slot) => {
+  const prepped = slots.map((slot, idx) => {
     const mean = Math.max(0, Number.isFinite(slot.singleGameMean) ? slot.singleGameMean : 0);
     const cv = Math.max(0.12, Math.min(0.85, slot.cv ?? 0.34));
     const sigma = Math.sqrt(Math.log(1 + cv * cv));
@@ -144,8 +142,25 @@ export function simulateLineupMonteCarlo(
     const mult = Math.max(0.5, Math.min(2.5, slot.multiplier ?? 1));
     const playProb = Math.max(0, Math.min(1, slot.playProbability ?? 1));
     const teamKey = (slot.teamSlug ?? "").trim().toLowerCase();
-    return { mean, sigma, mu, games, mult, playProb, teamKey };
+    return { idx, mean, sigma, mu, games, mult, playProb, teamKey };
   });
+
+  // Group active slots by NBA team so teammates playing the same game g share exact equicorrelation.
+  const teamGroupsMap = new Map<string, number[]>();
+  const soloIndices: number[] = [];
+  let maxGames = 0;
+  for (const p of prepped) {
+    if (p.mean <= 0 || p.games <= 0 || p.playProb <= 0) continue;
+    if (p.games > maxGames) maxGames = p.games;
+    if (p.teamKey) {
+      const list = teamGroupsMap.get(p.teamKey) ?? [];
+      list.push(p.idx);
+      teamGroupsMap.set(p.teamKey, list);
+    } else {
+      soloIndices.push(p.idx);
+    }
+  }
+  const teamGroups = Array.from(teamGroupsMap.values());
 
   const totals = new Float64Array(samples);
   let sumTotals = 0;
@@ -164,37 +179,66 @@ export function simulateLineupMonteCarlo(
       ? targets.topTenCutoff
       : null;
 
-  const teamShock = new Map<string, number>();
+  const bestGameBySlot = new Float64Array(prepped.length);
+  const groupU: number[] = [];
 
   for (let i = 0; i < samples; i += 1) {
-    teamShock.clear();
-    let lineupScore = 0;
+    bestGameBySlot.fill(0);
 
-    for (let s = 0; s < prepped.length; s += 1) {
-      const p = prepped[s];
-      if (p.mean <= 0 || p.games <= 0 || p.playProb <= 0) continue;
+    for (let g = 0; g < maxGames; g += 1) {
+      // Independent non-grouped slots
+      for (let k = 0; k < soloIndices.length; k += 1) {
+        const idx = soloIndices[k];
+        const p = prepped[idx];
+        if (g >= p.games) continue;
+        if (p.playProb < 1 && rand() > p.playProb) continue;
+        const z = nextStandardNormal(rand);
+        const gameScore = Math.exp(p.mu + p.sigma * z);
+        if (gameScore > bestGameBySlot[idx]) bestGameBySlot[idx] = gameScore;
+      }
 
-      let sharedZ = 0;
-      if (p.teamKey) {
-        const existingZ = teamShock.get(p.teamKey);
-        if (existingZ !== undefined) {
-          sharedZ = existingZ;
-        } else {
-          sharedZ = nextStandardNormal(rand);
-          teamShock.set(p.teamKey, sharedZ);
+      // Teammates on the same NBA team: exact closed-form Gaussian equicorrelation per game g
+      for (let gi = 0; gi < teamGroups.length; gi += 1) {
+        const grp = teamGroups[gi];
+        groupU.length = 0;
+        let uSum = 0;
+        for (let k = 0; k < grp.length; k += 1) {
+          const idx = grp[k];
+          const p = prepped[idx];
+          if (g >= p.games) continue;
+          const u = nextStandardNormal(rand);
+          groupU.push(u);
+          uSum += u;
+        }
+        const m = groupU.length;
+        if (m === 0) continue;
+
+        let a = 1;
+        let b = 0;
+        if (m > 1 && rho !== 0) {
+          const effRho = Math.max(-1 / (m - 1) + 1e-4, rho);
+          a = Math.sqrt(1 - effRho);
+          b = -a + Math.sqrt(Math.max(0, a * a + m * effRho));
+        }
+        const uMean = uSum / m;
+
+        let uPos = 0;
+        for (let k = 0; k < grp.length; k += 1) {
+          const idx = grp[k];
+          const p = prepped[idx];
+          if (g >= p.games) continue;
+          const z = a * groupU[uPos] + b * uMean;
+          uPos += 1;
+          if (p.playProb < 1 && rand() > p.playProb) continue;
+          const gameScore = Math.exp(p.mu + p.sigma * z);
+          if (gameScore > bestGameBySlot[idx]) bestGameBySlot[idx] = gameScore;
         }
       }
+    }
 
-      let bestGame = 0;
-      for (let g = 0; g < p.games; g += 1) {
-        if (p.playProb < 1 && rand() > p.playProb) continue;
-        const idioZ = nextStandardNormal(rand);
-        const z = p.teamKey ? sqrtRho * sharedZ + sqrtOneMinusRho * idioZ : idioZ;
-        const gameScore = Math.exp(p.mu + p.sigma * z);
-        if (gameScore > bestGame) bestGame = gameScore;
-      }
-
-      lineupScore += bestGame * p.mult;
+    let lineupScore = 0;
+    for (let s = 0; s < prepped.length; s += 1) {
+      lineupScore += bestGameBySlot[s] * prepped[s].mult;
     }
 
     totals[i] = lineupScore;

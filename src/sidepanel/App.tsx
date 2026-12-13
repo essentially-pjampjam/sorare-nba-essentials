@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   Cloud,
+  Gem,
   Zap,
   Heart,
   KeyRound,
@@ -42,6 +43,7 @@ import type {
   Currency,
   EssenceMilestoneRule,
   GalleryResult,
+  LiveCraftOverlayPayload,
   ProjectionSource,
   Rarity,
   SavedRosterPreset,
@@ -61,6 +63,7 @@ import {
   fetchCraftPool,
   fetchGalleryForLineups,
   getDetectedUsername,
+  getSavedLiveCraftState,
   getSetPackAdvisor,
   getSettings,
   getUpdateStatus,
@@ -74,6 +77,8 @@ import {
   runWatchlistCheck,
   saveSettings,
   scanCollections,
+  scanLiveCraftState,
+  syncAccountStateFromTabs,
 } from "./api";
 import { LoadingStage } from "./components/LoadingStage";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
@@ -138,11 +143,11 @@ export function App() {
       return "pro";
     }
   });
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
-    playMode === "set" ? "lineups" : "collections",
-  );
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => "lineups");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [craftPool, setCraftPool] = useState<CraftPoolResult | null>(null);
+  const [liveCraft, setLiveCraft] = useState<LiveCraftOverlayPayload | null>(null);
+  const [isLiveCraftSyncing, setIsLiveCraftSyncing] = useState(false);
   const [galleryResult, setGalleryResult] = useState<GalleryResult | null>(
     null,
   );
@@ -180,7 +185,10 @@ export function App() {
     label: "Bronze Pack",
     price: 1000,
   });
-  const [setSubTabNav, setSetSubTabNav] = useState<{ tab: "daily" | "solo_squad" | "packs" | "overview"; seq: number } | null>(null);
+  const [setSubTabNav, setSetSubTabNav] = useState<{
+    tab: "daily" | "solo_squad" | "packs" | "overview" | "upgrades";
+    seq: number;
+  } | null>(null);
   const selectPlayMode = (next: "pro" | "set") => {
     setPlayMode(next);
     try {
@@ -194,7 +202,7 @@ export function App() {
   const navigateTab = (
     tab: ActiveTab,
     mode?: "pro" | "set",
-    subTab?: "daily" | "packs" | "overview",
+    subTab?: "daily" | "packs" | "overview" | "upgrades",
   ) => {
     if (mode === "pro" || mode === "set") {
       setPlayMode(mode);
@@ -211,11 +219,12 @@ export function App() {
         // per-device convenience only
       }
     }
-    if (subTab === "daily" || subTab === "packs" || subTab === "overview") {
+    if (subTab === "daily" || subTab === "packs" || subTab === "overview" || subTab === "upgrades") {
+      const targetMode = mode ?? playMode;
       try {
-        if (subTab === "overview") {
-          localStorage.setItem("jamassist_lineups_pro_subtab", "overview");
-        } else {
+        if (targetMode === "pro" && (subTab === "overview" || subTab === "daily" || subTab === "upgrades")) {
+          localStorage.setItem("jamassist_lineups_pro_subtab", subTab);
+        } else if (subTab === "daily" || subTab === "packs") {
           localStorage.setItem("jamassist_lineups_set_subtab", subTab);
         }
       } catch {
@@ -586,7 +595,19 @@ export function App() {
       () => {
         setOAuthExpired(true);
       },
+      (payload) => {
+        setLiveCraft(payload);
+      },
     );
+
+    void (async () => {
+      try {
+        const saved = await getSavedLiveCraftState();
+        if (saved?.snapshot || saved?.analysis) setLiveCraft(saved);
+      } catch {
+        // Ignore
+      }
+    })();
 
     void getUpdateStatus()
       .then(setUpdateState)
@@ -615,7 +636,7 @@ export function App() {
           | {
               tab?: ActiveTab;
               mode?: "pro" | "set";
-              subTab?: "daily" | "packs" | "overview";
+              subTab?: "daily" | "packs" | "overview" | "upgrades";
             }
           | undefined;
         const resolvedTab = urlTab ?? pendingNav?.tab ?? pendingTab;
@@ -657,6 +678,7 @@ export function App() {
           new Promise<void>((resolve) => window.setTimeout(resolve, 800)),
         ]);
         setInitialized(true);
+        void syncAccountStateFromTabs().catch(() => {});
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
         setInitialized(true);
@@ -675,6 +697,29 @@ export function App() {
       )?.ownCardTags;
       if (updatedTags && typeof updatedTags === "object") {
         setSettings((prev) => ({ ...prev, cardTags: updatedTags }));
+      }
+      const updatedCooldowns = changes.jamassist_card_cooldowns_v1?.newValue as
+        | Record<string, { label: string; expiresAtMs: number }>
+        | undefined;
+      if (updatedCooldowns && typeof updatedCooldowns === "object") {
+        const now = Date.now();
+        setGalleryResult((prev) => {
+          if (!prev) return prev;
+          let changed = false;
+          const nextCards = prev.cards.map((c) => {
+            const cd = updatedCooldowns[c.slug.toLowerCase()];
+            if (cd && cd.expiresAtMs > now && c.boostCooldownUntilMs !== cd.expiresAtMs) {
+              changed = true;
+              return {
+                ...c,
+                boostCooldownUntilMs: cd.expiresAtMs,
+                boostCooldownLabel: cd.label,
+              };
+            }
+            return c;
+          });
+          return changed ? { ...prev, cards: nextCards } : prev;
+        });
       }
     };
     try {
@@ -1563,24 +1608,58 @@ export function App() {
                 }
               />
               {isSetBar ? (
-                setEssenceGap === 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      selectPlayMode("set");
-                      setActiveTab("lineups");
-                      setSetSubTabNav((prev) => ({ tab: "packs", seq: (prev?.seq ?? 0) + 1 }));
-                    }}
-                    className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-0.5 font-semibold text-emerald-200 transition"
-                    title="Open Set Packs & Mission Advisor"
+                <>
+                  {setEssenceGap === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        selectPlayMode("set");
+                        setActiveTab("lineups");
+                        setSetSubTabNav((prev) => ({ tab: "packs", seq: (prev?.seq ?? 0) + 1 }));
+                      }}
+                      className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-0.5 font-semibold text-emerald-200 transition"
+                      title="Open Set Packs & Mission Advisor"
+                    >
+                      {setPackReadyCount >= 2 ? `${setPackReadyCount}x Packs ready` : "Pack ready"}
+                    </button>
+                  ) : (
+                    <span className="shrink-0 tabular-nums text-slate-400">
+                      {setEssenceGap.toLocaleString()} Essence to {setPackTarget.label}
+                    </span>
+                  )}
+                  <div
+                    className="flex h-5 shrink-0 items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5"
+                    title="Set Gems (auto-syncs from sorare.com Set header/Apollo cache, or click to type)"
                   >
-                    {setPackReadyCount >= 2 ? `${setPackReadyCount}x Packs ready` : "Pack ready"}
-                  </button>
-                ) : (
-                  <span className="shrink-0 tabular-nums text-slate-400">
-                    {setEssenceGap.toLocaleString()} Essence to {setPackTarget.label}
-                  </span>
-                )
+                    <Gem className="h-3 w-3 shrink-0 text-emerald-400" />
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={1}
+                      placeholder="--"
+                      value={
+                        typeof settings.walletBalance?.gemsAmount === "number"
+                          ? settings.walletBalance.gemsAmount
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        const parsed = raw === "" ? null : Math.max(0, Math.round(Number(raw) || 0));
+                        const prev = settings.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+                        void updateSettings({
+                          walletBalance: {
+                            ...prev,
+                            gemsAmount: parsed,
+                            updatedAt: Date.now(),
+                          },
+                        });
+                      }}
+                      className="w-12 min-w-0 bg-transparent text-[10px] font-semibold tabular-nums text-emerald-100 placeholder-emerald-200/50 focus:outline-none"
+                      aria-label="Current Set Gems balance"
+                    />
+                  </div>
+                </>
               ) : (
                 <>
                   {essenceGap === 0 ? (
@@ -1618,9 +1697,9 @@ export function App() {
               aria-label="Workspace views"
               onKeyDown={(e) => {
                 const order: ActiveTab[] = [
+                  "lineups",
                   "collections",
                   "craft",
-                  "lineups",
                   "bargains",
                   "gallery",
                 ];
@@ -1639,6 +1718,19 @@ export function App() {
               }}
               className="flex min-w-0 flex-wrap items-center gap-1"
             >
+              <button
+                type="button"
+                role="tab"
+                id="tab-lineups"
+                aria-controls="panel-lineups"
+                aria-selected={activeTab === "lineups"}
+                tabIndex={activeTab === "lineups" ? 0 : -1}
+                onClick={() => navigateTab("lineups")}
+                className="jam-nav-tab"
+              >
+                <Wand2 className="h-3 w-3" />
+                Lineups
+              </button>
               <button
                 type="button"
                 role="tab"
@@ -1668,19 +1760,6 @@ export function App() {
               >
                 <Sparkles className="h-3 w-3" />
                 Craft
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="tab-lineups"
-                aria-controls="panel-lineups"
-                aria-selected={activeTab === "lineups"}
-                tabIndex={activeTab === "lineups" ? 0 : -1}
-                onClick={() => navigateTab("lineups")}
-                className="jam-nav-tab"
-              >
-                <Wand2 className="h-3 w-3" />
-                Lineups
               </button>
               <button
                 type="button"
@@ -2040,6 +2119,24 @@ export function App() {
               isPricing={isCraftPricing}
               collectionNeedSlugs={collectionNeedSlugs}
               injuriesByName={galleryResult?.injuriesByName ?? {}}
+              essenceBalance={activeEssence}
+              craftThreshold={settings.craftThreshold}
+              cluesCount={settings.walletBalance?.cluesCount ?? null}
+              liveCraft={liveCraft}
+              isLiveCraftSyncing={isLiveCraftSyncing}
+              onSyncLiveCraft={() => {
+                setIsLiveCraftSyncing(true);
+                void (async () => {
+                  try {
+                    const fresh = await scanLiveCraftState();
+                    setLiveCraft(fresh);
+                  } catch {
+                    // Ignore when no craft tab is open
+                  } finally {
+                    setIsLiveCraftSyncing(false);
+                  }
+                })();
+              }}
               onLoadPool={(force) =>
                 void loadCraftPool(activeRarity, settings.currency, force)
               }
@@ -2149,6 +2246,7 @@ export function App() {
               collectionNeedSlugs={collectionNeedSlugs}
               rarity={activeRarity}
               currency={settings.currency}
+              walletBalance={settings.walletBalance}
               isLoading={isBargainsLoading || isWatchlistChecking}
               gallery={galleryResult}
               watchlist={settings.watchlist ?? []}

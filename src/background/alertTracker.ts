@@ -84,7 +84,12 @@ interface CachedGalleryLike {
 /** Last snapshot, else the last cached gallery for the user (expired TTL is fine here), merged with live page-synced lineups. */
 async function readSnapshot(username: string, currency: "EUR" | "USD"): Promise<TrackerSnapshot | null> {
   const galleryKeys = username
-    ? [`jamassist_cache:gallery_v7:${username}`, `gallery_v7:${username}`]
+    ? [
+        `jamassist_cache:gallery_v8:${username}`,
+        `gallery_v8:${username}`,
+        `jamassist_cache:gallery_v7:${username}`,
+        `gallery_v7:${username}`,
+      ]
     : [];
   const [raw, pageSnap] = await Promise.all([
     chrome.storage.local.get([SNAPSHOT_KEY, ...galleryKeys]),

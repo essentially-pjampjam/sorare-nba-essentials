@@ -8,6 +8,7 @@ import {
   evaluateCardForLineup,
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
+  explainOmittedLineupCards,
   findMutualCrossLineupSwaps,
   generateTopLineups,
   getFormatStarCap,
@@ -29,6 +30,7 @@ import type {
   GalleryCard,
   InjuryReportEntry,
   LeaderboardBenchmark,
+  TeamSlateSchedule,
 } from "../shared/types";
 
 const TEST_TEAMS = [
@@ -1332,5 +1334,115 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     const annotated = annotateSeasonActivity([starter], largeStats);
     expect(annotated[0].avgMinutes).toBe(34.8);
     expect(annotated[0].seasonGamesPlayed).toBe(42);
+  });
+
+  it("explains why notable non-selected cards were omitted from a generated lineup", () => {
+    const chosen = makeCard("chosen-1", "Chosen Guard", 35, 35, { starCost: 4 });
+    const excluded = makeCard("excl-1", "Manual Excluded", 40, 40, { starCost: 4 });
+    const sealed = makeCard("seal-1", "Vault Sealed", 38, 38, { starCost: 4, sealed: true });
+    const injuredOut = makeCard("out-1", "Out Star", 37, 37, { starCost: 4, teamSlug: "miami-heat" });
+    const noGames = makeCard("zg-1", "Idle Player", 36, 36, { starCost: 3, teamSlug: "chicago-bulls" });
+    const expensiveCap = makeCard("cap-1", "Expensive Star", 42, 42, { starCost: 5, teamSlug: "boston-celtics" });
+
+    const injuries: Record<string, InjuryReportEntry> = {
+      "out star": {
+        playerName: "Out Star",
+        normalizedName: "out star",
+        teamName: "Miami Heat",
+        status: "OUT",
+        rawStatus: "Out",
+        comment: "Ankle",
+      },
+    };
+
+    const reasons = explainOmittedLineupCards(
+      [chosen, excluded, sealed, injuredOut, noGames, expensiveCap],
+      [chosen.slug],
+      {
+        rarityFilter: "limited",
+        format: "contender_11",
+        gamesPerTeam: { "boston-celtics": 2, "miami-heat": 2, "chicago-bulls": 0 },
+        injuriesByName: injuries,
+        excludeOut: true,
+        excludedCardSlugs: [excluded.slug],
+        remainingStarHeadroom: 1.5,
+        lowestChosenScore: 30,
+      },
+    );
+
+    const byName = Object.fromEntries(reasons.map((r) => [r.playerName, r.reason]));
+    expect(byName["Manual Excluded"]).toBe("Manually excluded");
+    expect(byName["Vault Sealed"]).toBe("Sealed in Vault");
+    expect(byName["Out Star"]).toBe("Skipped (OUT injury)");
+    expect(byName["Idle Player"]).toBe("0 games in selected slate");
+    expect(byName["Expensive Star"]).toMatch(/Star cap fit/);
+  });
+
+  it("compresses multi-game player CV relative to 1-game players and matches recommendBestFormat stdDev", () => {
+    const c = makeCard("cv-1", "Guard A", 32, 32, { starCost: 3.0 });
+    const oneGame = evaluateCardForLineup(c, "sorare_l10", new Map(), {}, { [c.teamSlug!]: 1 });
+    const threeGames = evaluateCardForLineup(c, "sorare_l10", new Map(), {}, { [c.teamSlug!]: 3 });
+    expect(threeGames.cv).toBeLessThan(oneGame.cv);
+
+    const rec = recommendBestFormat(
+      [
+        makeCard("r1", "G1", 32, 32, { starCost: 2.5 }),
+        makeCard("r2", "G2", 30, 30, { starCost: 2.5 }),
+        makeCard("r3", "G3", 28, 28, { starCost: 2.0 }),
+        makeCard("r4", "G4", 26, 26, { starCost: 2.0 }),
+        makeCard("r5", "G5", 24, 24, { starCost: 2.0 }),
+      ],
+      {
+        rarityFilter: "limited",
+        projectionSource: "sorare_projected",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        excludeOut: true,
+        excludeQuestionable: false,
+        inSeasonOnly: false,
+        minInSeasonCards: 0,
+        disjointAcrossLineups: false,
+      },
+    );
+    expect(rec.candidates.some((cand) => cand.label === "Arena Room Uncapped")).toBe(true);
+  });
+
+  it("applies positional DvP, L5/L10 momentum, starter/bench minutes, and safer-floor tilt in pjampjam_ref", () => {
+    const baseGuard = makeCard("pj-g", "Steady Guard", 32, 32, {
+      l5: 38,
+      l10: 30,
+      avgMinutes: 35,
+      positions: ["basketball_guard"],
+      teamSlug: "boston-celtics",
+      starCost: 3.0,
+    });
+    const easySched: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        teamSlug: "boston-celtics",
+        teamName: "Boston Celtics",
+        abbr: "BOS",
+        games: 3,
+        matchups: ["vs WAS", "vs CHA", "@ UTA"],
+        hasBackToBack: false,
+        difficultyTag: "NEUTRAL",
+        dvpByPos: { G: "EASY", F: "NEUTRAL", C: "TOUGH" },
+      },
+    };
+    const toughSched: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        ...easySched["boston-celtics"],
+        games: 1,
+        dvpByPos: { G: "TOUGH", F: "EASY", C: "EASY" },
+      },
+    };
+    const smartEasy = evaluateCardForLineup(baseGuard, "blended_smart", new Map(), {}, { "boston-celtics": 3 }, easySched);
+    const pjEasy = evaluateCardForLineup(baseGuard, "pjampjam_ref", new Map(), {}, { "boston-celtics": 3 }, easySched);
+    const pjTough = evaluateCardForLineup(baseGuard, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, toughSched);
+    expect(pjEasy.effectiveScore).toBeGreaterThan(smartEasy.effectiveScore);
+    expect(pjEasy.upsideTags.some((t) => t.startsWith("DvP +"))).toBe(true);
+    expect(pjEasy.upsideTags).toContain("Floor Edge");
+    expect(pjTough.riskTags.some((t) => t.startsWith("DvP -"))).toBe(true);
+    expect(pjEasy.effectiveScore).toBeGreaterThan(pjTough.effectiveScore);
   });
 });

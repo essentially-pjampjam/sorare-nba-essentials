@@ -8,10 +8,12 @@ import {
   computeOverlayPillFitScale,
   computeTopBarDockPlacement,
   extractCardSlugFromTextOrHref,
+  extractEditionTierFromString,
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
   formatDisplayPlayerName,
   isCardDetailLocation,
+  isGlobalSiteSearchInput,
   isPartialLineupPage,
   isPerCardScrapSelectButtonText,
   isSafeScrapTileMetadata,
@@ -20,6 +22,7 @@ import {
   isScrapModeEntryButtonText,
   isScrapSelectionBarText,
   isValidContentCardSlug,
+  pickCardClickTarget,
   shouldHideUnselectedScrapCards,
   shouldTreatAncestorAsScrapConfirmBar,
   type DomDocumentLike,
@@ -1644,9 +1647,15 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
       ),
     ).toBe(false);
 
-    // Never scrap Holo, Legendary, Shiny (unless opt-in), Sealed, or In Lineup
+    // Never scrap Holo, Legendary, Four Suits / Action Shot / Variant, +15%+, Sealed, or In Lineup
     expect(
       isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_holo_base", allowExcessShiny: true }),
+    ).toBe(false);
+    expect(
+      isSafeScrapTileMetadata({ text: "Moussa Diabate", alt: "divination_shiny_variant_1", allowExcessShiny: true }),
+    ).toBe(false);
+    expect(
+      isSafeScrapTileMetadata({ text: "Franz Wagner", alt: "divination_holo_variant_2 action_shot +20%", allowExcessShiny: true }),
     ).toBe(false);
     expect(
       isSafeScrapTileMetadata({ text: "Ausar Thompson", alt: "divination_standard_base" }),
@@ -1714,5 +1723,23 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
     expect(shouldHideUnselectedScrapCards(0, 20)).toBe(false);
     expect(shouldHideUnselectedScrapCards(5, 0)).toBe(false);
     expect(shouldHideUnselectedScrapCards(3, 17)).toBe(true);
+
+    expect(extractEditionTierFromString("divination_legendary_base")).toBe("legendary");
+    expect(extractEditionTierFromString("divination_holo_eclipse")).toBe("holo");
+    expect(extractEditionTierFromString("divination_shiny_base")).toBe("shiny");
+    expect(extractEditionTierFromString("divination_standard_base")).toBe("standard");
+    expect(extractEditionTierFromString("")).toBe("");
+
+    expect(isGlobalSiteSearchInput(true, "Search players...")).toBe(true);
+    expect(isGlobalSiteSearchInput(false, "Search Sorare")).toBe(true);
+    expect(isGlobalSiteSearchInput(false, "Search your cards")).toBe(false);
+
+    expect(
+      pickCardClickTarget([
+        { tagName: "BUTTON", text: "Tag", width: 42, height: 22, isJamAssist: true },
+        { tagName: "BUTTON", text: "Info", width: 40, height: 32, isJamAssist: false },
+        { tagName: "BUTTON", text: "Select Paolo Banchero", width: 140, height: 180, isJamAssist: false },
+      ]),
+    ).toBe(2);
   });
 });

@@ -8,6 +8,7 @@ import {
   getActiveNbaSeasonYear,
   NBA_26_DRAFT_TOP_30_SLUGS,
   NBA_TEAM_CONFERENCE,
+  NBA_TEAM_DIVISION,
   QUALITY_TIERS,
   SORARE_GRAPHQL_URL,
   SORARE_NBA_CARD_URL,
@@ -931,8 +932,10 @@ export class SorareClient {
             displayName
             age
             anyPositions
+            country { code }
             activeClub { name slug }
             averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
+            ... on NBAPlayer { gameplayTier }
           }
         }
       }
@@ -948,8 +951,10 @@ export class SorareClient {
           displayName: string;
           age: number;
           anyPositions: string[];
+          country?: { code?: string | null } | null;
           activeClub: { name: string; slug: string } | null;
           averageScore: number | null;
+          gameplayTier?: string | null;
         };
       }>;
     }
@@ -983,6 +988,9 @@ export class SorareClient {
             pos === "basketball_center",
         );
         const teamSlug = p.activeClub?.slug ?? null;
+        const avgL10 =
+          typeof p.averageScore === "number" ? Math.round(p.averageScore * 10) / 10 : null;
+        const rating = resolveStarRating(p.gameplayTier, avgL10);
         bySlug.set(p.slug, {
           playerSlug: p.slug,
           playerName: p.displayName,
@@ -991,8 +999,11 @@ export class SorareClient {
           teamName: p.activeClub?.name ?? null,
           teamSlug,
           conference: teamSlug ? NBA_TEAM_CONFERENCE[teamSlug] ?? null : null,
-          averageL10:
-            typeof p.averageScore === "number" ? Math.round(p.averageScore * 10) / 10 : null,
+          division: teamSlug ? NBA_TEAM_DIVISION[teamSlug] ?? null : null,
+          countryCode: p.country?.code ? p.country.code.trim().toUpperCase() : null,
+          gameplayTier: p.gameplayTier ?? null,
+          starCost: rating.stars,
+          averageL10: avgL10,
           qualityTier: tier,
           availableSupply: entry.availableSupply ?? 1,
           floorCents: null,
@@ -1175,7 +1186,11 @@ export class SorareClient {
                 draft
               }`;
 
-    const buildCardsQuery = (raritiesLiteral: string) => `
+    const buildCardsQuery = (
+      raritiesLiteral: string,
+      includeProExtra: boolean,
+      includeSetMeta: boolean,
+    ) => `
       query GalleryAndFixtures($slug: String!, $first: Int!, $after: String) {
         user(slug: $slug) {
           cards(
@@ -1197,7 +1212,9 @@ export class SorareClient {
               power
               pictureUrl(derivative: "tinified")
               ownershipHistory { transferType }
-              ... on NBACard { cardEditionName }
+              ... on NBACard {
+                cardEditionName${includeSetMeta ? "\n                cardSet { slug name }\n                skinEdition { skin skinName variant variantName bonus }" : ""}
+              }
               anyTeam { name slug }
               anyPlayer {
                 slug
@@ -1213,7 +1230,7 @@ export class SorareClient {
               sealed
               sealedAt
               sealableFor
-              unsealableAt${proExtraFields}
+              unsealableAt${includeProExtra ? proExtraFields : ""}
             }
           }
         }
@@ -1242,6 +1259,14 @@ export class SorareClient {
       power: string;
       pictureUrl?: string | null;
       cardEditionName?: string | null;
+      cardSet?: { slug?: string | null; name?: string | null } | null;
+      skinEdition?: {
+        skin?: string | null;
+        skinName?: string | null;
+        variant?: string | null;
+        variantName?: string | null;
+        bonus?: number | null;
+      } | null;
       ownershipHistory?: Array<{ transferType: string }>;
       anyTeam: { name: string; slug: string } | null;
       anyPlayer: {
@@ -1343,17 +1368,54 @@ export class SorareClient {
           }
         : undefined;
 
+      const skinBonus =
+        typeof n.skinEdition?.bonus === "number" &&
+        Number.isFinite(n.skinEdition.bonus) &&
+        n.skinEdition.bonus > 0
+          ? n.skinEdition.bonus >= 3
+            ? 1 + n.skinEdition.bonus / 100
+            : n.skinEdition.bonus
+          : null;
       const editionLower = (n.cardEditionName ?? "").toLowerCase();
-      const editionFallbackPower =
-        n.rarityTyped === "common"
-          ? editionLower.includes("holo")
-            ? 1.2
-            : editionLower.includes("shiny")
-              ? 1.1
-              : 1
-          : 1;
+      const editionFallbackPower = (() => {
+        if (n.rarityTyped !== "common") return 1;
+        if (editionLower.includes("legendary") || editionLower.includes("mythic")) return 1.3;
+        if (
+          (editionLower.includes("holo") &&
+            (editionLower.includes("variant") ||
+              editionLower.includes("eclipse") ||
+              editionLower.includes("prophecy") ||
+              editionLower.includes("action") ||
+              editionLower.includes("full_art") ||
+              editionLower.includes("full art"))) ||
+          editionLower.includes("full_art") ||
+          editionLower.includes("full art") ||
+          editionLower.includes("eclipse") ||
+          editionLower.includes("prophecy")
+        ) {
+          return 1.2;
+        }
+        if (
+          editionLower.includes("shiny") &&
+          (editionLower.includes("variant") ||
+            editionLower.includes("four_suits") ||
+            editionLower.includes("four suits"))
+        ) {
+          return 1.15;
+        }
+        if (editionLower.includes("four_suits") || editionLower.includes("four suits")) {
+          return editionLower.includes("holo") ? 1.2 : 1.15;
+        }
+        if (editionLower.includes("holo")) return 1.1;
+        if (editionLower.includes("shiny")) return 1.05;
+        return 1;
+      })();
       const effectivePower =
-        Number.isFinite(pwr) && pwr > 1.0001 ? pwr : editionFallbackPower;
+        Number.isFinite(pwr) && pwr > 1.0001
+          ? pwr
+          : skinBonus !== null && skinBonus > 1.0001
+            ? skinBonus
+            : editionFallbackPower;
 
       const transfers = n.ownershipHistory ?? [];
       return {
@@ -1372,6 +1434,18 @@ export class SorareClient {
         isFirstOwner: transfers.length === 1,
         playerAge: typeof n.anyPlayer.age === "number" ? n.anyPlayer.age : null,
         cardEditionName: n.cardEditionName ?? null,
+        cardSet: n.cardSet?.slug
+          ? { slug: n.cardSet.slug, name: n.cardSet.name ?? null }
+          : null,
+        skinEdition: n.skinEdition
+          ? {
+              skin: n.skinEdition.skin ?? null,
+              skinName: n.skinEdition.skinName ?? null,
+              variant: n.skinEdition.variant ?? null,
+              variantName: n.skinEdition.variantName ?? null,
+              bonus: skinBonus,
+            }
+          : null,
         acquisitionType:
           transfers.length > 0 ? transfers[transfers.length - 1]?.transferType ?? null : null,
         powerBreakdown: pb,
@@ -1401,7 +1475,7 @@ export class SorareClient {
     let after: string | null = null;
     let pages = 0;
     const maxProPages = 10;
-    const proQuery = buildCardsQuery("limited, rare, super_rare, unique");
+    const proQuery = buildCardsQuery("limited, rare, super_rare, unique", true, useFast);
     while (pages < maxProPages) {
       pages += 1;
       const data: Resp = await this.postGraphQL<Resp>(
@@ -1428,17 +1502,17 @@ export class SorareClient {
       after = data.user.cards.pageInfo.endCursor;
     }
 
-    // 2) Set / Common Cards (up to 100 in Fast mode, 36 in Safe mode)
-    const commonQuery = buildCardsQuery("common").replace(proExtraFields, "");
+    // 2) Set / Common Cards (live Set skinEdition + cardSet fit easily under 500 complexity at first: 8)
+    const commonQuery = buildCardsQuery("common", false, true);
+    const commonPageSize = useFast ? 50 : 8;
     let commonAfter: string | null = null;
     let commonPages = 0;
-    // Set collections run to ~400 cards: load them all (duplicates, Solo pool), 50 per page with a key.
-    while (commonPages < (useFast ? 12 : 20)) {
+    while (commonPages < 30) {
       commonPages += 1;
       const data: Resp = await this.postGraphQL<Resp>(
         commonQuery,
-        { slug: username, first: pageSize, after: commonAfter },
-        `gallery_common:${username}:${pageSize}:${commonAfter ?? "first"}`,
+        { slug: username, first: commonPageSize, after: commonAfter },
+        `gallery_common_v2:${username}:${commonPageSize}:${commonAfter ?? "first"}`,
         signal,
       );
       for (const n of data.user?.cards?.nodes ?? []) {

@@ -20,11 +20,22 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1",
+    title: "v3.1.1: Suggested Gameweek Plan, Live Craft Overlay, pjampjam Pro Ref & Set Auto-Fill",
+    items: [
+      "Promoted Lineups to #1 default tab opening directly on Suggested -> Gameweek Plan: shows Strong/Solid lineups upfront while packing remaining active cards into collapsed 0-Energy free XP fills with a segmented roster bar, honest bench reasons, 1-click Skip Locked banner, fixed Arena Go links, and unified XP & Buys context.",
+      "Added a draggable read-only Live Craft Advisor overlay & floating card badges on sorare.com/nba/essence/{rarity} displaying Best Team Odds, Top Players, Teams Ruled Out (0%), Best Face-Down Slot, live Clue Balances, Division/Nationality clues + EVOI, promo event timers, Keep Best 5 EV, 20% Refund break-even, and Reshuffle EV.",
+      "Made pjampjam Pro (Floor + Matchups) the global default Lineup Reference alongside multi-game CV stability, Set single-game clamping, -0.05 Monte Carlo teammate correlation, and 'Why weren't other players picked?' omission notes.",
+      "Added a Primary-only Market Credits Helper (50% / 100% caps, 14d/45d resale locks, -5% fee resale flip math), green Set Gems pill beside Set Essence, instant Essence / XP Reserve / Boost Cooldown / Advent sync, Set Squad 1-day lock, and auto-completed unfillable Daily Pick'ems.",
+      "Rebuilt Auto-Fill & Set Scrap card matching with live GraphQL skinEdition/cardSet sync and unified <video>/UUID React fiber stamping so Holo (+10%), Four Suits (+15%), Eclipse/Action Shot (+20%), and Legendary (+30%) cards place accurately, plus Keep 1 Best / Boosted Only strategies and injured-star 5E scrap protection.",
+    ],
+  },
+  {
     version: "3.1.0",
-    title: "v3.1.0: Sorare OAuth Sync, CS2 Portfolio Tracker, Live Standings & Smarter Lineups",
+    title: "v3.1.0: Sorare OAuth Sync, Portfolio & Cash Flow Tracker, Live Standings & Smarter Lineups",
     items: [
       "1-Click Sorare OAuth2 Login & Cross-Device Cloud Sync: unlocks OAuth Mode (50-card pages, Set pack odds) without needing an API key, notifies you if OAuth expires, and syncs card tags, settings & rosters across PCs.",
-      "CS2-Standard Portfolio Value & Account History: track All Pro or per-rarity values, click-and-drag region zoom with top history brush, >36h offline gap dashed lines, live USD <-> EUR FX, Liquidity & Health, Holdings & Deals Ledger, and OAuth wallet cash flows.",
+      "All-Rarity Portfolio Value & Account History: track All Pro or per-rarity values, click-and-drag region zoom with top history brush, >36h offline gap dashed lines, live USD <-> EUR FX, Liquidity & Health, Holdings & Deals Ledger, and OAuth wallet cash flows.",
       "Live Lineup Standings & Rank Badges: clickable header LIVE #rank/score pill, Pro Progress Live Standings summary with paying count, plus Upcoming Lineups rank/score pills across Sorare NBA and locale routes.",
       "Smarter Lineups, Set Scrap & Accurate Quests: Cross-Rarity Lobby Rules, ESPN NBA minutes & OUT-star usage calibration, 2,000-sim Monte Carlo odds, progressive XP Boost Advisor, Auto-Fill stepper, guarded Set Duplicate Scrap HUD, 3-way Set Game Days, Collect modal sync, Bargains Quest Sniper alerts, and Local Storage usage/history reset controls.",
     ],
@@ -33,7 +44,7 @@ const RELEASE_HIGHLIGHTS: Array<{
     version: "3.0.0",
     title: "v3.0.0: Portfolio & P&L Charts, Wrapped, Shareable Cards, On-Page Dailies & Liquid Glass UI",
     items: [
-      "Added Skinledger-style Portfolio Value & P&L tracking in Gallery: daily local floor snapshots with Day/Week/Month charts, Sorare acquisition P&L (Biggest Spend, Best Auction Won, Best Trade, Exclude current-season mints toggle), and per-player recent market sale charts.",
+      "Added Daily Portfolio Value & P&L tracking in Gallery: daily local floor snapshots with Day/Week/Month charts, Sorare acquisition P&L (Biggest Spend, Best Auction Won, Best Trade, Exclude current-season mints toggle), and per-player recent market sale charts.",
       "Added 1-click 16:9 PNG exporters for Pro Optimal Lineups, Set Solo/Squad teams, Game Week Recaps, and a multi-slide Sorare NBA Wrapped modal (Regular Season / Playoffs / Year-End).",
       "Added local + optional Cloudflare Workers/D1 Card Tags (Keep / Sell / Core / Trade), Saved Roster presets in Lineups, 1-time Sorare profile verification auth, and public gallery tag overlays on sorare.com.",
       "Added the on-page bottom-right Dailies & Daily Missions checklist (Set Free Daily Pack in Daily Solo, Set Solo, Daily Pickers, Daily Missions) with default-ON tracking toggle, 1-click Sync, and manual mobile check-offs that auto-reset at 07:00 UTC.",

@@ -363,7 +363,7 @@ export function resolvePortfolioBucket(
   return spanMs > 540 * DAY_MS ? "year" : "month";
 }
 
-/** Formats concise X-axis tick labels matching CS2 portfolio chart standards. */
+/** Formats concise X-axis tick labels for time-scaled portfolio charts. */
 export function formatBucketTickLabel(
   tsMs: number,
   bucket: ResolvedPortfolioBucket,
@@ -679,7 +679,7 @@ export interface PortfolioHealthSummary {
 }
 
 /**
- * CS2-style liquidity, storage ("Vault"), lineup-lock, dead-money stagnation,
+ * Portfolio liquidity, storage ("Vault"), lineup-lock, dead-money stagnation,
  * top-3 concentration, and net-after-fee cash liquidation metrics.
  */
 export function computePortfolioHealth(

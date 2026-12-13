@@ -1,4 +1,12 @@
-import type { CurrentLineupEntry } from "../shared/types";
+import type {
+  CraftChestRarity,
+  CurrentLineupEntry,
+  LiveCraftExtraClue,
+  LiveCraftPostPickSummary,
+  LiveCraftPromoEvent,
+  LiveCraftSnapshot,
+  Rarity,
+} from "../shared/types";
 
 export type SorareRouteKind =
   | "craft"
@@ -2224,9 +2232,10 @@ export function isSafeScrapTileMetadata(meta: {
 }): boolean {
   const combined = `${meta.text} ${meta.alt ?? ""} ${meta.ariaLabel ?? ""} ${meta.src ?? ""} ${meta.href ?? ""}`.toLowerCase();
   if (
-    /(?:^|[\s_-])(?:holo|holographic|legendary|mythic|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)(?:$|[\s_-])/.test(
+    /(?:^|[\s_-])(?:holo|holographic|legendary|mythic|full[\s_-]?art|prophecy|eclipse|four[\s_-]?suits|action[\s_-]?shot|variant(?:_\d+)?|special|foil|prism|sealed|vault|in[\s_-]?lineup|lineup|locked|submitted|confirm|cancel)(?:$|[\s_-])/.test(
       combined,
-    )
+    ) ||
+    /\+(?:1\d|2\d|3\d)\s*%/.test(combined)
   ) {
     return false;
   }
@@ -2548,4 +2557,613 @@ export function parseCollectQuestRowText(rawText: string): ParsedCollectModalRow
     target,
     ...(rewardEssence !== undefined ? { rewardEssence } : {}),
   };
+}
+
+/** Normalizes a card edition label or slug into Sorare's edition tier token. */
+export function extractEditionTierFromString(
+  raw?: string | null,
+): "legendary" | "holo" | "shiny" | "standard" | "" {
+  const clean = (raw ?? "").trim().toLowerCase();
+  if (!clean) return "";
+  if (clean.includes("legendary") || clean.includes("mythic")) return "legendary";
+  if (clean.includes("holo")) return "holo";
+  if (clean.includes("shiny")) return "shiny";
+  if (clean.includes("standard")) return "standard";
+  return "";
+}
+
+/** True when an input belongs to global site search/header nav rather than a lineup picker drawer. */
+export function isGlobalSiteSearchInput(
+  inHeaderOrNav: boolean,
+  ariaOrPlaceholder: string,
+): boolean {
+  if (inHeaderOrNav) return true;
+  const clean = ariaOrPlaceholder.trim().toLowerCase();
+  return /search sorare|search managers|search market|global search/.test(clean);
+}
+
+/**
+ * Picks the best clickable inner button/element inside a matched card tile wrapper,
+ * preferring Sorare's artwork <button> and avoiding navigation links (<a>),
+ * footer stats triggers, Rotowire dialogs, and small info/tag/favorite icons.
+ */
+export function pickCardClickTarget(
+  candidates: ReadonlyArray<{
+    tagName: string;
+    text: string;
+    width: number;
+    height: number;
+    isJamAssist: boolean;
+    href?: string | null;
+    isDialogTrigger?: boolean;
+    isFooterStats?: boolean;
+    hasCardMedia?: boolean;
+  }>,
+): number {
+  let bestIdx = -1;
+  let bestScore = -1;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (c.isJamAssist) continue;
+    if (c.isDialogTrigger || c.isFooterStats) continue;
+    const tag = c.tagName.toUpperCase();
+    // Never follow card detail links (<a href="/nba/cards/...">) when selecting a lineup card.
+    if (tag === "A" && c.href && /\/cards\//i.test(c.href)) continue;
+    if (c.width < 32 || c.height < 28) continue;
+    const txt = c.text.trim().toLowerCase();
+    if (/^(?:info|details|close|favorite|heart|bookmark|tag|keep|sell|core|trade|×|x)$/.test(txt)) {
+      continue;
+    }
+    const isButton = tag === "BUTTON" || tag === "DIV" || tag === "SPAN";
+    const selectBoost = /\b(?:select|pick|choose|add|place)\b/.test(txt) ? 50_000 : 0;
+    const mediaBoost = c.hasCardMedia && tag === "BUTTON" ? 60_000 : 0;
+    const tagBonus = tag === "BUTTON" ? 20_000 : isButton ? 10_000 : 0;
+    const score = tagBonus + selectBoost + mediaBoost + c.width * c.height;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+const HUD_CRAFT_CHEST_LABELS: Record<CraftChestRarity, string> = {
+  limited: "Limited",
+  rare: "Rare",
+  super_rare: "Super Rare",
+  unique: "Unique",
+  common: "Set",
+};
+
+const HUD_CRAFT_CHEST_ORDER: readonly CraftChestRarity[] = [
+  "limited",
+  "rare",
+  "super_rare",
+  "unique",
+  "common",
+];
+
+/** Formats remaining duration cleanly for the on-page Live Craft HUD ("2d 4h", "3h 05m", "25m 10s", "45s"). */
+export function formatHudCraftDuration(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+  const days = Math.floor(safe / 86_400);
+  const hours = Math.floor((safe % 86_400) / 3_600);
+  const minutes = Math.floor((safe % 3_600) / 60);
+  const seconds = safe % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+  if (minutes > 0) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  return `${seconds}s`;
+}
+
+/** Formats a promotional craft event or CardSet expiry into a live HUD countdown status + label. */
+export function formatHudCraftEventCountdown(
+  event: Pick<LiveCraftPromoEvent, "startDate" | "endDate">,
+  nowMs: number,
+): {
+  status: "upcoming" | "active" | "ended" | "ongoing";
+  label: string | null;
+  remainingMs: number | null;
+} {
+  const startMs = event.startDate ? Date.parse(event.startDate) : NaN;
+  const endMs = event.endDate ? Date.parse(event.endDate) : NaN;
+  if (Number.isFinite(endMs) && endMs <= nowMs) {
+    return { status: "ended", label: null, remainingMs: 0 };
+  }
+  if (Number.isFinite(startMs) && startMs > nowMs) {
+    const rem = startMs - nowMs;
+    return { status: "upcoming", label: `Starts in ${formatHudCraftDuration(rem)}`, remainingMs: rem };
+  }
+  if (Number.isFinite(endMs) && endMs > nowMs) {
+    const rem = endMs - nowMs;
+    return { status: "active", label: `${formatHudCraftDuration(rem)} left`, remainingMs: rem };
+  }
+  return { status: "ongoing", label: "Active", remainingMs: null };
+}
+
+/** Splits promo events into matching events for `rarity` vs rarity-specific events on other rarities. */
+export function getHudCraftEventsForRarity(
+  snapshot: LiveCraftSnapshot | null,
+  rarity: CraftChestRarity,
+  nowMs: number,
+): {
+  matchingEvents: LiveCraftPromoEvent[];
+  otherRarityEvents: Array<{ event: LiveCraftPromoEvent; rarities: CraftChestRarity[] }>;
+} {
+  const rawList: LiveCraftPromoEvent[] =
+    snapshot?.promoEvents && snapshot.promoEvents.length > 0
+      ? snapshot.promoEvents
+      : snapshot?.promoEvent
+        ? [snapshot.promoEvent]
+        : [];
+  const matchingEvents: LiveCraftPromoEvent[] = [];
+  const otherRarityEvents: Array<{ event: LiveCraftPromoEvent; rarities: CraftChestRarity[] }> = [];
+  for (const ev of rawList) {
+    if (formatHudCraftEventCountdown(ev, nowMs).status === "ended") continue;
+    if (!ev.rarities || ev.rarities === "all" || ev.rarities.includes(rarity)) {
+      matchingEvents.push(ev);
+    } else if (ev.rarities.length > 0) {
+      otherRarityEvents.push({ event: ev, rarities: ev.rarities });
+    }
+  }
+  const sortEvents = (a: LiveCraftPromoEvent, b: LiveCraftPromoEvent): number => {
+    const ca = formatHudCraftEventCountdown(a, nowMs);
+    const cb = formatHudCraftEventCountdown(b, nowMs);
+    const aUp = ca.status === "upcoming";
+    const bUp = cb.status === "upcoming";
+    if (aUp !== bUp) return aUp ? 1 : -1;
+    return (ca.remainingMs ?? Number.MAX_SAFE_INTEGER) - (cb.remainingMs ?? Number.MAX_SAFE_INTEGER);
+  };
+  matchingEvents.sort(sortEvents);
+  otherRarityEvents.sort((a, b) => sortEvents(a.event, b.event));
+  return { matchingEvents, otherRarityEvents };
+}
+
+export interface HudOtherRarityHighlight {
+  rarity: CraftChestRarity;
+  label: string;
+  balance: number | null;
+  eventLabel: string | null;
+  countdownLabel: string | null;
+}
+
+/** Builds compact other-Essence highlights (balances, rarity-specific events, Set expiry timers) for the HUD. */
+export function getHudOtherRarityHighlights(
+  snapshot: LiveCraftSnapshot | null,
+  activeRarity: Rarity,
+  nowMs: number,
+): HudOtherRarityHighlight[] {
+  if (!snapshot) return [];
+  const chests = snapshot.chestsByRarity ?? {};
+  const { otherRarityEvents } = getHudCraftEventsForRarity(snapshot, activeRarity, nowMs);
+  const out: HudOtherRarityHighlight[] = [];
+  for (const r of HUD_CRAFT_CHEST_ORDER) {
+    if (r === activeRarity) continue;
+    const chest = chests[r] ?? null;
+    const rarityEvent = otherRarityEvents.find((e) => e.rarities.includes(r))?.event ?? null;
+    const setCd = chest?.cardSetEndDate
+      ? formatHudCraftEventCountdown({ endDate: chest.cardSetEndDate }, nowMs)
+      : null;
+    const activeSetTimer = setCd && setCd.status === "active" ? setCd.label : null;
+    const eventCd = rarityEvent ? formatHudCraftEventCountdown(rarityEvent, nowMs) : null;
+    const balance = chest?.balance ?? null;
+    if (!rarityEvent && !activeSetTimer && (balance === null || balance <= 0)) continue;
+    out.push({
+      rarity: r,
+      label:
+        r === "common" && chest?.cardSetName
+          ? `Set (${chest.cardSetName})`
+          : HUD_CRAFT_CHEST_LABELS[r],
+      balance,
+      eventLabel: rarityEvent ? (rarityEvent.name || rarityEvent.title || rarityEvent.slug) : null,
+      countdownLabel: eventCd?.label ?? activeSetTimer ?? null,
+    });
+  }
+  return out;
+}
+
+export interface LiveCraftHudMetaView {
+  displayEssenceBalance: number | null;
+  activeChestThresholdCount: number | null;
+  matchingEvents: Array<{
+    slug: string;
+    label: string;
+    description: string | null;
+    hasTimer: boolean;
+  }>;
+  otherHighlights: HudOtherRarityHighlight[];
+  rarityExtraClues: LiveCraftExtraClue[];
+  hasLiveTimer: boolean;
+  reshuffleEventLabel: string;
+}
+
+/** Pure view-model builder for the on-page Live Craft Advisor HUD meta strip & event copy. */
+export function buildLiveCraftHudMetaView(
+  snapshot: LiveCraftSnapshot | null,
+  activeRarity: Rarity,
+  nowMs: number,
+): LiveCraftHudMetaView {
+  const activeChest = snapshot?.chestsByRarity?.[activeRarity] ?? null;
+  const displayEssenceBalance =
+    activeChest?.balance ??
+    (snapshot && snapshot.rarity === activeRarity ? snapshot.essenceBalance : null);
+  const { matchingEvents: rawEvents } = getHudCraftEventsForRarity(snapshot, activeRarity, nowMs);
+  const matchingEvents = rawEvents.map((ev) => {
+    const cd = formatHudCraftEventCountdown(ev, nowMs);
+    const evName = ev.name || ev.title || ev.slug;
+    return {
+      slug: ev.slug,
+      label: cd.label ? `${evName} • ${cd.label}` : evName,
+      description: ev.description ?? null,
+      hasTimer: Boolean(ev.endDate || ev.startDate),
+    };
+  });
+  const otherHighlights = getHudOtherRarityHighlights(snapshot, activeRarity, nowMs);
+  const rarityExtraClues = (snapshot?.extraClues ?? []).filter((ec) => ec.rarity === activeRarity);
+  const hasLiveTimer =
+    matchingEvents.some((ev) => ev.hasTimer) ||
+    otherHighlights.some((h) => Boolean(h.countdownLabel));
+
+  const primaryEv = rawEvents[0];
+  const primaryName = primaryEv ? (primaryEv.name || primaryEv.title || "").trim() : "";
+  const reshuffleEventLabel = primaryName
+    ? /shuffle/i.test(primaryName)
+      ? primaryName
+      : `${primaryName} Reshuffle`
+    : "Reshuffle";
+
+  return {
+    displayEssenceBalance,
+    activeChestThresholdCount: activeChest?.thresholdCount ?? null,
+    matchingEvents,
+    otherHighlights,
+    rarityExtraClues,
+    hasLiveTimer,
+    reshuffleEventLabel,
+  };
+}
+
+/** Formats the post-pick Refund + Event Reshuffle summary line for the Live Craft HUD. */
+export function formatHudPostPickVerdictLine(
+  pp: LiveCraftPostPickSummary,
+  currency: "USD" | "EUR",
+  reshuffleEventLabel: string,
+): string {
+  const fmtMoney = (cents: number | null): string => {
+    if (cents === null || !Number.isFinite(cents)) return "--";
+    const sym = currency === "EUR" ? "€" : "$";
+    const sign = cents < 0 ? "-" : "";
+    const abs = Math.abs(cents) / 100;
+    return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
+  };
+  const refundPrefix = `${pp.refundPct}% Refund (+${pp.refundEssence}E)`;
+  const refundTxt =
+    pp.refundVerdict === "REFUND"
+      ? `${refundPrefix}: REFUND (floor ${fmtMoney(pp.pickedFloorCents)} < ${fmtMoney(pp.refundBreakEvenCents)})`
+      : pp.refundVerdict === "KEEP"
+        ? `${refundPrefix}: KEEP (floor ${fmtMoney(pp.pickedFloorCents)} >= ${fmtMoney(pp.refundBreakEvenCents)})`
+        : `${refundPrefix}: Price cards in Side Panel for exact break-even.`;
+  const shufTxt =
+    pp.reshuffleVerdict === "SHUFFLE"
+      ? `${reshuffleEventLabel}: SHUFFLE (+${fmtMoney(pp.reshuffleNetGainCents)} EV, ${pp.reshuffleBetterChancePct ?? 0}% beat)`
+      : pp.reshuffleVerdict === "KEEP"
+        ? `${reshuffleEventLabel}: KEEP (${fmtMoney(pp.reshuffleNetGainCents)} net vs ${pp.boardCount}-card avg ${fmtMoney(pp.boardAvgFloorCents)})`
+        : pp.reshuffleVerdict === "UNAVAILABLE"
+          ? `${reshuffleEventLabel}: Already used on this draw.`
+          : `${reshuffleEventLabel}: Price board cards in Side Panel for Shuffle EV.`;
+  return `${refundTxt} | ${shufTxt}`;
+}
+
+/**
+ * Extracts Sorare's canonical `cardsamplepicture/<UUID>` (or fallback `tinified-<hash>`)
+ * from any `img[src]`, `video[poster]`, `video.style.mask`, CSS `--mask-shape`, or API `pictureUrl`.
+ */
+export function extractCardSamplePictureUuid(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const picMatch = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+  if (picMatch?.[1]) return picMatch[1].toLowerCase();
+  const cardMatch = raw.match(/\/card\/([0-9a-f-]{8,})/i);
+  if (cardMatch?.[1]) return cardMatch[1].toLowerCase();
+  const tinifiedMatch = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
+  if (tinifiedMatch?.[1]) return tinifiedMatch[1].toLowerCase();
+  return null;
+}
+
+/** Parses an exact boost badge pill string (`"+20"`, `"+15%"`, `"+10"`, `"+5"`, `"+0"`), ignoring score deltas like `"+4"` or `"29 +4"`. */
+export function extractBoostPctFromPillText(raw?: string | null): number | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/\s+/g, " ").trim();
+  const explicitPct = clean.match(/^\+\s*(\d{1,3})\s*%$/);
+  if (explicitPct?.[1]) {
+    const num = Number(explicitPct[1]);
+    return Number.isFinite(num) && num <= 150 ? num : null;
+  }
+  const m = clean.match(/^\+\s*(0|5|10|15|20|25|30|40|50)$/);
+  if (!m?.[1]) return null;
+  const num = Number(m[1]);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Identifies top-level Sorare site navigation `<header>` chrome while allowing panel-local
+ * sticky `<header>` bars inside dialogs, asides, tabpanels, and `/compose-team` pickers.
+ */
+export function isTopLevelSiteHeaderElement(
+  header: {
+    closest?: (selector: string) => Element | null;
+    querySelector?: (selector: string) => Element | null;
+    getBoundingClientRect?: () => { top: number; width: number; height: number };
+  },
+  viewportWidth = typeof window !== "undefined" ? window.innerWidth : 0,
+): boolean {
+  if (header.closest?.('[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"]')) {
+    return false;
+  }
+  if (
+    header.querySelector?.(
+      'nav, a[href="/"], a[href="/nba"], a[href*="/deposit"], button[aria-label*="Deposit" i]',
+    )
+  ) {
+    return true;
+  }
+  const rect = header.getBoundingClientRect?.();
+  if (
+    rect &&
+    viewportWidth >= 700 &&
+    rect.width >= viewportWidth * 0.82 &&
+    rect.top <= 12 &&
+    rect.height <= 96
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Parses boost badge strings such as `"+20"`, `"+15%"`, `"+10"`, `"+5"`, `"+0"`. */
+export function extractBoostPctFromText(raw?: string | null): number | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/\s+/g, " ").trim();
+  const matches = clean.match(/\+(\d{1,3})\s*%?/g);
+  if (!matches) return null;
+  for (const m of matches) {
+    const num = Number(m.replace(/[^\d]/g, ""));
+    if (Number.isFinite(num) && num >= 0 && num <= 150) {
+      return num;
+    }
+  }
+  return null;
+}
+
+/** Normalizes Sorare Set/Pro skin or edition names into canonical tokens without dropping live variants or future names. */
+export function normalizeSkinEditionToken(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!clean) return null;
+  if (clean.includes("legendary") || clean.includes("mythic")) return "legendary";
+  if (clean.includes("full_art")) return "full_art";
+  if (clean.includes("action_shot") || clean.includes("holo_variant_2")) return "action_shot";
+  if (clean.includes("prophecy")) return "prophecy";
+  if (clean.includes("eclipse") || clean.includes("holo_variant_1")) return "eclipse";
+  if (clean.includes("four_suits") || clean.includes("shiny_variant_1")) return "four_suits";
+  if (clean.includes("holo") && clean.includes("variant")) return "holo_variant";
+  if (clean.includes("shiny") && clean.includes("variant")) return "shiny_variant";
+  if (clean.includes("holo")) return "holo";
+  if (clean.includes("shiny")) return "shiny";
+  if (clean.includes("standard") || clean === "base") return "standard";
+  return clean;
+}
+
+export interface CardTileCandidateDescriptor {
+  index: number;
+  cardSlug?: string | null;
+  playerSlug?: string | null;
+  nameText?: string | null;
+  pictureUuids?: string[];
+  cardEdition?: string | null;
+  skin?: string | null;
+  boostPct?: number | null;
+  seasonYear?: number | null;
+  disabled?: boolean;
+  alreadySelected?: boolean;
+}
+
+export interface LineupCardTileTarget {
+  cardSlug?: string | null;
+  playerName: string;
+  pictureUrl?: string | null;
+  cardEdition?: string | null;
+  powerMultiplier?: number | null;
+  seasonYear?: number | null;
+  rarity?: string | null;
+}
+
+function normalizeMatchTokens(raw: string): string[] {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function inferWantBoostPct(target: LineupCardTileTarget, wantSkin: string | null): number | null {
+  if (
+    typeof target.powerMultiplier === "number" &&
+    Number.isFinite(target.powerMultiplier) &&
+    target.powerMultiplier > 1.001
+  ) {
+    return Math.round((target.powerMultiplier - 1) * 100);
+  }
+  if (!wantSkin) return target.rarity === "common" ? 0 : null;
+  if (wantSkin === "legendary") return 30;
+  if (
+    wantSkin === "full_art" ||
+    wantSkin === "eclipse" ||
+    wantSkin === "prophecy" ||
+    wantSkin === "action_shot" ||
+    wantSkin === "holo_variant"
+  ) {
+    return 20;
+  }
+  if (wantSkin === "four_suits" || wantSkin === "shiny_variant") return 15;
+  if (wantSkin === "holo") return 10;
+  if (wantSkin === "shiny") return 5;
+  if (wantSkin === "standard") return 0;
+  return null;
+}
+
+function skinsCompatible(wantSkin: string | null, candSkin: string | null): boolean {
+  if (!wantSkin || !candSkin) return true;
+  if (wantSkin === candSkin) return true;
+  const holoFamily = new Set(["holo", "holo_variant", "eclipse", "prophecy", "action_shot", "full_art"]);
+  const shinyFamily = new Set(["shiny", "shiny_variant", "four_suits"]);
+  if (holoFamily.has(wantSkin) && holoFamily.has(candSkin)) return true;
+  if (shinyFamily.has(wantSkin) && shinyFamily.has(candSkin)) return true;
+  // Four Suits / future variant can appear on either Shiny or Holo skins depending on edition string.
+  if (wantSkin === "four_suits" && candSkin === "holo") return true;
+  return false;
+}
+
+/**
+ * Unified pure ranker for Auto-Fill lineup tile matching.
+ * Supports `<video>` Holo / Action Shot / Eclipse (`cardsamplepicture/<UUID>`), stamped `cardSlug`,
+ * stacked interchangeable Set copies, and fail-closed edition + numeric boost matching.
+ */
+export function rankLineupCardTileCandidates<T extends CardTileCandidateDescriptor>(
+  candidates: readonly T[],
+  target: LineupCardTileTarget,
+  options: { allowSamePlayerFallback?: boolean } = {},
+): T | null {
+  const allowFallback = options.allowSamePlayerFallback === true;
+  const targetSlugLower = target.cardSlug?.trim().toLowerCase() || "";
+  const targetPicUuid = extractCardSamplePictureUuid(target.pictureUrl);
+  const slugGuesses = Array.from(
+    new Set(
+      [
+        normalizeMatchTokens(target.playerName).join("-"),
+        normalizeMatchTokens(target.playerName.replace(/\./g, "")).join("-"),
+      ].filter(Boolean),
+    ),
+  );
+  const nameTokens = normalizeMatchTokens(target.playerName);
+  const lastName = nameTokens[nameTokens.length - 1] ?? "";
+  const firstName = nameTokens[0] ?? "";
+  const fullPhrase = nameTokens.join(" ");
+
+  const wantSkin = normalizeSkinEditionToken(target.cardEdition);
+  const wantBoostPct = inferWantBoostPct(target, wantSkin);
+  const wantsBoostedOrSpecial =
+    (wantBoostPct !== null && wantBoostPct >= 5) ||
+    (wantSkin !== null && wantSkin !== "standard");
+  const wantsExplicitStandard =
+    wantSkin === "standard" ||
+    (target.rarity === "common" &&
+      !wantsBoostedOrSpecial &&
+      (target.powerMultiplier === undefined ||
+        target.powerMultiplier === null ||
+        target.powerMultiplier <= 1.001));
+
+  let best: { cand: T; score: number } | null = null;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (c.disabled || c.alreadySelected) continue;
+
+    const candSlug = c.cardSlug?.trim().toLowerCase() || "";
+    const candUuids = (c.pictureUuids ?? []).map((u) => u.toLowerCase());
+    const candBoost =
+      typeof c.boostPct === "number" && Number.isFinite(c.boostPct) ? c.boostPct : null;
+    const candSkin = normalizeSkinEditionToken(c.skin ?? c.cardEdition);
+
+    const exactCommonUuidMatch =
+      target.rarity === "common" &&
+      targetPicUuid !== null &&
+      candUuids.includes(targetPicUuid) &&
+      (wantBoostPct === null || candBoost === null || Math.abs(candBoost - wantBoostPct) <= 1);
+
+    // Hard rejection whenever a tile's explicit cardSlug disagrees with target.cardSlug
+    // (except stacked identical Common copies sharing the exact artwork/edition UUID).
+    if (
+      targetSlugLower &&
+      candSlug &&
+      candSlug !== targetSlugLower &&
+      !allowFallback &&
+      !exactCommonUuidMatch
+    ) {
+      continue;
+    }
+
+    // Tier 1: Exact cardSlug match
+    if (targetSlugLower && candSlug === targetSlugLower) {
+      return c;
+    }
+
+    // Tier 2: Exact cardsamplepicture/<UUID> match (works for <video> Holo/Action Shot & stacked Set tiles!)
+    if (targetPicUuid && candUuids.includes(targetPicUuid)) {
+      if (
+        allowFallback ||
+        wantBoostPct === null ||
+        candBoost === null ||
+        Math.abs(candBoost - wantBoostPct) <= 1
+      ) {
+        const score = 90_000;
+        if (!best || score > best.score) {
+          best = { cand: c, score };
+        }
+        continue;
+      }
+    }
+
+    // Tier 3: Player slug / name match with strict Edition & Numeric Boost verification
+    const candPlayerSlug = c.playerSlug?.trim().toLowerCase() || "";
+    const candTokens = normalizeMatchTokens(c.nameText ?? "");
+    const candJoined = candTokens.join(" ");
+    const slugMatches = slugGuesses.some(
+      (g) =>
+        Boolean(candPlayerSlug && candPlayerSlug.startsWith(g)) ||
+        Boolean(candSlug && candSlug.startsWith(`${g}-`)),
+    );
+    const fullNameMatches = Boolean(fullPhrase && candJoined.includes(fullPhrase));
+    const tokenMatches =
+      nameTokens.length >= 2 &&
+      candTokens.includes(firstName) &&
+      candTokens.includes(lastName);
+
+    if (!slugMatches && !fullNameMatches && !tokenMatches) continue;
+
+    if (!allowFallback) {
+      if (wantsBoostedOrSpecial) {
+        if (!skinsCompatible(wantSkin, candSkin)) continue;
+        if (wantBoostPct !== null && candBoost !== null && Math.abs(candBoost - wantBoostPct) > 1) {
+          continue;
+        }
+        // Fail closed on unverified tiles lacking both boost badge and skin/edition metadata
+        if (candBoost === null && !candSkin && !candSlug) continue;
+      } else if (wantsExplicitStandard) {
+        if (candBoost !== null && candBoost >= 5) continue;
+        if (candSkin && candSkin !== "standard") continue;
+      }
+    }
+
+    let score = fullNameMatches ? 5_000 : slugMatches ? 4_500 : 3_000;
+    if (wantBoostPct !== null && candBoost !== null) {
+      const diff = Math.abs(candBoost - wantBoostPct);
+      if (diff <= 1) score += 2_500;
+      else score -= diff * 25;
+    } else if (wantsExplicitStandard && candBoost === 0) {
+      score += 1_500;
+    }
+    if (wantSkin && candSkin === wantSkin) score += 1_500;
+    else if (wantSkin && skinsCompatible(wantSkin, candSkin)) score += 600;
+    if (target.seasonYear && c.seasonYear) {
+      score += c.seasonYear === target.seasonYear ? 800 : -400;
+    }
+
+    if (!best || score > best.score) {
+      best = { cand: c, score };
+    }
+  }
+
+  return best ? best.cand : null;
 }

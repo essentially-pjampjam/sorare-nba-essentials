@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSetTeams,
+  extractSetEditionTier,
+  extractSetSlugFromCard,
   normalizeSetSoloTiming,
   rankDailyPickerCandidates,
 } from "./commonSetMath";
@@ -178,5 +180,118 @@ describe("commonSetMath", () => {
     expect(topSlugs).toContain("anchor-gw");
     expect(topSlugs).toContain("coanchor-gw");
     expect(gwRes.soloTeams[0]?.lineup.totalStars).toBeGreaterThanOrEqual(15);
+  });
+
+  it("locks Set Squad mode to today's single-day slate even when soloTiming is all_days", () => {
+    const teamsToday = ["boston-celtics", "miami-heat"];
+    const cards: GalleryCard[] = [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...makeCommon(`today-${i}`, `Today Player ${i}`, 26, 26, 26),
+        teamSlug: teamsToday[i % 2],
+        starCost: 2.0,
+      })),
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...makeCommon(`later-${i}`, `Later Player ${i}`, 40, 40, 40),
+        teamSlug: i % 2 === 0 ? "phoenix-suns" : "denver-nuggets",
+        starCost: 3.0,
+      })),
+    ];
+
+    const res = buildSetTeams(cards, {
+      mode: "squad",
+      teamCount: 1,
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: { "boston-celtics": 1, "miami-heat": 1 },
+      allGamesPerTeam: { "boston-celtics": 1, "miami-heat": 1, "phoenix-suns": 3, "denver-nuggets": 3 },
+      excludeOut: true,
+      disjointAcrossTeams: true,
+      soloTiming: "all_days",
+      todayTeamSlugs: teamsToday,
+      laterTeamSlugs: ["phoenix-suns", "denver-nuggets"],
+    });
+
+    expect(res.squadTeams.length).toBeGreaterThan(0);
+    for (const slot of res.squadTeams[0].slots) {
+      expect(teamsToday).toContain(slot.evaluated.card.teamSlug);
+    }
+  });
+
+  it("clamps multi-game GW teams to single-game scoring in Set Solo all_days mode", () => {
+    const oneGame = Array.from({ length: 5 }, (_, i) => ({
+      ...makeCommon(`g1-${i}`, `One Game ${i}`, 28, 28, 28),
+      teamSlug: `team-1g-${i}`,
+      starCost: 2.5,
+    }));
+    const fourGame = Array.from({ length: 5 }, (_, i) => ({
+      ...makeCommon(`g4-${i}`, `Four Game ${i}`, 25, 25, 25),
+      teamSlug: `team-4g-${i}`,
+      starCost: 2.5,
+    }));
+
+    const res = buildSetTeams([...oneGame, ...fourGame], {
+      mode: "solo",
+      teamCount: 1,
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: Object.fromEntries(
+        [...oneGame, ...fourGame].map((c) => [c.teamSlug!, c.slug.startsWith("g4") ? 4 : 1]),
+      ),
+      allGamesPerTeam: Object.fromEntries(
+        [...oneGame, ...fourGame].map((c) => [c.teamSlug!, c.slug.startsWith("g4") ? 4 : 1]),
+      ),
+      excludeOut: true,
+      disjointAcrossTeams: true,
+      soloTiming: "all_days",
+    });
+
+    // Without single-game clamping, 25 * 1.24 = 31.0 would wrongly beat 28.0!
+    // With single-game clamping, true 28.0 single-game players beat 25.0 players cleanly.
+    const names = res.soloTeams[0].lineup.slots.map((s) => s.evaluated.card.playerName);
+    expect(names.every((n) => n.startsWith("One Game"))).toBe(true);
+    expect(res.soloTeams[0].projectedTotal).toBeCloseTo(140, 1);
+  });
+
+  it("extracts Set slugs & tiers for live skinEdition, variant_1/2, Full Art, and numeric boosts", () => {
+    expect(
+      extractSetSlugFromCard({
+        cardEditionName: "divination_shiny_variant_1",
+        cardSet: { slug: "divination", name: "Divination" },
+      }),
+    ).toBe("divination");
+    expect(extractSetSlugFromCard({ cardEditionName: "divination_shiny_four_suits" })).toBe("divination");
+    expect(extractSetSlugFromCard({ cardEditionName: "divination_holo_eclipse" })).toBe("divination");
+    expect(extractSetSlugFromCard({ cardEditionName: "divination_full_art" })).toBe("divination");
+
+    expect(extractSetEditionTier({ cardEditionName: "divination_legendary_base" })).toBe("legendary");
+    // Franz Wagner Action Shot +20% (divination_holo_variant_2) and Eclipse +20% belong to Holo tier in Sorare UI
+    expect(
+      extractSetEditionTier({
+        cardEditionName: "divination_holo_variant_2",
+        skinEdition: { skin: "HOLO", variant: "VARIANT_2", variantName: "Action Shot", bonus: 1.2 },
+        powerMultiplier: 1.2,
+      }),
+    ).toBe("holo");
+    expect(
+      extractSetEditionTier({
+        cardEditionName: "divination_holo_variant_1",
+        skinEdition: { skin: "HOLO", variant: "VARIANT_1", variantName: "Eclipse", bonus: 1.2 },
+        powerMultiplier: 1.2,
+      }),
+    ).toBe("holo");
+    expect(extractSetEditionTier({ cardEditionName: "divination_holo_eclipse", powerMultiplier: 1.2 })).toBe("holo");
+    expect(extractSetEditionTier({ cardEditionName: "divination_holo_base", powerMultiplier: 1.1 })).toBe("holo");
+    expect(
+      extractSetEditionTier({
+        cardEditionName: "divination_shiny_variant_1",
+        skinEdition: { skin: "SHINY", variant: "VARIANT_1", variantName: "Four Suits", bonus: 1.15 },
+        powerMultiplier: 1.15,
+      }),
+    ).toBe("shiny");
+    expect(extractSetEditionTier({ cardEditionName: "divination_shiny_four_suits", powerMultiplier: 1.15 })).toBe("shiny");
+    expect(extractSetEditionTier({ cardEditionName: null, powerMultiplier: 1.2 })).toBe("holo");
+    expect(extractSetEditionTier({ cardEditionName: "divination_standard_base", powerMultiplier: 1.0 })).toBe("standard");
   });
 });

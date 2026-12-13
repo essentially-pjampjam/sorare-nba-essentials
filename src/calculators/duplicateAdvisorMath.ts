@@ -5,9 +5,12 @@ import type {
   ScrapTargetPlayer,
 } from "../shared/types";
 import { normalizePlayerName } from "./lineupOptimizerMath";
+import { detectDepressedStarTier } from "./starRatings";
 
 /** hold = an extra copy worth keeping for now (injured or young / rookie: value may rise). */
 export type DuplicateAction = "keep" | "hold" | "sell" | "scrap";
+
+export type SetKeepStrategy = "smart_default" | "keep_one_best" | "keep_boosted_only";
 
 export interface DuplicateCardAdvice {
   card: GalleryCard;
@@ -17,6 +20,8 @@ export interface DuplicateCardAdvice {
   floorCents: number | null;
   /** Expected Set Essence returned when scrapping this Common copy (null for Pro cards). */
   scrapEssence: number | null;
+  /** Healthy L10-equivalent Set Essence estimate when Sorare temporarily dropped the player to DNP/1★. */
+  healthyScrapEssence?: number | null;
   /** True when `scrapEssence` comes from the star-tier fallback instead of a live Sorare DOM/Apollo scan. */
   scrapEssenceEstimated: boolean;
 }
@@ -38,6 +43,14 @@ export interface DuplicateGroup {
   scrapEssenceHasEstimates: boolean;
   /** Derived Set slug (e.g. `divination`) for common cards, if known. */
   setSlug: string | null;
+  /** Non-null when Sorare's live gameplayTier temporarily dropped below healthy L10 tier (e.g. injured star at 5E). */
+  depressedTier?: {
+    liveStars: number;
+    healthyStars: number;
+    liveEssence: number;
+    healthyEssence: number;
+    injured: boolean;
+  } | null;
 }
 
 export interface ScrapHelperPlan {
@@ -77,12 +90,26 @@ const STAR_TIER_FALLBACK_GAMEPLAY_TIER: ReadonlyArray<[number, string]> = [
 ];
 
 function applyScrapEditionMultiplier(base: number, rank: number): number {
-  const mult = rank >= 4 ? 2 : rank === 3 ? 1.5 : rank === 2 ? 1.25 : 1;
+  const mult = rank >= 5 ? 2 : rank >= 3 ? 1.5 : rank === 2 ? 1.25 : 1;
   if (mult === 1) return base;
   const raw = base * mult;
   if (base >= 100) return Math.round(raw / 10) * 10;
   if (base >= 10) return Math.round(raw / 5) * 5;
   return Math.round(raw);
+}
+
+/** Healthy Set Essence estimate based on L10-derived star rating when live gameplayTier is depressed. */
+export function estimateHealthyScrapEssence(card: GalleryCard, healthyStars: number): number {
+  const rank = editionRank(card);
+  let resolvedTier = "DNP";
+  for (const [minStars, tierName] of STAR_TIER_FALLBACK_GAMEPLAY_TIER) {
+    if (healthyStars >= minStars - 0.15) {
+      resolvedTier = tierName;
+      break;
+    }
+  }
+  const base = GAMEPLAY_TIER_SCRAP_ESSENCE[resolvedTier] ?? 5;
+  return applyScrapEditionMultiplier(base, rank);
 }
 
 /**
@@ -125,18 +152,98 @@ export function buildLiveTierScrapMap(
   return out;
 }
 
-/** Legendary 4 > Holo 3 > Shiny 2 > Standard 1 (Set editions like `divination_shiny_base`). */
+/** Legendary 6 > Holo Variant/Special +20% 5 > Shiny Variant/Four Suits +15% 4 > Holo +10% 3 > Shiny +5% 2 > Standard 1. Fails closed on unknown Set skins without blocking Pro duplicates. */
 export function editionRank(card: GalleryCard): number {
+  const skin = (card.skinEdition?.skin ?? "").trim().toUpperCase();
+  const variant = (card.skinEdition?.variant ?? "").trim().toUpperCase();
   const e = (card.cardEditionName ?? "").toLowerCase();
-  if (e.includes("legendary") || e.includes("mythic")) return 4;
-  if (e.includes("holo")) return 3;
-  if (e.includes("shiny")) return 2;
-  return 1;
+  const skinBonus =
+    typeof card.skinEdition?.bonus === "number" && Number.isFinite(card.skinEdition.bonus)
+      ? card.skinEdition.bonus
+      : 1;
+  const pwr = Math.max(
+    typeof card.powerMultiplier === "number" && Number.isFinite(card.powerMultiplier)
+      ? card.powerMultiplier
+      : 1,
+    skinBonus,
+  );
+  const useNumericSetTiers = card.rarity === "common" || Boolean(skin);
+  const hasVariant =
+    (variant !== "" && variant !== "BASE") ||
+    (useNumericSetTiers && (/\bvariant(?:_\d+)?\b/.test(e) || e.includes("_variant")));
+
+  if (
+    skin === "LEGENDARY" ||
+    skin === "MYTHIC" ||
+    e.includes("legendary") ||
+    e.includes("mythic") ||
+    (useNumericSetTiers && pwr >= 1.25)
+  ) {
+    return 6;
+  }
+  if (
+    e.includes("full_art") ||
+    e.includes("full art") ||
+    e.includes("prophecy") ||
+    e.includes("eclipse") ||
+    e.includes("action_shot") ||
+    ((skin === "HOLO" || e.includes("holo")) && ((useNumericSetTiers && pwr >= 1.18) || hasVariant)) ||
+    (useNumericSetTiers && pwr >= 1.18)
+  ) {
+    return 5;
+  }
+  if (
+    e.includes("four_suits") ||
+    e.includes("four suits") ||
+    ((skin === "SHINY" || e.includes("shiny")) && ((useNumericSetTiers && pwr >= 1.13) || hasVariant)) ||
+    hasVariant ||
+    (useNumericSetTiers && pwr >= 1.13)
+  ) {
+    return 4;
+  }
+  if (skin === "HOLO" || e.includes("holo") || (useNumericSetTiers && pwr >= 1.08)) return 3;
+  if (skin === "SHINY" || e.includes("shiny") || (useNumericSetTiers && pwr >= 1.03)) return 2;
+  if (
+    !useNumericSetTiers ||
+    skin === "STANDARD" ||
+    e.includes("standard") ||
+    ((!skin || skin === "BASE") && (!e || e === "rookie" || e === "classic") && pwr <= 1.001)
+  ) {
+    return 1;
+  }
+  // Fail closed on unrecognized non-standard future Set skins/editions so they are never auto-scrapped.
+  return 4;
 }
 
 export function editionLabel(card: GalleryCard): string {
+  const variantName = card.skinEdition?.variantName?.trim();
+  if (variantName) return variantName;
+  if (card.rarity !== "common" && !card.skinEdition?.skin) {
+    const rawEd = card.cardEditionName?.trim() ?? "";
+    if (!rawEd || rawEd.toLowerCase() === "classic" || rawEd.toLowerCase() === "standard") {
+      return "Standard";
+    }
+    return rawEd.replace(/[_-]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
   const r = editionRank(card);
-  if (r === 4) return "Legendary";
+  const skinName = card.skinEdition?.skinName?.trim();
+  if (skinName && r <= 3) return skinName;
+  const e = (card.cardEditionName ?? "").toLowerCase();
+  if (r === 6) return "Legendary";
+  if (r === 5) {
+    if (e.includes("full_art") || e.includes("full art")) return "Full Art";
+    if (e.includes("prophecy")) return "Prophecy";
+    if (e.includes("eclipse")) return "Eclipse +20%";
+    if (e.includes("action_shot") || e.includes("holo_variant_2")) return "Action Shot";
+    if (e.includes("holo_variant_1")) return "Eclipse";
+    return "Special +20%";
+  }
+  if (r === 4) {
+    if (e.includes("four_suits") || e.includes("four suits") || e.includes("shiny_variant_1")) {
+      return "Four Suits";
+    }
+    return "Special Variant";
+  }
   if (r === 3) return "Holo";
   if (r === 2) return "Shiny";
   return "Standard";
@@ -146,7 +253,9 @@ export function editionLabel(card: GalleryCard): string {
 export function deriveSetSlugFromEdition(editionName?: string | null): string | null {
   if (!editionName) return null;
   const clean = editionName.trim().toLowerCase();
-  const match = clean.match(/^([a-z0-9-]+)_(?:standard|shiny|holo|legendary|base|foil|prism)/);
+  const match = clean.match(
+    /^([a-z0-9-]+)_(?:standard|shiny|holo|holographic|full_art|eclipse|four_suits|prophecy|action_shot|legendary|mythic|special|variant|base|foil|prism)/,
+  );
   if (match && match[1] && match[1] !== "nba" && match[1] !== "common") {
     return match[1];
   }
@@ -194,14 +303,18 @@ export function estimateScrapEssence(
   return { essence: applyScrapEditionMultiplier(base, rank), isEstimated: true };
 }
 
-/** Set cards: best edition first (Collection bonus). Pro cards: in-season and power first (lineup value). */
+/** Set cards: highest numeric boost & edition tier first (Collection bonus). Pro cards: in-season and power first (lineup value). */
 const betterCard = (a: GalleryCard, b: GalleryCard) => {
+  const boostDiff = (b.powerMultiplier ?? 1) - (a.powerMultiplier ?? 1);
   const edition = editionRank(b) - editionRank(a);
   const play =
     Number(b.inSeasonEligible) - Number(a.inSeasonEligible) ||
-    (b.powerMultiplier ?? 1) - (a.powerMultiplier ?? 1) ||
+    (Math.abs(boostDiff) > 1e-4 ? boostDiff : 0) ||
     (b.grade ?? 0) - (a.grade ?? 0);
-  return a.rarity === "common" ? edition || play : play || edition;
+  if (a.rarity === "common") {
+    return (Math.abs(boostDiff) > 1e-4 ? boostDiff : 0) || edition || play;
+  }
+  return play || edition;
 };
 
 /**
@@ -231,8 +344,10 @@ export function buildDuplicateAdvice(
     smartStarterKeep?: boolean;
     /** Optional protective cap for Shiny copies (e.g. 2 -> flags 3rd+ Shiny for scrap). Null/undefined = never scrap Shiny. */
     scrapExcessShinyCap?: number | null;
-    /** When true, skips holding/scrapping low-value (<=20E) injured cards separately with a clear trap warning. */
-    skipLowValueInjured?: boolean;
+    /** Preset strategy overriding default copy counts in Set mode. */
+    keepStrategy?: SetKeepStrategy;
+    /** Protect injured and DNP-tier-dropped stars from being scrapped at 5E-20E across all strategies (default true). */
+    protectInjuredAndDepressed?: boolean;
   } = {},
 ): DuplicateGroup[] {
   const inLineup = new Set((options.currentLineups ?? []).flatMap((l) => l.cardSlugs));
@@ -264,6 +379,9 @@ export function buildDuplicateAdvice(
 
     const injury = options.injuriesByName?.[normalizePlayerName(first.playerName)];
     const injured = injury !== undefined && injury.status !== "ACTIVE";
+    const depressed = detectDepressedStarTier(first, injured);
+    const protectFromScrap =
+      options.protectInjuredAndDepressed !== false && (injured || depressed !== null);
     const age = sorted.map((c) => c.playerAge).find((a): a is number => typeof a === "number") ?? null;
     const young =
       (age !== null && age <= (options.youngMaxAge ?? 22)) ||
@@ -279,22 +397,51 @@ export function buildDuplicateAdvice(
     let keptTowardQuota = 0;
     let shinyKept = 0;
     let usefulExtraKept = false;
+    const strategy: SetKeepStrategy = options.keepStrategy ?? "smart_default";
+    const totalPlayerCopies = sorted.length;
+    let keptTotalCount = 0;
 
-    const advice = sorted.map((card): DuplicateCardAdvice => {
+    const advice = sorted.map((card, cardIdx): DuplicateCardAdvice => {
+      const remainingLater = totalPlayerCopies - 1 - cardIdx;
       const scrapInfo =
         card.rarity === "common"
           ? estimateScrapEssence(card, options.exactScrapBySlug, liveTierScrapMap)
           : null;
       const scrapEssence = scrapInfo ? scrapInfo.essence : null;
+      const healthyScrapEssence =
+        card.rarity === "common" && depressed !== null
+          ? estimateHealthyScrapEssence(card, depressed.healthyStars)
+          : null;
       const scrapEssenceEstimated = scrapInfo ? scrapInfo.isEstimated : false;
-      const make = (action: DuplicateAction, reason: string): DuplicateCardAdvice => ({
-        card,
-        action,
-        reason,
-        floorCents: action === "scrap" ? null : floor,
-        scrapEssence,
-        scrapEssenceEstimated,
-      });
+      const make = (action: DuplicateAction, reason: string): DuplicateCardAdvice => {
+        if (action === "keep" || action === "hold") keptTotalCount += 1;
+        return {
+          card,
+          action,
+          reason,
+          floorCents: action === "scrap" ? null : floor,
+          scrapEssence,
+          healthyScrapEssence,
+          scrapEssenceEstimated,
+        };
+      };
+
+      const makeHoldForInjuryOrDepressed = (): DuplicateCardAdvice => {
+        if (depressed !== null && card.rarity === "common") {
+          const hE = healthyScrapEssence ?? estimateHealthyScrapEssence(card, depressed.healthyStars);
+          return make(
+            "hold",
+            `Injured / DNP tier drop (${depressed.liveStars}★ ${scrapEssence ?? 5}E now -> ~${hE}E at ~${depressed.healthyStars}★ healthy): hold until restored`,
+          );
+        }
+        const lowTrap = card.rarity === "common" && (scrapEssence ?? 0) <= 20;
+        return make(
+          "hold",
+          lowTrap
+            ? `Injured (${injury?.status ?? "OUT"}) & <= 20E scrap trap: hold until healthy`
+            : `Injured (${injury?.status ?? "OUT"}): hold until back and worth more`,
+        );
+      };
 
       if (card.sealed) return make("keep", "Sealed in your Vault");
       if (inLineup.has(card.slug) || (card.openedLineupIds?.length ?? 0) > 0) {
@@ -303,6 +450,46 @@ export function buildDuplicateAdvice(
       }
 
       const rank = editionRank(card);
+      if (card.rarity === "common" && rank >= 5 && keptTotalCount > 0) {
+        if (options.countSpecialEditionsTowardKeep) keptTowardQuota += 1;
+        return make("hold", "High-tier special / +20% edition: protected from scrap");
+      }
+      const isBoostedFivePlus = (card.powerMultiplier ?? 1) >= 1.045 || rank >= 2;
+
+      if (strategy === "keep_boosted_only") {
+        if (rank >= 4) return make("keep", `${editionLabel(card)} edition`);
+        if (isBoostedFivePlus) {
+          const boostPct = Math.max(5, Math.round(((card.powerMultiplier ?? 1) - 1) * 100));
+          return make("keep", `Boosted +${boostPct}% (${editionLabel(card)}) kept`);
+        }
+        // Always retain >= 1 copy per player so collection coverage is never lost.
+        if (keptTotalCount === 0 && remainingLater === 0) {
+          return make("keep", "Last copy kept for collection (+0% base)");
+        }
+        if (protectFromScrap) return makeHoldForInjuryOrDepressed();
+        return card.rarity === "common"
+          ? make("scrap", "Unboosted (+0%) extra: scrap for Set Essence")
+          : make("sell", "Unboosted (+0%) extra");
+      }
+
+      if (strategy === "keep_one_best") {
+        if (rank >= 4) {
+          keptTowardQuota += 1;
+          return make("keep", `${editionLabel(card)} edition`);
+        }
+        if (keptTotalCount === 0) {
+          keptTowardQuota += 1;
+          return make("keep", `Single best copy kept (${editionLabel(card)})`);
+        }
+        if (rank >= 3) {
+          return make("keep", `${editionLabel(card)} edition (protected)`);
+        }
+        if (protectFromScrap) return makeHoldForInjuryOrDepressed();
+        return card.rarity === "common"
+          ? make("scrap", "Extra copy (Keep 1 Best mode)")
+          : make("sell", "Extra copy (Keep 1 Best mode)");
+      }
+
       if (rank >= 3) {
         // Never scrap Holo or Legendary copies.
         if (options.countSpecialEditionsTowardKeep) keptTowardQuota += 1;
@@ -315,9 +502,7 @@ export function buildDuplicateAdvice(
           if (options.countSpecialEditionsTowardKeep) keptTowardQuota += 1;
           return make("keep", "Shiny edition");
         }
-        if (injured) {
-          return make("hold", `Injured (${injury?.status ?? "OUT"}): hold Shiny until value recovers`);
-        }
+        if (protectFromScrap) return makeHoldForInjuryOrDepressed();
         if (young) {
           return make(
             "hold",
@@ -342,15 +527,7 @@ export function buildDuplicateAdvice(
         usefulExtraKept = true;
         return make("keep", "2nd copy of a lineup player (play two teams at once)");
       }
-      if (injured) {
-        const lowTrap = card.rarity === "common" && (scrapEssence ?? 0) <= 20;
-        return make(
-          "hold",
-          lowTrap
-            ? `Injured (${injury?.status ?? "OUT"}) & <= 20E scrap trap: hold until healthy`
-            : `Injured (${injury?.status ?? "OUT"}): hold until back and worth more`,
-        );
-      }
+      if (protectFromScrap) return makeHoldForInjuryOrDepressed();
       if (young) {
         return make(
           "hold",
@@ -366,7 +543,25 @@ export function buildDuplicateAdvice(
     const scrapFlagged = advice.filter((a) => a.action === "scrap");
     const setSlug =
       first.rarity === "common"
-        ? sorted.map((c) => deriveSetSlugFromEdition(c.cardEditionName)).find(Boolean) ?? null
+        ? sorted
+            .map((c) => c.cardSet?.slug?.trim().toLowerCase() || deriveSetSlugFromEdition(c.cardEditionName))
+            .find(Boolean) ?? null
+        : null;
+    const depressedTier =
+      first.rarity === "common" && depressed !== null
+        ? {
+            liveStars: depressed.liveStars,
+            healthyStars: depressed.healthyStars,
+            liveEssence:
+              advice.find((a) => editionRank(a.card) === 1)?.scrapEssence ??
+              advice[0]?.scrapEssence ??
+              5,
+            healthyEssence: estimateHealthyScrapEssence(
+              { ...first, cardEditionName: "standard", powerMultiplier: 1 },
+              depressed.healthyStars,
+            ),
+            injured,
+          }
         : null;
 
     out.push({
@@ -380,6 +575,7 @@ export function buildDuplicateAdvice(
       scrapEssenceTotal: scrapFlagged.reduce((s, a) => s + (a.scrapEssence ?? 0), 0),
       scrapEssenceHasEstimates: scrapFlagged.some((a) => a.scrapEssenceEstimated),
       setSlug,
+      depressedTier,
     });
   }
   return out.sort(
@@ -410,12 +606,24 @@ export function buildScrapHelperPlan(groups: DuplicateGroup[]): ScrapHelperPlan 
     if (g.setSlug) {
       setCounts.set(g.setSlug, (setCounts.get(g.setSlug) ?? 0) + toScrap.length);
     }
+    const pictureUuids = Array.from(
+      new Set(
+        toScrap
+          .map((a) => {
+            const url = a.card.pictureUrl ?? "";
+            const m = url.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+            return m?.[1] ? m[1].toLowerCase() : null;
+          })
+          .filter((u): u is string => Boolean(u)),
+      ),
+    );
     targets.push({
       playerSlug: g.playerSlug,
       playerName: g.playerName,
       count: toScrap.length,
       allowExcessShiny: toScrap.some((a) => editionRank(a.card) === 2),
       cardSlugs: toScrap.map((a) => a.card.slug),
+      ...(pictureUuids.length > 0 ? { pictureUuids } : {}),
       estimatedEssence: toScrap.reduce((s, a) => s + (a.scrapEssence ?? 0), 0),
       hasEstimates: toScrap.some((a) => a.scrapEssenceEstimated),
     });

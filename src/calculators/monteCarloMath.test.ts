@@ -58,4 +58,18 @@ describe("M2 monteCarloMath (2,000-sample deterministic peak-game simulator)", (
     expect(outLineup.mean).toBe(0);
     expect(outLineup.p90Ceiling).toBe(0);
   });
+
+  it("applies exact negative teammate correlation by default (-0.05) and reduces same-team spread vs positive correlation", () => {
+    const stackedTeam: MonteCarloSlotInput[] = [
+      { slug: "s1", teamSlug: "boston-celtics", singleGameMean: 32, gamesInWindow: 1 },
+      { slug: "s2", teamSlug: "boston-celtics", singleGameMean: 30, gamesInWindow: 1 },
+      { slug: "s3", teamSlug: "boston-celtics", singleGameMean: 28, gamesInWindow: 1 },
+      { slug: "s4", teamSlug: "boston-celtics", singleGameMean: 26, gamesInWindow: 1 },
+    ];
+    const negCorr = simulateLineupMonteCarlo(stackedTeam, {}, { samples: 3000 });
+    const posCorr = simulateLineupMonteCarlo(stackedTeam, {}, { samples: 3000, teamCorrelation: 0.35 });
+    const negSpread = negCorr.p90Ceiling - negCorr.p10Floor;
+    const posSpread = posCorr.p90Ceiling - posCorr.p10Floor;
+    expect(negSpread).toBeLessThan(posSpread);
+  });
 });

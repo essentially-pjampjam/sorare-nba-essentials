@@ -6,16 +6,22 @@
  * Imports only ./sorareDomParser (inlined by Rollup into a classic zero-import/zero-export IIFE).
  */
 import {
+  buildLiveCraftHudMetaView,
   CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
   computeTopBarDockPlacement,
   extractBoostBonusPctFromText,
+  extractBoostPctFromPillText,
+  extractBoostPctFromText,
+  extractCardSamplePictureUuid,
   extractCardSlugFromTextOrHref,
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
   extractScrapEssenceFromTileText,
+  formatHudPostPickVerdictLine,
   isCardDetailLocation,
   isCraftRoute as isCraftRouteUrl,
+  isGlobalSiteSearchInput,
   isNbaSorareUrl,
   isOwnCardsOrLineupsRoute,
   isPartialLineupPage,
@@ -24,23 +30,31 @@ import {
   isScrapConfirmationButtonText,
   isScrapFooterEssenceButtonText,
   isScrapSelectionBarText,
+  isTopLevelSiteHeaderElement,
   isValidContentCardSlug,
   normalizeNameForMatch,
+  normalizeSkinEditionToken,
   parseCollectQuestRowText,
   parseWalletButtonText,
+  pickCardClickTarget,
+  rankLineupCardTileCandidates,
   shouldHideUnselectedScrapCards,
   shouldTreatAncestorAsScrapConfirmBar,
+  type CardTileCandidateDescriptor,
   type DomDetectedLineup,
   type RectBoxLike,
 } from "./sorareDomParser";
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
+  lastDailyResetMs,
   toggleManualCompletion,
   type DailyManualCompletionState,
 } from "../calculators/dailyChecklistMath";
 import type {
   LiveCollectQuestProgress,
+  LiveCraftOverlayPayload,
+  LiveCraftSlotAnalysis,
   PickerMissionsByMode,
   Rarity,
   ScrapTargetPlayer,
@@ -131,8 +145,29 @@ import type {
   let lastPathname = window.location.pathname;
   let observerTimer: number | null = null;
   let essenceObserverTimer: number | null = null;
+  let lastAccountStateSyncAt = 0;
   let activeHighlightedTile: HTMLElement | null = null;
   let activeHighlightTimer: number | null = null;
+  let craftOverlayPayload: LiveCraftOverlayPayload | null = null;
+  let craftOverlayCollapsed = false;
+  let craftOverlayFocusedSlot: number | null = null;
+  let craftOverlayPos: { left: number; top: number } | null = null;
+  let craftOverlayDockedLeft = false;
+  let craftOverlayPollInFlight = false;
+  let lastCraftPollAt = 0;
+  let lastCraftPayloadSig = "";
+  let lastCraftOverlayRarity: Rarity | null = null;
+  let craftBadgeRafId: number | null = null;
+  let craftMoveAnnounceTimer: number | null = null;
+  let craftCountdownTimer: number | null = null;
+  let craftHudHostEl: HTMLDivElement | null = null;
+  let craftHudShadowRoot: ShadowRoot | null = null;
+  let craftBadgeHostEl: HTMLDivElement | null = null;
+  let craftBadgeShadowRoot: ShadowRoot | null = null;
+  let craftOverlayDragging = false;
+  let craftRenderDeferredDuringDrag = false;
+  let craftRuledOutOpenPref: boolean | null = null;
+  let craftCluesOpenPref = false;
 
   function isValidUserSlug(raw: string): boolean {
     const candidate = raw.trim().toLowerCase();
@@ -292,9 +327,9 @@ import type {
     const out: Record<string, number> = {};
     const setMode = isSetModePage();
 
-    // 1. Live bottom-left nav collapsed sidebar Essence button (gradient SVG + integer)
+    // 1. Live bottom-left nav / header collapsed Essence button (gradient SVG + integer)
     const navButtons = document.querySelectorAll<HTMLElement>(
-      "nav button, aside button",
+      "nav button, aside button, header button",
     );
     for (const btn of navButtons) {
       const hasEssenceIcon = Boolean(
@@ -321,7 +356,7 @@ import type {
 
     // 2. Explicit craft/aria-labeled essence counters (sidebar expanded/collapsed, header, or testids)
     const candidates = document.querySelectorAll<HTMLElement>(
-      'nav a[href*="/craft"], nav a[href*="/card-factory"], aside a[href*="/craft"], header a[href*="/craft"], header button, [aria-label*="essence" i], [data-testid*="essence" i], [title*="essence" i]',
+      'nav a[href*="/craft"], nav a[href*="/card-factory"], nav a[href*="/nba/essence"], aside a[href*="/craft"], aside a[href*="/nba/essence"], header a[href*="/craft"], header a[href*="/nba/essence"], header button, [aria-label*="essence" i], [data-testid*="essence" i], [title*="essence" i]',
     );
     for (const el of candidates) {
       const label = (
@@ -364,15 +399,17 @@ import type {
     ethAmount: number | null;
     cluesCount: number | null;
     energyAmount: number | null;
+    gemsAmount: number | null;
   } | null {
     let cashAmount: number | null = null;
     let cashSymbol: string | null = null;
     let ethAmount: number | null = null;
     let cluesCount: number | null = null;
     let energyAmount: number | null = null;
+    let gemsAmount: number | null = null;
 
     const buttons = document.querySelectorAll<HTMLElement>(
-      "nav button, aside button, nav a, aside a",
+      "nav button, aside button, header button, nav a, aside a, header a",
     );
     for (const btn of buttons) {
       const text = (btn.textContent || "").replace(/[\u00a0\u202f]/g, " ").trim();
@@ -386,12 +423,30 @@ import type {
       }
 
       const hrefAttr = btn.getAttribute("href") || "";
-      const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`;
-      const hasEnergySvg = Boolean(
+      const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`;
+      const hasGemSvg = Boolean(
         btn.querySelector(
-          'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
-        ),
+          'linearGradient[id*="gem" i], svg[class*="gem" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#16a34a" i], path[fill*="#4ade80" i], path[fill*="#059669" i], path[fill*="#60a5fa" i]',
+        ) ||
+          /\bgems?\b/i.test(ariaTitle) ||
+          /\/gems?\b/i.test(hrefAttr),
       );
+      if (hasGemSvg && isSetModePage()) {
+        const gemMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*gems?)?$/i);
+        if (gemMatch) {
+          const gVal = Number(gemMatch[1]);
+          if (Number.isFinite(gVal) && gVal >= 0 && gVal <= 1_000_000) {
+            gemsAmount = gVal;
+          }
+        }
+      }
+      const hasEnergySvg =
+        !(isSetModePage() && hasGemSvg) &&
+        Boolean(
+          btn.querySelector(
+            'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
+          ),
+        );
       if (
         hasEnergySvg ||
         /\/(energy|xp)\b/i.test(hrefAttr) ||
@@ -464,11 +519,12 @@ import type {
       cashAmount === null &&
       ethAmount === null &&
       cluesCount === null &&
-      energyAmount === null
+      energyAmount === null &&
+      gemsAmount === null
     ) {
       return null;
     }
-    return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount };
+    return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount, gemsAmount };
   }
 
   function parseCooldownMsFromLabel(label: string): number {
@@ -487,31 +543,54 @@ import type {
     cooldownLabel: string;
     expiresAtMs: number;
   } | null {
-    const m = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
-    if (!m?.[1]) return null;
-    const cardSlug = m[1].toLowerCase();
-    const mainEl = document.querySelector("main") ?? document.body;
-    if (!mainEl) return null;
-    const candidates = mainEl.querySelectorAll<HTMLElement>("span, div, p");
-    for (const el of candidates) {
-      if (el.children.length > 2) continue;
-      const txt = (el.textContent || "").trim();
-      if (!txt || txt.length > 20) continue;
-      const match = txt.match(/^(\d+\s*d\s+\d+\s*h|\d+\s*h\s+\d+\s*m|\d+\s*[dhm])$/i);
-      if (!match) continue;
-      const parentTxt = (
-        el.parentElement?.parentElement?.textContent ||
-        el.parentElement?.textContent ||
-        ""
-      ).toLowerCase();
-      if (!parentTxt.includes("xp") && !parentTxt.includes("level")) continue;
-      const ms = parseCooldownMsFromLabel(match[1]);
-      if (ms > 0) {
-        return {
-          cardSlug,
-          cooldownLabel: match[1].replace(/\s+/g, " "),
-          expiresAtMs: Date.now() + ms,
-        };
+    const pathMatch = window.location.pathname.match(/\/(?:nba\/)?cards\/([a-z0-9_-]+)/i);
+    let querySlug = "";
+    try {
+      querySlug = (new URLSearchParams(window.location.search).get("card") ?? "").trim().toLowerCase();
+    } catch {
+      querySlug = "";
+    }
+    const routeCardSlug = (pathMatch?.[1] ?? querySlug ?? "").toLowerCase();
+    const roots = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], main'),
+    );
+    const searchContainers = roots.length > 0 ? roots : [document.body];
+    for (const root of searchContainers) {
+      if (!root) continue;
+      const candidates = root.querySelectorAll<HTMLElement>("span, div, p");
+      for (const el of candidates) {
+        if (el.children.length > 2) continue;
+        const txt = (el.textContent || "").trim();
+        if (!txt || txt.length > 24) continue;
+        const match = txt.match(/(\d+\s*d(?:\s+\d+\s*h)?|\d+\s*h(?:\s+\d+\s*m)?|\d+\s*m)/i);
+        if (!match) continue;
+        const parentTxt = (
+          el.parentElement?.parentElement?.textContent ||
+          el.parentElement?.textContent ||
+          ""
+        ).toLowerCase();
+        if (
+          !parentTxt.includes("xp") &&
+          !parentTxt.includes("level") &&
+          !parentTxt.includes("boost") &&
+          !parentTxt.includes("cooldown")
+        ) {
+          continue;
+        }
+        const stampedParent = el.closest("[data-jamassist-card-slug], [data-card-slug]");
+        const resolvedSlug =
+          stampedParent?.getAttribute("data-jamassist-card-slug")?.trim().toLowerCase() ||
+          stampedParent?.getAttribute("data-card-slug")?.trim().toLowerCase() ||
+          routeCardSlug;
+        if (!resolvedSlug) continue;
+        const ms = parseCooldownMsFromLabel(match[1]);
+        if (ms > 0) {
+          return {
+            cardSlug: resolvedSlug,
+            cooldownLabel: match[1].replace(/\s+/g, " "),
+            expiresAtMs: Date.now() + ms,
+          };
+        }
       }
     }
     return null;
@@ -913,6 +992,8 @@ import type {
   let storedPickerMissions: PickerMissionsByMode = {};
   let storedShopStatus: SetShopStatus | null = null;
   let storedManualDailyState: DailyManualCompletionState | null = null;
+  let storedAdventStatus: import("../shared/types").AdventCalendarStatus | null = null;
+  let storedPickerEligible: { resetMs: number; countsByKey: Record<string, number> } | null = null;
   let dailyPanelFilter: "all" | "set" | "pro" = "all";
   let dailyPanelOpen = false;
   let launcherMinimized = false;
@@ -1125,6 +1206,8 @@ import type {
         "jamassist_overlay_lookup_v1",
         "picker_missions_v1",
         "set_shop_status_v1",
+        "jamassist_advent_status_v1",
+        "jamassist_picker_eligible_v1",
         DAILY_MANUAL_STORAGE_KEY,
       ],
       (raw) => {
@@ -1135,6 +1218,16 @@ import type {
         }
         if (raw?.set_shop_status_v1 && typeof raw.set_shop_status_v1 === "object") {
           storedShopStatus = raw.set_shop_status_v1 as SetShopStatus;
+        }
+        if (raw?.jamassist_advent_status_v1 && typeof raw.jamassist_advent_status_v1 === "object") {
+          storedAdventStatus =
+            raw.jamassist_advent_status_v1 as import("../shared/types").AdventCalendarStatus;
+        }
+        if (raw?.jamassist_picker_eligible_v1 && typeof raw.jamassist_picker_eligible_v1 === "object") {
+          storedPickerEligible = raw.jamassist_picker_eligible_v1 as {
+            resetMs: number;
+            countsByKey: Record<string, number>;
+          };
         }
         if (raw?.[DAILY_MANUAL_STORAGE_KEY] && typeof raw[DAILY_MANUAL_STORAGE_KEY] === "object") {
           storedManualDailyState = raw[DAILY_MANUAL_STORAGE_KEY] as DailyManualCompletionState;
@@ -1162,6 +1255,18 @@ import type {
       }
       if (changes.set_shop_status_v1?.newValue) {
         storedShopStatus = changes.set_shop_status_v1.newValue as SetShopStatus;
+        renderDailyChecklistOverlay();
+      }
+      if (changes.jamassist_advent_status_v1?.newValue) {
+        storedAdventStatus =
+          changes.jamassist_advent_status_v1.newValue as import("../shared/types").AdventCalendarStatus;
+        renderDailyChecklistOverlay();
+      }
+      if (changes.jamassist_picker_eligible_v1?.newValue) {
+        storedPickerEligible = changes.jamassist_picker_eligible_v1.newValue as {
+          resetMs: number;
+          countsByKey: Record<string, number>;
+        };
         renderDailyChecklistOverlay();
       }
       if (changes[DAILY_MANUAL_STORAGE_KEY]?.newValue) {
@@ -1234,10 +1339,16 @@ import type {
       return;
     }
 
+    const freshEligibleMap =
+      storedPickerEligible && storedPickerEligible.resetMs >= lastDailyResetMs()
+        ? storedPickerEligible.countsByKey
+        : undefined;
     const allItems = buildDailyChecklistItems({
       shopStatus: storedShopStatus,
       pickerMissions: storedPickerMissions,
       manualState: storedManualDailyState,
+      adventStatus: storedAdventStatus,
+      eligibleOwnedByTaskKey: freshEligibleMap,
     });
     const pendingItems = allItems.filter((it) => !it.done);
 
@@ -2180,7 +2291,7 @@ import type {
       const found: Record<string, number> = {};
       const seenCells = new Set<HTMLElement>();
       const nodes = document.querySelectorAll(
-        '[data-jamassist-card-slug], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], img[src*="assets.sorare.com"]',
+        '[data-jamassist-card-slug], video, [style*="--mask-shape"], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], img[src*="assets.sorare.com"]',
       );
       for (const node of Array.from(nodes)) {
         if (!isElementVisible(node)) continue;
@@ -3053,6 +3164,7 @@ import type {
                 const tagBtn = document.createElement("button");
                 tagBtn.type = "button";
                 tagBtn.className = "jamassist-card-tag-btn";
+                tagBtn.setAttribute("data-jamassist-tag-btn", "1");
                 tagBtn.dataset.cardSlug = cardSlug;
                 applyCardTagButtonStyle(tagBtn, ownTag ?? null, "tile");
                 tagBtn.title = "Choose card tag (Keep / Sell / Core / Trade)";
@@ -3112,21 +3224,65 @@ import type {
     } else {
       document.querySelectorAll<HTMLElement>(".jamassist-detail-tag-wrap").forEach((el) => el.remove());
     }
+    syncLiveCraftOverlayOnRoute();
   };
 
   function reportEssenceFast(): void {
     const essence = detectEssenceBalances();
-    if (!essence) return;
-    const sig = JSON.stringify(essence);
-    if (sig === lastSentEssenceSig) return;
-    lastSentEssenceSig = sig;
-    try {
-      chrome.runtime.sendMessage({
-        type: "DETECTED_ESSENCE_FROM_CONTENT",
-        balances: essence,
-      });
-    } catch {
-      // Ignore
+    if (essence) {
+      const sig = JSON.stringify(essence);
+      if (sig !== lastSentEssenceSig) {
+        lastSentEssenceSig = sig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_ESSENCE_FROM_CONTENT",
+            balances: essence,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    const wallet = detectWalletBalances();
+    if (wallet) {
+      const wSig = JSON.stringify(wallet);
+      if (wSig !== lastSentWalletSig) {
+        lastSentWalletSig = wSig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_WALLET_FROM_CONTENT",
+            wallet,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    const cooldown = detectCardBoostCooldownFromDom();
+    if (cooldown) {
+      const cSig = `${cooldown.cardSlug}:${cooldown.cooldownLabel}`;
+      if (cSig !== lastSentCooldownSig) {
+        lastSentCooldownSig = cSig;
+        try {
+          chrome.runtime.sendMessage({
+            type: "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
+            cardSlug: cooldown.cardSlug,
+            cooldownLabel: cooldown.cooldownLabel,
+            expiresAtMs: cooldown.expiresAtMs,
+          });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    const now = Date.now();
+    if (now - lastAccountStateSyncAt >= 2000 && isNbaSorareUrl(window.location.href)) {
+      lastAccountStateSyncAt = now;
+      try {
+        chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
+      } catch {
+        // Ignore
+      }
     }
   }
 
@@ -3140,10 +3296,26 @@ import type {
   }
   if (typeof window.setInterval === "function") {
     window.setInterval(() => {
-      if (!document.hidden) reportEssenceFast();
+      if (!document.hidden) {
+        reportEssenceFast();
+        if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
+          pollLiveCraftAnalysis(false);
+        }
+      }
     }, 1500);
   }
-  window.addEventListener("resize", () => applyLauncherPositionStyles());
+  window.addEventListener("resize", () => {
+    applyLauncherPositionStyles();
+    clampCraftOverlayPositionToViewport();
+    scheduleCraftCardBadgePositionUpdate();
+  });
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (craftBadgeHostEl) scheduleCraftCardBadgePositionUpdate();
+    },
+    { passive: true },
+  );
   const navApi = (
     window as Window & {
       navigation?: { addEventListener?: (type: string, listener: () => void) => void };
@@ -3181,6 +3353,47 @@ import type {
     starCost?: number | null;
     projectedPts?: number | null;
     teamSlug?: string | null;
+    cardEdition?: string | null;
+    powerMultiplier?: number | null;
+    skin?: string | null;
+    variantName?: string | null;
+  }
+
+  let lastDrawerStampAt = 0;
+  let pendingDrawerStamp: Promise<number> | null = null;
+  let activeHudCleanup: (() => void) | null = null;
+
+  function requestDrawerCellStamp(force = false): Promise<number> {
+    const now = Date.now();
+    if (pendingDrawerStamp && !force) return pendingDrawerStamp;
+    if (!force && now - lastDrawerStampAt < 350) return Promise.resolve(0);
+    const runPromise = new Promise<number>((resolve) => {
+      let settled = false;
+      const done = (count: number, succeeded: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (pendingDrawerStamp === runPromise) pendingDrawerStamp = null;
+        if (succeeded) lastDrawerStampAt = Date.now();
+        resolve(count);
+      };
+      const timer = window.setTimeout(() => done(0, false), 700);
+      try {
+        chrome.runtime.sendMessage({ type: "STAMP_DRAWER_CARD_CELLS" }, (res) => {
+          window.clearTimeout(timer);
+          void chrome.runtime.lastError;
+          const cnt =
+            res && typeof res === "object" && typeof (res as { data?: unknown }).data === "number"
+              ? ((res as { data: number }).data)
+              : 0;
+          done(cnt, cnt > 0 || Boolean(res));
+        });
+      } catch {
+        window.clearTimeout(timer);
+        done(0, false);
+      }
+    });
+    pendingDrawerStamp = runPromise;
+    return runPromise;
   }
 
   function clearActiveTileHighlight(): void {
@@ -3201,29 +3414,145 @@ import type {
     return rect.width > 0 && rect.height > 0;
   }
 
+  function isInsideExtensionOrNav(el: Element): boolean {
+    if (el.closest("#jamassist-sorare-root, #jamassist-lineup-hud, nav")) return true;
+    const hdr = el.closest("header");
+    return Boolean(hdr && isTopLevelSiteHeaderElement(hdr));
+  }
+
   function findDrawerSearchInput(): HTMLInputElement | null {
-    const containers = Array.from(
-      document.querySelectorAll('[role="dialog"], [class*="drawer" i], [class*="modal" i], main'),
-    ).filter(isElementVisible);
-    const roots = containers.length > 0 ? [...containers, document.body] : [document.body];
+    const drawerRoots = getVisibleDrawerRoots();
+    const mainEl = document.querySelector("main");
+    const roots: HTMLElement[] = [...drawerRoots];
+    if (mainEl instanceof HTMLElement && isElementVisible(mainEl) && !roots.includes(mainEl)) {
+      roots.push(mainEl);
+    }
+    if (document.body && !roots.includes(document.body)) {
+      roots.push(document.body);
+    }
     for (const root of roots) {
       const inputs = Array.from(
         root.querySelectorAll('input[type="search"], input[type="text"], input:not([type])'),
-      ).filter(
-        (el): el is HTMLInputElement =>
-          el instanceof HTMLInputElement &&
-          isElementVisible(el) &&
-          !el.disabled &&
-          !el.readOnly,
-      );
+      ).filter((el): el is HTMLInputElement => {
+        if (!(el instanceof HTMLInputElement)) return false;
+        if (!isElementVisible(el) || el.disabled || el.readOnly) return false;
+        if (isInsideExtensionOrNav(el)) return false;
+        if (el.closest('[data-field-card="true"]')) return false;
+        const hint = `${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.name}`;
+        return !isGlobalSiteSearchInput(false, hint);
+      });
       const hinted = inputs.find((inp) => {
         const hint = `${inp.placeholder} ${inp.getAttribute("aria-label") ?? ""} ${inp.name}`.toLowerCase();
         return /search|player|filter|name|card/.test(hint);
       });
       if (hinted) return hinted;
-      if (inputs.length > 0 && root !== document.body) return inputs[0];
+      if (inputs.length > 0) return inputs[0];
     }
     return null;
+  }
+
+  function clickCardTileSafely(tile: HTMLElement): void {
+    const tag = tile.tagName.toUpperCase();
+    let clickTarget: HTMLElement = tile;
+    if (tag !== "BUTTON") {
+      const nested = Array.from(
+        tile.querySelectorAll("button, a, [role='button']"),
+      ).filter((el): el is HTMLElement => isElementVisible(el));
+      if (nested.length > 0) {
+        const idx = pickCardClickTarget(
+          nested.map((el) => {
+            const r = el.getBoundingClientRect();
+            const elTag = el.tagName.toUpperCase();
+            return {
+              tagName: el.tagName,
+              text: el.textContent ?? el.getAttribute("aria-label") ?? "",
+              width: r.width,
+              height: r.height,
+              href: elTag === "A" ? el.getAttribute("href") : null,
+              isDialogTrigger: el.getAttribute("aria-haspopup") === "dialog",
+              isFooterStats: el.classList.contains("c3ijglzko"),
+              hasCardMedia: Boolean(
+                el.querySelector(
+                  'img[src*="cardsamplepicture"], img[alt*="-"], video[poster], video[style*="cardsamplepicture"], [style*="--mask-shape"], svg',
+                ),
+              ),
+              isJamAssist:
+                el.hasAttribute("data-jamassist-tag-btn") ||
+                Boolean(el.closest("#jamassist-sorare-root, #jamassist-lineup-hud")),
+            };
+          }),
+        );
+        if (idx >= 0) clickTarget = nested[idx];
+      }
+    }
+    try {
+      clickTarget.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    } catch {
+      // Fallback for synthetic environments without PointerEvent
+    }
+    clickTarget.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    try {
+      clickTarget.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
+    } catch {
+      // Fallback for synthetic environments without PointerEvent
+    }
+    clickTarget.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+    clickTarget.click();
+  }
+
+  function tryOpenEmptyLineupSlot(): boolean {
+    const mainEl = document.querySelector("main") ?? document.body;
+    if (!mainEl) return false;
+    // Priority 1: Live Sorare field-card empty slot buttons (e.g. button[aria-label="Select "])
+    const fieldEmptyBtns = Array.from(
+      mainEl.querySelectorAll('[data-field-card="true"] button, [data-field-card="true"] [role="button"]'),
+    ).filter((el): el is HTMLElement => {
+      if (!(el instanceof HTMLElement) || !isElementVisible(el) || isInsideExtensionOrNav(el)) {
+        return false;
+      }
+      if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") {
+        return false;
+      }
+      const aria = (el.getAttribute("aria-label") ?? "").trim().toLowerCase();
+      if (aria.startsWith("remove ")) return false;
+      // Already filled slots have "Select Scottie Barnes", empty ones have "Select " or ""
+      if (aria === "select" || aria === "") return true;
+      return el.classList.contains("highlighted") && !aria.includes(" ");
+    });
+    if (fieldEmptyBtns.length > 0) {
+      clickCardTileSafely(fieldEmptyBtns[0]);
+      return true;
+    }
+
+    const candidates = Array.from(
+      mainEl.querySelectorAll('button, [role="button"]'),
+    ).filter((el): el is HTMLElement => {
+      if (!(el instanceof HTMLElement) || !isElementVisible(el) || isInsideExtensionOrNav(el)) {
+        return false;
+      }
+      if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") {
+        return false;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 32 || r.height < 32 || r.width > 320 || r.height > 440) return false;
+      const meta = `${el.textContent ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("data-testid") ?? ""}`
+        .trim()
+        .toLowerCase();
+      return (
+        meta === "+" ||
+        meta === "select" ||
+        meta === "empty" ||
+        meta.includes("empty-slot") ||
+        meta.includes("add player") ||
+        meta.includes("select card") ||
+        meta.includes("pick card") ||
+        /^(?:pg|sg|sf|pf|c|g|f|util|mvp|guard|forward|center|flex|\+)$/i.test(meta) ||
+        /\b(?:add card|select player|choose card)\b/i.test(meta)
+      );
+    });
+    if (candidates.length === 0) return false;
+    clickCardTileSafely(candidates[0]);
+    return true;
   }
 
   function setReactInputValue(input: HTMLInputElement, value: string): void {
@@ -3264,145 +3593,386 @@ import type {
     return false;
   }
 
+  const PICKER_CARD_MEDIA_SELECTOR =
+    'video[poster], video[src], video[style*="cardsamplepicture"], [style*="--mask-shape"], img[src*="cardsamplepicture"], img[src*="sorare"], img[src*="cloudinary"], [data-jamassist-card-slug], [data-card-slug], a[href*="/nba/cards/"]';
+
+  function findSplitPanePickerRoots(): HTMLElement[] {
+    if (!document.body) return [];
+    const seen = new Set<HTMLElement>();
+    const roots: HTMLElement[] = [];
+
+    const walkUpPane = (startEl: Element): HTMLElement | null => {
+      let cur: HTMLElement | null =
+        startEl instanceof HTMLElement ? startEl.parentElement : startEl.parentElement;
+      let best: HTMLElement | null = null;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur.querySelector('[data-field-card="true"]')) break;
+        if (isInsideExtensionOrNav(cur)) {
+          cur = cur.parentElement;
+          continue;
+        }
+        const r = cur.getBoundingClientRect();
+        if (r.width >= 200 && r.height >= 160) {
+          best = cur;
+        }
+        cur = cur.parentElement;
+      }
+      return best;
+    };
+
+    const candidateInputs = Array.from(
+      document.querySelectorAll('input[type="search"], input[type="text"], input:not([type])'),
+    ).filter((el): el is HTMLInputElement => {
+      if (!(el instanceof HTMLInputElement) || !isElementVisible(el) || el.disabled || el.readOnly) {
+        return false;
+      }
+      if (isInsideExtensionOrNav(el) || el.closest('[data-field-card="true"]')) return false;
+      const hint = `${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.name}`;
+      return !isGlobalSiteSearchInput(false, hint);
+    });
+
+    for (const inp of candidateInputs) {
+      const pane = walkUpPane(inp);
+      if (pane && !seen.has(pane)) {
+        seen.add(pane);
+        roots.push(pane);
+      }
+    }
+    if (roots.length > 0) return roots;
+
+    if (document.querySelector('[data-field-card="true"]')) {
+      const nonFieldMedia = document.querySelectorAll(
+        'video, [style*="--mask-shape"], img[src*="cardsamplepicture"], [data-jamassist-card-slug], .c4aesdd50',
+      );
+      for (const m of Array.from(nonFieldMedia)) {
+        if (!isElementVisible(m) || isInsideExtensionOrNav(m) || m.closest('[data-field-card="true"]')) {
+          continue;
+        }
+        const pane = walkUpPane(m);
+        if (pane && !seen.has(pane)) {
+          seen.add(pane);
+          roots.push(pane);
+        }
+      }
+    }
+    return roots;
+  }
+
   function getVisibleDrawerRoots(): HTMLElement[] {
-    return Array.from(
+    const explicit = Array.from(
       document.querySelectorAll(
-        '[role="dialog"], [aria-modal="true"], [class*="drawer" i], [class*="modal" i]',
+        '[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"], [class*="drawer" i], [class*="modal" i]',
       ),
-    ).filter(isElementVisible);
+    ).filter((el): el is HTMLElement => {
+      if (!isElementVisible(el) || isInsideExtensionOrNav(el)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 200 || r.height < 160) return false;
+      return Boolean(
+        el.querySelector(
+          `${PICKER_CARD_MEDIA_SELECTOR}, input[type="search"], input[type="text"], input:not([type]), [aria-busy="true"]`,
+        ),
+      );
+    });
+    if (explicit.length > 0) return explicit;
+    return findSplitPanePickerRoots();
   }
 
   function isDrawerLoadingCards(): boolean {
     const drawerRoots = getVisibleDrawerRoots();
     if (drawerRoots.length === 0) return false;
+    const renderedCards = drawerRoots.flatMap((root) =>
+      Array.from(root.querySelectorAll(PICKER_CARD_MEDIA_SELECTOR)).filter(
+        (el) =>
+          isElementVisible(el) &&
+          !el.closest('[data-field-card="true"]') &&
+          !el.closest('[aria-busy="true"]'),
+      ),
+    );
+    if (renderedCards.length > 0) {
+      // Rendered card tiles already exist in the picker; trailing [aria-busy="true"] /
+      // [role="progressbar"] elements at the bottom are infinite-scroll pagination sentinels.
+      return false;
+    }
     for (const root of drawerRoots) {
       const hasBusy = Array.from(
         root.querySelectorAll(
-          '[aria-busy="true"], [role="progressbar"], [class*="skeleton" i], [class*="spinner" i], [class*="loading" i]',
+          '[aria-busy="true"], [class*="skeleton" i], [class*="spinner" i]',
         ),
       ).some(isElementVisible);
       if (hasBusy) return true;
     }
     const searchInput = findDrawerSearchInput();
     const hasFilterText = Boolean(searchInput && searchInput.value.trim().length > 0);
-    if (!hasFilterText) {
-      const hasAnyVisibleCard = drawerRoots.some((root) =>
-        Array.from(
-          root.querySelectorAll(
-            'img[src*="assets.sorare.com"], [data-card-slug], a[href*="/nba/cards/"]',
-          ),
-        ).some(isElementVisible),
-      );
-      if (!hasAnyVisibleCard) return true;
+    return !hasFilterText;
+  }
+
+  function countDistinctCardKeysInContainer(container: Element): number {
+    const keys = new Set<string>();
+    const addUuid = (raw: string | null | undefined) => {
+      const u = extractCardSamplePictureUuid(raw);
+      if (u) keys.add(`u:${u}`);
+    };
+    container.querySelectorAll("[data-jamassist-card-slug], [data-card-slug]").forEach((n) => {
+      const s = (n.getAttribute("data-jamassist-card-slug") ?? n.getAttribute("data-card-slug") ?? "")
+        .trim()
+        .toLowerCase();
+      if (s) keys.add(`s:${s}`);
+    });
+    container.querySelectorAll('a[href*="card="], a[href*="/nba/cards/"]').forEach((a) => {
+      const h = (a.getAttribute("href") ?? "").trim().toLowerCase();
+      if (h) keys.add(`h:${h}`);
+    });
+    container
+      .querySelectorAll('video, img[src*="cardsamplepicture"], img[src*="/card/"], [style*="--mask-shape"]')
+      .forEach((m) => {
+        addUuid(m.getAttribute("src"));
+        addUuid(m.getAttribute("poster"));
+        addUuid(m.getAttribute("style"));
+      });
+    return keys.size;
+  }
+
+  function resolveCanonicalPickerTile(el: Element, root: HTMLElement): HTMLElement | null {
+    const stampedAncestor = el.closest("[data-jamassist-card-slug]");
+    if (stampedAncestor instanceof HTMLElement && isElementVisible(stampedAncestor)) {
+      const r = stampedAncestor.getBoundingClientRect();
+      if (r.width >= 30 && r.height >= 30 && r.height <= 760) return stampedAncestor;
+    }
+    let cur: HTMLElement | null = el instanceof HTMLElement ? el : el.parentElement;
+    let best: HTMLElement | null = null;
+    for (let depth = 0; depth < 12 && cur && cur !== root && cur !== document.body; depth += 1) {
+      const tag = cur.tagName.toUpperCase();
+      if (tag === "MAIN" || tag === "ASIDE") break;
+      if (tag === "A") {
+        cur = cur.parentElement;
+        continue;
+      }
+      const r = cur.getBoundingClientRect();
+      if (r.width > 560 || r.height > 760) break;
+      if (countDistinctCardKeysInContainer(cur) > 1) break;
+      if (r.width >= 30 && r.height >= 30) {
+        best = cur;
+      }
+      cur = cur.parentElement;
+    }
+    if (best) return best;
+    const candidate =
+      el.closest('.c4aesdd50, button, [role="button"], [data-testid*="card" i], article, li') ??
+      el.parentElement;
+    if (!(candidate instanceof HTMLElement)) return null;
+    const rect = candidate.getBoundingClientRect();
+    if (rect.width < 28 || rect.height < 28 || rect.height > 760) return null;
+    return candidate;
+  }
+
+  function readTilePictureUuids(tile: HTMLElement): string[] {
+    const uuids = new Set<string>();
+    const addFromRaw = (raw: string | null | undefined) => {
+      const u = extractCardSamplePictureUuid(raw);
+      if (u) uuids.add(u);
+    };
+    addFromRaw(tile.getAttribute("data-jamassist-card-uuid"));
+    tile
+      .querySelectorAll(
+        "img[src], video[poster], video[src], source[src], video[style], [style*='--mask-shape'], svg image",
+      )
+      .forEach((el) => {
+        addFromRaw(el.getAttribute("src"));
+        addFromRaw(el.getAttribute("poster"));
+        addFromRaw(el.getAttribute("style"));
+        addFromRaw(el.getAttribute("href"));
+        addFromRaw(el.getAttribute("xlink:href"));
+      });
+    return Array.from(uuids);
+  }
+
+  function readTileBoostPct(tile: HTMLElement): number | null {
+    const pwrAttr =
+      tile.getAttribute("data-jamassist-card-power") ??
+      tile.closest("[data-jamassist-card-power]")?.getAttribute("data-jamassist-card-power");
+    if (pwrAttr) {
+      const p = Number(pwrAttr);
+      if (Number.isFinite(p) && p >= 0.99) {
+        return Math.round((p - 1) * 100);
+      }
+    }
+    const badgeEl = tile.querySelector('.c60o4zufs, [class*="boost" i], [data-testid*="boost" i]');
+    if (badgeEl) {
+      const fromBadge = extractBoostPctFromText(badgeEl.textContent);
+      if (fromBadge !== null) return fromBadge;
+    }
+    // Hash-free boost pill scan: inspect compact leaf pills like "+0", "+5", "+10", "+15", "+20", "+30"
+    // so renamed Sorare CSS classes work and trailing "+4" matchup deltas never false-match.
+    const leafCandidates = tile.querySelectorAll("span, div, p");
+    for (const el of Array.from(leafCandidates)) {
+      if (el.childElementCount > 1) continue;
+      const fromPill = extractBoostPctFromPillText(el.textContent);
+      if (fromPill !== null) return fromPill;
+    }
+    const rawFallback = extractBoostBonusPctFromText(tile.textContent ?? "");
+    return rawFallback > 0 ? rawFallback : null;
+  }
+
+  function isTileDisabledOrSelected(tile: HTMLElement): boolean {
+    if (
+      tile.hasAttribute("disabled") ||
+      tile.getAttribute("aria-disabled") === "true" ||
+      tile.getAttribute("aria-selected") === "true" ||
+      tile.getAttribute("data-selected") === "true" ||
+      tile.getAttribute("data-jamassist-card-selected") === "true"
+    ) {
+      return true;
+    }
+    const primaryBtn = Array.from(tile.querySelectorAll("button")).find(
+      (b) => !b.classList.contains("c3ijglzko") && b.getAttribute("aria-haspopup") !== "dialog",
+    );
+    if (
+      primaryBtn &&
+      (primaryBtn.disabled ||
+        primaryBtn.getAttribute("aria-disabled") === "true" ||
+        primaryBtn.getAttribute("aria-selected") === "true")
+    ) {
+      return true;
     }
     return false;
   }
 
-  function findCardTile(slot: LineupHighlightSlot): HTMLElement | null {
-    const slugLower = slot.cardSlug.trim().toLowerCase();
-    const normName = normalizeNameForMatch(slot.playerName);
-    const playerSlug = slugLower
-      ? slugLower.replace(/-\d{4}-(?:common|limited|rare|super_rare|unique)(?:-\d+)?$/i, "")
-      : normName
-        ? normName.replace(/\s+/g, "-")
-        : "";
+  function buildTileDescriptor(
+    tile: HTMLElement,
+    index: number,
+  ): CardTileCandidateDescriptor {
+    const stampedOwner = tile.closest("[data-jamassist-card-slug]");
+    const stampedSlug =
+      (tile.getAttribute("data-jamassist-card-slug") ??
+        stampedOwner?.getAttribute("data-jamassist-card-slug") ??
+        tile.getAttribute("data-card-slug") ??
+        tile.querySelector("[data-card-slug]")?.getAttribute("data-card-slug") ??
+        "")
+        .trim()
+        .toLowerCase();
+    const anchorHref =
+      tile.tagName === "A"
+        ? tile.getAttribute("href")
+        : tile.querySelector("a[href]")?.getAttribute("href");
+    const linkSlug = anchorHref ? (extractCardSlugFromTextOrHref(anchorHref) ?? "") : "";
+    const cardSlug = stampedSlug || linkSlug || null;
 
+    const stampedPlayer =
+      tile.getAttribute("data-jamassist-card-player") ??
+      stampedOwner?.getAttribute("data-jamassist-card-player") ??
+      "";
+    const imgAlts = Array.from(tile.querySelectorAll("img[alt]"))
+      .map((im) => im.getAttribute("alt") ?? "")
+      .filter(Boolean)
+      .join(" ");
+    const svgText = Array.from(tile.querySelectorAll("svg text"))
+      .map((t) => t.textContent ?? "")
+      .join(" ");
+    const ariaLabels = [
+      tile.getAttribute("aria-label") ?? "",
+      ...Array.from(tile.querySelectorAll("[aria-label]")).map((n) => n.getAttribute("aria-label") ?? ""),
+    ].join(" ");
+    const nameText = `${stampedPlayer} ${imgAlts} ${svgText} ${ariaLabels} ${tile.textContent ?? ""}`.trim();
+
+    const stampedEd =
+      tile.getAttribute("data-jamassist-card-edition") ??
+      stampedOwner?.getAttribute("data-jamassist-card-edition") ??
+      null;
+    const stampedSkin =
+      tile.getAttribute("data-jamassist-card-skin") ??
+      stampedOwner?.getAttribute("data-jamassist-card-skin") ??
+      null;
+    const stampedVariant =
+      tile.getAttribute("data-jamassist-card-variant") ??
+      stampedOwner?.getAttribute("data-jamassist-card-variant") ??
+      null;
+    const badgeClass =
+      tile.querySelector('.c60o4zufs, [class*="boost" i]')?.className ?? "";
+    const badgeClassMatch = badgeClass.match(
+      /\b(legendary|mythic|full[_-]art|prophecy|eclipse|four[_-]suits|action[_-]shot|holo|shiny|standard)\b/i,
+    );
+    const skinFromClass = badgeClassMatch
+      ? normalizeSkinEditionToken(badgeClassMatch[1])
+      : null;
+    const skin = stampedVariant || stampedSkin || skinFromClass;
+
+    let seasonYear: number | null = null;
+    const yearMatch = (cardSlug ?? "").match(/-(20\d{2})-(?:common|limited|rare|super_rare|unique)/i);
+    if (yearMatch?.[1]) seasonYear = Number(yearMatch[1]);
+
+    return {
+      index,
+      cardSlug,
+      playerSlug: anchorHref ? extractPlayerSlugFromHref(anchorHref) : null,
+      nameText,
+      pictureUuids: readTilePictureUuids(tile),
+      cardEdition: stampedEd,
+      skin,
+      boostPct: readTileBoostPct(tile),
+      seasonYear,
+      disabled: isTileDisabledOrSelected(tile),
+      alreadySelected:
+        tile.getAttribute("data-jamassist-card-selected") === "true" ||
+        tile.getAttribute("aria-selected") === "true",
+    };
+  }
+
+  function findCardTile(
+    slot: LineupHighlightSlot,
+    allowEditionFallback = false,
+  ): HTMLElement | null {
     const drawerRoots = getVisibleDrawerRoots();
-    // When a Sorare slot drawer/dialog is open, restrict search strictly to the open drawer
-    // so we never click a background card on document.body while the drawer is loading cards.
-    const searchRoots = drawerRoots.length > 0 ? drawerRoots : [document.body];
+    const mainEl = document.querySelector("main");
+    // Restrict search to open drawer/modal roots when visible, otherwise inline Set/Pro main picker.
+    const searchRoots: HTMLElement[] =
+      drawerRoots.length > 0
+        ? drawerRoots
+        : mainEl instanceof HTMLElement
+          ? [mainEl]
+          : [document.body];
 
-    if (slugLower) {
-      for (const root of searchRoots) {
-        const mediaOrLinks = root.querySelectorAll(
-          "img[src], a[href], [data-card-slug]",
-        );
-        for (const node of Array.from(mediaOrLinks)) {
-          if (!isElementVisible(node)) continue;
-          const src = (node.getAttribute("src") ?? "").toLowerCase();
-          const href = (node.getAttribute("href") ?? "").toLowerCase();
-          const dataSlug = (node.getAttribute("data-card-slug") ?? "").toLowerCase();
-          const matchesSlug =
-            containsExactSlug(src, slugLower) ||
-            containsExactSlug(href, slugLower) ||
-            dataSlug === slugLower;
-          if (matchesSlug) {
-            const tile = pickClickableContainer(node);
-            if (tile) return tile;
-          }
+    const tiles: HTMLElement[] = [];
+    const seenTiles = new Set<HTMLElement>();
+    for (const root of searchRoots) {
+      const nodes = root.querySelectorAll(
+        '.c4aesdd50, [data-jamassist-card-slug], video, [style*="--mask-shape"], img[src*="sorare"], img[alt], a[href*="card="], [data-card-slug], button[aria-label], [data-testid*="card" i]',
+      );
+      for (const node of Array.from(nodes)) {
+        if (!isElementVisible(node) || isInsideExtensionOrNav(node)) continue;
+        // Skip field lineup slots on the pitch when searching for picker cards
+        if (node.closest('[data-field-card="true"], [data-testid*="field" i], [data-testid*="lineup-slot" i]')) {
+          continue;
         }
+        const tile = resolveCanonicalPickerTile(node, root);
+        if (
+          !tile ||
+          isInsideExtensionOrNav(tile) ||
+          tile.closest('[data-field-card="true"], [data-testid*="field" i], [data-testid*="lineup-slot" i]')
+        ) {
+          continue;
+        }
+        if (seenTiles.has(tile)) continue;
+        seenTiles.add(tile);
+        tiles.push(tile);
       }
     }
+    if (tiles.length === 0) return null;
 
-    if (playerSlug || normName) {
-      const matchedTiles: HTMLElement[] = [];
-      const seenTiles = new Set<HTMLElement>();
-      for (const root of searchRoots) {
-        const mediaOrLinks = root.querySelectorAll(
-          "img[src], img[alt], a[href], [data-card-slug], [aria-label]",
-        );
-        for (const node of Array.from(mediaOrLinks)) {
-          if (!isElementVisible(node)) continue;
-          const src = (node.getAttribute("src") ?? "").toLowerCase();
-          const href = (node.getAttribute("href") ?? "").toLowerCase();
-          const dataSlug = (node.getAttribute("data-card-slug") ?? "").toLowerCase();
-          const altNorm = normalizeNameForMatch(node.getAttribute("alt") ?? "");
-          const ariaNorm = normalizeNameForMatch(node.getAttribute("aria-label") ?? "");
-          const matchesPlayerSlug = Boolean(
-            playerSlug &&
-            (src.includes(playerSlug) || href.includes(playerSlug) || dataSlug.startsWith(playerSlug)),
-          );
-          const matchesAltOrAria = Boolean(
-            normName && (altNorm.includes(normName) || ariaNorm.includes(normName)),
-          );
-          if (matchesPlayerSlug || matchesAltOrAria) {
-            const tile = pickClickableContainer(node);
-            if (tile && !seenTiles.has(tile)) {
-              seenTiles.add(tile);
-              matchedTiles.push(tile);
-            }
-          }
-        }
-      }
-      if (matchedTiles.length > 0) {
-        matchedTiles.sort(
-          (a, b) =>
-            extractBoostBonusPctFromText(b.textContent ?? "") -
-            extractBoostBonusPctFromText(a.textContent ?? ""),
-        );
-        return matchedTiles[0];
-      }
-    }
-
-    if (normName) {
-      const compactName = normName.replace(/\s+/g, "");
-      for (const root of searchRoots) {
-        const clickables = root.querySelectorAll(
-          'button, a, [role="button"], article, [data-testid*="card" i]',
-        );
-        for (const node of Array.from(clickables)) {
-          if (!isElementVisible(node)) continue;
-          const nodeNorm = normalizeNameForMatch(node.textContent ?? "");
-          const nodeCompact = nodeNorm.replace(/\s+/g, "");
-          const hasImgMatch = Array.from(
-            node.querySelectorAll("img[alt], [aria-label]"),
-          ).some((child) => {
-            const cAlt = normalizeNameForMatch(child.getAttribute("alt") ?? "");
-            const cAria = normalizeNameForMatch(child.getAttribute("aria-label") ?? "");
-            return cAlt.includes(normName) || cAria.includes(normName);
-          });
-          if (
-            nodeNorm.includes(normName) ||
-            (compactName.length >= 5 && nodeCompact.includes(compactName)) ||
-            hasImgMatch
-          ) {
-            const rect = node.getBoundingClientRect();
-            if (rect.height >= 40 && rect.height <= 420) return node;
-          }
-        }
-      }
-    }
-    return null;
+    const descriptors = tiles.map((tile, idx) => buildTileDescriptor(tile, idx));
+    const picked = rankLineupCardTileCandidates(
+      descriptors,
+      {
+        cardSlug: slot.cardSlug,
+        playerName: slot.playerName,
+        pictureUrl: slot.pictureUrl,
+        cardEdition: slot.variantName ?? slot.skin ?? slot.cardEdition,
+        powerMultiplier: slot.powerMultiplier,
+        seasonYear: slot.seasonYear,
+        rarity: slot.rarity,
+      },
+      { allowSamePlayerFallback: allowEditionFallback },
+    );
+    return picked ? tiles[picked.index] ?? null : null;
   }
 
   function highlightTile(tile: HTMLElement): void {
@@ -3416,6 +3986,56 @@ import type {
     }, 6000);
   }
 
+  function formatSlotEditionBadge(slot: LineupHighlightSlot): string | null {
+    const pct =
+      typeof slot.powerMultiplier === "number" && slot.powerMultiplier > 1.005
+        ? Math.round((slot.powerMultiplier - 1) * 100)
+        : null;
+    const variantRaw = slot.variantName?.trim();
+    if (variantRaw) {
+      return pct ? `${variantRaw} +${pct}%` : variantRaw;
+    }
+    const ed = normalizeSkinEditionToken(slot.cardEdition);
+    if (ed === "legendary") return pct ? `Legendary +${pct}%` : "Legendary";
+    if (ed === "full_art") return pct ? `Full Art +${pct}%` : "Full Art";
+    if (ed === "action_shot") return pct ? `Action Shot +${pct}%` : "Action Shot +20%";
+    if (ed === "prophecy") return pct ? `Prophecy +${pct}%` : "Prophecy +20%";
+    if (ed === "eclipse" || ed === "holo_variant") return pct ? `Eclipse +${pct}%` : "Eclipse +20%";
+    if (ed === "four_suits" || ed === "shiny_variant") {
+      return pct ? `Four Suits +${pct}%` : "Four Suits +15%";
+    }
+    if (ed === "holo") return pct ? `Holo +${pct}%` : "Holo +10%";
+    if (ed === "shiny") return pct ? `Shiny +${pct}%` : "Shiny +5%";
+    if (pct && pct >= 5) return `+${pct}% Boost`;
+    return null;
+  }
+
+  function countFilledFieldSlots(): number {
+    const fieldSlots = Array.from(document.querySelectorAll('[data-field-card="true"]')).filter((el) =>
+      isElementVisible(el),
+    );
+    if (fieldSlots.length > 0) {
+      return fieldSlots.filter((el) => {
+        if (el.querySelector('button[aria-label^="Remove " i]')) return true;
+        const selBtn = el.querySelector('button[aria-label^="Select " i]');
+        const aria = (selBtn?.getAttribute("aria-label") ?? "").trim();
+        return aria.length > "Select ".length;
+      }).length;
+    }
+    return document.querySelectorAll('button[aria-label^="Remove " i]').length;
+  }
+
+  function isPlayerCurrentlyOnField(playerName: string): boolean {
+    const norm = normalizeNameForMatch(playerName);
+    if (!norm) return false;
+    return Array.from(document.querySelectorAll('[data-field-card="true"] button[aria-label], button[aria-label^="Remove " i]'))
+      .some((el) => {
+        if (!isElementVisible(el)) return false;
+        const lbl = normalizeNameForMatch(el.getAttribute("aria-label") ?? "");
+        return lbl.includes(norm);
+      });
+  }
+
   function showLineupChecklist(
     playerNames: string[],
     formatLabel: string,
@@ -3423,6 +4043,8 @@ import type {
     incomingSlots?: LineupHighlightSlot[],
     autoHighlightFirst = false,
   ): void {
+    activeHudCleanup?.();
+    activeHudCleanup = null;
     clearActiveTileHighlight();
     dailyPanelOpen = false;
     renderDailyChecklistOverlay();
@@ -3556,8 +4178,11 @@ import type {
 
     let stepBusy = false;
     let autoFillActive = false;
+    let pendingAutoResume = false;
+    let runSeq = 0;
     let activeTimers: number[] = [];
     function clearStepTimers(): void {
+      runSeq += 1;
       for (const timer of activeTimers) {
         window.clearTimeout(timer);
       }
@@ -3566,6 +4191,7 @@ import type {
 
     function stopAutoFill(reason?: string): void {
       autoFillActive = false;
+      pendingAutoResume = false;
       stepBusy = false;
       clearStepTimers();
       if (reason) statusEl.textContent = reason;
@@ -3579,15 +4205,23 @@ import type {
     };
     window.addEventListener("keydown", onKeyDown);
 
+    const teardownHud = () => {
+      autoFillActive = false;
+      pendingAutoResume = false;
+      stepBusy = false;
+      clearStepTimers();
+      clearActiveTileHighlight();
+      window.removeEventListener("keydown", onKeyDown);
+      if (activeHudCleanup === teardownHud) activeHudCleanup = null;
+    };
+    activeHudCleanup = teardownHud;
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "close";
     closeBtn.textContent = "×";
     closeBtn.addEventListener("click", () => {
-      autoFillActive = false;
-      clearStepTimers();
-      clearActiveTileHighlight();
-      window.removeEventListener("keydown", onKeyDown);
+      teardownHud();
       host.remove();
     });
     hdr.append(left, closeBtn);
@@ -3634,7 +4268,8 @@ import type {
         statusEl.textContent = "All slots filled! Review & Confirm manually on Sorare.";
       } else if (stepBusy) {
         fillNextBtn.disabled = true;
-        autoFillBtn.disabled = true;
+        autoFillBtn.disabled = false;
+        autoFillBtn.textContent = "Auto-Fill All";
       } else {
         fillNextBtn.disabled = false;
         const target = resolvedSlots[nextIdx];
@@ -3645,28 +4280,77 @@ import type {
     }
 
     /**
-     * Waits until Sorare's React drawer finishes placing the clicked card (the clicked tile
-     * disappears/detaches/disables) and the next slot's card list finishes loading before
-     * unlocking the next step, preventing rapid clicks while the next slot drawer is loading.
+     * Waits until Sorare's React drawer confirms placing the clicked card (comparing pre-click
+     * tile identity + field slot count so React-recycled nodes or already-filled slots never
+     * double-click or false-pass).
      */
-    function waitForPlacementConfirm(clickedTile: HTMLElement, playerName: string, onDone: () => void): void {
+    function waitForPlacementConfirm(
+      clickedTile: HTMLElement,
+      playerName: string,
+      expectedSeq: number,
+      onDone: () => void,
+      onFail?: (msg: string) => void,
+    ): void {
       const startMs = Date.now();
+      const preDesc = buildTileDescriptor(clickedTile, 0);
+      const preSlug = preDesc.cardSlug ?? "";
+      const preUuidsSig = (preDesc.pictureUuids ?? []).join("|");
+      const preFieldCount = countFilledFieldSlots();
+      const preHadPlayerOnField = isPlayerCurrentlyOnField(playerName);
+
       let sawTilePlaced = false;
       let placedAtMs = 0;
+      let retriedInnerClick = false;
       const poll = () => {
+        if (runSeq !== expectedSeq || !document.body.contains(host)) {
+          stepBusy = false;
+          syncActiveRow();
+          return;
+        }
         const now = Date.now();
         const elapsed = now - startMs;
         if (!sawTilePlaced) {
-          const tileGone =
+          const curFieldCount = countFilledFieldSlots();
+          const fieldGrew = curFieldCount > preFieldCount;
+          const playerNowOnField = !preHadPlayerOnField && isPlayerCurrentlyOnField(playerName);
+
+          let identityChanged = false;
+          if (clickedTile.isConnected && isElementVisible(clickedTile)) {
+            const curDesc = buildTileDescriptor(clickedTile, 0);
+            const curSlug = curDesc.cardSlug ?? "";
+            const curUuidsSig = (curDesc.pictureUuids ?? []).join("|");
+            if (
+              (preSlug && curSlug && curSlug !== preSlug) ||
+              (preUuidsSig && curUuidsSig && curUuidsSig !== preUuidsSig)
+            ) {
+              identityChanged = true;
+            }
+          }
+
+          const tilePlacedOrRemoved =
+            fieldGrew ||
+            playerNowOnField ||
+            identityChanged ||
             !clickedTile.isConnected ||
             !isElementVisible(clickedTile) ||
-            clickedTile.hasAttribute("disabled") ||
-            clickedTile.getAttribute("aria-disabled") === "true" ||
-            clickedTile.getAttribute("aria-selected") === "true";
-          if (tileGone || elapsed >= 800) {
+            isTileDisabledOrSelected(clickedTile);
+
+          if (tilePlacedOrRemoved) {
             sawTilePlaced = true;
             placedAtMs = now;
           } else {
+            if (!retriedInnerClick && elapsed >= 550) {
+              retriedInnerClick = true;
+              clickCardTileSafely(clickedTile);
+            }
+            if (elapsed >= 1500) {
+              stepBusy = false;
+              const failMsg = `Card click for ${playerName} did not register on Sorare - open a lineup slot drawer first.`;
+              statusEl.textContent = failMsg;
+              onFail?.(failMsg);
+              syncActiveRow();
+              return;
+            }
             fillNextBtn.textContent = "Placing...";
             statusEl.textContent = `Waiting for Sorare to place ${playerName}...`;
             const id = window.setTimeout(poll, 110);
@@ -3686,15 +4370,18 @@ import type {
 
         stepBusy = false;
         onDone();
-        statusEl.textContent = `Placed ${playerName} - ready for next slot.`;
+        const allDone = checkboxes.every((cb) => cb.checked);
+        statusEl.textContent = allDone
+          ? "All slots filled! Review & Confirm manually on Sorare."
+          : `Placed ${playerName} - ready for next slot.`;
       };
       const firstId = window.setTimeout(poll, 140);
       activeTimers.push(firstId);
     }
 
     /**
-     * Searches and polls for the target card tile up to ~3.2s while Sorare's drawer loads cards
-     * after the previous placement.
+     * Searches and polls for the exact target card tile up to ~3.2s while Sorare's drawer loads
+     * cards. Always verifies exact slug/UUID/edition/boost (fail-closed) so wrong copies are never picked.
      */
     function locateSlot(
       slot: LineupHighlightSlot,
@@ -3702,10 +4389,131 @@ import type {
       onSuccess?: () => void,
       onFail?: (msg: string) => void,
     ): void {
-      if (stepBusy) return;
+      if (stepBusy) {
+        if (autoFillActive) pendingAutoResume = true;
+        return;
+      }
       clearStepTimers();
+      const mySeq = runSeq;
+      const editionHint = formatSlotEditionBadge(slot);
+      const slotNotFoundMessage = (wasSearched: boolean) => {
+        if (!wasSearched) {
+          return `Open a Sorare slot drawer for ${slot.playerName} first.`;
+        }
+        return editionHint
+          ? `Exact ${slot.playerName} (${editionHint}) card not found in this drawer.`
+          : `Card "${slot.playerName}" not found in this drawer.`;
+      };
 
+      const scheduleRetryLoop = () => {
+        if (runSeq !== mySeq || !document.body.contains(host)) {
+          stepBusy = false;
+          syncActiveRow();
+          return;
+        }
+        let searchInput = findDrawerSearchInput();
+        if (!searchInput && getVisibleDrawerRoots().length === 0) {
+          if (tryOpenEmptyLineupSlot()) {
+            statusEl.textContent = `Opening lineup slot for ${slot.playerName}...`;
+          }
+          searchInput = findDrawerSearchInput();
+        }
+        stepBusy = true;
+        fillNextBtn.textContent = "Loading cards...";
+        syncActiveRow();
+
+        if (searchInput) {
+          setReactInputValue(searchInput, slot.playerName);
+          statusEl.textContent = `Searching "${slot.playerName}"...`;
+        } else {
+          statusEl.textContent = `Waiting for ${slot.playerName} card list...`;
+        }
+
+        let attempts = 0;
+        const maxAttempts = 20; // ~4.0s total (20 * 200ms) for live GraphQL drawer search
+        let typedInSearch = Boolean(searchInput);
+
+        const retryFind = async () => {
+          if (runSeq !== mySeq || !document.body.contains(host)) {
+            stepBusy = false;
+            syncActiveRow();
+            return;
+          }
+          attempts += 1;
+          if (!typedInSearch) {
+            if (attempts === 2 && getVisibleDrawerRoots().length === 0) {
+              tryOpenEmptyLineupSlot();
+            }
+            const lateInput = findDrawerSearchInput();
+            if (lateInput) {
+              setReactInputValue(lateInput, slot.playerName);
+              typedInSearch = true;
+              statusEl.textContent = `Searching "${slot.playerName}"...`;
+            }
+          }
+          if (!isDrawerLoadingCards() || attempts >= 3) {
+            await requestDrawerCellStamp(attempts <= 3 || typedInSearch);
+            if (runSeq !== mySeq || !document.body.contains(host)) {
+              stepBusy = false;
+              syncActiveRow();
+              return;
+            }
+            const delayedTile = findCardTile(slot, false);
+            if (delayedTile) {
+              highlightTile(delayedTile);
+              if (andClick) {
+                fillNextBtn.textContent = "Placing...";
+                clickCardTileSafely(delayedTile);
+                waitForPlacementConfirm(
+                  delayedTile,
+                  slot.playerName,
+                  mySeq,
+                  () => {
+                    onSuccess?.();
+                    syncActiveRow();
+                    if (pendingAutoResume && autoFillActive && !stepBusy) {
+                      pendingAutoResume = false;
+                      runAutoFillStep();
+                    }
+                  },
+                  onFail,
+                );
+              } else {
+                stepBusy = false;
+                syncActiveRow();
+                statusEl.textContent = `Highlighted ${slot.playerName}${editionHint ? ` (${editionHint})` : ""}.`;
+                if (pendingAutoResume && autoFillActive) {
+                  pendingAutoResume = false;
+                  runAutoFillStep();
+                }
+              }
+              return;
+            }
+          }
+          if (attempts < maxAttempts) {
+            const tId = window.setTimeout(() => void retryFind(), 200);
+            activeTimers.push(tId);
+          } else {
+            stepBusy = false;
+            const failMsg = slotNotFoundMessage(typedInSearch);
+            statusEl.textContent = failMsg;
+            onFail?.(failMsg);
+            syncActiveRow();
+          }
+        };
+
+        const initId = window.setTimeout(() => void retryFind(), 220);
+        activeTimers.push(initId);
+      };
+
+      const visibleDrawers = getVisibleDrawerRoots();
       const searchInput = findDrawerSearchInput();
+      if (visibleDrawers.length === 0 && !searchInput) {
+        // Ensure a lineup slot is opened before scanning <main> so we never click non-picker cards
+        scheduleRetryLoop();
+        return;
+      }
+
       const targetNorm = normalizeNameForMatch(slot.playerName);
       const currentInputNorm = searchInput ? normalizeNameForMatch(searchInput.value) : "";
       const hasStaleFilter = Boolean(
@@ -3716,87 +4524,57 @@ import type {
       );
 
       // Only accept an immediate match when the drawer is not actively loading and does not hold
-      // a stale search filter from the previous slot.
+      // a stale search filter from the previous slot. Wait for React-fiber edition stamping first.
       if (!hasStaleFilter && !isDrawerLoadingCards()) {
-        const immediateTile = findCardTile(slot);
-        if (immediateTile) {
-          highlightTile(immediateTile);
-          if (andClick) {
-            stepBusy = true;
-            fillNextBtn.textContent = "Placing...";
+        stepBusy = true;
+        syncActiveRow();
+        void requestDrawerCellStamp(true).then(() => {
+          if (runSeq !== mySeq || !document.body.contains(host)) {
+            stepBusy = false;
             syncActiveRow();
-            immediateTile.click();
-            waitForPlacementConfirm(immediateTile, slot.playerName, () => {
-              onSuccess?.();
-              syncActiveRow();
-            });
-          } else {
-            statusEl.textContent = `Highlighted ${slot.playerName}.`;
+            return;
           }
-          return;
-        }
-      }
-
-      stepBusy = true;
-      fillNextBtn.textContent = "Loading cards...";
-      syncActiveRow();
-
-      if (searchInput) {
-        setReactInputValue(searchInput, slot.playerName);
-        statusEl.textContent = `Searching "${slot.playerName}"...`;
-      } else {
-        statusEl.textContent = `Waiting for ${slot.playerName} card list...`;
-      }
-
-      let attempts = 0;
-      const maxAttempts = 16; // ~3.2s total (16 * 200ms)
-      let typedInSearch = Boolean(searchInput);
-
-      const retryFind = () => {
-        attempts += 1;
-        if (!typedInSearch) {
-          const lateInput = findDrawerSearchInput();
-          if (lateInput) {
-            setReactInputValue(lateInput, slot.playerName);
-            typedInSearch = true;
-            statusEl.textContent = `Searching "${slot.playerName}"...`;
+          stepBusy = false;
+          if (pendingAutoResume && autoFillActive) {
+            pendingAutoResume = false;
+            syncActiveRow();
+            runAutoFillStep();
+            return;
           }
-        }
-        if (!isDrawerLoadingCards() || attempts >= 3) {
-          const delayedTile = findCardTile(slot);
-          if (delayedTile) {
-            highlightTile(delayedTile);
+          const immediateTile = findCardTile(slot, false);
+          if (immediateTile) {
+            highlightTile(immediateTile);
             if (andClick) {
+              stepBusy = true;
               fillNextBtn.textContent = "Placing...";
-              delayedTile.click();
-              waitForPlacementConfirm(delayedTile, slot.playerName, () => {
-                onSuccess?.();
-                syncActiveRow();
-              });
-            } else {
-              stepBusy = false;
               syncActiveRow();
-              statusEl.textContent = `Highlighted ${slot.playerName}.`;
+              clickCardTileSafely(immediateTile);
+              waitForPlacementConfirm(
+                immediateTile,
+                slot.playerName,
+                mySeq,
+                () => {
+                  onSuccess?.();
+                  syncActiveRow();
+                  if (pendingAutoResume && autoFillActive && !stepBusy) {
+                    pendingAutoResume = false;
+                    runAutoFillStep();
+                  }
+                },
+                onFail,
+              );
+            } else {
+              syncActiveRow();
+              statusEl.textContent = `Highlighted ${slot.playerName}${editionHint ? ` (${editionHint})` : ""}.`;
             }
             return;
           }
-        }
-        if (attempts < maxAttempts) {
-          const tId = window.setTimeout(retryFind, 200);
-          activeTimers.push(tId);
-        } else {
-          stepBusy = false;
-          const failMsg = typedInSearch
-            ? `Card "${slot.playerName}" not found in this drawer.`
-            : `Open a Sorare slot drawer for ${slot.playerName} first.`;
-          statusEl.textContent = failMsg;
-          onFail?.(failMsg);
-          syncActiveRow();
-        }
-      };
+          scheduleRetryLoop();
+        });
+        return;
+      }
 
-      const initId = window.setTimeout(retryFind, 200);
-      activeTimers.push(initId);
+      scheduleRetryLoop();
     }
 
     resolvedSlots.forEach((slot) => {
@@ -3847,6 +4625,10 @@ import type {
       }
       if (typeof slot.projectedPts === "number" && slot.projectedPts > 0) {
         metaParts.push(`${slot.projectedPts.toFixed(1)} pts`);
+      }
+      const edBadge = formatSlotEditionBadge(slot);
+      if (edBadge) {
+        metaParts.push(edBadge);
       }
       if (slot.seasonYear > 0) {
         metaParts.push(String(slot.seasonYear));
@@ -3922,6 +4704,11 @@ import type {
       if (nextIdx === -1) return;
       autoFillActive = true;
       syncActiveRow();
+      if (stepBusy) {
+        pendingAutoResume = true;
+        statusEl.textContent = "Waiting for current step to finish before Auto-Fill...";
+        return;
+      }
       runAutoFillStep();
     });
 
@@ -3960,7 +4747,8 @@ import type {
         statusEl.textContent = `Highlighted ${firstSlot.playerName}.`;
       } else {
         locateSlot(firstSlot, false);
-        window.setTimeout(() => {
+        const autoHiTimer = window.setTimeout(() => {
+          if (!document.body.contains(host)) return;
           if (!activeHighlightedTile) {
             const retryTile = findCardTile(firstSlot);
             if (retryTile) {
@@ -3969,6 +4757,7 @@ import type {
             }
           }
         }, 350);
+        activeTimers.push(autoHiTimer);
       }
     }
   }
@@ -4013,7 +4802,7 @@ import type {
     }
 
     const mediaNodes = Array.from(
-      container.querySelectorAll('img[src*="assets.sorare.com"], video[poster]'),
+      container.querySelectorAll('img[src*="assets.sorare.com"], video, [style*="--mask-shape"]'),
     );
     let largeCardMedia = 0;
     const distinctLargeSrcs = new Set<string>();
@@ -4022,19 +4811,24 @@ import type {
       // Ignore tiny team crests / badges / icons inside the same card cell; count only card-sized artwork.
       const isCardSized = (r.width === 0 && r.height === 0) || (r.width >= 60 && r.height >= 80);
       if (isCardSized) {
-        const src = (media.getAttribute("src") ?? media.getAttribute("poster") ?? "")
-          .trim()
-          .toLowerCase();
-        if (src) distinctLargeSrcs.add(src);
+        const rawMedia =
+          media.getAttribute("src") ??
+          media.getAttribute("poster") ??
+          media.getAttribute("style") ??
+          "";
+        const picUuid = extractCardSamplePictureUuid(rawMedia);
+        const mediaKey = picUuid ? `uuid:${picUuid}` : rawMedia.trim().toLowerCase();
+        if (mediaKey) distinctLargeSrcs.add(mediaKey);
         largeCardMedia += 1;
       }
     }
-    return Math.max(
-      stampedCount,
-      anchorCount,
-      distinctLargeSrcs.size,
-      largeCardMedia > 1 && anchors.length === 0 ? largeCardMedia : 0,
-    );
+    const mediaFallback =
+      distinctLargeSrcs.size > 0
+        ? distinctLargeSrcs.size
+        : largeCardMedia > 1 && anchors.length === 0
+          ? 1
+          : 0;
+    return Math.max(stampedCount, anchorCount, mediaFallback);
   }
 
   /**
@@ -4108,7 +4902,7 @@ import type {
       const distinctCardsCount = countDistinctCardsInContainer(cur);
       const hasCardArtwork = Boolean(
         cur.querySelector(
-          'img[src*="cardsamplepicture"], img[src*="assets.sorare.com"], video[poster], a[href*="/nba/cards/"], a[href*="?card="]',
+          'img[src*="cardsamplepicture"], img[src*="assets.sorare.com"], video, [style*="--mask-shape"], a[href*="/nba/cards/"], a[href*="?card="]',
         ),
       );
       let pos = "";
@@ -4164,7 +4958,7 @@ import type {
       if (!bounded) break;
       if (
         countDistinctCardsInContainer(cur) === 1 &&
-        cur.querySelector('img[src*="assets.sorare.com"], video[poster], a[href*="/nba/cards/"], a[href*="?card="]')
+        cur.querySelector('img[src*="assets.sorare.com"], video, [style*="--mask-shape"], a[href*="/nba/cards/"], a[href*="?card="]')
       ) {
         return true;
       }
@@ -4318,7 +5112,7 @@ import type {
     const cx = Math.round(rect.left + rect.width / 2);
     const cy = Math.round(rect.top + rect.height / 2);
     const targets: HTMLElement[] = [cell];
-    const innerNodes = cell.querySelectorAll('a, img, [data-testid*="card" i]');
+    const innerNodes = cell.querySelectorAll('a, img, video, [data-testid*="card" i]');
     for (const n of Array.from(innerNodes).slice(0, 3)) {
       if (n instanceof HTMLElement && !targets.includes(n)) targets.push(n);
     }
@@ -4544,11 +5338,12 @@ import type {
     const normName = normalizeNameForMatch(target.playerName);
     const slugLower = target.playerSlug.trim().toLowerCase();
     const targetCardSlugs = new Set(target.cardSlugs.map((s) => s.toLowerCase()));
+    const targetPicUuids = new Set((target.pictureUuids ?? []).map((u) => u.toLowerCase()));
     const matches: Array<{ cell: HTMLElement; exactSlug: boolean }> = [];
     const seen = new Set<HTMLElement>();
 
     const nodes = document.querySelectorAll(
-      '[data-jamassist-card-slug], img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
+      '[data-jamassist-card-slug], video, [style*="--mask-shape"], img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
     );
     for (const node of Array.from(nodes)) {
       if (!isElementVisible(node)) continue;
@@ -4560,20 +5355,28 @@ import type {
       if (cell.getAttribute("data-jamassist-card-sealed") === "1") continue;
 
       const stampedEdition = (cell.getAttribute("data-jamassist-card-edition") ?? "").toLowerCase();
-      // Holo/animated chase cards render as <video>; reject unless fiber explicitly proves Standard/allowed.
-      if (cell.querySelector("video") && !stampedEdition) continue;
-      // Backup Shiny guard: Shiny cards render foil via inline --mask-foil / front_foil without alt/src text.
-      if (
-        !target.allowExcessShiny &&
-        !stampedEdition &&
-        cell.querySelector('[style*="mask-foil"], [style*="front_foil"]')
-      ) {
-        continue;
-      }
+      const stampedSkin = (cell.getAttribute("data-jamassist-card-skin") ?? "").toLowerCase();
+      const stampedVariant = (cell.getAttribute("data-jamassist-card-variant") ?? "").toLowerCase();
+      const stampedPower = Number(cell.getAttribute("data-jamassist-card-power") ?? "");
+      const scrapBoostPct =
+        Number.isFinite(stampedPower) && stampedPower >= 0.99
+          ? Math.round((stampedPower - 1) * 100)
+          : readTileBoostPct(cell);
+      const scrapSkinTok = normalizeSkinEditionToken(
+        stampedVariant ||
+          stampedSkin ||
+          stampedEdition ||
+          (cell.querySelector('.c60o4zufs, [class*="boost" i]')?.className.match(
+            /\b(legendary|mythic|full[_-]art|prophecy|eclipse|four[_-]suits|action[_-]shot|holo|shiny|standard)\b/i,
+          )?.[1] ??
+            ""),
+      );
 
       const anchor = cell.querySelector('a[href*="/nba/cards/"], a[href*="?card="]');
       const img = cell.querySelector('img[src*="assets.sorare.com"], img[alt]');
-      const src = `${node.getAttribute("src") ?? ""} ${img?.getAttribute("src") ?? ""}`.toLowerCase();
+      const cellUuids = readTilePictureUuids(cell);
+      const video = cell.querySelector("video");
+      const src = `${node.getAttribute("src") ?? ""} ${img?.getAttribute("src") ?? ""} ${video?.getAttribute("poster") ?? ""} ${video?.getAttribute("src") ?? ""} ${video?.getAttribute("style") ?? ""}`.toLowerCase();
       const href = `${node.getAttribute("href") ?? ""} ${anchor?.getAttribute("href") ?? ""}`.toLowerCase();
       const stampedSlug = (cell.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
       const dataSlug = (
@@ -4585,7 +5388,8 @@ import type {
       ).toLowerCase();
       const alt = `${node.getAttribute("alt") ?? ""} ${img?.getAttribute("alt") ?? ""}`;
       const aria = `${node.getAttribute("aria-label") ?? ""} ${cell.getAttribute("aria-label") ?? ""}`;
-      const text = cell.textContent ?? "";
+      const stampedPlayer = cell.getAttribute("data-jamassist-card-player") ?? "";
+      const text = `${stampedPlayer} ${cell.textContent ?? ""}`;
 
       // When the cell's exact slug is stamped and we know which duplicate copies to scrap, enforce exact slug match
       // so we never click a protected/keeper copy of the same player.
@@ -4593,13 +5397,48 @@ import type {
         continue;
       }
 
+      const uuidMatched =
+        targetPicUuids.size > 0 && cellUuids.some((u) => targetPicUuids.has(u));
       const exactSlug =
         (dataSlug && targetCardSlugs.has(dataSlug)) ||
         Array.from(targetCardSlugs).some(
           (s) => containsExactSlug(src, s) || containsExactSlug(href, s),
         );
+
+      // Never scrap lazy unverified <svg> loading placeholders before card media/slug resolves.
+      if (!dataSlug && cellUuids.length === 0 && cell.querySelector("svg")) {
+        continue;
+      }
+      // Unconditional hard safety guards (NEVER bypassed even when exactSlug matches!):
+      // Standard cards never render <video>; block all <video>, >= +10%, variants, Holo, and Legendary cards.
+      if (cell.querySelector("video")) continue;
+      if (scrapBoostPct !== null && scrapBoostPct >= 10) continue;
+      if (stampedVariant && stampedVariant !== "base") continue;
+      if (
+        /\bvariant(?:_\d+)?\b|four[_-]suits|eclipse|prophecy|action[_-]shot|full[_-]art/.test(
+          `${stampedEdition} ${stampedSkin}`,
+        )
+      ) {
+        continue;
+      }
+      if (
+        scrapSkinTok &&
+        scrapSkinTok !== "standard" &&
+        scrapSkinTok !== "shiny"
+      ) {
+        continue;
+      }
+      if (
+        !target.allowExcessShiny &&
+        ((scrapBoostPct !== null && scrapBoostPct >= 5) ||
+          scrapSkinTok === "shiny" ||
+          (!stampedEdition && !stampedSkin && cell.querySelector('[style*="mask-foil"], [style*="front_foil"]')))
+      ) {
+        continue;
+      }
       const playerMatch =
         exactSlug ||
+        uuidMatched ||
         (slugLower && (dataSlug.includes(slugLower) || src.includes(slugLower) || href.includes(slugLower))) ||
         (normName &&
           (normalizeNameForMatch(alt).includes(normName) ||
@@ -4610,7 +5449,7 @@ import type {
       if (
         !isSafeScrapTileMetadata({
           text,
-          alt: `${alt} ${stampedEdition}`,
+          alt: `${alt} ${stampedEdition} ${stampedSkin} ${stampedVariant}`,
           ariaLabel: aria,
           src,
           href,
@@ -4621,7 +5460,7 @@ import type {
       }
 
       seen.add(cell);
-      matches.push({ cell, exactSlug });
+      matches.push({ cell, exactSlug: exactSlug || uuidMatched });
     }
 
     // Prefer exact slug matches first.
@@ -4809,7 +5648,7 @@ import type {
       if (!enable) return;
 
       const nodes = document.querySelectorAll(
-        'main [data-jamassist-card-slug], main img[src*="assets.sorare.com"], main video[poster], main a[href*="/nba/cards/"], main a[href*="?card="]',
+        'main [data-jamassist-card-slug], main video, main [style*="--mask-shape"], main img[src*="assets.sorare.com"], main a[href*="/nba/cards/"], main a[href*="?card="]',
       );
       const seenCells = new Set<HTMLElement>();
       const selectedCells: HTMLElement[] = [];
@@ -4990,7 +5829,7 @@ import type {
           const normName = normalizeNameForMatch(target.playerName);
           const slugLower = target.playerSlug.trim().toLowerCase();
           const candidates = document.querySelectorAll(
-            'img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
+            'video, [style*="--mask-shape"], img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
           );
           for (const node of Array.from(candidates)) {
             const c = findScrapCardCell(node);
@@ -5206,7 +6045,9 @@ import type {
       };
 
       const hasVisibleUnstampedCells = (): boolean => {
-        const imgs = document.querySelectorAll('main img[src*="assets.sorare.com"], main video[poster]');
+        const imgs = document.querySelectorAll(
+          'main img[src*="assets.sorare.com"], main video, main [style*="--mask-shape"]',
+        );
         for (const node of Array.from(imgs)) {
           if (!isElementVisible(node)) continue;
           const c = findScrapCardCell(node);
@@ -5379,9 +6220,1417 @@ import type {
     syncUi();
   }
 
+  // ---------------------------------------------------------------------------
+  // Live NBA Craft Advisor Overlay HUD & Read-Only Per-Card Badges (v3.1.1-exp5)
+  // Strictly read-only: zero automated clicks or mutations of Sorare controls.
+  // ---------------------------------------------------------------------------
+
+  const CRAFT_POS_SHORT: Record<string, string> = {
+    basketball_guard: "G",
+    basketball_forward: "F",
+    basketball_center: "C",
+  };
+
+  const CRAFT_DIV_SHORT: Record<string, string> = {
+    ATLANTIC: "ATL",
+    CENTRAL: "CEN",
+    SOUTHEAST: "SE",
+    NORTHWEST: "NW",
+    PACIFIC: "PAC",
+    SOUTHWEST: "SW",
+  };
+
+  const CRAFT_TIER_SHORT: Record<string, string> = {
+    GOAT: "5.0★",
+    STAR_PLUS: "4.5★",
+    STAR: "4.0★",
+    IMPACT_PLUS: "3.5★",
+    IMPACT: "3.0★",
+    ROSTER_PLUS: "2.5★",
+    ROSTER: "2.0★",
+    DNP_PLUS: "1.5★",
+    DNP: "1.0★",
+  };
+
+  const CRAFT_CLUE_SHORT: Record<string, string> = {
+    DIVISION: "Div",
+    POSITION: "Pos",
+    FIFTY_FIFTY: "50/50",
+    BEST_STAR_RANK: "Best ★",
+    RESHUFFLE: "Shuffle",
+  };
+
+  function formatCraftMoney(cents: number | null, currency: "USD" | "EUR"): string {
+    if (cents === null || !Number.isFinite(cents)) return "--";
+    const sym = currency === "EUR" ? "€" : "$";
+    const sign = cents < 0 ? "-" : "";
+    const abs = Math.abs(cents) / 100;
+    return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
+  }
+
+  function detectCraftRarityFromUrl(): Rarity {
+    const m = window.location.pathname.match(/\/nba\/essence\/(limited|rare|super[_-]rare|unique)\b/i);
+    if (!m?.[1]) return "limited";
+    const norm = m[1].toLowerCase().replace(/-/g, "_");
+    if (norm === "rare" || norm === "super_rare" || norm === "unique") return norm;
+    return "limited";
+  }
+
+  function teardownLiveCraftOverlay(): void {
+    if (craftBadgeRafId !== null) {
+      cancelAnimationFrame(craftBadgeRafId);
+      craftBadgeRafId = null;
+    }
+    if (craftMoveAnnounceTimer !== null) {
+      clearTimeout(craftMoveAnnounceTimer);
+      craftMoveAnnounceTimer = null;
+    }
+    if (craftCountdownTimer !== null) {
+      clearInterval(craftCountdownTimer);
+      craftCountdownTimer = null;
+    }
+    craftHudHostEl?.remove();
+    craftHudHostEl = null;
+    craftHudShadowRoot = null;
+    craftBadgeHostEl?.remove();
+    craftBadgeHostEl = null;
+    craftBadgeShadowRoot = null;
+  }
+
+  function clampCraftOverlayPositionToViewport(): void {
+    if (!craftHudShadowRoot || !craftOverlayPos) return;
+    const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
+    if (!panel) return;
+    const width = panel.offsetWidth || 332;
+    const height = panel.offsetHeight || 220;
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    const maxTop = Math.max(8, window.innerHeight - Math.min(height, window.innerHeight - 16) - 8);
+    craftOverlayPos = {
+      left: Math.max(8, Math.min(craftOverlayPos.left, maxLeft)),
+      top: Math.max(8, Math.min(craftOverlayPos.top, maxTop)),
+    };
+    panel.style.left = `${craftOverlayPos.left}px`;
+    panel.style.top = `${craftOverlayPos.top}px`;
+    panel.style.right = "auto";
+  }
+
+  function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
+    if (!isContextValid() || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    const now = Date.now();
+    if (!forceRefreshPool && (craftOverlayPollInFlight || now - lastCraftPollAt < 900)) return;
+    craftOverlayPollInFlight = true;
+    lastCraftPollAt = now;
+    const rarity = detectCraftRarityFromUrl();
+    try {
+      chrome.runtime.sendMessage(
+        {
+          type: "GET_LIVE_CRAFT_ANALYSIS",
+          rarity,
+          loadPoolIfMissing: true,
+          forceRefreshPool,
+        },
+        (resp: { ok?: boolean; data?: LiveCraftOverlayPayload } | undefined) => {
+          craftOverlayPollInFlight = false;
+          if (chrome.runtime.lastError || !resp?.ok || !resp.data) return;
+          applyLiveCraftPayload(resp.data);
+        },
+      );
+    } catch {
+      craftOverlayPollInFlight = false;
+    }
+  }
+
+  function applyLiveCraftPayload(payload: LiveCraftOverlayPayload): void {
+    const sig = JSON.stringify({
+      pid: payload.snapshot?.activePull?.id ?? null,
+      cur: payload.currency,
+      m: payload.analysis?.mode,
+      r: payload.analysis?.rarity,
+      d: payload.analysis?.drawType,
+      c: payload.analysis?.activeClueLabels,
+      b: payload.analysis?.bestSlotIndex,
+      ps: payload.poolStatus,
+      pc: payload.poolCount,
+      pr: payload.pricedCount,
+      ro: payload.analysis?.ruledOutTeams.length,
+      cb: payload.snapshot?.clueBalances,
+      ec: payload.snapshot?.extraClues,
+      pe: payload.snapshot?.promoEvents ?? payload.snapshot?.promoEvent,
+      ch: payload.snapshot?.chestsByRarity,
+      es: payload.snapshot?.essenceBalance,
+      pp: payload.analysis?.postPick
+        ? `${payload.analysis.postPick.refundVerdict}:${payload.analysis.postPick.refundPct}:${payload.analysis.postPick.refundEssence}:${payload.analysis.postPick.reshuffleVerdict}:${payload.analysis.postPick.pickedFloorCents}`
+        : null,
+      err: payload.error,
+      slots: payload.analysis?.slots.map(
+        (s) =>
+          `${s.index}:${s.status}:${s.division}:${s.position}:${s.countryCode}:${s.gameplayTier}:${s.goatPct}:${s.starPlusPct}:${s.revealedCard?.playerSlug ?? ""}`,
+      ),
+    });
+    craftOverlayPayload = payload;
+    if (
+      craftOverlayFocusedSlot !== null &&
+      (!payload.analysis ||
+        !payload.analysis.slots.some(
+          (s) => s.index === craftOverlayFocusedSlot && s.status === "selectable",
+        ))
+    ) {
+      craftOverlayFocusedSlot = null;
+    }
+    if (sig !== lastCraftPayloadSig || !craftHudHostEl) {
+      lastCraftPayloadSig = sig;
+      if (craftOverlayDragging) {
+        craftRenderDeferredDuringDrag = true;
+      } else {
+        renderLiveCraftOverlay();
+      }
+    }
+    scheduleCraftCardBadgePositionUpdate();
+  }
+
+  function syncLiveCraftOverlayOnRoute(): void {
+    const onNbaCraft = isCraftRoute() && isNbaSorareUrl(window.location.href);
+    if (!onNbaCraft) {
+      lastCraftOverlayRarity = null;
+      teardownLiveCraftOverlay();
+      return;
+    }
+    const routeRarity = detectCraftRarityFromUrl();
+    if (lastCraftOverlayRarity !== null && lastCraftOverlayRarity !== routeRarity) {
+      craftOverlayFocusedSlot = null;
+      lastCraftPollAt = 0;
+      lastCraftPayloadSig = "";
+      craftOverlayPayload = null;
+    }
+    lastCraftOverlayRarity = routeRarity;
+    if (!craftHudHostEl || craftOverlayPayload === null) {
+      renderLiveCraftOverlay();
+    }
+    pollLiveCraftAnalysis(false);
+  }
+
+  function scheduleCraftCardBadgePositionUpdate(): void {
+    if (!isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    if (craftBadgeRafId !== null) return;
+    craftBadgeRafId = requestAnimationFrame(() => {
+      craftBadgeRafId = null;
+      renderCraftCardBadges();
+    });
+  }
+
+  function renderCraftCardBadges(): void {
+    const analysis = craftOverlayPayload?.analysis;
+    if (
+      !document.body ||
+      !analysis ||
+      analysis.mode !== "active_draw" ||
+      analysis.slots.length === 0 ||
+      (!analysis.slotsDifferentiated && !analysis.fiftyFiftyActive && analysis.activeClueLabels.length === 0)
+    ) {
+      craftBadgeHostEl?.remove();
+      craftBadgeHostEl = null;
+      craftBadgeShadowRoot = null;
+      return;
+    }
+
+    const buttons = Array.from(
+      document.querySelectorAll<HTMLElement>('button[data-revealing-card="true"]'),
+    ).filter((btn) => {
+      const r = btn.getBoundingClientRect();
+      return r.width > 24 && r.height > 24;
+    });
+    if (buttons.length === 0) {
+      craftBadgeHostEl?.remove();
+      craftBadgeHostEl = null;
+      craftBadgeShadowRoot = null;
+      return;
+    }
+
+    const selectableSlots = analysis.slots.filter((s) => s.status === "selectable");
+    let mappedSlots: LiveCraftSlotAnalysis[] | null = null;
+    if (buttons.length === analysis.slots.length) {
+      mappedSlots = analysis.slots;
+      // Guard against visual card reordering after 50/50: if Sorare disables the 5 eliminated
+      // buttons and their DOM disabled flags conflict with analysis.slots order, skip badges.
+      if (analysis.fiftyFiftyActive) {
+        const disabledFlags = buttons.map(
+          (b) =>
+            (b as HTMLButtonElement).disabled === true ||
+            b.getAttribute("aria-disabled") === "true",
+        );
+        const disabledCount = disabledFlags.filter(Boolean).length;
+        const eliminatedCount = analysis.slots.filter(
+          (s) => s.status === "eliminated_5050",
+        ).length;
+        if (disabledCount === eliminatedCount && disabledCount > 0) {
+          const orderMatches = analysis.slots.every(
+            (s, i) => disabledFlags[i] === (s.status === "eliminated_5050"),
+          );
+          if (!orderMatches) mappedSlots = null;
+        }
+      }
+    } else if (buttons.length === selectableSlots.length) {
+      mappedSlots = selectableSlots;
+    }
+    if (!mappedSlots) {
+      craftBadgeHostEl?.remove();
+      craftBadgeHostEl = null;
+      craftBadgeShadowRoot = null;
+      return;
+    }
+
+    if (!craftBadgeHostEl || !craftBadgeShadowRoot) {
+      const host = document.createElement("div");
+      host.id = "jamassist-craft-card-badges";
+      host.style.cssText =
+        "position:fixed;inset:0;pointer-events:none;z-index:2147483645;";
+      const shadow = host.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = `
+        :host { all: initial; }
+        .layer { position: fixed; inset: 0; pointer-events: none; }
+        .pill {
+          position: fixed;
+          transform: translate(-50%, -100%);
+          pointer-events: none;
+          border-radius: 999px;
+          padding: 2px 7px;
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
+          font-size: 9.5px;
+          font-weight: 700;
+          letter-spacing: 0.01em;
+          white-space: nowrap;
+          border: 1px solid rgba(255,255,255,0.2);
+          background: rgba(14, 17, 24, 0.9);
+          color: #e2e8f0;
+          box-shadow: 0 4px 12px rgba(0,0,0,0.55);
+        }
+        .pill.best {
+          border-color: rgba(251, 191, 36, 0.85);
+          background: linear-gradient(180deg, rgba(245, 158, 11, 0.96), rgba(217, 119, 6, 0.96));
+          color: #0b0d12;
+        }
+        .pill.cut {
+          border-color: rgba(148, 163, 184, 0.25);
+          background: rgba(15, 23, 42, 0.72);
+          color: #94a3b8;
+          font-weight: 600;
+        }
+      `;
+      const layer = document.createElement("div");
+      layer.className = "layer";
+      shadow.append(style, layer);
+      document.body.appendChild(host);
+      craftBadgeHostEl = host;
+      craftBadgeShadowRoot = shadow;
+    }
+
+    const layer = craftBadgeShadowRoot.querySelector<HTMLElement>(".layer");
+    if (!layer) return;
+    layer.replaceChildren();
+
+    buttons.forEach((btn, idx) => {
+      const slot = mappedSlots?.[idx];
+      if (!slot) return;
+      const rect = btn.getBoundingClientRect();
+      if (
+        rect.bottom < 0 ||
+        rect.top > window.innerHeight ||
+        rect.right < 0 ||
+        rect.left > window.innerWidth
+      ) {
+        return;
+      }
+
+      const parts: string[] = [];
+      if (slot.status === "revealed" || slot.status === "picked") {
+        return;
+      }
+      if (slot.status === "eliminated_5050") {
+        parts.push("50/50 Cut");
+      } else {
+        if (slot.isBestSlot && analysis.slotsDifferentiated) parts.push("BEST");
+        if (slot.division) parts.push(CRAFT_DIV_SHORT[slot.division] ?? slot.division);
+        if (slot.position) parts.push(CRAFT_POS_SHORT[slot.position] ?? "");
+        if (slot.goatPct >= 5) {
+          parts.push(`5★ ${slot.goatPct.toFixed(0)}%`);
+        } else {
+          parts.push(`4★+ ${slot.starPlusPct.toFixed(1)}%`);
+        }
+      }
+      if (parts.length === 0) return;
+
+      const pill = document.createElement("div");
+      pill.className =
+        slot.status === "eliminated_5050"
+          ? "pill cut"
+          : slot.isBestSlot && analysis.slotsDifferentiated
+            ? "pill best"
+            : "pill";
+      pill.textContent = parts.filter(Boolean).join(" • ");
+      pill.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+      pill.style.top = `${Math.max(24, Math.round(rect.top - 4))}px`;
+      layer.appendChild(pill);
+    });
+  }
+
+  function renderLiveCraftOverlay(): void {
+    if (!document.body || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+
+    if (!craftHudHostEl || !craftHudShadowRoot) {
+      const host = document.createElement("div");
+      host.id = "jamassist-craft-hud";
+      const shadow = host.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = `
+        :host { all: initial; }
+        *, *::before, *::after { box-sizing: border-box; }
+        button { font-family: inherit; }
+        .sr-only {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          padding: 0;
+          margin: -1px;
+          overflow: hidden;
+          clip: rect(0, 0, 0, 0);
+          white-space: nowrap;
+          border: 0;
+        }
+        .craft-hud {
+          position: fixed;
+          top: 72px;
+          right: 16px;
+          width: 332px;
+          max-height: calc(100vh - 94px);
+          z-index: 2147483646;
+          display: flex;
+          flex-direction: column;
+          border-radius: 16px;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: linear-gradient(180deg, rgba(20, 23, 31, 0.94) 0%, rgba(11, 14, 21, 0.97) 100%);
+          box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.14),
+            0 20px 48px -12px rgba(0, 0, 0, 0.82);
+          backdrop-filter: blur(18px) saturate(145%);
+          -webkit-backdrop-filter: blur(18px) saturate(145%);
+          color: #f1f5f9;
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
+          font-size: 11px;
+          overflow: hidden;
+        }
+        .craft-hud.collapsed {
+          width: auto;
+          max-width: 270px;
+          border-radius: 999px;
+        }
+        .hdr {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          padding: 9px 10px;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+          background: rgba(255, 255, 255, 0.025);
+        }
+        .craft-hud.collapsed .hdr {
+          border-bottom: none;
+          padding: 7px 11px;
+        }
+        .hdr-left {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          min-width: 0;
+        }
+        .drag-handle {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 22px;
+          height: 22px;
+          border-radius: 6px;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: rgba(255, 255, 255, 0.04);
+          color: #94a3b8;
+          font-size: 11px;
+          cursor: grab;
+          touch-action: none;
+          -webkit-user-select: none;
+          user-select: none;
+          flex-shrink: 0;
+        }
+        .drag-handle:hover, .drag-handle:focus-visible {
+          color: #f8fafc;
+          border-color: rgba(251, 191, 36, 0.55);
+          outline: none;
+        }
+        .drag-handle.dragging { cursor: grabbing; color: #fbbf24; }
+        .title-wrap { min-width: 0; }
+        .title {
+          font-size: 11.5px;
+          font-weight: 700;
+          color: #fbbf24;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .sub {
+          font-size: 9.5px;
+          color: #94a3b8;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .hdr-btns { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+        .icon-btn {
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: rgba(255, 255, 255, 0.05);
+          color: #cbd5e1;
+          border-radius: 6px;
+          font-size: 9.5px;
+          font-weight: 600;
+          padding: 3px 6px;
+          cursor: pointer;
+        }
+        .icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+        .body {
+          overflow-y: auto;
+          padding: 9px 10px;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .pill-row { display: flex; flex-wrap: wrap; gap: 4px; }
+        .chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          border-radius: 6px;
+          padding: 2px 6px;
+          font-size: 9.5px;
+          font-weight: 600;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: rgba(15, 23, 42, 0.72);
+          color: #cbd5e1;
+        }
+        .chip.amber { border-color: rgba(251, 191, 36, 0.45); background: rgba(245, 158, 11, 0.16); color: #fde68a; }
+        .chip.emerald { border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
+        .chip.sky { border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.15); color: #bae6fd; }
+        .chip.rose { border-color: rgba(251, 113, 133, 0.4); background: rgba(244, 63, 94, 0.14); color: #fecdd3; }
+        .kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 5px;
+        }
+        .kpi {
+          border-radius: 9px;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: rgba(15, 23, 42, 0.65);
+          padding: 5px 7px;
+        }
+        .kpi-lbl { font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; }
+        .kpi-val { font-size: 12.5px; font-weight: 700; color: #f8fafc; margin-top: 1px; font-variant-numeric: tabular-nums; }
+        .kpi-val.gold { color: #fbbf24; }
+        .kpi-val.green { color: #34d399; }
+        .kpi-val.red { color: #fb7185; }
+        .callout {
+          border-radius: 10px;
+          border: 1px solid rgba(251, 191, 36, 0.45);
+          background: rgba(245, 158, 11, 0.12);
+          padding: 7px 8px;
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+        }
+        .callout.post {
+          border-color: rgba(52, 211, 153, 0.45);
+          background: rgba(16, 185, 129, 0.12);
+        }
+        .callout-title { font-size: 10.5px; font-weight: 700; color: #fde68a; }
+        .callout.post .callout-title { color: #a7f3d0; }
+        .callout-sub { font-size: 9.5px; color: #e2e8f0; line-height: 1.3; }
+        .slot-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 3px;
+        }
+        .slot-btn {
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: rgba(15, 23, 42, 0.72);
+          color: #cbd5e1;
+          border-radius: 6px;
+          padding: 2px 6px;
+          font-size: 9.5px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .slot-btn.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.22); color: #e0f2fe; }
+        .slot-btn.best { border-color: rgba(251, 191, 36, 0.7); color: #fde68a; }
+        .slot-btn.cut { opacity: 0.42; cursor: default; text-decoration: line-through; }
+        .sec {
+          border-radius: 10px;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: rgba(15, 23, 42, 0.56);
+          padding: 7px 8px;
+        }
+        .sec-hdr {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 5px;
+          font-size: 9.5px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          color: #94a3b8;
+        }
+        .row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          padding: 3.5px 0;
+          border-top: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        .row:first-of-type { border-top: none; padding-top: 0; }
+        .row-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+        .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
+        .name-col { min-width: 0; flex: 1; }
+        .name {
+          font-size: 10.5px;
+          font-weight: 600;
+          color: #f8fafc;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .meta {
+          font-size: 9px;
+          color: #94a3b8;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .pct {
+          font-size: 10.5px;
+          font-weight: 700;
+          color: #fbbf24;
+          font-variant-numeric: tabular-nums;
+          flex-shrink: 0;
+        }
+        .pct.green { color: #34d399; }
+        details.sec summary {
+          cursor: pointer;
+          list-style: none;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 9.5px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          color: #fda4af;
+        }
+        details.sec.clues summary { color: #7dd3fc; }
+        details.sec[open] summary { margin-bottom: 6px; }
+        .out-grid {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 3px;
+        }
+        .out-tag {
+          border-radius: 5px;
+          padding: 1.5px 5px;
+          font-size: 9px;
+          font-weight: 700;
+          border: 1px solid rgba(244, 63, 94, 0.35);
+          background: rgba(244, 63, 94, 0.12);
+          color: #fecdd3;
+        }
+        .clue-item {
+          padding: 4px 0;
+          border-top: 1px solid rgba(255, 255, 255, 0.05);
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+        .clue-item:first-of-type { border-top: none; padding-top: 0; }
+        .clue-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+        .clue-name { font-size: 10px; font-weight: 700; color: #e2e8f0; }
+        .clue-desc { font-size: 9px; color: #94a3b8; line-height: 1.3; }
+        .footer {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          padding: 7px 10px;
+          border-top: 1px solid rgba(255, 255, 255, 0.08);
+          background: rgba(0, 0, 0, 0.25);
+          font-size: 9px;
+          color: #94a3b8;
+        }
+        .footer-btns { display: flex; align-items: center; gap: 5px; }
+      `;
+      const container = document.createElement("div");
+      container.className = "craft-hud";
+      const liveRegion = document.createElement("div");
+      liveRegion.className = "sr-only";
+      liveRegion.setAttribute("aria-live", "polite");
+      shadow.append(style, liveRegion, container);
+      document.body.appendChild(host);
+      craftHudHostEl = host;
+      craftHudShadowRoot = shadow;
+    }
+
+    const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
+    const liveRegion = craftHudShadowRoot.querySelector<HTMLElement>(".sr-only");
+    if (!panel) return;
+
+    const announceMove = (msg: string) => {
+      if (!liveRegion) return;
+      liveRegion.textContent = msg;
+      if (craftMoveAnnounceTimer !== null) clearTimeout(craftMoveAnnounceTimer);
+      craftMoveAnnounceTimer = window.setTimeout(() => {
+        if (liveRegion) liveRegion.textContent = "";
+      }, 1200);
+    };
+
+    const movePanelTo = (left: number, top: number) => {
+      const width = panel.offsetWidth || 332;
+      const height = panel.offsetHeight || 220;
+      const maxLeft = Math.max(8, window.innerWidth - width - 8);
+      const maxTop = Math.max(8, window.innerHeight - Math.min(height, window.innerHeight - 16) - 8);
+      craftOverlayPos = {
+        left: Math.max(8, Math.min(left, maxLeft)),
+        top: Math.max(8, Math.min(top, maxTop)),
+      };
+      panel.style.left = `${craftOverlayPos.left}px`;
+      panel.style.top = `${craftOverlayPos.top}px`;
+      panel.style.right = "auto";
+    };
+
+    const prevBodyScrollTop = panel.querySelector<HTMLElement>(".body")?.scrollTop ?? 0;
+
+    panel.classList.toggle("collapsed", craftOverlayCollapsed);
+    if (craftOverlayPos) {
+      panel.style.left = `${craftOverlayPos.left}px`;
+      panel.style.top = `${craftOverlayPos.top}px`;
+      panel.style.right = "auto";
+    } else if (craftOverlayDockedLeft) {
+      panel.style.left = "16px";
+      panel.style.top = "72px";
+      panel.style.right = "auto";
+    } else {
+      panel.style.left = "auto";
+      panel.style.top = "72px";
+      panel.style.right = "16px";
+    }
+
+    panel.replaceChildren();
+
+    const payload = craftOverlayPayload;
+    const analysis = payload?.analysis ?? null;
+    const snapshot = payload?.snapshot ?? null;
+    const currency = payload?.currency ?? "USD";
+
+    // Header
+    const hdr = document.createElement("div");
+    hdr.className = "hdr";
+
+    const hdrLeft = document.createElement("div");
+    hdrLeft.className = "hdr-left";
+
+    const dragBtn = document.createElement("button");
+    dragBtn.type = "button";
+    dragBtn.className = "drag-handle";
+    dragBtn.textContent = "⋮⋮";
+    dragBtn.title = "Drag to move (or focus and use Arrow keys)";
+    dragBtn.setAttribute(
+      "aria-label",
+      "Drag Live Craft Advisor overlay. Use arrow keys to move.",
+    );
+
+    let dragOffsetX = 0;
+    let dragOffsetY = 0;
+    let dragMoved = false;
+    dragBtn.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const rect = panel.getBoundingClientRect();
+      dragOffsetX = ev.clientX - rect.left;
+      dragOffsetY = ev.clientY - rect.top;
+      dragMoved = false;
+      craftOverlayDragging = true;
+      dragBtn.setPointerCapture(ev.pointerId);
+    });
+    dragBtn.addEventListener("pointermove", (ev) => {
+      if (!dragBtn.hasPointerCapture(ev.pointerId)) return;
+      if (!dragMoved) {
+        dragMoved = true;
+        dragBtn.classList.add("dragging");
+      }
+      movePanelTo(ev.clientX - dragOffsetX, ev.clientY - dragOffsetY);
+    });
+    dragBtn.addEventListener("lostpointercapture", () => {
+      dragBtn.classList.remove("dragging");
+      craftOverlayDragging = false;
+      if (dragMoved) announceMove("Live Craft Advisor moved.");
+      if (craftRenderDeferredDuringDrag) {
+        craftRenderDeferredDuringDrag = false;
+        renderLiveCraftOverlay();
+      }
+    });
+    dragBtn.addEventListener("keydown", (ev) => {
+      const step = 15;
+      const rect = panel.getBoundingClientRect();
+      if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        movePanelTo(rect.left - step, rect.top);
+        announceMove("Live Craft Advisor moved left.");
+      } else if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        movePanelTo(rect.left + step, rect.top);
+        announceMove("Live Craft Advisor moved right.");
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        movePanelTo(rect.left, rect.top - step);
+        announceMove("Live Craft Advisor moved up.");
+      } else if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        movePanelTo(rect.left, rect.top + step);
+        announceMove("Live Craft Advisor moved down.");
+      }
+    });
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "title-wrap";
+    const title = document.createElement("div");
+    title.className = "title";
+    const rarityLabel = (analysis?.rarity ?? detectCraftRarityFromUrl()).replace("_", " ").toUpperCase();
+    title.textContent = craftOverlayCollapsed
+      ? `Live Craft • ${analysis ? `4★+ ${analysis.boardStarPlusPct.toFixed(1)}%` : rarityLabel}`
+      : `Live Craft Advisor • ${rarityLabel}`;
+
+    const sub = document.createElement("div");
+    sub.className = "sub";
+    if (!payload || payload.poolStatus === "loading") {
+      sub.textContent = "Loading live NBA crafting pool...";
+    } else if (payload.poolStatus === "error") {
+      sub.textContent = payload.error ?? "Pool load paused (rate limit)";
+    } else if (analysis) {
+      const modeText =
+        analysis.mode === "post_pick"
+          ? "Post-Pick Verdict"
+          : analysis.mode === "active_draw"
+            ? `${analysis.drawName} • ${analysis.selectableSlotCount} left`
+            : `Pre-Craft • ${analysis.totalPoolCount} players`;
+      sub.textContent = modeText;
+    } else {
+      sub.textContent = "Waiting for Sorare craft state...";
+    }
+    titleWrap.append(title);
+    if (!craftOverlayCollapsed) titleWrap.append(sub);
+    hdrLeft.append(dragBtn, titleWrap);
+
+    const hdrBtns = document.createElement("div");
+    hdrBtns.className = "hdr-btns";
+    if (!craftOverlayCollapsed) {
+      const dockBtn = document.createElement("button");
+      dockBtn.type = "button";
+      dockBtn.className = "icon-btn";
+      dockBtn.textContent = craftOverlayDockedLeft ? "Right" : "Left";
+      dockBtn.title = "Dock overlay to opposite side";
+      dockBtn.addEventListener("click", () => {
+        craftOverlayPos = null;
+        craftOverlayDockedLeft = !craftOverlayDockedLeft;
+        renderLiveCraftOverlay();
+        announceMove(
+          craftOverlayDockedLeft
+            ? "Live Craft Advisor docked left."
+            : "Live Craft Advisor docked right.",
+        );
+      });
+      hdrBtns.appendChild(dockBtn);
+    }
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "icon-btn";
+    toggleBtn.textContent = craftOverlayCollapsed ? "Expand" : "Hide";
+    toggleBtn.setAttribute("aria-expanded", String(!craftOverlayCollapsed));
+    toggleBtn.addEventListener("click", () => {
+      craftOverlayCollapsed = !craftOverlayCollapsed;
+      renderLiveCraftOverlay();
+    });
+    hdrBtns.appendChild(toggleBtn);
+    hdr.append(hdrLeft, hdrBtns);
+    panel.appendChild(hdr);
+
+    if (craftOverlayCollapsed) {
+      if (craftCountdownTimer !== null) {
+        clearInterval(craftCountdownTimer);
+        craftCountdownTimer = null;
+      }
+      return;
+    }
+
+    const body = document.createElement("div");
+    body.className = "body";
+
+    const activeRarity: Rarity = analysis?.rarity ?? detectCraftRarityFromUrl();
+    const nowMs = Date.now();
+    const hudMeta = buildLiveCraftHudMetaView(snapshot, activeRarity, nowMs);
+    const {
+      displayEssenceBalance,
+      activeChestThresholdCount,
+      matchingEvents,
+      otherHighlights,
+      rarityExtraClues,
+      hasLiveTimer,
+      reshuffleEventLabel,
+    } = hudMeta;
+
+    if (hasLiveTimer && craftCountdownTimer === null) {
+      craftCountdownTimer = window.setInterval(() => {
+        if (!craftHudHostEl || craftOverlayCollapsed || craftOverlayDragging) return;
+        renderLiveCraftOverlay();
+      }, 30_000);
+    } else if (!hasLiveTimer && craftCountdownTimer !== null) {
+      clearInterval(craftCountdownTimer);
+      craftCountdownTimer = null;
+    }
+
+    // Active Clues & Live Balances Strip
+    const pillRow = document.createElement("div");
+    pillRow.className = "pill-row";
+    if (displayEssenceBalance !== null && displayEssenceBalance !== undefined) {
+      const essChip = document.createElement("span");
+      essChip.className = "chip emerald";
+      essChip.textContent = `${displayEssenceBalance.toLocaleString()}E`;
+      if (activeChestThresholdCount) {
+        essChip.title = `${activeChestThresholdCount} craft draw config${activeChestThresholdCount === 1 ? "" : "s"} detected`;
+      }
+      pillRow.appendChild(essChip);
+    }
+    if (analysis && analysis.activeClueLabels.length > 0) {
+      for (const lbl of analysis.activeClueLabels) {
+        const c = document.createElement("span");
+        c.className = "chip amber";
+        c.textContent = lbl;
+        pillRow.appendChild(c);
+      }
+    }
+    const rarityClues = (snapshot?.clueBalances ?? []).filter(
+      (b) => b.rarity === activeRarity,
+    );
+    for (const b of rarityClues) {
+      const c = document.createElement("span");
+      c.className = "chip sky";
+      c.textContent = `${CRAFT_CLUE_SHORT[b.clueType] ?? b.clueType} ${b.amount}`;
+      if (b.cap) c.title = `${b.amount}/${b.cap} (${b.currencyKey})`;
+      pillRow.appendChild(c);
+    }
+    for (const ec of rarityExtraClues) {
+      const c = document.createElement("span");
+      c.className = "chip sky";
+      c.textContent =
+        ec.amount !== null
+          ? `${ec.label} ${ec.amount}`
+          : ec.essenceCost !== null
+            ? `${ec.label} (${ec.essenceCost}E)`
+            : ec.label;
+      const tipParts = [
+        ec.amount !== null ? `Balance: ${ec.amount}${ec.cap ? `/${ec.cap}` : ""}` : null,
+        ec.clueCost !== null ? `Cost: ${ec.clueCost} clues` : null,
+        ec.essenceCost !== null ? `${ec.essenceCost}E` : null,
+      ].filter(Boolean);
+      if (tipParts.length > 0) c.title = tipParts.join(" • ");
+      pillRow.appendChild(c);
+    }
+    for (const ev of matchingEvents) {
+      const promo = document.createElement("span");
+      promo.className = "chip amber";
+      promo.textContent = ev.label;
+      if (ev.description) promo.title = ev.description;
+      pillRow.appendChild(promo);
+    }
+    if (pillRow.childElementCount > 0) {
+      body.appendChild(pillRow);
+    }
+
+    if (otherHighlights.length > 0) {
+      const otherRow = document.createElement("div");
+      otherRow.className = "pill-row";
+      for (const h of otherHighlights) {
+        const chip = document.createElement("span");
+        chip.className = `chip${h.eventLabel || h.countdownLabel ? " amber" : ""}`;
+        const parts = [
+          h.label,
+          h.balance !== null ? `${h.balance.toLocaleString()}E` : null,
+          h.eventLabel,
+          h.countdownLabel,
+        ].filter(Boolean);
+        chip.textContent = parts.join(" • ");
+        otherRow.appendChild(chip);
+      }
+      body.appendChild(otherRow);
+    }
+
+    if (analysis) {
+      // Post-pick verdict banner & revealed board
+      if (analysis.mode === "post_pick" && analysis.postPick) {
+        const pp = analysis.postPick;
+        const box = document.createElement("div");
+        box.className = "callout post";
+        const ct = document.createElement("div");
+        ct.className = "callout-title";
+        ct.textContent = `Picked: ${pp.pickedPlayerName}${pp.pickedTeamName ? ` (${pp.pickedTeamName})` : ""}`;
+        const cs = document.createElement("div");
+        cs.className = "callout-sub";
+        cs.textContent = formatHudPostPickVerdictLine(pp, currency, reshuffleEventLabel);
+        box.append(ct, cs);
+        body.appendChild(box);
+
+        // Revealed board cards (picked + missed cards eligible for reshuffle)
+        const revealedSlots = analysis.slots
+          .filter((s) => s.revealedCard !== null)
+          .sort((a, b) => {
+            if (a.status === "picked" && b.status !== "picked") return -1;
+            if (b.status === "picked" && a.status !== "picked") return 1;
+            return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
+          });
+        if (revealedSlots.length > 0) {
+          const revSec = document.createElement("div");
+          revSec.className = "sec";
+          const revHdr = document.createElement("div");
+          revHdr.className = "sec-hdr";
+          const rLeft = document.createElement("span");
+          rLeft.textContent = "Revealed Board";
+          const rRight = document.createElement("span");
+          rRight.textContent = `${revealedSlots.length} cards`;
+          revHdr.append(rLeft, rRight);
+          revSec.appendChild(revHdr);
+
+          for (const s of revealedSlots.slice(0, 6)) {
+            const rc = s.revealedCard;
+            if (!rc) continue;
+            const r = document.createElement("div");
+            r.className = "row";
+            const rl = document.createElement("div");
+            rl.className = "row-left";
+            const nc = document.createElement("div");
+            nc.className = "name-col";
+            const nm = document.createElement("div");
+            nm.className = "name";
+            const tierPrefix = s.gameplayTier ? `${CRAFT_TIER_SHORT[s.gameplayTier] ?? ""} ` : "";
+            nm.textContent = `${tierPrefix}${rc.playerName}${s.status === "picked" ? " (Picked)" : ""}`;
+            const mt = document.createElement("div");
+            mt.className = "meta";
+            mt.textContent = [
+              rc.teamName ?? "",
+              rc.averageScore !== null ? `L10 ${rc.averageScore}` : "",
+              s.status === "eliminated_5050" ? "50/50 Cut" : "",
+            ]
+              .filter(Boolean)
+              .join(" • ");
+            nc.append(nm, mt);
+            rl.appendChild(nc);
+            const tag = document.createElement("span");
+            tag.className = `pct${s.status === "picked" ? " green" : ""}`;
+            tag.textContent = s.status === "picked" ? "PICKED" : `#${s.index + 1}`;
+            r.append(rl, tag);
+            revSec.appendChild(r);
+          }
+          body.appendChild(revSec);
+        }
+      }
+
+      if (analysis.mode !== "post_pick") {
+        // Focused slot vs Board view
+        const focusedSlot =
+          craftOverlayFocusedSlot !== null
+            ? analysis.slots.find((s) => s.index === craftOverlayFocusedSlot && s.status === "selectable") ?? null
+            : null;
+
+        // Best Slot Callout when clues differentiate cards
+        if (
+          analysis.mode === "active_draw" &&
+          analysis.slotsDifferentiated &&
+          analysis.bestSlotIndex !== null
+        ) {
+          const bestSlot = analysis.slots.find((s) => s.index === analysis.bestSlotIndex);
+          if (bestSlot) {
+            const box = document.createElement("div");
+            box.className = "callout";
+            const ct = document.createElement("div");
+            ct.className = "callout-title";
+            const tagParts = [
+              `Best Card: #${bestSlot.index + 1}`,
+              bestSlot.divisionLabel ?? bestSlot.division ?? "",
+              bestSlot.position ? CRAFT_POS_SHORT[bestSlot.position] ?? "" : "",
+            ].filter(Boolean);
+            ct.textContent = tagParts.join(" • ");
+            const cs = document.createElement("div");
+            cs.className = "callout-sub";
+            const topHit = bestSlot.topPlayers[0]
+              ? `Top hit: ${bestSlot.topPlayers[0].playerName} (${bestSlot.topPlayers[0].probabilityPct.toFixed(1)}%)`
+              : "";
+            cs.textContent = `5★ GOAT: ${bestSlot.goatPct.toFixed(1)}% • 4★+: ${bestSlot.starPlusPct.toFixed(1)}%${topHit ? ` • ${topHit}` : ""}`;
+            box.append(ct, cs);
+            body.appendChild(box);
+          }
+        }
+
+        // Card Slot Selector Chips (during active draw)
+        if (analysis.mode === "active_draw" && analysis.slots.length > 0) {
+          const slotBar = document.createElement("div");
+          slotBar.className = "slot-bar";
+
+          const allBtn = document.createElement("button");
+          allBtn.type = "button";
+          allBtn.className = `slot-btn${craftOverlayFocusedSlot === null ? " active" : ""}`;
+          allBtn.textContent = "All";
+          allBtn.addEventListener("click", () => {
+            craftOverlayFocusedSlot = null;
+            renderLiveCraftOverlay();
+          });
+          slotBar.appendChild(allBtn);
+
+          for (const s of analysis.slots) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            const isCut = s.status === "eliminated_5050";
+            const isNonSelectable = s.status !== "selectable";
+            const isActive = craftOverlayFocusedSlot === s.index;
+            btn.className = `slot-btn${isActive ? " active" : ""}${s.isBestSlot && analysis.slotsDifferentiated ? " best" : ""}${isNonSelectable ? " cut" : ""}`;
+            btn.disabled = isNonSelectable;
+            const divPart = s.division ? ` ${CRAFT_DIV_SHORT[s.division] ?? ""}` : "";
+            const posPart = s.position ? `/${CRAFT_POS_SHORT[s.position] ?? ""}` : "";
+            btn.textContent = `#${s.index + 1}${divPart}${posPart}`;
+            btn.title = isCut
+              ? "Eliminated by 50/50 Keep Best 5"
+              : isNonSelectable
+                ? `Card #${s.index + 1}: ${s.revealedCard?.playerName ?? "Revealed"}`
+                : `Card #${s.index + 1}: 5★ ${s.goatPct.toFixed(1)}%, 4★+ ${s.starPlusPct.toFixed(1)}%, ${s.ruledOutTeamCount}/30 teams ruled out`;
+            btn.addEventListener("click", () => {
+              craftOverlayFocusedSlot = s.index;
+              renderLiveCraftOverlay();
+            });
+            slotBar.appendChild(btn);
+          }
+          body.appendChild(slotBar);
+        }
+
+        const activeGoatPct = focusedSlot ? focusedSlot.goatPct : analysis.boardGoatPct;
+        const activeStarPlusPct = focusedSlot ? focusedSlot.starPlusPct : analysis.boardStarPlusPct;
+        const activeTeams = focusedSlot ? focusedSlot.topTeams : analysis.topTeams;
+        const activePlayers = focusedSlot ? focusedSlot.topPlayers : analysis.topBestPlayers;
+        const activeRuledOut = focusedSlot ? focusedSlot.ruledOutTeams : analysis.ruledOutTeams;
+
+        // KPI Strip
+        const kpis = document.createElement("div");
+        kpis.className = "kpi-grid";
+        const addKpi = (lbl: string, val: string, valCls = "") => {
+          const k = document.createElement("div");
+          k.className = "kpi";
+          const l = document.createElement("div");
+          l.className = "kpi-lbl";
+          l.textContent = lbl;
+          const v = document.createElement("div");
+          v.className = `kpi-val${valCls ? ` ${valCls}` : ""}`;
+          v.textContent = val;
+          k.append(l, v);
+          kpis.appendChild(k);
+        };
+        addKpi("5★ GOAT", `${activeGoatPct.toFixed(1)}%`, "gold");
+        addKpi("4★+ Star", `${activeStarPlusPct.toFixed(1)}%`, "green");
+        addKpi("Ruled Out", `${activeRuledOut.length}/30`, activeRuledOut.length > 0 ? "red" : "");
+        body.appendChild(kpis);
+
+        // Best Team Odds Section
+        const teamSec = document.createElement("div");
+        teamSec.className = "sec";
+        const teamHdr = document.createElement("div");
+        teamHdr.className = "sec-hdr";
+        const tLeft = document.createElement("span");
+        tLeft.textContent = focusedSlot
+          ? `Card #${focusedSlot.index + 1} Best Team Odds`
+          : "Best Team Odds";
+        const tRight = document.createElement("span");
+        tRight.textContent = `${activeTeams.length} possible`;
+        teamHdr.append(tLeft, tRight);
+        teamSec.appendChild(teamHdr);
+
+        if (activeTeams.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "meta";
+          empty.textContent =
+            payload?.poolStatus === "loading"
+              ? "Loading live crafting pool..."
+              : "No matching teams in pool.";
+          teamSec.appendChild(empty);
+        } else {
+          for (const t of activeTeams.slice(0, 5)) {
+            const r = document.createElement("div");
+            r.className = "row";
+            const rl = document.createElement("div");
+            rl.className = "row-left";
+            const dot = document.createElement("span");
+            dot.className = "dot";
+            dot.style.backgroundColor = t.color;
+            const nc = document.createElement("div");
+            nc.className = "name-col";
+            const nm = document.createElement("div");
+            nm.className = "name";
+            nm.textContent = `${t.abbr} • ${t.teamName}`;
+            const mt = document.createElement("div");
+            mt.className = "meta";
+            mt.textContent = `${t.eligiblePlayerCount} elig${t.topPlayers.length > 0 ? ` • ${t.topPlayers.join(", ")}` : ""}`;
+            nc.append(nm, mt);
+            rl.append(dot, nc);
+            const pct = document.createElement("span");
+            pct.className = "pct";
+            pct.textContent = `${t.probabilityPct.toFixed(1)}%`;
+            r.append(rl, pct);
+            teamSec.appendChild(r);
+          }
+        }
+        body.appendChild(teamSec);
+
+        // Top Best Players Section
+        const playerSec = document.createElement("div");
+        playerSec.className = "sec";
+        const playerHdr = document.createElement("div");
+        playerHdr.className = "sec-hdr";
+        const pLeft = document.createElement("span");
+        pLeft.textContent = focusedSlot
+          ? `Card #${focusedSlot.index + 1} Top Best Players`
+          : "Top Best Players";
+        const pRight = document.createElement("span");
+        pRight.textContent = "Tier • Odds";
+        playerHdr.append(pLeft, pRight);
+        playerSec.appendChild(playerHdr);
+
+        if (activePlayers.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "meta";
+          empty.textContent =
+            payload?.poolStatus === "loading"
+              ? "Loading top players..."
+              : "No matching players.";
+          playerSec.appendChild(empty);
+        } else {
+          for (const p of activePlayers.slice(0, 5)) {
+            const r = document.createElement("div");
+            r.className = "row";
+            const rl = document.createElement("div");
+            rl.className = "row-left";
+            const nc = document.createElement("div");
+            nc.className = "name-col";
+            const nm = document.createElement("div");
+            nm.className = "name";
+            nm.textContent = `${CRAFT_TIER_SHORT[p.gameplayTier] ?? `${p.starCost}★`} ${p.playerName}`;
+            const mt = document.createElement("div");
+            mt.className = "meta";
+            const floorPart = p.floorCents !== null ? ` • ${formatCraftMoney(p.floorCents, currency)}` : "";
+            const l10Part = p.averageL10 !== null ? `L10 ${p.averageL10}` : "";
+            const slotHint =
+              !focusedSlot && analysis.slotsDifferentiated && p.bestSlotIndex !== null
+                ? ` • Best #${p.bestSlotIndex + 1}`
+                : "";
+            mt.textContent = [p.teamAbbr ?? "", l10Part].filter(Boolean).join(" • ") + floorPart + slotHint;
+            nc.append(nm, mt);
+            rl.appendChild(nc);
+            const pct = document.createElement("span");
+            pct.className = "pct green";
+            pct.textContent = `${p.probabilityPct.toFixed(2)}%`;
+            r.append(rl, pct);
+            playerSec.appendChild(r);
+          }
+        }
+        body.appendChild(playerSec);
+
+        // Teams Ruled Out (0% - Won't Be For Sure)
+        const outDetails = document.createElement("details");
+        outDetails.className = "sec";
+        const defaultOutOpen = activeRuledOut.length > 0 && activeRuledOut.length < 30;
+        outDetails.open = craftRuledOutOpenPref !== null ? craftRuledOutOpenPref : defaultOutOpen;
+        outDetails.addEventListener("toggle", () => {
+          craftRuledOutOpenPref = outDetails.open;
+        });
+        const outSummary = document.createElement("summary");
+        const osLeft = document.createElement("span");
+        osLeft.textContent = `Won't Be For Sure (0%): ${activeRuledOut.length} / 30 Teams`;
+        const osRight = document.createElement("span");
+        osRight.textContent = activeRuledOut.length > 0 ? "Toggle" : "None yet";
+        outSummary.append(osLeft, osRight);
+        outDetails.appendChild(outSummary);
+
+        if (activeRuledOut.length === 0) {
+          const none = document.createElement("div");
+          none.className = "meta";
+          none.textContent = "All 30 NBA teams still possible. Use Division / Best Rank / 50/50 to rule teams out.";
+          outDetails.appendChild(none);
+        } else {
+          const grid = document.createElement("div");
+          grid.className = "out-grid";
+          for (const rt of activeRuledOut) {
+            const tag = document.createElement("span");
+            tag.className = "out-tag";
+            tag.textContent = rt.abbr;
+            tag.title = `${rt.teamName} (${rt.reason})`;
+            grid.appendChild(tag);
+          }
+          outDetails.appendChild(grid);
+        }
+        body.appendChild(outDetails);
+      }
+
+      // Next Clue Advisor (collapsible)
+      if (analysis.clueAdvice.length > 0) {
+        const clueDetails = document.createElement("details");
+        clueDetails.className = "sec clues";
+        clueDetails.open = craftCluesOpenPref;
+        clueDetails.addEventListener("toggle", () => {
+          craftCluesOpenPref = clueDetails.open;
+        });
+        const cSum = document.createElement("summary");
+        const bestRec = analysis.clueAdvice.find((c) => !c.used && c.verdict === "RECOMMENDED");
+        const csLeft = document.createElement("span");
+        csLeft.textContent = bestRec
+          ? `Next Clue: ${bestRec.label}`
+          : "Clue Strategy & Balances";
+        const csRight = document.createElement("span");
+        csRight.textContent = "Details";
+        cSum.append(csLeft, csRight);
+        clueDetails.appendChild(cSum);
+
+        for (const ca of analysis.clueAdvice) {
+          const item = document.createElement("div");
+          item.className = "clue-item";
+          const top = document.createElement("div");
+          top.className = "clue-top";
+          const nm = document.createElement("span");
+          nm.className = "clue-name";
+          nm.textContent = ca.label;
+          const badge = document.createElement("span");
+          badge.className = `chip ${
+            ca.used
+              ? ""
+              : ca.verdict === "RECOMMENDED"
+                ? "emerald"
+                : ca.verdict === "CAUTION"
+                  ? "rose"
+                  : "sky"
+          }`;
+          badge.textContent = ca.used
+            ? "Active"
+            : ca.canUseFreeClues
+              ? `${ca.clueBalance}/${ca.clueCost} free`
+              : `${ca.essenceCost}E`;
+          top.append(nm, badge);
+          const desc = document.createElement("div");
+          desc.className = "clue-desc";
+          desc.textContent = ca.reason;
+          item.append(top, desc);
+          clueDetails.appendChild(item);
+        }
+        for (const ec of rarityExtraClues) {
+          const item = document.createElement("div");
+          item.className = "clue-item";
+          const top = document.createElement("div");
+          top.className = "clue-top";
+          const nm = document.createElement("span");
+          nm.className = "clue-name";
+          nm.textContent = `${ec.label} (New)`;
+          const badge = document.createElement("span");
+          const canFree =
+            ec.amount !== null && ec.clueCost !== null && ec.amount >= ec.clueCost;
+          badge.className = `chip ${canFree ? "emerald" : "sky"}`;
+          badge.textContent =
+            ec.amount !== null && ec.clueCost !== null
+              ? `${ec.amount}/${ec.clueCost} clues`
+              : ec.amount !== null
+                ? `${ec.amount}${ec.cap ? `/${ec.cap}` : ""} clues`
+                : ec.essenceCost !== null
+                  ? `${ec.essenceCost}E`
+                  : "Detected";
+          top.append(nm, badge);
+          const desc = document.createElement("div");
+          desc.className = "clue-desc";
+          const descParts = [
+            ec.clueCost !== null ? `${ec.clueCost} clues` : null,
+            ec.essenceCost !== null ? `${ec.essenceCost}E` : null,
+            ec.currencyKey ? `(${ec.currencyKey})` : null,
+          ].filter(Boolean);
+          desc.textContent =
+            descParts.length > 0
+              ? `Auto-detected Sorare crafting clue: ${descParts.join(" or ")}.`
+              : "Auto-detected Sorare crafting clue.";
+          item.append(top, desc);
+          clueDetails.appendChild(item);
+        }
+        body.appendChild(clueDetails);
+      }
+    }
+
+    panel.appendChild(body);
+    if (prevBodyScrollTop > 0) {
+      body.scrollTop = prevBodyScrollTop;
+    }
+
+    // Footer
+    const footer = document.createElement("div");
+    footer.className = "footer";
+    const note = document.createElement("span");
+    note.textContent = "Read-only advisor • zero auto-clicks";
+    const fBtns = document.createElement("div");
+    fBtns.className = "footer-btns";
+
+    const syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.className = "icon-btn";
+    syncBtn.textContent = "Sync";
+    syncBtn.addEventListener("click", () => {
+      lastCraftPollAt = 0;
+      pollLiveCraftAnalysis(payload?.poolStatus === "error");
+    });
+
+    const openPanelBtn = document.createElement("button");
+    openPanelBtn.type = "button";
+    openPanelBtn.className = "icon-btn";
+    openPanelBtn.textContent = "Full Advisor";
+    openPanelBtn.addEventListener("click", () => {
+      try {
+        chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", targetTab: "craft" });
+      } catch {
+        // Ignore
+      }
+    });
+
+    fBtns.append(syncBtn, openPanelBtn);
+    footer.append(note, fBtns);
+    panel.appendChild(footer);
+    if (craftOverlayPos) {
+      clampCraftOverlayPositionToViewport();
+    }
+  }
+
+  // Initial attach when landing directly on a Sorare NBA Craft URL
+  if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
+    syncLiveCraftOverlayOnRoute();
+    window.setTimeout(() => {
+      if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
+        lastCraftPollAt = 0;
+        pollLiveCraftAnalysis(false);
+      }
+    }, 800);
+  }
+
   try {
     chrome.runtime.onMessage.addListener((msg: {
       type?: string;
+      payload?: LiveCraftOverlayPayload;
       playerNames?: string[];
       formatLabel?: string;
       projectedTotal?: number;
@@ -5439,6 +7688,17 @@ import type {
             typeof msg.totalEssence === "number" ? msg.totalEssence : 0,
             Boolean(msg.hasEstimates),
           );
+        }
+      } else if (msg.type === "LIVE_CRAFT_ANALYSIS_UPDATED" && msg.payload) {
+        if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
+          const pageRarity = detectCraftRarityFromUrl();
+          const payloadRarity =
+            msg.payload.snapshot?.activePull?.rarity ??
+            msg.payload.analysis?.rarity ??
+            msg.payload.snapshot?.rarity;
+          if (!payloadRarity || payloadRarity === pageRarity) {
+            applyLiveCraftPayload(msg.payload);
+          }
         }
       }
     });

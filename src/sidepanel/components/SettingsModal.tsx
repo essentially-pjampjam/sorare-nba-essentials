@@ -250,6 +250,7 @@ export function SettingsModal({
       const validThemes = new Set(APP_THEMES.map((t) => t.id));
       const validRarities = new Set<Rarity>(RARITIES);
       const validProjectionSources = new Set<ProjectionSource>([
+        "pjampjam_ref",
         "blended_smart",
         "sorare_projected",
         "sorare_l10",
@@ -688,6 +689,32 @@ export function SettingsModal({
             className="h-4 w-4 accent-amber-400"
           />
         </label>
+
+        <div className="flex flex-col gap-2 rounded-xl border border-emerald-400/25 bg-[#0b101b] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="font-medium text-slate-100">Default Lineup Reference</div>
+              <div className="text-[11px] text-slate-400">
+                Applies across Pro, Set Solo &amp; Squad builders. &quot;pjampjam Pro&quot; folds in positional DvP matchups, L5 form momentum, starter minutes &amp; a safer-floor tilt.
+              </div>
+            </div>
+            <select
+              value={settings.projectionSource}
+              aria-label="Default Lineup Reference"
+              onChange={(e) =>
+                onUpdateSettings({ projectionSource: e.target.value as ProjectionSource })
+              }
+              className="shrink-0 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
+            >
+              <option value="pjampjam_ref">pjampjam Pro (Floor + Matchups)</option>
+              <option value="blended_smart">Smart Consensus (Inj-Adj)</option>
+              <option value="sorare_projected">Sorare Fixture Predictor</option>
+              <option value="sorare_l10">Sorare L10 Baseline</option>
+              <option value="sorare_l5">Sorare L5 Recent Form</option>
+              <option value="custom_csv">External CSV / Custom Paste</option>
+            </select>
+          </div>
+        </div>
 
         <div className="flex items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0b101b] px-3 py-2.5">
           <div>

@@ -4,6 +4,9 @@ import {
   buildArenaLineupsUrl,
   buildArenaOngoingUrl,
   buildCardUrl,
+  buildCraftPoolUrl,
+  buildCraftUrl,
+  buildEssenceHistoryUrl,
   buildMarketPlayerUrl,
   buildPrevLineupsUrl,
   buildProLineupsUrl,
@@ -86,6 +89,16 @@ describe("routes", () => {
     expect(buildSquadLineupUrl("BoardStep:abc-123")).toBe(
       "https://sorare.com/nba/series/squad/lineups/BoardStep%3Aabc-123",
     );
+
+    expect(buildCraftUrl()).toBe("https://sorare.com/nba/essence/limited");
+    expect(buildCraftUrl("rare")).toBe("https://sorare.com/nba/essence/rare");
+    expect(buildCraftUrl("super_rare")).toBe("https://sorare.com/nba/essence/super_rare");
+    expect(buildCraftUrl("super-rare")).toBe("https://sorare.com/nba/essence/super_rare");
+    expect(buildCraftUrl("unique")).toBe("https://sorare.com/nba/essence/unique");
+    expect(buildCraftUrl("invalid")).toBe("https://sorare.com/nba/essence/limited");
+    expect(buildCraftPoolUrl()).toBe("https://sorare.com/nba/rewards/essence/goat/limited");
+    expect(buildCraftPoolUrl("rare")).toBe("https://sorare.com/nba/rewards/essence/goat/rare");
+    expect(buildEssenceHistoryUrl()).toBe("https://sorare.com/my-sorare/transactions/essence");
   });
 
   it("builds URI-encoded card and market player URLs with safe fallbacks", () => {
@@ -162,6 +175,10 @@ describe("routes", () => {
       buildSquadLineupUrl("BoardStep:abc-123"),
       buildCardUrl("aaron-gordon-2026-limited-42"),
       buildMarketPlayerUrl("aaron-gordon", "limited"),
+      buildCraftUrl("limited"),
+      buildCraftUrl("super_rare"),
+      buildCraftPoolUrl("limited"),
+      buildEssenceHistoryUrl(),
     ];
 
     for (const built of allBuiltUrls) {

@@ -1,4 +1,5 @@
 import type {
+  AdventCalendarStatus,
   PickerMissionsByMode,
   RawDailyMissionSnapshot,
   RawPickerTaskSnapshot,
@@ -68,12 +69,25 @@ export function isTaskCompletedState(rawState: string): boolean {
   return COMPLETED_TASK_STATES.has(normalized);
 }
 
-/** True when a Daily Picker task has been submitted/completed (even before NBA games settle). */
-export function isPickerTaskDone(task: RawPickerTaskSnapshot): boolean {
+/** True when a Daily Picker task has been submitted or all eligible owned cards have been placed. */
+export function isPickerTaskDone(
+  task: RawPickerTaskSnapshot,
+  eligibleOwnedCountOverride?: number | null,
+): boolean {
   if (task.submitted === true) return true;
   if (isTaskCompletedState(task.state)) return true;
   const requiredPicks = Math.max(1, Number(task.picks) || 1);
-  if (typeof task.pickedCount === "number" && Number.isFinite(task.pickedCount) && task.pickedCount >= requiredPicks) {
+  const pickedCount = typeof task.pickedCount === "number" && Number.isFinite(task.pickedCount) ? task.pickedCount : 0;
+  if (pickedCount >= requiredPicks) {
+    return true;
+  }
+  const eligible =
+    typeof eligibleOwnedCountOverride === "number" && Number.isFinite(eligibleOwnedCountOverride)
+      ? eligibleOwnedCountOverride
+      : typeof task.eligibleOwnedCount === "number" && Number.isFinite(task.eligibleOwnedCount)
+        ? task.eligibleOwnedCount
+        : null;
+  if (eligible !== null && (eligible <= 0 || (pickedCount > 0 && pickedCount >= eligible))) {
     return true;
   }
   return false;
@@ -181,13 +195,33 @@ function dedupePickerTasks(tasks: RawPickerTaskSnapshot[]): RawPickerTaskSnapsho
   return Array.from(byKey.values());
 }
 
-function formatPickerSubtitle(task: RawPickerTaskSnapshot, done: boolean, defaultSub: string): string {
+function formatPickerSubtitle(
+  task: RawPickerTaskSnapshot,
+  done: boolean,
+  defaultSub: string,
+  eligibleOwnedOverride?: number | null,
+): string {
   const required = Math.max(1, Number(task.picks) || 1);
+  const eligible =
+    typeof eligibleOwnedOverride === "number" && Number.isFinite(eligibleOwnedOverride)
+      ? eligibleOwnedOverride
+      : typeof task.eligibleOwnedCount === "number" && Number.isFinite(task.eligibleOwnedCount)
+        ? task.eligibleOwnedCount
+        : null;
+  const picked = typeof task.pickedCount === "number" ? task.pickedCount : 0;
   if (done) {
+    if (eligible === 0 && picked === 0) {
+      return "Done (0 eligible cards today)";
+    }
+    if (eligible !== null && picked > 0 && picked < required && picked >= eligible) {
+      return `Done (${picked}/${eligible} max owned placed)`;
+    }
     return `Picked today (${required}/${required})`;
   }
-  if (typeof task.pickedCount === "number" && task.pickedCount > 0 && task.pickedCount < required) {
-    return `${task.pickedCount}/${required} picked today`;
+  if (picked > 0 && picked < required) {
+    return eligible !== null && eligible < required
+      ? `${picked}/${eligible} eligible owned picked today`
+      : `${picked}/${required} picked today`;
   }
   return defaultSub;
 }
@@ -235,11 +269,47 @@ export function buildDailyChecklistItems(args: {
   shopStatus: SetShopStatus | null;
   pickerMissions: PickerMissionsByMode;
   manualState?: DailyManualCompletionState | null;
+  adventStatus?: AdventCalendarStatus | null;
+  eligibleOwnedByTaskKey?: Record<string, number>;
   nowMs?: number;
 }): DailyChecklistItem[] {
-  const resetMs = lastDailyResetMs(args.nowMs);
+  const nowMs = args.nowMs ?? Date.now();
+  const resetMs = lastDailyResetMs(nowMs);
   const manualMap = resolveManualCompletions(args.manualState, resetMs);
   const items: DailyChecklistItem[] = [];
+  const nowDate = new Date(nowMs);
+  const inDecWindow =
+    (nowDate.getUTCMonth() === 11 && nowDate.getUTCDate() >= 1 && nowDate.getUTCDate() <= 24) ||
+    Boolean(args.adventStatus?.activeInDecember);
+  const adventFresh = Boolean(args.adventStatus && args.adventStatus.scannedAt >= resetMs);
+
+  if (inDecWindow) {
+    const setAdvDone = adventFresh && args.adventStatus?.setClaimedToday === true;
+    const setAdvKnown = adventFresh && typeof args.adventStatus?.setClaimedToday === "boolean";
+    items.push(
+      applyManualOverride(
+        {
+          id: "set_advent_calendar",
+          mode: "set",
+          modeBadge: "SET",
+          title: "Set Advent Calendar",
+          sub: setAdvDone
+            ? "Door opened today"
+            : args.adventStatus?.setDayLabel
+              ? `${args.adventStatus.setDayLabel} • Open before midnight`
+              : "Claim today's Set Packs / Essence / Gems door (future days locked by Sorare)",
+          autoDone: setAdvDone,
+          known: setAdvKnown,
+          url: "https://sorare.com/nba/series/play",
+          tab: "lineups",
+          subTab: "daily",
+          panelBtnLabel: "Advent",
+          panelBtnTitle: "Open Set Daily Play & Advent reminder",
+        },
+        manualMap,
+      ),
+    );
+  }
 
   const setSnap = args.pickerMissions.set;
   const setFresh = Boolean(setSnap && setSnap.scannedAt >= resetMs);
@@ -320,7 +390,8 @@ export function buildDailyChecklistItems(args: {
   const setPickerBackupDone = Boolean(setPickerBackupMission && isDailyMissionDone(setPickerBackupMission));
   if (setPickers.length > 0) {
     for (const t of setPickers) {
-      const done = isPickerTaskDone(t) || setPickerBackupDone;
+      const eligOverride = args.eligibleOwnedByTaskKey?.[t.slug] ?? args.eligibleOwnedByTaskKey?.[t.title];
+      const done = isPickerTaskDone(t, eligOverride) || setPickerBackupDone;
       const id = `set_task_${t.slug || t.title}`;
       items.push(
         applyManualOverride(
@@ -333,9 +404,16 @@ export function buildDailyChecklistItems(args: {
               t,
               done,
               `${t.picks || 1} pick • Beat L10 + 7 & 20+ pts`,
+              eligOverride,
             ),
             autoDone: done,
-            known: Boolean(t.state || typeof t.pickedCount === "number" || typeof t.submitted === "boolean" || setPickerBackupMission),
+            known: Boolean(
+              t.state ||
+                typeof t.pickedCount === "number" ||
+                typeof t.submitted === "boolean" ||
+                typeof eligOverride === "number" ||
+                setPickerBackupMission,
+            ),
             url: "https://sorare.com/nba/series/play?missions=play",
             tab: "lineups",
             subTab: "daily",
@@ -394,6 +472,34 @@ export function buildDailyChecklistItems(args: {
     );
   }
 
+  if (inDecWindow) {
+    const proAdvDone = adventFresh && args.adventStatus?.proClaimedToday === true;
+    const proAdvKnown = adventFresh && typeof args.adventStatus?.proClaimedToday === "boolean";
+    items.push(
+      applyManualOverride(
+        {
+          id: "pro_advent_calendar",
+          mode: "pro",
+          modeBadge: "PRO",
+          title: "Pro Advent Calendar",
+          sub: proAdvDone
+            ? "Door opened today"
+            : args.adventStatus?.proDayLabel
+              ? `${args.adventStatus.proDayLabel} • Open before midnight`
+              : "Claim today's Pro Essence / XP / Clue / Credit door (future days locked by Sorare)",
+          autoDone: proAdvDone,
+          known: proAdvKnown,
+          url: "https://sorare.com/nba/play",
+          tab: "lineups",
+          subTab: "daily",
+          panelBtnLabel: "Advent",
+          panelBtnTitle: "Open Pro Daily Play & Advent reminder",
+        },
+        manualMap,
+      ),
+    );
+  }
+
   // 5. Pro Daily Pickers (Limited+)
   const proSnap = args.pickerMissions.pro;
   const proFresh = Boolean(proSnap && proSnap.scannedAt >= resetMs);
@@ -402,7 +508,8 @@ export function buildDailyChecklistItems(args: {
   );
   if (proPickers.length > 0) {
     for (const t of proPickers) {
-      const done = isPickerTaskDone(t);
+      const eligOverride = args.eligibleOwnedByTaskKey?.[t.slug] ?? args.eligibleOwnedByTaskKey?.[t.title];
+      const done = isPickerTaskDone(t, eligOverride);
       items.push(
         applyManualOverride(
           {
@@ -410,12 +517,17 @@ export function buildDailyChecklistItems(args: {
             mode: "pro",
             modeBadge: "PRO",
             title: t.title || "Pro Daily Picker",
-            sub: formatPickerSubtitle(t, done, `${t.picks || 3} picks • Limited`),
+            sub: formatPickerSubtitle(t, done, `${t.picks || 3} picks • Limited`, eligOverride),
             autoDone: done,
-            known: Boolean(t.state || typeof t.pickedCount === "number" || typeof t.submitted === "boolean"),
+            known: Boolean(
+              t.state ||
+                typeof t.pickedCount === "number" ||
+                typeof t.submitted === "boolean" ||
+                typeof eligOverride === "number",
+            ),
             url: "https://sorare.com/nba/play/missions/play/limited",
             tab: "lineups",
-            subTab: "overview",
+            subTab: "daily",
             panelBtnLabel: "Picks",
             panelBtnTitle: "Open Pro Daily Play suggestions in the Side Panel",
           },
@@ -437,7 +549,7 @@ export function buildDailyChecklistItems(args: {
           known: false,
           url: "https://sorare.com/nba/play/missions/play/limited",
           tab: "lineups",
-          subTab: "overview",
+          subTab: "daily",
           panelBtnLabel: "Picks",
           panelBtnTitle: "Open Pro Daily Play suggestions in the Side Panel",
         },
@@ -464,7 +576,7 @@ export function buildDailyChecklistItems(args: {
           known: true,
           url: "https://sorare.com/nba/play/missions/play/limited",
           tab: "lineups",
-          subTab: "overview",
+          subTab: "daily",
           panelBtnLabel: "Pro",
           panelBtnTitle: "Open Pro Lineups & Daily Play in the Side Panel",
         },

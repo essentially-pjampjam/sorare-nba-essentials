@@ -37,9 +37,13 @@ function makeCommonCard(slug: string, extra: Partial<GalleryCard> = {}): Gallery
 }
 
 describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap plan)", () => {
-  it("ranks Legendary > Holo > Shiny > Standard and derives Set slug", () => {
-    expect(editionRank(makeCommonCard("a", { cardEditionName: "divination_legendary_base" }))).toBe(4);
+  it("ranks Legendary > Full Art / +20% Special > Four Suits > Holo > Shiny > Standard and derives Set slug", () => {
+    expect(editionRank(makeCommonCard("a", { cardEditionName: "divination_legendary_base" }))).toBe(6);
     expect(editionLabel(makeCommonCard("a", { cardEditionName: "divination_legendary_base" }))).toBe("Legendary");
+    expect(editionRank(makeCommonCard("f", { cardEditionName: "FULL_ART", powerMultiplier: 1.2 }))).toBe(5);
+    expect(editionLabel(makeCommonCard("f", { cardEditionName: "FULL_ART", powerMultiplier: 1.2 }))).toBe("Full Art");
+    expect(editionRank(makeCommonCard("w", { cardEditionName: null, powerMultiplier: 1.2 }))).toBe(5);
+    expect(editionRank(makeCommonCard("s", { cardEditionName: "divination_shiny_four_suits", powerMultiplier: 1.15 }))).toBe(4);
     expect(editionRank(makeCommonCard("b", { cardEditionName: "divination_holo_base" }))).toBe(3);
     expect(editionRank(makeCommonCard("c", { cardEditionName: "divination_shiny_base" }))).toBe(2);
     expect(editionRank(makeCommonCard("d", { cardEditionName: "divination_standard_base" }))).toBe(1);
@@ -220,5 +224,279 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     expect(groups[0].cards[2].action).toBe("hold");
     expect(groups[0].cards[2].reason).toMatch(/<= 20E scrap trap/i);
     expect(buildScrapHelperPlan(groups).totalCards).toBe(0);
+  });
+
+  it("supports keep_one_best and keep_boosted_only Set keep strategies while preserving at least 1 copy per player", () => {
+    const threeMixed: GalleryCard[] = [
+      makeCommonCard("p1-shiny", {
+        playerSlug: "player-one",
+        playerName: "Player One",
+        rarity: "common",
+        powerMultiplier: 1.05,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      makeCommonCard("p1-std-a", {
+        playerSlug: "player-one",
+        playerName: "Player One",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      makeCommonCard("p1-std-b", {
+        playerSlug: "player-one",
+        playerName: "Player One",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      // Second player ONLY owns Standard unboosted copies: must STILL keep 1 copy to avoid losing the player
+      makeCommonCard("p2-std-a", {
+        playerSlug: "player-two",
+        playerName: "Player Two",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+      makeCommonCard("p2-std-b", {
+        playerSlug: "player-two",
+        playerName: "Player Two",
+        rarity: "common",
+        powerMultiplier: 1.0,
+        starCost: 2.0,
+        l10: 18,
+      }),
+    ];
+
+    const keepOne = buildDuplicateAdvice(threeMixed, {
+      keepStrategy: "keep_one_best",
+    });
+    const p1KeepOne = keepOne.find((g) => g.playerSlug === "player-one")!;
+    expect(p1KeepOne.cards.filter((c) => c.action === "keep").map((c) => c.card.slug)).toEqual([
+      "p1-shiny",
+    ]);
+    expect(p1KeepOne.cards.filter((c) => c.action === "scrap")).toHaveLength(2);
+
+    const boostedOnly = buildDuplicateAdvice(threeMixed, {
+      keepStrategy: "keep_boosted_only",
+    });
+    const p1Boosted = boostedOnly.find((g) => g.playerSlug === "player-one")!;
+    expect(p1Boosted.cards.filter((c) => c.action === "keep").map((c) => c.card.slug)).toEqual([
+      "p1-shiny",
+    ]);
+    expect(p1Boosted.cards.filter((c) => c.action === "scrap")).toHaveLength(2);
+
+    const p2Boosted = boostedOnly.find((g) => g.playerSlug === "player-two")!;
+    expect(p2Boosted.cards.filter((c) => c.action === "keep")).toHaveLength(1);
+    expect(p2Boosted.cards.filter((c) => c.action === "scrap")).toHaveLength(1);
+  });
+
+  it("protects injured DNP-tier superstars (e.g. Paolo Banchero at 1★ / 5E) from scrapping across ALL keep strategies unless explicitly opted out", () => {
+    const bancheroCards: GalleryCard[] = [
+      makeCommonCard("paolo-shiny", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_shiny_base",
+        powerMultiplier: 1.05,
+      }),
+      makeCommonCard("paolo-std-1", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+      makeCommonCard("paolo-std-2", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+      makeCommonCard("paolo-std-3", {
+        playerSlug: "paolo-banchero",
+        playerName: "Paolo Banchero",
+        gameplayTier: "DNP",
+        starCost: 1,
+        starSource: "live",
+        l10: 44.5,
+        l5: 44.5,
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+    ];
+
+    for (const keepStrategy of ["smart_default", "keep_one_best", "keep_boosted_only"] as const) {
+      // Even with empty injuriesByName, live DNP + L10=44.5 detects the temporary tier drop
+      const groups = buildDuplicateAdvice(bancheroCards, { keepStrategy });
+      expect(groups).toHaveLength(1);
+      expect(groups[0].depressedTier).toMatchObject({
+        liveStars: 1,
+        healthyStars: 4.5,
+        liveEssence: 5,
+        healthyEssence: 4500,
+      });
+      expect(groups[0].extras).toBe(0);
+      expect(groups[0].held).toBeGreaterThanOrEqual(1);
+      expect(groups[0].cards.every((c) => c.action === "keep" || c.action === "hold")).toBe(true);
+      expect(buildScrapHelperPlan(groups).totalCards).toBe(0);
+    }
+
+    const optedOut = buildDuplicateAdvice(bancheroCards, {
+      keepStrategy: "keep_one_best",
+      protectInjuredAndDepressed: false,
+    });
+    expect(optedOut[0].extras).toBe(3);
+    expect(buildScrapHelperPlan(optedOut).totalCards).toBe(3);
+  });
+
+  it("prioritizes +20% Prophecy / Holo Eclipse over +10% Holo and holds high-tier specials against scrap", () => {
+    const cards = [
+      makeCommonCard("franz-holo-10", {
+        playerSlug: "franz-wagner",
+        playerName: "Franz Wagner",
+        cardEditionName: "divination_holo_base",
+        powerMultiplier: 1.1,
+      }),
+      makeCommonCard("franz-prophecy-20", {
+        playerSlug: "franz-wagner",
+        playerName: "Franz Wagner",
+        cardEditionName: null,
+        powerMultiplier: 1.2,
+      }),
+      makeCommonCard("franz-std", {
+        playerSlug: "franz-wagner",
+        playerName: "Franz Wagner",
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+    ];
+
+    for (const keepStrategy of ["smart_default", "keep_one_best", "keep_boosted_only"] as const) {
+      const groups = buildDuplicateAdvice(cards, {
+        keepStrategy,
+        exactScrapBySlug: { "franz-prophecy-20": 8900, "franz-holo-10": 630, "franz-std": 420 },
+      });
+      expect(groups).toHaveLength(1);
+      // Sorted highest boost first: +20% Prophecy -> +10% Holo -> +0% Standard
+      expect(groups[0].cards[0].card.slug).toBe("franz-prophecy-20");
+      expect(groups[0].cards[0].action).not.toBe("scrap");
+      const plan = buildScrapHelperPlan(groups);
+      expect(plan.targets.some((t) => t.cardSlugs.includes("franz-prophecy-20"))).toBe(false);
+    }
+  });
+
+  it("protects live divination_shiny_variant_1 (Four Suits +15%) and divination_holo_variant_2 (Action Shot +20%) while allowing 2000E Standard 4★ extras to scrap", () => {
+    const diabateCards = [
+      makeCommonCard("diabate-holo-base", {
+        playerSlug: "moussa-diabate",
+        playerName: "Moussa Diabate",
+        cardEditionName: "divination_holo_base",
+        skinEdition: { skin: "HOLO", skinName: "Holo", variant: "BASE", variantName: null, bonus: 1.1 },
+        powerMultiplier: 1.1,
+        pictureUrl: "https://assets.sorare.com/cardsamplepicture/aaaa1111-1111-4111-8111-111111111111/picture/tinified.png",
+      }),
+      makeCommonCard("diabate-four-suits-15", {
+        playerSlug: "moussa-diabate",
+        playerName: "Moussa Diabate",
+        cardEditionName: "divination_shiny_variant_1",
+        skinEdition: { skin: "SHINY", skinName: "Shiny", variant: "VARIANT_1", variantName: "Four Suits", bonus: 1.15 },
+        powerMultiplier: 1.15,
+        pictureUrl: "https://assets.sorare.com/cardsamplepicture/bbbb2222-2222-4222-8222-222222222222/picture/tinified.png",
+      }),
+      makeCommonCard("diabate-std-1", {
+        playerSlug: "moussa-diabate",
+        playerName: "Moussa Diabate",
+        cardEditionName: "divination_standard_base",
+        skinEdition: { skin: "STANDARD", skinName: "Standard", variant: "BASE", variantName: null, bonus: 1 },
+        powerMultiplier: 1,
+        pictureUrl: "https://assets.sorare.com/cardsamplepicture/cccc3333-3333-4333-8333-333333333333/picture/tinified.png",
+      }),
+    ];
+    expect(editionRank(diabateCards[1])).toBe(4);
+    expect(editionLabel(diabateCards[1])).toBe("Four Suits");
+
+    // Even under keep_one_best, keep_boosted_only, or tight scrapExcessShinyCap, +15% Four Suits (rank 4) MUST be kept!
+    for (const opts of [
+      { keepStrategy: "keep_one_best" as const },
+      { keepStrategy: "keep_boosted_only" as const },
+      {
+        keepStrategy: "smart_default" as const,
+        keepPerPlayer: 1,
+        countSpecialEditionsTowardKeep: true,
+        scrapExcessShinyCap: 1,
+      },
+    ]) {
+      const groups = buildDuplicateAdvice(diabateCards, opts);
+      const bySlug = new Map(groups[0].cards.map((a) => [a.card.slug, a.action]));
+      expect(bySlug.get("diabate-four-suits-15")).toBe("keep");
+      expect(bySlug.get("diabate-holo-base")).toBe("keep");
+      expect(bySlug.get("diabate-std-1")).toBe("scrap");
+      const plan = buildScrapHelperPlan(groups);
+      expect(plan.targets[0]?.cardSlugs).toEqual(["diabate-std-1"]);
+      expect(plan.targets[0]?.pictureUuids).toEqual(["cccc3333-3333-4333-8333-333333333333"]);
+    }
+
+    // Franz Wagner live divination_holo_variant_2 -> rank 5, "Action Shot"
+    const wagnerVar2 = makeCommonCard("wagner-action-20", {
+      cardEditionName: "divination_holo_variant_2",
+      skinEdition: { skin: "HOLO", skinName: "Holo", variant: "VARIANT_2", variantName: "Action Shot", bonus: 1.2 },
+      powerMultiplier: 1.2,
+    });
+    expect(editionRank(wagnerVar2)).toBe(5);
+    expect(editionLabel(wagnerVar2)).toBe("Action Shot");
+
+    // Plain Standard 4★ duplicates with exactScrap >= 2000E remain scrappable (never misheld as "+20% special").
+    const stdStars = [
+      makeCommonCard("star-std-1", { starCost: 4, l10: 37, playerAge: 28 }),
+      makeCommonCard("star-std-2", { starCost: 4, l10: 37, playerAge: 28 }),
+    ];
+    const starGroups = buildDuplicateAdvice(stdStars, {
+      keepPerPlayer: 1,
+      exactScrapBySlug: { "star-std-1": 2000, "star-std-2": 2000 },
+    });
+    expect(starGroups[0].cards.map((a) => a.action)).toEqual(["keep", "scrap"]);
+
+    // In-Season Pro Limited duplicates carrying XP/In-Season power bonuses (1.09 / 1.12)
+    // must keep editionRank 1 and remain eligible to Sell (never blocked as Shiny/Holo).
+    const proLimitedDupes: GalleryCard[] = [
+      makeCommonCard("pro-lim-1", {
+        rarity: "limited",
+        cardEditionName: "classic",
+        powerMultiplier: 1.12,
+        playerSlug: "pro-star",
+        playerName: "Pro Star",
+        lowestAskCents: 1800,
+      }),
+      makeCommonCard("pro-lim-2", {
+        rarity: "limited",
+        cardEditionName: "classic",
+        powerMultiplier: 1.09,
+        playerSlug: "pro-star",
+        playerName: "Pro Star",
+        lowestAskCents: 1800,
+      }),
+    ];
+    expect(editionRank(proLimitedDupes[0])).toBe(1);
+    expect(editionRank(proLimitedDupes[1])).toBe(1);
+    expect(editionLabel(proLimitedDupes[0])).toBe("Standard");
+    const proGroups = buildDuplicateAdvice(proLimitedDupes, { keepPerPlayer: 1 });
+    expect(proGroups[0].cards.map((a) => a.action)).toEqual(["keep", "sell"]);
   });
 });

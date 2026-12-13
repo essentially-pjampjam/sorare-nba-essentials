@@ -8,7 +8,7 @@ import {
   lineupStdDev,
   probabilityAtLeast,
 } from "./entryEvMath";
-import { computePerGamePeakMultiplier } from "./vegasMath";
+import { computePerGamePeakMultiplier, peakSlateCvFactor } from "./vegasMath";
 import type {
   BargainListing,
   NbaPosition,
@@ -274,6 +274,8 @@ export interface AutoBuildOptions {
   avgMinutesByName?: Record<string, number>;
   /** Optional teammate-OUT usage boost pct per NBA team slug (auto-derived if omitted). */
   usageBoostPctByTeam?: Record<string, number>;
+  /** True for single-game modes (Set Solo / Set Squad) where only 1 game counts per card. */
+  singleGameScoring?: boolean;
   /** Live Instant Buy / auction listings for buy-target notes. */
   marketListings?: BargainListing[];
   targets?: {
@@ -526,6 +528,27 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+function computeCardCv(args: {
+  l10: number | null;
+  avgMinutes: number | null;
+  staleZeroProjActiveForm?: boolean;
+  injuryStatus: InjuryStatus;
+  context: SlateContext;
+  gamesInSlate: number;
+}): number {
+  const { l10, avgMinutes, staleZeroProjActiveForm, injuryStatus, context, gamesInSlate } = args;
+  let cv = BASE_PLAYER_CV;
+  if ((l10 ?? 0) < 15) cv += 0.1;
+  if (avgMinutes !== null && avgMinutes >= 32) cv -= 0.04;
+  else if (avgMinutes !== null && avgMinutes > 0 && avgMinutes < 18) cv += 0.07;
+  if (staleZeroProjActiveForm) cv += 0.15;
+  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
+  if (context.backToBack) cv += 0.05;
+  if (context.blowout) cv += 0.05;
+  cv *= peakSlateCvFactor(gamesInSlate);
+  return Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
+}
+
 function buildCardAnalytics(args: {
   card: GalleryCard;
   effectiveScore: number;
@@ -539,6 +562,8 @@ function buildCardAnalytics(args: {
   avgMinutes?: number | null;
   usageBoostPct?: number;
   minutesHaircutApplied?: boolean;
+  dvpDeltaPct?: number;
+  floorEdgeMult?: number;
 }): Pick<
   EvaluatedLineupCard,
   "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
@@ -556,6 +581,8 @@ function buildCardAnalytics(args: {
     avgMinutes = null,
     usageBoostPct = 0,
     minutesHaircutApplied = false,
+    dvpDeltaPct = 0,
+    floorEdgeMult = 1,
   } = args;
   const riskTags: string[] = [];
   const upsideTags: string[] = [];
@@ -577,9 +604,18 @@ function buildCardAnalytics(args: {
   if (minutesHaircutApplied && avgMinutes !== null) {
     riskTags.push(`Low MPG (${avgMinutes.toFixed(0)}m)`);
   }
+  if (dvpDeltaPct <= -0.015 && !noGame) {
+    riskTags.push(`DvP ${(dvpDeltaPct * 100).toFixed(1)}%`);
+  }
   if (gamesInSlate >= 2) upsideTags.push(`${gamesInSlate}G slate`);
   if (context.impliedTeamTotal !== null && context.impliedTeamTotal > LEAGUE_AVG_TEAM_TOTAL + 6) {
     upsideTags.push(`High implied team total (${context.impliedTeamTotal.toFixed(1)})`);
+  }
+  if (dvpDeltaPct >= 0.015 && !noGame) {
+    upsideTags.push(`DvP +${(dvpDeltaPct * 100).toFixed(1)}%`);
+  }
+  if (floorEdgeMult >= 1.004 && !noGame) {
+    upsideTags.push("Floor Edge");
   }
   if (avgMinutes !== null && avgMinutes >= 32 && !noGame) {
     upsideTags.push(`Starter ${Math.round(avgMinutes)}m`);
@@ -589,16 +625,14 @@ function buildCardAnalytics(args: {
   }
   if (l5 !== null && l10 !== null && l10 > 0 && l5 >= l10 * 1.15) upsideTags.push("Hot form (L5 > L10)");
 
-  // Bench / low-minute players swing more; heavy-minute starters (32+ MPG) hold steadier floors.
-  let cv = BASE_PLAYER_CV;
-  if ((l10 ?? 0) < 15) cv += 0.1;
-  if (avgMinutes !== null && avgMinutes >= 32) cv -= 0.04;
-  else if (avgMinutes !== null && avgMinutes > 0 && avgMinutes < 18) cv += 0.07;
-  if (staleZeroProjActiveForm) cv += 0.15;
-  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
-  if (context.backToBack) cv += 0.05;
-  if (context.blowout) cv += 0.05;
-  cv = Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
+  const cv = computeCardCv({
+    l10,
+    avgMinutes,
+    staleZeroProjActiveForm,
+    injuryStatus,
+    context,
+    gamesInSlate,
+  });
 
   let p10Floor = 0;
   let p50Median = 0;
@@ -675,6 +709,7 @@ export function evaluateCardForLineup(
   extra?: {
     avgMinutesByName?: Record<string, number>;
     usageBoostPctByTeam?: Record<string, number>;
+    singleGameScoring?: boolean;
   },
 ): EvaluatedLineupCard {
   const normName = normalizePlayerName(card.playerName);
@@ -683,6 +718,11 @@ export function evaluateCardForLineup(
   const hasSchedule = Object.keys(gamesPerTeam).length > 0;
   // With a known schedule, a player without a team (free agent) has no game.
   const gamesInSlate = hasSchedule ? (card.teamSlug ? (gamesPerTeam[card.teamSlug] ?? 0) : 0) : 1;
+  const effectiveGamesForPeak = extra?.singleGameScoring
+    ? gamesInSlate > 0
+      ? 1
+      : 0
+    : gamesInSlate;
 
   const rawClassic =
     typeof card.sorareClassicProjected === "number" && Number.isFinite(card.sorareClassicProjected)
@@ -701,7 +741,10 @@ export function evaluateCardForLineup(
   const sched = card.teamSlug ? scheduleByTeam?.[card.teamSlug] : undefined;
   const context = slateContextAdjustments(sched);
   const usePerGameOrderStats =
-    hasSchedule && Array.isArray(sched?.gameContexts) && sched.gameContexts.length > 0;
+    !extra?.singleGameScoring &&
+    hasSchedule &&
+    Array.isArray(sched?.gameContexts) &&
+    sched!.gameContexts!.length > 0;
   const peakMult = usePerGameOrderStats
     ? computePerGamePeakMultiplier(sched!.gameContexts!, {
         leagueAvgTotal: LEAGUE_AVG_TEAM_TOTAL,
@@ -712,7 +755,7 @@ export function evaluateCardForLineup(
         cv: BASE_PLAYER_CV,
       })
     : hasSchedule
-      ? slatePeakMultiplier(gamesInSlate)
+      ? slatePeakMultiplier(effectiveGamesForPeak)
       : 1;
   const avgAdjL10 = l10 !== null ? l10 * peakMult : null;
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
@@ -767,14 +810,16 @@ export function evaluateCardForLineup(
       baseProjection =
         custom !== null ? custom * peakMult : blended;
       break;
+    case "pjampjam_ref":
     case "blended_smart":
     default:
       baseProjection = blended;
       break;
   }
 
+  const isSmartModel = projectionSource === "pjampjam_ref" || projectionSource === "blended_smart";
   const mult =
-    projectionSource === "blended_smart" || projectionSource === "custom_csv"
+    isSmartModel || projectionSource === "custom_csv"
       ? injuryFactor(injuryStatus)
       : injuryStatus === "OUT"
         ? 0
@@ -795,9 +840,26 @@ export function evaluateCardForLineup(
   let minutesMult = 1;
   let minutesHaircutApplied = false;
   let usageBoostPct = 0;
+  let dvpDeltaPct = 0;
+  let floorEdgeMult = 1;
+  let pjampjamEdgeMult = 1;
 
-  if (projectionSource === "blended_smart" && injuryAdjustedBase > 0) {
-    if (avgMinutes !== null && avgMinutes >= 32) {
+  if (isSmartModel && injuryAdjustedBase > 0) {
+    if (projectionSource === "pjampjam_ref") {
+      if (avgMinutes !== null && avgMinutes >= 33) {
+        minutesMult = 1.03;
+      } else if (avgMinutes !== null && avgMinutes >= 28) {
+        minutesMult = 1.015;
+      } else if (
+        avgMinutes !== null &&
+        avgMinutes > 0 &&
+        avgMinutes < 18 &&
+        !(sorareProj !== null && l10 !== null && l10 > 0 && sorareProj >= l10 * 1.2)
+      ) {
+        minutesMult = 0.92;
+        minutesHaircutApplied = true;
+      }
+    } else if (avgMinutes !== null && avgMinutes >= 32) {
       minutesMult = 1.02;
     } else if (
       avgMinutes !== null &&
@@ -822,6 +884,48 @@ export function evaluateCardForLineup(
     ) {
       usageBoostPct = teamBoost;
     }
+
+    if (projectionSource === "pjampjam_ref") {
+      // 1. Positional DvP matchup adjustment from schedule
+      if (sched?.dvpByPos) {
+        const posTags = card.positions
+          .map((p) =>
+            p === "basketball_guard" ? "G" : p === "basketball_forward" ? "F" : "C",
+          ) as Array<"G" | "F" | "C">;
+        const relevantTags = posTags.length > 0 ? posTags : (["F"] as const);
+        let sumDvp = 0;
+        let cntDvp = 0;
+        for (const tag of relevantTags) {
+          const rating = sched.dvpByPos[tag];
+          if (!rating) continue;
+          cntDvp += 1;
+          if (rating === "EASY") sumDvp += 0.035;
+          else if (rating === "TOUGH") sumDvp -= 0.035;
+        }
+        if (cntDvp > 0) dvpDeltaPct = sumDvp / cntDvp;
+      }
+
+      // 2. Recent momentum (L5 vs L10) when L10 sample is meaningful
+      let momentumDelta = 0;
+      if (l10 !== null && l10 >= 12 && l5 !== null) {
+        if (l5 >= l10 * 1.15) momentumDelta = 0.025;
+        else if (l5 <= l10 * 0.85) momentumDelta = -0.025;
+      }
+
+      // 3. Safer-floor certainty-equivalent tilt (rewards steady 3G-4G starters slightly over volatile 1G/GTD)
+      const cardCv = computeCardCv({
+        l10,
+        avgMinutes,
+        staleZeroProjActiveForm: isStaleZeroWithActiveForm && !noGame,
+        injuryStatus,
+        context,
+        gamesInSlate: effectiveGamesForPeak,
+      });
+      floorEdgeMult = Math.max(0.96, Math.min(1.02, 1 - 0.15 * (cardCv - 0.28)));
+
+      const rawCombined = (1 + dvpDeltaPct + momentumDelta) * floorEdgeMult;
+      pjampjamEdgeMult = Math.max(0.88, Math.min(1.12, rawCombined));
+    }
   }
 
   const effectiveScore =
@@ -830,12 +934,13 @@ export function evaluateCardForLineup(
     appliedVegasMult *
     appliedRestMult *
     minutesMult *
-    (1 + usageBoostPct);
+    (1 + usageBoostPct) *
+    pjampjamEdgeMult;
   const analytics = buildCardAnalytics({
     card,
     effectiveScore,
     injuryStatus,
-    gamesInSlate,
+    gamesInSlate: effectiveGamesForPeak,
     noGame,
     staleZeroProjActiveForm: isStaleZeroWithActiveForm && !noGame,
     context,
@@ -844,6 +949,8 @@ export function evaluateCardForLineup(
     avgMinutes,
     usageBoostPct,
     minutesHaircutApplied,
+    dvpDeltaPct,
+    floorEdgeMult,
   });
 
   return {
@@ -1087,6 +1194,7 @@ export function generateTopLineups(
   const evalExtra = {
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam: effectiveUsageBoostByTeam,
+    singleGameScoring: options.singleGameScoring,
   };
   const evaluatedPool = cards
     .filter((card) => {
@@ -1665,6 +1773,7 @@ const RECOMMENDATION_CONTESTS: Array<{
   { format: "champion_16", scope: "classic", label: "Classic Champion 16★", minInSeasonCards: 0 },
   { format: "arena_contender_12", scope: "arena", label: "Arena Room Contender 11★", minInSeasonCards: 0 },
   { format: "arena_champion_15", scope: "arena", label: "Arena Room Champion 16★", minInSeasonCards: 0 },
+  { format: "uncapped", scope: "arena", label: "Arena Room Uncapped", minInSeasonCards: 0 },
 ];
 
 /**
@@ -1709,14 +1818,10 @@ export function recommendBestFormat(
       fallbackTop20: targets.tier1Target,
       fallbackPodium: targets.podiumTarget,
     });
-    const sd = top
-      ? lineupStdDev(
-          top.slots.map((s) => ({
-            projectedScore: s.slotScore,
-            teamSlug: s.evaluated.card.teamSlug,
-          })),
-        )
-      : 0;
+    const sd =
+      top && typeof top.stdDev === "number" && Number.isFinite(top.stdDev) && top.stdDev > 0
+        ? top.stdDev
+        : 0;
     const ev = evaluateContestEv(top ? top.totalScore : null, sd, thresholds);
     const tierEv =
       top && bm?.rewardTiers?.length
@@ -4215,4 +4320,135 @@ export function getCompetitionEntryLimit(query: CompetitionEntryLimitQuery): num
   if (query.seasonScope === "in_season") return COMPETITION_ENTRY_LIMITS.proInSeasonMaxEntries;
   const byRarity: Partial<Record<CardRarity, number>> = COMPETITION_ENTRY_LIMITS.proClassicMaxEntriesByRarity;
   return byRarity[query.rarity] ?? 1;
+}
+
+export interface OmittedCardReason {
+  playerSlug: string;
+  playerName: string;
+  rarity: CardRarity;
+  starCost: number;
+  projectedPts: number;
+  l10: number | null;
+  reason: string;
+}
+
+/**
+ * Explains why notable non-selected cards were left out of a generated lineup
+ * (helps managers spot 0G DNP/inactive flags, sealed cards, star-cap tightness, or team caps).
+ */
+export function explainOmittedLineupCards(
+  allCards: GalleryCard[],
+  chosenCardSlugs: string[],
+  options: {
+    rarityFilter: CardRarity | "all";
+    allowCrossRarityUnique?: boolean;
+    format: LineupFormat;
+    gamesPerTeam: Record<string, number>;
+    injuriesByName: Record<string, InjuryReportEntry>;
+    excludeOut: boolean;
+    excludeQuestionable?: boolean;
+    inSeasonOnly?: boolean;
+    excludedCardSlugs?: string[];
+    disjointUsedPlayerSlugs?: Set<string>;
+    chosenTeamCounts?: Record<string, number>;
+    remainingStarHeadroom?: number;
+    lowestChosenScore?: number;
+    maxItems?: number;
+  },
+): OmittedCardReason[] {
+  const chosenSlugSet = new Set(chosenCardSlugs);
+  const chosenPlayerSet = new Set(
+    allCards.filter((c) => chosenSlugSet.has(c.slug)).map((c) => c.playerSlug),
+  );
+  const excludedSet = new Set(options.excludedCardSlugs ?? []);
+  const teamCounts = options.chosenTeamCounts ?? {};
+  const maxPerTeam = 4;
+  const hasSchedule = Object.keys(options.gamesPerTeam).length > 0;
+  const customMap = new Map<string, number>();
+
+  const bestByPlayer = new Map<string, GalleryCard>();
+  for (const card of allCards) {
+    if (chosenSlugSet.has(card.slug)) continue;
+    const prev = bestByPlayer.get(card.playerSlug);
+    if (!prev || (card.l10 ?? 0) > (prev.l10 ?? 0)) {
+      bestByPlayer.set(card.playerSlug, card);
+    }
+  }
+
+  const out: OmittedCardReason[] = [];
+  for (const card of bestByPlayer.values()) {
+    const ev = evaluateCardForLineup(
+      card,
+      "blended_smart",
+      customMap,
+      options.injuriesByName,
+      options.gamesPerTeam,
+    );
+    const stars = typeof card.starCost === "number" && card.starCost > 0 ? card.starCost : 2;
+    const l10 = card.l10 ?? null;
+    const refPts = Math.round((ev.effectiveScore > 0 ? ev.effectiveScore : (card.sorareClassicProjected ?? l10 ?? 0)) * 10) / 10;
+
+    let reason = "";
+    if (excludedSet.has(card.slug)) {
+      reason = "Manually excluded";
+    } else if (card.sealed) {
+      reason = "Sealed in Vault";
+    } else if (chosenPlayerSet.has(card.playerSlug)) {
+      reason = "Same player already used in lineup";
+    } else if (options.disjointUsedPlayerSlugs?.has(card.playerSlug)) {
+      reason = "Used in earlier lineup (No repeats ON)";
+    } else if (
+      options.rarityFilter !== "all" &&
+      card.rarity !== options.rarityFilter &&
+      !(options.allowCrossRarityUnique && options.rarityFilter === "super_rare" && card.rarity === "unique")
+    ) {
+      reason = `Rarity locked (${card.rarity.replace("_", " ")})`;
+    } else if (options.inSeasonOnly && !card.inSeasonEligible) {
+      reason = "Not In-Season eligible";
+    } else if (isInactiveThisSeason(card)) {
+      reason = "Inactive this season (0 NBA GP)";
+    } else if (options.excludeOut && ev.injuryStatus === "OUT") {
+      reason = "Skipped (OUT injury)";
+    } else if (
+      options.excludeQuestionable &&
+      (ev.injuryStatus === "QUESTIONABLE" ||
+        ev.injuryStatus === "DAY_TO_DAY" ||
+        ev.injuryStatus === "DOUBTFUL")
+    ) {
+      reason = `Skipped (${ev.injuryStatus})`;
+    } else if (hasSchedule && card.teamSlug && (options.gamesPerTeam[card.teamSlug] ?? 0) === 0) {
+      reason = "0 games in selected slate";
+    } else if (card.teamSlug && (teamCounts[card.teamSlug] ?? 0) >= maxPerTeam) {
+      reason = `Max ${maxPerTeam}/team limit reached`;
+    } else if (
+      typeof options.remainingStarHeadroom === "number" &&
+      stars > options.remainingStarHeadroom + 1e-6 &&
+      typeof options.lowestChosenScore === "number" &&
+      refPts >= options.lowestChosenScore
+    ) {
+      reason = `Star cap fit (${stars}★ couldn't fit remaining budget)`;
+    } else if (typeof options.lowestChosenScore === "number") {
+      const diff = Math.round((options.lowestChosenScore - refPts) * 10) / 10;
+      reason =
+        diff > 0
+          ? `Outscored by ${diff.toFixed(1)} pts (lower pts/★ fit)`
+          : "Outscored on star-cap efficiency";
+    } else {
+      reason = "Lower priority under lineup cap";
+    }
+
+    out.push({
+      playerSlug: card.playerSlug,
+      playerName: card.playerName,
+      rarity: card.rarity,
+      starCost: stars,
+      projectedPts: refPts,
+      l10,
+      reason,
+    });
+  }
+
+  return out
+    .sort((a, b) => (b.l10 ?? b.projectedPts) - (a.l10 ?? a.projectedPts))
+    .slice(0, Math.max(1, options.maxItems ?? 12));
 }

@@ -28,10 +28,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
+  normalizePlayerName,
   resolveSyncedLineupCardSlugs,
   type VaultAdviceContext,
   isInactiveThisSeason,
 } from "../../calculators/lineupOptimizerMath";
+import { detectDepressedStarTier } from "../../calculators/starRatings";
 import {
   evaluateSealCandidates,
   evaluateUnsealResealOpportunities,
@@ -987,6 +989,9 @@ export function GalleryTab({
           const isOnFire = formDelta !== null && formDelta >= 3.5;
           const isCold = formDelta !== null && formDelta <= -3.5;
           const tierShift = evaluateStarTierShift(c.l10, isInactiveThisSeason(c) ? null : c.l5);
+          const cardInjury = gallery?.injuriesByName?.[normalizePlayerName(c.playerName)];
+          const isInjured = Boolean(cardInjury && cardInjury.status !== "ACTIVE");
+          const depressedTier = detectDepressedStarTier(c, isInjured);
           const vaultAdvice = evaluateVaultVsSellRoi(c, vaultContext(c));
           const showVaultBadge =
             !c.inSeasonEligible &&
@@ -1010,9 +1015,11 @@ export function GalleryTab({
                     variant="row_badge"
                     est={c.starSource !== "live"}
                     title={
-                      c.starSource === "live"
-                        ? `${c.starCost}★ live star rating from Sorare`
-                        : `${c.starCost}★ estimated from L10 (Sorare rating not loaded)`
+                      depressedTier
+                        ? `${c.starCost}★ live Sorare rating (temporarily dropped from ~${depressedTier.healthyStars}★ L10 due to injury/DNP)`
+                        : c.starSource === "live"
+                          ? `${c.starCost}★ live star rating from Sorare`
+                          : `${c.starCost}★ estimated from L10 (Sorare rating not loaded)`
                     }
                   />
                 </div>
@@ -1034,6 +1041,14 @@ export function GalleryTab({
                       title="No NBA games this season: L10 / L5 are from last season, so he is left out of lineup suggestions."
                     >
                       No games this season
+                    </span>
+                  )}
+                  {depressedTier && (
+                    <span
+                      className="rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[9px] font-bold text-amber-200"
+                      title="Sorare temporarily drops injured players' live tier and Set scrap payout (e.g. 1★ / 5E) until they return. Hold duplicates until healthy."
+                    >
+                      Temp {depressedTier.liveStars}★ (norm ~{depressedTier.healthyStars}★)
                     </span>
                   )}
                   {isOnFire && (

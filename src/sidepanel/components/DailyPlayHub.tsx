@@ -119,6 +119,47 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
   const [strategy, setStrategy] = useState<PickStrategy>("best");
   const [ownership, setOwnership] = useState<OwnershipFilter>("owned");
 
+  useEffect(() => {
+    if (!gallery || !pool || specs.length === 0) return;
+    if (typeof chrome === "undefined" || !chrome.storage?.local) return;
+    const resetMs = lastResetMs(Date.now());
+    const ownedPool = [...gallery.cards, ...gallery.commonCards];
+    const countsByKey: Record<string, number> = {};
+    const snapTasks = snapshot && fresh ? filterPickerTasksForMode(snapshot.tasks, mode) : [];
+    for (const spec of specs) {
+      const cnt = buildDailyPickIdeas({
+        mission: spec,
+        strategy: "best",
+        ownership: "owned",
+        ownedCards: ownedPool,
+        extraPlayers: pool.rosterCards ?? [],
+        injuriesByName: gallery.injuriesByName,
+        slateTeamSlugs: pool.window.teamSlugs ?? [],
+        statsByName: pool.statsByName ?? {},
+        limit: 12,
+      }).length;
+      countsByKey[spec.id] = cnt;
+      countsByKey[spec.title] = cnt;
+      const matchingTask = snapTasks.find(
+        (t) => t.title.trim().toLowerCase() === spec.title.trim().toLowerCase(),
+      );
+      if (matchingTask?.slug) {
+        countsByKey[matchingTask.slug] = cnt;
+      }
+    }
+    const key = "jamassist_picker_eligible_v1";
+    chrome.storage.local.get(key, (raw) => {
+      const prev = raw?.[key] as
+        | { resetMs?: number; countsByKey?: Record<string, number> }
+        | undefined;
+      const merged =
+        prev && prev.resetMs === resetMs && prev.countsByKey
+          ? { ...prev.countsByKey, ...countsByKey }
+          : countsByKey;
+      void chrome.storage.local.set({ [key]: { resetMs, countsByKey: merged } });
+    });
+  }, [fresh, gallery, mode, pool, snapshot, specs]);
+
   const scan = () => {
     setScanBusy(true);
     setScanError(null);
@@ -245,6 +286,13 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
           <Chip key={o.id} active={ownership === o.id} label={o.label} onClick={() => setOwnership(o.id)} />
         ))}
       </div>
+      {gallery && ownership === "owned" && ideas.length < info.picks && (
+        <div className="mb-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] text-emerald-200">
+          {ideas.length === 0
+            ? `0 owned cards eligible for this ${info.title} slate (auto-marked complete in Dailies when no more picks can be placed).`
+            : `Only ${ideas.length} of ${info.picks} slots fillable from your current cards today; once placed, Dailies treats it as complete.`}
+        </div>
+      )}
 
       {!gallery ? (
         <div className="text-xs text-slate-400">Click Refresh above to load your cards for daily picks.</div>
@@ -308,6 +356,8 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
                         starCost: idea.card.starCost,
                         projectedPts: idea.expected,
                         teamSlug: idea.card.teamSlug,
+                        cardEdition: idea.card.cardEditionName ?? null,
+                        powerMultiplier: idea.card.powerMultiplier ?? null,
                       },
                     ])
                   }

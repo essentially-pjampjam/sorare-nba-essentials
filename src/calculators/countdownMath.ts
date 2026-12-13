@@ -1,4 +1,11 @@
-import type { CountdownSnapshot, So5FixtureSummary } from "../shared/types";
+import type {
+  CountdownSnapshot,
+  CraftChestRarity,
+  LiveCraftPromoEvent,
+  LiveCraftSnapshot,
+  Rarity,
+  So5FixtureSummary,
+} from "../shared/types";
 
 /**
  * Daily reset hour (UTC) for Sorare NBA daily content (Set daily packs, Daily Picker, missions).
@@ -61,4 +68,153 @@ export function formatCountdown(ms: number): string {
   if (hours > 0) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
   if (minutes > 0) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
   return `${seconds}s`;
+}
+
+const CHEST_RARITY_LABELS: Record<CraftChestRarity, string> = {
+  limited: "Limited",
+  rare: "Rare",
+  super_rare: "Super Rare",
+  unique: "Unique",
+  common: "Set",
+};
+
+const CHEST_RARITY_ORDER: readonly CraftChestRarity[] = [
+  "limited",
+  "rare",
+  "super_rare",
+  "unique",
+  "common",
+];
+
+export interface CraftEventCountdownInfo {
+  status: "upcoming" | "active" | "ended" | "ongoing";
+  label: string | null;
+  remainingMs: number | null;
+}
+
+/**
+ * Formats a promotional craft event or CardSet timer as a live countdown label
+ * (`Starts in Xd Yh` for upcoming events, `Xd Yh left` / `Xh Ym left` for active events).
+ */
+export function formatCraftEventCountdown(
+  event: Pick<LiveCraftPromoEvent, "startDate" | "endDate">,
+  nowMs: number = Date.now(),
+): CraftEventCountdownInfo {
+  const startMs = event.startDate ? Date.parse(event.startDate) : NaN;
+  const endMs = event.endDate ? Date.parse(event.endDate) : NaN;
+  if (Number.isFinite(endMs) && endMs <= nowMs) {
+    return { status: "ended", label: null, remainingMs: 0 };
+  }
+  if (Number.isFinite(startMs) && startMs > nowMs) {
+    const rem = startMs - nowMs;
+    return { status: "upcoming", label: `Starts in ${formatCountdown(rem)}`, remainingMs: rem };
+  }
+  if (Number.isFinite(endMs) && endMs > nowMs) {
+    const rem = endMs - nowMs;
+    return { status: "active", label: `${formatCountdown(rem)} left`, remainingMs: rem };
+  }
+  return { status: "ongoing", label: "Active", remainingMs: null };
+}
+
+export interface CraftRarityEventsSummary {
+  matchingEvents: LiveCraftPromoEvent[];
+  otherRarityEvents: Array<{ event: LiveCraftPromoEvent; rarities: CraftChestRarity[] }>;
+}
+
+/**
+ * Splits auto-detected promotional crafting events into those applying to `rarity`
+ * vs rarity-specific events running on other Essence rarities.
+ */
+export function getCraftEventsForRarity(
+  snapshot: LiveCraftSnapshot | null,
+  rarity: CraftChestRarity,
+  nowMs: number = Date.now(),
+): CraftRarityEventsSummary {
+  const rawList: LiveCraftPromoEvent[] =
+    snapshot?.promoEvents && snapshot.promoEvents.length > 0
+      ? snapshot.promoEvents
+      : snapshot?.promoEvent
+        ? [snapshot.promoEvent]
+        : [];
+  const matchingEvents: LiveCraftPromoEvent[] = [];
+  const otherRarityEvents: Array<{ event: LiveCraftPromoEvent; rarities: CraftChestRarity[] }> = [];
+
+  for (const ev of rawList) {
+    const cd = formatCraftEventCountdown(ev, nowMs);
+    if (cd.status === "ended") continue;
+    if (!ev.rarities || ev.rarities === "all" || ev.rarities.includes(rarity)) {
+      matchingEvents.push(ev);
+    } else if (ev.rarities.length > 0) {
+      otherRarityEvents.push({ event: ev, rarities: ev.rarities });
+    }
+  }
+  const sortEvents = (a: LiveCraftPromoEvent, b: LiveCraftPromoEvent): number => {
+    const ca = formatCraftEventCountdown(a, nowMs);
+    const cb = formatCraftEventCountdown(b, nowMs);
+    const aUpcoming = ca.status === "upcoming";
+    const bUpcoming = cb.status === "upcoming";
+    if (aUpcoming !== bUpcoming) return aUpcoming ? 1 : -1;
+    const ra = ca.remainingMs ?? Number.MAX_SAFE_INTEGER;
+    const rb = cb.remainingMs ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  };
+  matchingEvents.sort(sortEvents);
+  otherRarityEvents.sort((a, b) => sortEvents(a.event, b.event));
+  return { matchingEvents, otherRarityEvents };
+}
+
+export interface OtherRarityCraftHighlight {
+  rarity: CraftChestRarity;
+  label: string;
+  balance: number | null;
+  eventLabel: string | null;
+  countdownLabel: string | null;
+}
+
+/**
+ * Builds compact per-rarity highlights for OTHER Essence rarities (including Common/Set chests)
+ * whenever they have rarity-specific promo events, expiring Set timers, or non-zero balances.
+ */
+export function getOtherRarityCraftHighlights(
+  snapshot: LiveCraftSnapshot | null,
+  activeRarity: Rarity,
+  nowMs: number = Date.now(),
+): OtherRarityCraftHighlight[] {
+  if (!snapshot) return [];
+  const chests = snapshot.chestsByRarity ?? {};
+  const { otherRarityEvents } = getCraftEventsForRarity(snapshot, activeRarity, nowMs);
+  const out: OtherRarityCraftHighlight[] = [];
+
+  for (const r of CHEST_RARITY_ORDER) {
+    if (r === activeRarity) continue;
+    const chest = chests[r] ?? null;
+    const rarityEvent = otherRarityEvents.find((e) => e.rarities.includes(r))?.event ?? null;
+    const setCd =
+      chest?.cardSetEndDate
+        ? formatCraftEventCountdown({ endDate: chest.cardSetEndDate }, nowMs)
+        : null;
+    const activeSetTimer = setCd && setCd.status === "active" ? setCd.label : null;
+    const eventCd = rarityEvent ? formatCraftEventCountdown(rarityEvent, nowMs) : null;
+    const balance = chest?.balance ?? null;
+
+    if (!rarityEvent && !activeSetTimer && (balance === null || balance <= 0)) {
+      continue;
+    }
+
+    const baseLabel =
+      r === "common" && chest?.cardSetName
+        ? `Set (${chest.cardSetName})`
+        : CHEST_RARITY_LABELS[r];
+    const eventLabel = rarityEvent ? (rarityEvent.name || rarityEvent.title || rarityEvent.slug) : null;
+    const countdownLabel = eventCd?.label ?? activeSetTimer ?? null;
+
+    out.push({
+      rarity: r,
+      label: baseLabel,
+      balance,
+      eventLabel,
+      countdownLabel,
+    });
+  }
+  return out;
 }

@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readAccountStateFromPage } from "./accountStateScanner";
+
+describe("readAccountStateFromPage", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("extracts Essence, Set Gems, XP Reserve, Market Credits, active Cooldowns, and Advent status from Apollo", () => {
+    vi.useFakeTimers();
+    const nowMs = Date.UTC(2026, 11, 5, 14, 0, 0); // Dec 5, 2026
+    vi.setSystemTime(nowMs);
+
+    const apolloCache = {
+      "CurrentUser:me": {
+        slug: "pjampjam",
+        gems: 640,
+        xpReserve: 4500,
+        limitedEssenceBalance: 920,
+        commonEssenceBalance: 1850,
+        marketFeeCredits: [
+          {
+            id: "credit-50",
+            title: "50% NBA Promo Credit",
+            amount: { eurCents: 1500 },
+            discountPercentage: 50,
+            expiresAt: new Date(nowMs + 7 * 86_400_000).toISOString(),
+          },
+          {
+            id: "credit-used",
+            title: "Already Used",
+            amount: { eurCents: 500 },
+            consumed: true,
+          },
+        ],
+      },
+      "XpReserveBalance:rare": {
+        __typename: "XpReserveBalance",
+        sport: "NBA",
+        rarity: "rare",
+        amount: 2100,
+      },
+      "NbaCard:active-cd": {
+        __typename: "NbaCard",
+        slug: "nikola-jokic-2026-limited-1",
+        nextXpBoostAt: new Date(nowMs + 5 * 3600_000).toISOString(),
+      },
+      "NbaCard:expired-cd": {
+        __typename: "NbaCard",
+        slug: "luka-doncic-2026-limited-2",
+        nextXpBoostAt: new Date(nowMs - 3600_000).toISOString(),
+      },
+      "AdventCalendarDoor:set-dec-5": {
+        __typename: "AdventCalendarDoor",
+        slug: "nba-set-advent-day-5",
+        title: "Day 5",
+        claimed: true,
+      },
+      "AdventCalendarDoor:pro-dec-5": {
+        __typename: "AdventCalendarDoor",
+        slug: "nba-pro-advent-day-5",
+        title: "Day 5 Pro",
+        claimed: false,
+      },
+    };
+
+    vi.stubGlobal("window", {
+      __APOLLO_CLIENT__: {
+        cache: {
+          extract: () => apolloCache,
+        },
+      },
+    });
+    vi.stubGlobal("location", { pathname: "/nba/series/play" });
+
+    const snap = readAccountStateFromPage();
+    expect("error" in snap).toBe(false);
+    if ("error" in snap) return;
+
+    expect(snap.userSlug).toBe("pjampjam");
+    expect(snap.gemsAmount).toBe(640);
+    expect(snap.energyAmount).toBe(4500);
+    expect(snap.essenceByRarity.limited).toBe(920);
+    expect(snap.essenceByRarity.common).toBe(1850);
+    expect(snap.xpReserveByRarity.rare).toBe(2100);
+    expect(snap.marketCredits).toHaveLength(1);
+    expect(snap.marketCredits[0]).toMatchObject({
+      id: "credit-50",
+      amountCents: 1500,
+      currency: "EUR",
+      discountPct: 50,
+      eligibleMarket: "primary",
+      lockDays: 14,
+    });
+    expect(snap.cooldowns).toHaveLength(1);
+    expect(snap.cooldowns[0].cardSlug).toBe("nikola-jokic-2026-limited-1");
+    expect(snap.cooldowns[0].cooldownLabel).toBe("5h");
+    expect(snap.advent).toMatchObject({
+      setClaimedToday: true,
+      proClaimedToday: false,
+      setDayLabel: "Day 5",
+      proDayLabel: "Day 5 Pro",
+      activeInDecember: true,
+    });
+  });
+
+  it("returns an explicit error when Apollo client is not initialized yet", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("location", { pathname: "/nba/play" });
+    const res = readAccountStateFromPage();
+    expect("error" in res).toBe(true);
+  });
+});

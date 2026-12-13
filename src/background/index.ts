@@ -38,6 +38,9 @@ import {
   buildProPlayUrl,
   isAllowedSorareUrl as isVerifiedSorareNavUrl,
 } from "../shared/routes";
+import {
+  evaluateLiveCraftBoard,
+} from "../calculators/liveCraftMath";
 import type {
   AccountCashFlowSummary,
   AccountDealRecord,
@@ -57,6 +60,8 @@ import type {
   GalleryCard,
   GalleryResult,
   LiveCollectQuestProgress,
+  LiveCraftOverlayPayload,
+  LiveCraftSnapshot,
   MissingSlot,
   PortfolioPnlResult,
   PortfolioRarityScope,
@@ -100,6 +105,16 @@ import { openPageLineupsAsEntries, syncLineupsFromOpenTabs, watchLineupPages } f
 import { getDiscoveredPacks, getSavedShopStatus, scanShopStatusFromOpenTab, syncPacksFromOpenTabs, syncShopStatusFromOpenTabs, syncShopStatusFromTab, watchShopPages } from "./shopScanner";
 import { getSavedPickerMissions, scanPickerMissionsFromOpenTabs, syncAllMissionTabs, syncMissionTab, watchMissionPages } from "./missionScanner";
 import { applySealedOverrides, saveBoostCooldownOverride, syncSealedStatesFromOpenTabs, watchSealedStates } from "./cardStateScanner";
+import {
+  getSavedAdventStatus,
+  syncAccountStateFromOpenTabs,
+  watchAccountStatePages,
+} from "./accountStateScanner";
+import {
+  getSavedLiveCraftSnapshot,
+  scanLiveCraftFromOpenTabs,
+  scanLiveCraftFromTab,
+} from "./craftScanner";
 import {
   checkForExtensionUpdate,
   ensureUpdateCheckAlarm,
@@ -173,6 +188,10 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
   "RECORD_WRAPPED_SCRAP_EVENT",
   "STAMP_SCRAP_GALLERY_CELLS",
+  "STAMP_DRAWER_CARD_CELLS",
+  "SYNC_ACCOUNT_STATE_FROM_TABS",
+  "GET_LIVE_CRAFT_ANALYSIS",
+  "SCAN_LIVE_CRAFT_STATE",
 ]);
 
 function isAllowedSorareUrl(rawUrl: string | undefined): boolean {
@@ -274,6 +293,62 @@ watchLineupPages((snap) => {
   void recordProProgress(pageLineupsForHistory(snap.lineups), []);
 });
 
+async function syncAccountStateFromTabsHelper(): Promise<{
+  synced: boolean;
+  cooldownsUpdated: number;
+}> {
+  return syncAccountStateFromOpenTabs({
+    onEssence: async (byRarity) => {
+      const current = await loadSettings();
+      const nextEssence = { ...current.essenceByRarity };
+      let changedPro = false;
+      const proRarities = ["limited", "rare", "super_rare", "unique"] as const;
+      for (const r of proRarities) {
+        const val = byRarity[r];
+        if (typeof val === "number" && Number.isFinite(val) && nextEssence[r] !== val) {
+          nextEssence[r] = val;
+          changedPro = true;
+        }
+      }
+      const nextCommon =
+        typeof byRarity.common === "number" && Number.isFinite(byRarity.common)
+          ? byRarity.common
+          : current.commonEssence;
+      const changedCommon = nextCommon !== current.commonEssence;
+      if (!changedPro && !changedCommon) return;
+      await saveSettings({
+        ...(changedPro ? { essenceByRarity: nextEssence } : {}),
+        ...(changedCommon ? { commonEssence: nextCommon } : {}),
+      });
+      if (current.username) {
+        void recordEssenceBalancesToLedger(current.username, byRarity, "balance_sync").catch(() => {});
+      }
+      broadcastMessage({
+        type: "ESSENCE_UPDATED",
+        essenceByRarity: nextEssence,
+        commonEssence: nextCommon,
+      });
+    },
+    onWallet: async (patch) => {
+      const current = await loadSettings();
+      const prev = current.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+      const nextWallet = {
+        ...prev,
+        ...(typeof patch.energyAmount === "number" ? { energyAmount: patch.energyAmount } : {}),
+        ...(typeof patch.gemsAmount === "number" ? { gemsAmount: patch.gemsAmount } : {}),
+        ...(Array.isArray(patch.marketCredits) ? { marketCredits: patch.marketCredits } : {}),
+        ...(patch.xpReserveByRarity
+          ? { xpReserveByRarity: { ...(prev.xpReserveByRarity ?? {}), ...patch.xpReserveByRarity } }
+          : {}),
+        updatedAt: Date.now(),
+      };
+      await saveSettings({ walletBalance: nextWallet });
+      broadcastMessage({ type: "WALLET_UPDATED", walletBalance: nextWallet });
+    },
+  });
+}
+watchAccountStatePages(() => syncAccountStateFromTabsHelper());
+
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
   if (tier === "api_key") {
@@ -346,11 +421,13 @@ ensureUpdateCheckAlarm();
 ensurePortfolioSnapshotAlarm();
 void pruneExpiredCache().catch(() => {});
 
+const GALLERY_CACHE_PREFIX = "gallery_v8";
+
 async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
   const settings = await loadSettings();
   const cleanUser = settings.username?.trim().toLowerCase();
   if (!cleanUser) return;
-  const cached = await getCached<GalleryResult>(`gallery_v7:${cleanUser}`);
+  const cached = await getCached<GalleryResult>(`${GALLERY_CACHE_PREFIX}:${cleanUser}`);
   if (!cached || !cached.value.cards.length) return;
   await recordGalleryPortfolioSnapshots(cached.value.cards, settings.currency ?? "EUR");
 }
@@ -1190,6 +1267,7 @@ async function fetchCraftPoolResult(
   rarity: Rarity,
   currency: Currency,
   forceRefresh = false,
+  options: { background?: boolean } = {},
 ): Promise<CraftPoolResult> {
   const cacheKey = `craft_pool_v1:${rarity}:${currency}`;
   if (!forceRefresh) {
@@ -1202,29 +1280,37 @@ async function fetchCraftPoolResult(
   await loadSettings();
   await assertNoCooldown();
 
-  cancelActiveScan();
+  const isBg = Boolean(options.background);
   const controller = new AbortController();
-  currentScanAbort = controller;
-
-  broadcastProgress({
-    phase: "market",
-    completed: 0,
-    total: 6,
-    message: `Loading live ${rarity.replace("_", " ")} NBA crafting pool...`,
-  });
+  if (!isBg) {
+    cancelActiveScan();
+    currentScanAbort = controller;
+    broadcastProgress({
+      phase: "market",
+      completed: 0,
+      total: 6,
+      message: `Loading live ${rarity.replace("_", " ")} NBA crafting pool...`,
+    });
+  }
 
   const { computedAt, players } = await sorareClient.fetchCraftPool(
     rarity,
     controller.signal,
-    (done, total, tier) => {
-      broadcastProgress({
-        phase: "market",
-        completed: done,
-        total,
-        message: `Loading craft pool (${tier.replace("_", " ")} • ${done}/${total})...`,
-      });
-    },
+    isBg
+      ? undefined
+      : (done, total, tier) => {
+          broadcastProgress({
+            phase: "market",
+            completed: done,
+            total,
+            message: `Loading craft pool (${tier.replace("_", " ")} • ${done}/${total})...`,
+          });
+        },
   );
+
+  if (controller.signal.aborted) {
+    throw new Error("Craft pool load cancelled.");
+  }
 
   const result: CraftPoolResult = {
     rarity,
@@ -1236,8 +1322,8 @@ async function fetchCraftPoolResult(
     fromCache: false,
   };
 
-  if (!controller.signal.aborted) {
-    await setCached(cacheKey, result);
+  await setCached(cacheKey, result);
+  if (!isBg) {
     broadcastProgress({
       phase: "done",
       completed: 1,
@@ -1311,7 +1397,231 @@ async function priceCraftCandidates(
     total: 1,
     message: "Craft prices updated",
   });
+  void pushUpdatedLiveCraftIfCached(rarity, currency, merged).catch(() => {});
   return merged;
+}
+
+const craftPoolBgFetchInFlight = new Map<string, Promise<CraftPoolResult | null>>();
+const craftPoolBgFailBackoff = new Map<string, { until: number; message: string }>();
+const CRAFT_POOL_BG_BACKOFF_MS = 60_000;
+
+function extractCraftRarityFromTabUrl(rawUrl: string | undefined): Rarity {
+  if (!rawUrl) return "limited";
+  const m = rawUrl.match(/\/nba\/essence\/(limited|rare|super[_-]rare|unique)\b/i);
+  if (!m?.[1]) return "limited";
+  const norm = m[1].toLowerCase().replace(/-/g, "_");
+  if (norm === "rare" || norm === "super_rare" || norm === "unique") return norm;
+  return "limited";
+}
+
+async function getCachedCollectionNeedSlugs(
+  rarity: Rarity,
+  currency: Currency,
+): Promise<Set<string>> {
+  const needs = new Set<string>();
+  const settings = await loadSettings();
+  if (!settings.username) return needs;
+  const key = buildScanCacheKey(settings.username, rarity, currency, settings.inSeasonOnly);
+  const cached = await getCached<ScanResult>(key);
+  if (!cached) return needs;
+  for (const slots of Object.values(cached.value.missingSlotsByCollection ?? {})) {
+    for (const s of slots) {
+      if (s.playerSlug) needs.add(s.playerSlug);
+    }
+  }
+  return needs;
+}
+
+async function pushUpdatedLiveCraftIfCached(
+  rarity: Rarity,
+  currency: Currency,
+  pool: CraftPoolResult,
+  targetTabId?: number,
+): Promise<void> {
+  const settings = await loadSettings();
+  const snapshot = await getSavedLiveCraftSnapshot();
+  const needs = await getCachedCollectionNeedSlugs(rarity, currency);
+  const analysis = evaluateLiveCraftBoard(pool.players, snapshot, {
+    rarity,
+    collectionNeedSlugs: needs,
+    craftCostEssence: settings.craftThreshold,
+  });
+  const payload: LiveCraftOverlayPayload = {
+    snapshot,
+    analysis,
+    currency,
+    poolStatus: "ready",
+    poolCount: pool.players.length,
+    pricedCount: pool.pricedSlugs.length,
+    updatedAt: Date.now(),
+  };
+  broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+  if (typeof targetTabId === "number") {
+    chrome.tabs.sendMessage(targetTabId, {
+      type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+      payload,
+    }).catch(() => {});
+  } else {
+    const craftTabs = await chrome.tabs
+      .query({
+        url: [
+          "https://sorare.com/nba/essence*",
+          "https://sorare.com/*/nba/essence*",
+        ],
+      })
+      .catch(() => []);
+    for (const t of craftTabs) {
+      if (t.id !== undefined && extractCraftRarityFromTabUrl(t.url) === rarity) {
+        chrome.tabs.sendMessage(t.id, {
+          type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+          payload,
+        }).catch(() => {});
+      }
+    }
+  }
+}
+
+async function buildLiveCraftOverlayPayload(args: {
+  tabId?: number;
+  tabUrl?: string;
+  requestedRarity?: Rarity;
+  loadPoolIfMissing?: boolean;
+  forceRefreshPool?: boolean;
+  useSavedOnly?: boolean;
+}): Promise<LiveCraftOverlayPayload> {
+  const settings = await loadSettings();
+  let snapshot: LiveCraftSnapshot | null = null;
+  if (args.useSavedOnly) {
+    snapshot = await getSavedLiveCraftSnapshot();
+  } else if (args.tabId !== undefined && isAllowedSorareUrl(args.tabUrl)) {
+    snapshot = await scanLiveCraftFromTab(args.tabId);
+  } else {
+    snapshot = (await scanLiveCraftFromOpenTabs()) ?? (await getSavedLiveCraftSnapshot());
+  }
+
+  const rarity: Rarity =
+    args.requestedRarity ??
+    snapshot?.activePull?.rarity ??
+    snapshot?.rarity ??
+    settings.selectedRarity;
+  const currency = settings.currency;
+  const cacheKey = `craft_pool_v1:${rarity}:${currency}`;
+  const cachedPool = args.forceRefreshPool
+    ? null
+    : await getCached<CraftPoolResult>(cacheKey);
+  const needs = await getCachedCollectionNeedSlugs(rarity, currency);
+
+  if (cachedPool) {
+    const analysis = evaluateLiveCraftBoard(cachedPool.value.players, snapshot, {
+      rarity,
+      collectionNeedSlugs: needs,
+      craftCostEssence: settings.craftThreshold,
+    });
+    const payload: LiveCraftOverlayPayload = {
+      snapshot,
+      analysis,
+      currency,
+      poolStatus: "ready",
+      poolCount: cachedPool.value.players.length,
+      pricedCount: cachedPool.value.pricedSlugs.length,
+      updatedAt: Date.now(),
+    };
+    broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+    return payload;
+  }
+
+  const shouldLoad = Boolean(args.loadPoolIfMissing || args.forceRefreshPool);
+  const flightKey = `${rarity}:${currency}`;
+  const nowMs = Date.now();
+  const activeBackoff = args.forceRefreshPool
+    ? undefined
+    : craftPoolBgFailBackoff.get(flightKey);
+  const inBackoff = Boolean(activeBackoff && activeBackoff.until > nowMs);
+
+  let poolStatus: LiveCraftOverlayPayload["poolStatus"] = inBackoff
+    ? "error"
+    : shouldLoad
+      ? "loading"
+      : "missing";
+  const errMsg = inBackoff ? activeBackoff?.message : undefined;
+
+  if (shouldLoad && !inBackoff) {
+    if (args.forceRefreshPool) {
+      craftPoolBgFailBackoff.delete(flightKey);
+    }
+    if (!craftPoolBgFetchInFlight.has(flightKey)) {
+      const p = (async (): Promise<CraftPoolResult | null> => {
+        try {
+          const freshPool = await fetchCraftPoolResult(
+            rarity,
+            currency,
+            Boolean(args.forceRefreshPool),
+            { background: true },
+          );
+          craftPoolBgFailBackoff.delete(flightKey);
+          await pushUpdatedLiveCraftIfCached(rarity, currency, freshPool, args.tabId);
+          return freshPool;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to load craft pool.";
+          craftPoolBgFailBackoff.set(flightKey, {
+            until: Date.now() + CRAFT_POOL_BG_BACKOFF_MS,
+            message: msg,
+          });
+          const errPayload: LiveCraftOverlayPayload = {
+            snapshot,
+            analysis: snapshot
+              ? evaluateLiveCraftBoard([], snapshot, {
+                  rarity,
+                  collectionNeedSlugs: needs,
+                  craftCostEssence: settings.craftThreshold,
+                })
+              : null,
+            currency,
+            poolStatus: "error",
+            poolCount: 0,
+            pricedCount: 0,
+            error: msg,
+            updatedAt: Date.now(),
+          };
+          broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload: errPayload });
+          if (args.tabId !== undefined) {
+            try {
+              await chrome.tabs.sendMessage(args.tabId, {
+                type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+                payload: errPayload,
+              });
+            } catch {
+              // Tab closed or navigated
+            }
+          }
+          return null;
+        } finally {
+          craftPoolBgFetchInFlight.delete(flightKey);
+        }
+      })();
+      craftPoolBgFetchInFlight.set(flightKey, p);
+    }
+  }
+
+  const partialAnalysis = snapshot
+    ? evaluateLiveCraftBoard([], snapshot, {
+        rarity,
+        collectionNeedSlugs: needs,
+        craftCostEssence: settings.craftThreshold,
+      })
+    : null;
+  const payload: LiveCraftOverlayPayload = {
+    snapshot,
+    analysis: partialAnalysis,
+    currency,
+    poolStatus,
+    poolCount: 0,
+    pricedCount: 0,
+    ...(errMsg ? { error: errMsg } : {}),
+    updatedAt: Date.now(),
+  };
+  broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+  return payload;
 }
 
 function mergeCurrentLineups(
@@ -1397,7 +1707,7 @@ async function fetchGalleryForLineups(
     throw new Error("Enter a Sorare username or slug first.");
   }
 
-  const cacheKey = `gallery_v7:${cleanUser}`;
+  const cacheKey = `${GALLERY_CACHE_PREFIX}:${cleanUser}`;
   const staleFloorSnapshot = await getCached<GalleryResult>(cacheKey).catch(() => null);
   if (!forceRefresh) {
     const cached = staleFloorSnapshot;
@@ -1629,7 +1939,7 @@ async function priceGalleryRaritiesAndRecordSnapshots(
     fromCache: false,
   };
   if (!signal?.aborted) {
-    await setCached(`gallery_v7:${cleanUser}`, updatedGallery);
+    await setCached(`${GALLERY_CACHE_PREFIX}:${cleanUser}`, updatedGallery);
     await recordGalleryPortfolioSnapshots(workingCards, currency);
   }
   return { updatedGallery };
@@ -2169,6 +2479,16 @@ async function handleMessage(
             typeof incoming.energyAmount === "number" && Number.isFinite(incoming.energyAmount)
               ? incoming.energyAmount
               : prev.energyAmount ?? null,
+          gemsAmount:
+            typeof incoming.gemsAmount === "number" && Number.isFinite(incoming.gemsAmount)
+              ? incoming.gemsAmount
+              : prev.gemsAmount ?? null,
+          marketCredits: Array.isArray(incoming.marketCredits)
+            ? incoming.marketCredits
+            : prev.marketCredits,
+          xpReserveByRarity: incoming.xpReserveByRarity
+            ? { ...(prev.xpReserveByRarity ?? {}), ...incoming.xpReserveByRarity }
+            : prev.xpReserveByRarity,
           updatedAt: Date.now(),
         };
         const changed =
@@ -2176,7 +2496,10 @@ async function handleMessage(
           nextWallet.cashSymbol !== prev.cashSymbol ||
           nextWallet.ethAmount !== prev.ethAmount ||
           nextWallet.cluesCount !== prev.cluesCount ||
-          nextWallet.energyAmount !== (prev.energyAmount ?? null);
+          nextWallet.energyAmount !== (prev.energyAmount ?? null) ||
+          nextWallet.gemsAmount !== (prev.gemsAmount ?? null) ||
+          JSON.stringify(nextWallet.marketCredits ?? []) !==
+            JSON.stringify(prev.marketCredits ?? []);
         if (changed) {
           await saveSettings({ walletBalance: nextWallet });
           broadcastMessage({
@@ -2313,6 +2636,9 @@ async function handleMessage(
         return { ok: true, data: sanitized };
       }
       case "SCAN_COLLECTIONS": {
+        if (!msg.cacheOnly) {
+          void syncAccountStateFromTabsHelper().catch(() => {});
+        }
         const result = await scanUserCollections(
           msg.username,
           msg.rarity,
@@ -2362,6 +2688,9 @@ async function handleMessage(
         return { ok: true, data: result };
       }
       case "FETCH_GALLERY_FOR_LINEUPS": {
+        if (!msg.cacheOnly) {
+          void syncAccountStateFromTabsHelper().catch(() => {});
+        }
         const result = await fetchGalleryForLineups(
           msg.username,
           msg.forceRefresh,
@@ -3007,62 +3336,223 @@ async function handleMessage(
             target: { tabId },
             world: "MAIN",
             func: () => {
+              type Rec = Record<string, unknown>;
+              const apolloExtract = (() => {
+                try {
+                  const client = (
+                    window as unknown as {
+                      __APOLLO_CLIENT__?: { cache?: { extract?: () => Record<string, Rec> } };
+                    }
+                  ).__APOLLO_CLIENT__;
+                  return client?.cache?.extract ? client.cache.extract() : null;
+                } catch {
+                  return null;
+                }
+              })();
+              const deref = (val: unknown): Rec | null => {
+                if (!val || typeof val !== "object") return null;
+                const rec = val as Rec;
+                if (typeof rec.__ref === "string" && apolloExtract && apolloExtract[rec.__ref]) {
+                  return apolloExtract[rec.__ref];
+                }
+                return rec;
+              };
+              const uuidOf = (raw: unknown): string => {
+                if (typeof raw !== "string") return "";
+                const m = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+                if (m?.[1]) return m[1].toLowerCase();
+                const mCard = raw.match(/\/card\/([0-9a-f-]{8,})/i);
+                if (mCard?.[1]) return mCard[1].toLowerCase();
+                const m2 = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
+                return m2?.[1] ? m2[1].toLowerCase() : "";
+              };
+              const resolveBonusStr = (
+                isCommon: boolean,
+                benchBonus: unknown,
+                skinBonus: unknown,
+                skinStr: string,
+                cardPower: unknown,
+              ): string => {
+                const normPwr = (raw: unknown): number | null => {
+                  if (raw === null || raw === undefined || raw === "") return null;
+                  const n = Number(raw);
+                  if (!Number.isFinite(n) || n <= 0) return null;
+                  return n >= 3 ? 1 + n / 100 : n;
+                };
+                const sNum = normPwr(skinBonus);
+                const bNum = normPwr(benchBonus);
+                const bestBonus =
+                  sNum !== null && sNum > 1.0001
+                    ? sNum
+                    : bNum !== null && bNum > 1.0001
+                      ? bNum
+                      : null;
+                if (bestBonus !== null) {
+                  return Number(bestBonus.toFixed(3)).toString();
+                }
+                const pNum = normPwr(cardPower);
+                if (pNum !== null && (!isCommon || pNum > 1.0001)) {
+                  return Number(pNum.toFixed(3)).toString();
+                }
+                if (isCommon && skinStr === "standard") {
+                  return "1";
+                }
+                return "";
+              };
               const findCardPropsInFiber = (
                 el: Element,
-              ): { slug: string; edition: string; sealed: boolean } | null => {
+              ): {
+                slug: string;
+                player: string;
+                edition: string;
+                skin: string;
+                variant: string;
+                power: string;
+                uuid: string;
+                sealed: boolean;
+              } | null => {
                 const keys = Object.keys(el);
                 const fiberKey =
                   keys.find((k) => k.startsWith("__reactFiber$")) ??
                   keys.find((k) => k.startsWith("__reactInternalInstance$")) ??
                   keys.find((k) => k.startsWith("__reactProps$"));
                 if (!fiberKey) return null;
-                let cur: Record<string, unknown> | null = (
-                  el as unknown as Record<string, Record<string, unknown> | null>
-                )[fiberKey];
-                for (let hops = 0; hops < 18 && cur; hops += 1) {
-                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as
-                    | Record<string, unknown>
-                    | undefined;
-                  const card = (props?.card ?? props?.nft ?? null) as Record<string, unknown> | null;
-                  if (card && typeof card.slug === "string" && /-\d{4}-/.test(card.slug)) {
-                    const editionObj = card.cardEdition as Record<string, unknown> | null | undefined;
-                    const editionRaw =
-                      card.cardEditionName ??
-                      card.editionName ??
-                      editionObj?.name ??
+                let cur: Rec | null = (el as unknown as Record<string, Rec | null>)[fiberKey];
+                for (let hops = 0; hops < 22 && cur; hops += 1) {
+                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as Rec | undefined;
+                  const bench = deref(props?.benchObject);
+                  if (bench) {
+                    const anyCard = deref(bench.anyCard) ?? deref(bench.card);
+                    const anyPlayer = deref(bench.anyPlayer) ?? deref(bench.player);
+                    const slot = deref(anyCard?.myCardCollectionSlot);
+                    const skinEd = deref(slot?.skinEdition) ?? deref(anyCard?.skinEdition);
+                    const slug =
+                      (typeof anyCard?.slug === "string" && anyCard.slug) ||
+                      (typeof bench.slug === "string" && bench.slug) ||
                       "";
+                    if (slug && /-common-|-\d{4}-/.test(slug)) {
+                      const slugLower = slug.trim().toLowerCase();
+                      const editionRaw =
+                        anyCard?.cardEditionName ??
+                        anyCard?.editionName ??
+                        skinEd?.skin ??
+                        anyCard?.cardSkin ??
+                        "";
+                      const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? anyCard?.cardSkin ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const powerStr = resolveBonusStr(
+                        slugLower.includes("-common-"),
+                        bench.bonus,
+                        skinEd?.bonus,
+                        skinRaw,
+                        anyCard?.power,
+                      );
+                      const uuid =
+                        uuidOf(bench.pictureUrl) ||
+                        uuidOf(anyCard?.pictureUrl) ||
+                        uuidOf(anyCard?.picture);
+                      return {
+                        slug: slugLower,
+                        player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
+                        edition: String(editionRaw ?? "").trim().toLowerCase(),
+                        skin: skinRaw,
+                        variant: variantRaw,
+                        power: powerStr,
+                        uuid,
+                        sealed: Boolean(anyCard?.sealed ?? bench.sealed),
+                      };
+                    }
+                  }
+                  const card =
+                    deref(props?.card) ??
+                    deref(props?.anyCard) ??
+                    deref(props?.nbaCard) ??
+                    deref(props?.commonCard) ??
+                    deref(props?.nft) ??
+                    deref(props?.item) ??
+                    deref(props?.node);
+                  const cand =
+                    card && typeof card.slug === "string"
+                      ? card
+                      : props && typeof props.slug === "string"
+                        ? props
+                        : null;
+                  if (cand && typeof cand.slug === "string" && /-common-|-\d{4}-/.test(cand.slug)) {
+                    const slugLower = cand.slug.trim().toLowerCase();
+                    const editionObj = deref(cand.cardEdition);
+                    const slot = deref(cand.myCardCollectionSlot);
+                    const skinEd = deref(cand.skinEdition) ?? deref(slot?.skinEdition);
+                    const anyPlayer = deref(cand.anyPlayer) ?? deref(cand.player);
+                    const editionRaw =
+                      cand.cardEditionName ??
+                      cand.editionName ??
+                      editionObj?.name ??
+                      skinEd?.skin ??
+                      cand.cardSkin ??
+                      "";
+                    const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? cand.cardSkin ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const powerStr = resolveBonusStr(
+                      slugLower.includes("-common-"),
+                      cand.bonus,
+                      skinEd?.bonus,
+                      skinRaw,
+                      cand.powerMultiplier ?? cand.power,
+                    );
+                    const uuid = uuidOf(cand.pictureUrl) || uuidOf(cand.picture);
                     return {
-                      slug: card.slug.trim().toLowerCase(),
+                      slug: slugLower,
+                      player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
                       edition: String(editionRaw ?? "").trim().toLowerCase(),
-                      sealed: Boolean(card.sealed),
+                      skin: skinRaw,
+                      variant: variantRaw,
+                      power: powerStr,
+                      uuid,
+                      sealed: Boolean(cand.sealed),
                     };
                   }
-                  if (
-                    props &&
-                    typeof props.slug === "string" &&
-                    /-common-|-\d{4}-/.test(props.slug)
-                  ) {
-                    const editionObj = props.cardEdition as Record<string, unknown> | null | undefined;
-                    const editionRaw =
-                      props.cardEditionName ??
-                      props.editionName ??
-                      editionObj?.name ??
-                      "";
-                    return {
-                      slug: props.slug.trim().toLowerCase(),
-                      edition: String(editionRaw ?? "").trim().toLowerCase(),
-                      sealed: Boolean(props.sealed),
-                    };
-                  }
-                  cur = (cur.return as Record<string, unknown> | null) ?? null;
+                  cur = (cur.return as Rec | null) ?? null;
                 }
                 return null;
               };
 
+              const distinctCardsIn = (container: Element): number => {
+                const keys = new Set<string>();
+                const addUuid = (raw: string | null | undefined) => {
+                  const u = uuidOf(raw);
+                  if (u) keys.add(`u:${u}`);
+                };
+                container.querySelectorAll("[data-jamassist-card-slug], [data-card-slug]").forEach((n) => {
+                  const s = (n.getAttribute("data-jamassist-card-slug") ?? n.getAttribute("data-card-slug") ?? "")
+                    .trim()
+                    .toLowerCase();
+                  if (s) keys.add(`s:${s}`);
+                });
+                container.querySelectorAll('a[href*="card="], a[href*="/nba/cards/"]').forEach((a) => {
+                  const h = (a.getAttribute("href") ?? "").trim().toLowerCase();
+                  if (h) keys.add(`h:${h}`);
+                });
+                container
+                  .querySelectorAll('video, img[src*="cardsamplepicture"], img[src*="/card/"], [style*="--mask-shape"]')
+                  .forEach((m) => {
+                    addUuid(m.getAttribute("src"));
+                    addUuid(m.getAttribute("poster"));
+                    addUuid(m.getAttribute("style"));
+                  });
+                return keys.size;
+              };
               let stamped = 0;
               const seenCells = new Set<HTMLElement>();
               const nodes = document.querySelectorAll(
-                'main img[src*="assets.sorare.com"], main video[poster], main a[href*="card="], main button',
+                'main video, main img[src*="assets.sorare.com"], main [style*="--mask-shape"], main a[href*="card="], main button',
               );
               for (const node of Array.from(nodes)) {
                 if (!(node instanceof Element)) continue;
@@ -3073,12 +3563,9 @@ async function handleMessage(
                   const tag = cell.tagName.toLowerCase();
                   if (tag === "main" || tag === "body" || tag === "html") break;
                   const r = cell.getBoundingClientRect();
-                  if (r.width > 460 || r.height > 720) break;
-                  const mediaCount = cell.querySelectorAll(
-                    'video[poster], img[src*="cardsamplepicture"], img[src*="card"]',
-                  ).length;
-                  if (mediaCount > 1) break;
-                  if (r.width >= 110 && r.height >= 160) {
+                  if (r.width > 460 || r.height > 760) break;
+                  if (distinctCardsIn(cell) > 1) break;
+                  if (r.width >= 100 && r.height >= 150) {
                     bestCell = cell;
                   }
                   cell = cell.parentElement;
@@ -3090,7 +3577,7 @@ async function handleMessage(
                   if (artBtn) info = findCardPropsInFiber(artBtn);
                 }
                 if (!info) {
-                  for (const btn of Array.from(bestCell.querySelectorAll("button"))) {
+                  for (const btn of Array.from(bestCell.querySelectorAll("button, a"))) {
                     info = findCardPropsInFiber(btn);
                     if (info) break;
                   }
@@ -3099,8 +3586,398 @@ async function handleMessage(
                 seenCells.add(bestCell);
                 bestCell.setAttribute("data-jamassist-card-slug", info.slug);
                 bestCell.setAttribute("data-jamassist-card-edition", info.edition);
+                if (info.player) bestCell.setAttribute("data-jamassist-card-player", info.player);
+                else bestCell.removeAttribute("data-jamassist-card-player");
+                if (info.skin) bestCell.setAttribute("data-jamassist-card-skin", info.skin);
+                else bestCell.removeAttribute("data-jamassist-card-skin");
+                if (info.variant) bestCell.setAttribute("data-jamassist-card-variant", info.variant);
+                else bestCell.removeAttribute("data-jamassist-card-variant");
+                if (info.power) bestCell.setAttribute("data-jamassist-card-power", info.power);
+                else bestCell.removeAttribute("data-jamassist-card-power");
+                if (info.uuid) bestCell.setAttribute("data-jamassist-card-uuid", info.uuid);
+                else bestCell.removeAttribute("data-jamassist-card-uuid");
                 bestCell.setAttribute("data-jamassist-card-sealed", info.sealed ? "1" : "0");
                 stamped += 1;
+              }
+              return stamped;
+            },
+          });
+          return { ok: true, data: execRes?.[0]?.result ?? 0 };
+        } catch {
+          return { ok: true, data: 0 };
+        }
+      }
+      case "SYNC_ACCOUNT_STATE_FROM_TABS": {
+        const res = await syncAccountStateFromTabsHelper();
+        return { ok: true, data: res };
+      }
+      case "GET_LIVE_CRAFT_ANALYSIS": {
+        const payload = await buildLiveCraftOverlayPayload({
+          tabId: sender?.tab?.id,
+          tabUrl: sender?.tab?.url,
+          requestedRarity: msg.rarity,
+          loadPoolIfMissing: msg.loadPoolIfMissing,
+          forceRefreshPool: msg.forceRefreshPool,
+        });
+        return { ok: true, data: payload };
+      }
+      case "SCAN_LIVE_CRAFT_STATE": {
+        const payload = await buildLiveCraftOverlayPayload({
+          tabId: sender?.tab?.id,
+          tabUrl: sender?.tab?.url,
+          loadPoolIfMissing: true,
+        });
+        return { ok: true, data: payload };
+      }
+      case "GET_SAVED_LIVE_CRAFT_STATE": {
+        const payload = await buildLiveCraftOverlayPayload({
+          useSavedOnly: true,
+          loadPoolIfMissing: false,
+        });
+        return { ok: true, data: payload };
+      }
+      case "GET_ADVENT_STATUS": {
+        return { ok: true, data: await getSavedAdventStatus() };
+      }
+      case "STAMP_DRAWER_CARD_CELLS": {
+        const tabId = sender?.tab?.id;
+        if (
+          tabId === undefined ||
+          !isAllowedSorareUrl(sender?.tab?.url) ||
+          !chrome.scripting?.executeScript
+        ) {
+          return { ok: true, data: 0 };
+        }
+        try {
+          const execRes = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "MAIN",
+            func: () => {
+              type Rec = Record<string, unknown>;
+              const apolloExtract = (() => {
+                try {
+                  const client = (
+                    window as unknown as {
+                      __APOLLO_CLIENT__?: { cache?: { extract?: () => Record<string, Rec> } };
+                    }
+                  ).__APOLLO_CLIENT__;
+                  return client?.cache?.extract ? client.cache.extract() : null;
+                } catch {
+                  return null;
+                }
+              })();
+              const deref = (val: unknown): Rec | null => {
+                if (!val || typeof val !== "object") return null;
+                const rec = val as Rec;
+                if (typeof rec.__ref === "string" && apolloExtract && apolloExtract[rec.__ref]) {
+                  return apolloExtract[rec.__ref];
+                }
+                return rec;
+              };
+              const uuidOf = (raw: unknown): string => {
+                if (typeof raw !== "string") return "";
+                const m = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+                if (m?.[1]) return m[1].toLowerCase();
+                const mCard = raw.match(/\/card\/([0-9a-f-]{8,})/i);
+                if (mCard?.[1]) return mCard[1].toLowerCase();
+                const m2 = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
+                return m2?.[1] ? m2[1].toLowerCase() : "";
+              };
+              const isTopSiteHeader = (hdr: Element): boolean => {
+                if (hdr.closest('[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"]')) {
+                  return false;
+                }
+                if (
+                  hdr.querySelector(
+                    'nav, a[href="/"], a[href="/nba"], a[href*="/deposit"], button[aria-label*="Deposit" i]',
+                  )
+                ) {
+                  return true;
+                }
+                const r = hdr.getBoundingClientRect();
+                const vw = typeof window !== "undefined" ? window.innerWidth : 0;
+                return vw >= 700 && r.width >= vw * 0.82 && r.top <= 12 && r.height <= 96;
+              };
+              const isSiteChrome = (el: Element): boolean => {
+                if (el.closest("#jamassist-sorare-root, #jamassist-lineup-hud, nav")) return true;
+                const hdr = el.closest("header");
+                return Boolean(hdr && isTopSiteHeader(hdr));
+              };
+              const resolveBonusStr = (
+                isCommon: boolean,
+                benchBonus: unknown,
+                skinBonus: unknown,
+                skinStr: string,
+                cardPower: unknown,
+              ): string => {
+                const normPwr = (raw: unknown): number | null => {
+                  if (raw === null || raw === undefined || raw === "") return null;
+                  const n = Number(raw);
+                  if (!Number.isFinite(n) || n <= 0) return null;
+                  return n >= 3 ? 1 + n / 100 : n;
+                };
+                const sNum = normPwr(skinBonus);
+                const bNum = normPwr(benchBonus);
+                const bestBonus =
+                  sNum !== null && sNum > 1.0001
+                    ? sNum
+                    : bNum !== null && bNum > 1.0001
+                      ? bNum
+                      : null;
+                if (bestBonus !== null) {
+                  return Number(bestBonus.toFixed(3)).toString();
+                }
+                const pNum = normPwr(cardPower);
+                if (pNum !== null && (!isCommon || pNum > 1.0001)) {
+                  return Number(pNum.toFixed(3)).toString();
+                }
+                if (isCommon && skinStr === "standard") {
+                  return "1";
+                }
+                return "";
+              };
+              const findCardPropsInFiber = (
+                el: Element,
+              ): {
+                slug: string;
+                player: string;
+                edition: string;
+                skin: string;
+                variant: string;
+                power: string;
+                uuid: string;
+                selected: boolean;
+              } | null => {
+                const keys = Object.keys(el);
+                const fiberKey =
+                  keys.find((k) => k.startsWith("__reactFiber$")) ??
+                  keys.find((k) => k.startsWith("__reactInternalInstance$")) ??
+                  keys.find((k) => k.startsWith("__reactProps$"));
+                if (!fiberKey) return null;
+                let cur: Rec | null = (el as unknown as Record<string, Rec | null>)[fiberKey];
+                for (let hops = 0; hops < 22 && cur; hops += 1) {
+                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as Rec | undefined;
+                  const bench = deref(props?.benchObject);
+                  if (bench) {
+                    const anyCard = deref(bench.anyCard) ?? deref(bench.card);
+                    const anyPlayer = deref(bench.anyPlayer) ?? deref(bench.player);
+                    const slot = deref(anyCard?.myCardCollectionSlot);
+                    const skinEd = deref(slot?.skinEdition) ?? deref(anyCard?.skinEdition);
+                    const slug =
+                      (typeof anyCard?.slug === "string" && anyCard.slug) ||
+                      (typeof bench.slug === "string" && bench.slug) ||
+                      "";
+                    if (slug && /-common-|-\d{4}-/.test(slug)) {
+                      const slugLower = slug.trim().toLowerCase();
+                      const editionRaw =
+                        anyCard?.cardEditionName ??
+                        anyCard?.editionName ??
+                        skinEd?.skin ??
+                        anyCard?.cardSkin ??
+                        "";
+                      const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? anyCard?.cardSkin ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const powerStr = resolveBonusStr(
+                        slugLower.includes("-common-"),
+                        bench.bonus,
+                        skinEd?.bonus,
+                        skinRaw,
+                        anyCard?.power,
+                      );
+                      const uuid =
+                        uuidOf(bench.pictureUrl) ||
+                        uuidOf(anyCard?.pictureUrl) ||
+                        uuidOf(anyCard?.picture);
+                      return {
+                        slug: slugLower,
+                        player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
+                        edition: String(editionRaw ?? "").trim().toLowerCase(),
+                        skin: skinRaw,
+                        variant: variantRaw,
+                        power: powerStr,
+                        uuid,
+                        selected: Boolean(props?.selected === true || bench.selected === true),
+                      };
+                    }
+                  }
+                  const card =
+                    deref(props?.card) ??
+                    deref(props?.anyCard) ??
+                    deref(props?.nbaCard) ??
+                    deref(props?.commonCard) ??
+                    deref(props?.nft) ??
+                    deref(props?.item) ??
+                    deref(props?.node);
+                  const cand =
+                    card && typeof card.slug === "string"
+                      ? card
+                      : props && typeof props.slug === "string"
+                        ? props
+                        : null;
+                  if (cand && typeof cand.slug === "string" && /-common-|-\d{4}-/.test(cand.slug)) {
+                    const slugLower = cand.slug.trim().toLowerCase();
+                    const editionObj = deref(cand.cardEdition);
+                    const slot = deref(cand.myCardCollectionSlot);
+                    const skinEd = deref(cand.skinEdition) ?? deref(slot?.skinEdition);
+                    const anyPlayer = deref(cand.anyPlayer) ?? deref(cand.player);
+                    const editionRaw =
+                      cand.cardEditionName ??
+                      cand.editionName ??
+                      editionObj?.name ??
+                      skinEd?.skin ??
+                      cand.cardSkin ??
+                      "";
+                    const skinRaw = String(skinEd?.skin ?? skinEd?.skinName ?? cand.cardSkin ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const variantRaw = String(skinEd?.variantName ?? skinEd?.variant ?? "")
+                      .trim()
+                      .toLowerCase();
+                    const powerStr = resolveBonusStr(
+                      slugLower.includes("-common-"),
+                      cand.bonus,
+                      skinEd?.bonus,
+                      skinRaw,
+                      cand.powerMultiplier ?? cand.power,
+                    );
+                    const uuid = uuidOf(cand.pictureUrl) || uuidOf(cand.picture);
+                    return {
+                      slug: slugLower,
+                      player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
+                      edition: String(editionRaw ?? "").trim().toLowerCase(),
+                      skin: skinRaw,
+                      variant: variantRaw,
+                      power: powerStr,
+                      uuid,
+                      selected: Boolean(props?.selected === true || cand.selected === true),
+                    };
+                  }
+                  cur = (cur.return as Rec | null) ?? null;
+                }
+                return null;
+              };
+
+              const distinctCardsIn = (container: Element): number => {
+                const keys = new Set<string>();
+                const addUuid = (raw: string | null | undefined) => {
+                  const u = uuidOf(raw);
+                  if (u) keys.add(`u:${u}`);
+                };
+                container.querySelectorAll("[data-jamassist-card-slug], [data-card-slug]").forEach((n) => {
+                  const s = (n.getAttribute("data-jamassist-card-slug") ?? n.getAttribute("data-card-slug") ?? "")
+                    .trim()
+                    .toLowerCase();
+                  if (s) keys.add(`s:${s}`);
+                });
+                container.querySelectorAll('a[href*="card="], a[href*="/nba/cards/"]').forEach((a) => {
+                  const h = (a.getAttribute("href") ?? "").trim().toLowerCase();
+                  if (h) keys.add(`h:${h}`);
+                });
+                container
+                  .querySelectorAll('video, img[src*="cardsamplepicture"], img[src*="/card/"], [style*="--mask-shape"]')
+                  .forEach((m) => {
+                    addUuid(m.getAttribute("src"));
+                    addUuid(m.getAttribute("poster"));
+                    addUuid(m.getAttribute("style"));
+                  });
+                return keys.size;
+              };
+              let stamped = 0;
+              const explicitRoots = Array.from(
+                document.querySelectorAll(
+                  '[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"], main',
+                ),
+              ).filter((el) => {
+                if (isSiteChrome(el)) return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              });
+              // On split-pane /compose-team (main is null, [role="dialog"] is 0x0), scan body
+              // while strictly excluding left-court [data-field-card="true"] slots.
+              const roots = explicitRoots.length > 0 ? explicitRoots : [document.body];
+              const seenCells = new Set<HTMLElement>();
+              for (const root of roots) {
+                const mediaNodes = root.querySelectorAll(
+                  'video, [style*="--mask-shape"], img[src*="cardsamplepicture"], img[src*="assets.sorare.com"], [data-testid*="card" i], .c4aesdd50, button, a[href*="card="]',
+                );
+                for (const node of Array.from(mediaNodes)) {
+                  if (!(node instanceof Element)) continue;
+                  if (
+                    isSiteChrome(node) ||
+                    node.closest('[data-field-card="true"]') ||
+                    node.hasAttribute("data-jamassist-tag-btn")
+                  ) {
+                    continue;
+                  }
+                  let cell: HTMLElement | null =
+                    node instanceof HTMLElement ? node : node.parentElement;
+                  let bestCell: HTMLElement | null = null;
+                  for (let d = 0; d < 12 && cell && cell !== root && cell !== document.body; d += 1) {
+                    const tag = cell.tagName.toLowerCase();
+                    if (tag === "main" || tag === "aside" || tag === "body" || tag === "html") break;
+                    // Never stamp inner card navigation links as the canonical cell
+                    if (tag === "a") {
+                      cell = cell.parentElement;
+                      continue;
+                    }
+                    const r = cell.getBoundingClientRect();
+                    if (r.width > 560 || r.height > 760) break;
+                    if (distinctCardsIn(cell) > 1) break;
+                    if (r.width >= 30 && r.height >= 30) {
+                      bestCell = cell;
+                    }
+                    cell = cell.parentElement;
+                  }
+                  if (
+                    !bestCell ||
+                    seenCells.has(bestCell) ||
+                    isSiteChrome(bestCell) ||
+                    bestCell.closest('[data-field-card="true"]')
+                  ) {
+                    continue;
+                  }
+                  seenCells.add(bestCell);
+
+                  let info = findCardPropsInFiber(node) ?? findCardPropsInFiber(bestCell);
+                  if (!info) {
+                    for (const btn of Array.from(bestCell.querySelectorAll("button"))) {
+                      info = findCardPropsInFiber(btn);
+                      if (info) break;
+                    }
+                  }
+                  if (!info) {
+                    if (bestCell.hasAttribute("data-jamassist-card-slug")) {
+                      bestCell.removeAttribute("data-jamassist-card-slug");
+                      bestCell.removeAttribute("data-jamassist-card-player");
+                      bestCell.removeAttribute("data-jamassist-card-edition");
+                      bestCell.removeAttribute("data-jamassist-card-skin");
+                      bestCell.removeAttribute("data-jamassist-card-variant");
+                      bestCell.removeAttribute("data-jamassist-card-power");
+                      bestCell.removeAttribute("data-jamassist-card-uuid");
+                      bestCell.removeAttribute("data-jamassist-card-selected");
+                    }
+                    continue;
+                  }
+                  bestCell.setAttribute("data-jamassist-card-slug", info.slug);
+                  bestCell.setAttribute("data-jamassist-card-edition", info.edition);
+                  if (info.player) bestCell.setAttribute("data-jamassist-card-player", info.player);
+                  else bestCell.removeAttribute("data-jamassist-card-player");
+                  if (info.skin) bestCell.setAttribute("data-jamassist-card-skin", info.skin);
+                  else bestCell.removeAttribute("data-jamassist-card-skin");
+                  if (info.variant) bestCell.setAttribute("data-jamassist-card-variant", info.variant);
+                  else bestCell.removeAttribute("data-jamassist-card-variant");
+                  if (info.power) bestCell.setAttribute("data-jamassist-card-power", info.power);
+                  else bestCell.removeAttribute("data-jamassist-card-power");
+                  if (info.uuid) bestCell.setAttribute("data-jamassist-card-uuid", info.uuid);
+                  else bestCell.removeAttribute("data-jamassist-card-uuid");
+                  if (info.selected) bestCell.setAttribute("data-jamassist-card-selected", "true");
+                  else bestCell.removeAttribute("data-jamassist-card-selected");
+                  stamped += 1;
+                }
               }
               return stamped;
             },

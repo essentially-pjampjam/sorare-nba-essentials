@@ -1350,7 +1350,14 @@ describe("Feature 4: Set Arcade / Solo vs. Squad / Hot Streak Rules & Go Actions
     const r = constants.SET_ARCADE_RULES;
     expect(r.livesPerRun).toBe(4);
     expect(r.collectionBonusPctMax).toBe(5);
-    expect(r.editionBoostPct).toEqual({ standard: 0, shiny: 5, holo: 10 });
+    expect(r.editionBoostPct).toEqual({
+      standard: 0,
+      shiny: 5,
+      holo: 10,
+      shinySpecial: 15,
+      holoSpecial: 20,
+      legendary: 30,
+    });
     expect(r.dailyPickerMinScore).toBe(20);
     expect(r.dailyPickerL10Offset).toBe(7);
     expect(r.squadSalaryCap).toBe(120);

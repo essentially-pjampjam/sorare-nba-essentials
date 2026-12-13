@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { computeCountdownSnapshot } from "./countdownMath";
 import { estimateSealingPoints } from "./sealingPoints";
-import { buildTierStarMap, resolveStarRating } from "./starRatings";
+import { buildTierStarMap, detectDepressedStarTier, resolveStarRating } from "./starRatings";
 import { deriveGameOdds, hasBackToBackDates, isInGameWeekRange } from "./vegasMath";
 
 describe("starRatings", () => {
@@ -12,6 +12,30 @@ describe("starRatings", () => {
     const map = buildTierStarMap([{ gameplayTier: "ROSTER", stars: 2.5 }]);
     expect(resolveStarRating("ROSTER", 0, map).stars).toBe(2.5);
     expect(resolveStarRating("GOAT", 0, map).stars).toBe(5);
+  });
+
+  it("detects injured/DNP tier drops for superstars while avoiding hot-L5 false positives", () => {
+    const banchero = detectDepressedStarTier({
+      starCost: 1,
+      starSource: "live",
+      gameplayTier: "DNP",
+      l10: 44.5,
+      l5: 44.5,
+    });
+    expect(banchero).toMatchObject({
+      liveStars: 1,
+      healthyStars: 4.5,
+      isDnpTier: true,
+    });
+
+    const healthyHotL5 = detectDepressedStarTier({
+      starCost: 2.5,
+      starSource: "live",
+      gameplayTier: "ROSTER_PLUS",
+      l10: 23,
+      l5: 38,
+    });
+    expect(healthyHotL5).toBeNull();
   });
 });
 

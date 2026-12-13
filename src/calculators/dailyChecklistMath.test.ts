@@ -385,4 +385,70 @@ describe("dailyChecklistMath", () => {
     expect(items.some((i) => /boost/i.test(i.title))).toBe(false);
     expect(items.some((i) => /boost/i.test(i.id))).toBe(false);
   });
+
+  it("auto-completes unfillable Daily Pickers and tracks December Advent Calendar & Pro daily subTab", () => {
+    const DEC_5 = Date.UTC(2026, 11, 5, 16, 0, 0);
+    const items = buildDailyChecklistItems({
+      shopStatus: null,
+      pickerMissions: {
+        pro: {
+          mode: "pro",
+          tasks: [
+            {
+              mode: "pro",
+              slug: "pro-unfillable-0",
+              title: "No Eligible Owned Picker",
+              description: "Test picker",
+              picks: 3,
+              pickedCount: 0,
+              eligibleOwnedCount: 0,
+              state: "AVAILABLE",
+            },
+            {
+              mode: "pro",
+              slug: "pro-partial-cap",
+              title: "2 Eligible Only Picker",
+              description: "Test picker",
+              picks: 3,
+              pickedCount: 2,
+              eligibleOwnedCount: 2,
+              state: "AVAILABLE",
+            },
+          ],
+          scannedAt: DEC_5,
+        },
+      },
+      adventStatus: {
+        setClaimedToday: true,
+        proClaimedToday: false,
+        setDayLabel: "Day 5",
+        proDayLabel: "Day 5 Pro",
+        activeInDecember: true,
+        scannedAt: DEC_5,
+      },
+      nowMs: DEC_5,
+    });
+
+    const zeroElig = items.find((i) => i.id === "pro_task_pro-unfillable-0")!;
+    expect(zeroElig.done).toBe(true);
+    expect(zeroElig.subTab).toBe("daily");
+
+    const partialCap = items.find((i) => i.id === "pro_task_pro-partial-cap")!;
+    expect(partialCap.done).toBe(true);
+    expect(partialCap.sub).toMatch(/2\/2 max owned placed/);
+
+    const setAdv = items.find((i) => i.id === "set_advent_calendar")!;
+    const proAdv = items.find((i) => i.id === "pro_advent_calendar")!;
+    expect(setAdv.done).toBe(true);
+    expect(proAdv.done).toBe(false);
+
+    // Outside Dec 1-24 Advent items are omitted unless explicitly flagged active
+    const JAN_10 = Date.UTC(2027, 0, 10, 16, 0, 0);
+    const nonDec = buildDailyChecklistItems({
+      shopStatus: null,
+      pickerMissions: {},
+      nowMs: JAN_10,
+    });
+    expect(nonDec.some((i) => i.id.includes("advent"))).toBe(false);
+  });
 });

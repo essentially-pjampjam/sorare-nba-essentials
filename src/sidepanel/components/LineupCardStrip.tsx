@@ -57,11 +57,42 @@ function rarityFrameClass(rarity: CardRarity): string {
   }
 }
 
+function badgeColorClass(badge?: string | null): string {
+  const clean = (badge ?? "").trim().toUpperCase();
+  if (clean === "LEG" || clean === "LEGENDARY" || clean === "MYTHIC") {
+    return "bg-violet-400/90 text-slate-950";
+  }
+  if (
+    clean === "HOLO" ||
+    clean === "ECLIPSE" ||
+    clean === "ACTION" ||
+    clean === "ACTION SHOT" ||
+    clean === "PROPHECY" ||
+    clean === "FULL ART" ||
+    clean === "SPECIAL"
+  ) {
+    return "bg-amber-400/90 text-slate-950";
+  }
+  if (clean === "SHINY" || clean === "4 SUITS" || clean === "FOUR SUITS") {
+    return "bg-cyan-300/90 text-slate-950";
+  }
+  if (clean === "TODAY" || clean === "TMRW" || clean === "GW") {
+    return "border border-emerald-400/40 bg-slate-950/90 text-emerald-300";
+  }
+  return "bg-sky-500/85 text-slate-950";
+}
+
+const NAME_SUFFIXES = new Set(["jr.", "jr", "sr.", "sr", "ii", "iii", "iv", "v"]);
+
 function shortLastName(name: string): string {
   const parts = name.trim().split(/\s+/);
-  if (parts.length <= 1) return name.slice(0, 10);
+  if (parts.length <= 1) return name.slice(0, 12);
   const last = parts[parts.length - 1];
-  return last.length > 10 ? `${last.slice(0, 9)}.` : last;
+  if (parts.length >= 2 && NAME_SUFFIXES.has(last.toLowerCase())) {
+    const combo = `${parts[parts.length - 2]} ${last}`;
+    return combo.length > 13 ? `${combo.slice(0, 12)}.` : combo;
+  }
+  return last.length > 11 ? `${last.slice(0, 10)}.` : last;
 }
 
 function initialsOf(name: string): string {
@@ -128,9 +159,11 @@ export function LineupCardStrip({
               {/* Subtle bottom gradient for legibility */}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/90 via-black/45 to-transparent" />
 
-              {/* Top-left MVP / C / custom badge */}
+              {/* Top-left MVP / C / edition badge */}
               {(card.isCaptain || card.badge) && (
-                <span className="absolute left-1 top-1 rounded bg-sky-500/85 px-1 py-0.5 text-[8px] font-bold leading-none text-slate-950">
+                <span
+                  className={`absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-bold leading-none ${badgeColorClass(card.badge)}`}
+                >
                   {card.badge ?? "C"}
                 </span>
               )}

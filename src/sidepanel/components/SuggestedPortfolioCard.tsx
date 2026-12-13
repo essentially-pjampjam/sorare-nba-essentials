@@ -1,0 +1,290 @@
+import { useState, type ReactNode } from "react";
+import { Ban, Check, ChevronRight, Copy, Send } from "lucide-react";
+import type { AllocatedContestLineup } from "../../calculators/portfolioAllocatorMath";
+import { getFormatStarCap } from "../../calculators/lineupOptimizerMath";
+import { buildArenaLineupsUrl, buildProPlayUrl } from "../../shared/routes";
+import type { StarDisplayMode } from "../../shared/types";
+import { GoButton } from "./GoButton";
+import { LineupCardStrip } from "./LineupCardStrip";
+import { LineupRangeBar } from "./LineupRangeBar";
+
+interface SuggestedPortfolioCardProps {
+  entry: AllocatedContestLineup;
+  starDisplayMode?: StarDisplayMode;
+  avgMinutesByName?: Record<string, number>;
+  openFixtureSlug?: string | null;
+  compactRowMode?: boolean;
+  isPromotedFallback?: boolean;
+  onApplyEntry: (entry: AllocatedContestLineup) => void;
+  onExcludeCard?: (cardSlug: string) => void;
+}
+
+function normalizePlayerNameKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function scopeBadgeClass(scope: AllocatedContestLineup["seasonScope"]): string {
+  if (scope === "arena") return "border-amber-400/40 bg-amber-500/15 text-amber-200";
+  if (scope === "in_season") return "border-sky-400/40 bg-sky-500/15 text-sky-200";
+  return "border-violet-400/40 bg-violet-500/15 text-violet-200";
+}
+
+function oddsBadgeClass(cashProb: number, tier: AllocatedContestLineup["tier"]): string {
+  if (tier === "strong" || cashProb >= 45) return "border-emerald-400/40 bg-emerald-500/15 text-emerald-200";
+  if (tier === "solid") return "border-sky-400/35 bg-sky-500/15 text-sky-200";
+  return "border-amber-400/35 bg-amber-500/15 text-amber-200";
+}
+
+/**
+ * Modular suggested lineup card for the Recommended Entry / Gameweek Suggestor view.
+ * Renders full 5-card portrait preview + range bar for core entries, or a crisp
+ * single-row card strip when many low-odds free XP fill lineups are expanded.
+ */
+export function SuggestedPortfolioCard({
+  entry,
+  starDisplayMode = "vertical",
+  avgMinutesByName,
+  openFixtureSlug = null,
+  compactRowMode = false,
+  isPromotedFallback = false,
+  onApplyEntry,
+  onExcludeCard,
+}: SuggestedPortfolioCardProps) {
+  const [copied, setCopied] = useState(false);
+
+  const starCap = getFormatStarCap(entry.format);
+  const pl = entry.lineup;
+  const goUrl =
+    entry.seasonScope === "arena"
+      ? buildArenaLineupsUrl(openFixtureSlug)
+      : buildProPlayUrl();
+  const goTitle =
+    entry.seasonScope === "arena"
+      ? "Open Arena Lineups on Sorare"
+      : "Open Pro Play on Sorare";
+
+  const copyLineupText = () => {
+    const names = pl.slots.map((s) => `${s.slotLabel}: ${s.evaluated.card.playerName}`).join(" | ");
+    const txt = `${entry.label}${entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""} (${pl.totalScore.toFixed(1)} pts, ${entry.cashProb}% reward) - ${names}`;
+    void navigator.clipboard?.writeText(txt).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }).catch(() => {});
+  };
+
+  if (compactRowMode) {
+    return (
+      <div className="rounded-xl border border-white/8 bg-[#101624] px-2.5 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold ${scopeBadgeClass(entry.seasonScope)}`}
+            >
+              {entry.label}
+              {entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""}
+            </span>
+            <span className="text-[10.5px] font-bold tabular-nums text-slate-100">
+              {pl.totalScore.toFixed(1)} pts
+            </span>
+            <span className="text-[9.5px] tabular-nums text-slate-400">
+              {starCap ? `${pl.capUsed}/${starCap}★` : `${pl.totalStars}★`}
+            </span>
+            <span
+              className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
+            >
+              {entry.cashProb}% Rew
+            </span>
+            {entry.energyCost === 0 && (
+              <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] text-slate-300">
+                Free · XP
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onApplyEntry(entry)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+            >
+              <Send className="h-2.5 w-2.5" />
+              Apply
+            </button>
+            <GoButton url={goUrl} title={goTitle} />
+          </div>
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-1 text-[9.5px] text-slate-300">
+          {pl.slots.map((s) => (
+            <span
+              key={s.evaluated.card.slug}
+              className="inline-flex items-center gap-1 rounded bg-white/5 px-1.5 py-0.5"
+            >
+              <span className="font-medium text-slate-100">{s.evaluated.card.playerName}</span>
+              <span className="text-amber-300">{s.evaluated.card.starCost}★</span>
+              <span className="text-slate-400">{s.slotScore.toFixed(0)}p</span>
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-[#111726]/95 p-2.5 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${scopeBadgeClass(entry.seasonScope)}`}
+            >
+              {entry.label}
+              {entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""}
+            </span>
+            {entry.energyCost > 0 && (
+              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                {entry.energyCost}E
+              </span>
+            )}
+            {isPromotedFallback && (
+              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                Best Available · Long-Shot
+              </span>
+            )}
+            {!isPromotedFallback && entry.isFreeFill && (
+              <span className="rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[9.5px] text-slate-300">
+                Free · XP + upside
+              </span>
+            )}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-slate-300">
+            <span className="font-bold text-slate-100">{pl.totalScore.toFixed(1)} pts</span>
+            <span className="text-slate-500">·</span>
+            <span>{starCap ? `${pl.capUsed}/${starCap}★` : `${pl.totalStars}★`}</span>
+            <span className="text-slate-500">·</span>
+            <span className="text-slate-400">{pl.inSeasonCount}/5 In-Season</span>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span
+            className={`rounded-lg border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
+          >
+            {entry.cashProb}% Reward
+          </span>
+          {entry.moneyProb !== null && (
+            <span className="text-[9.5px] tabular-nums text-emerald-300">
+              {entry.moneyProb}% Cash $
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-2">
+        <LineupCardStrip
+          compact
+          starDisplayMode={starDisplayMode}
+          cards={pl.slots.map((s) => ({
+            key: s.evaluated.card.slug,
+            playerName: s.evaluated.card.playerName,
+            teamSlug: s.evaluated.card.teamSlug,
+            rarity: s.evaluated.card.rarity,
+            pictureUrl: s.evaluated.card.pictureUrl,
+            starCost: s.evaluated.card.starCost,
+            projectedPts: s.slotScore,
+            l10: s.evaluated.card.l10,
+            l5: s.evaluated.card.l5,
+            gamesInSlate: s.evaluated.gamesInSlate,
+            powerMultiplier: s.evaluated.card.powerMultiplier,
+            avgMinutes:
+              avgMinutesByName?.[normalizePlayerNameKey(s.evaluated.card.playerName)] ??
+              s.evaluated.card.avgMinutes ??
+              null,
+            badge: null,
+            isCaptain: s.isCaptainOrMvp,
+          }))}
+        />
+      </div>
+
+      <div className="mt-2">
+        {(() => {
+          const sd = pl.stdDev ?? 0;
+          return (
+            <LineupRangeBar
+              p10={Math.max(0, pl.totalScore - 1.2816 * sd)}
+              mean={pl.totalScore}
+              p90={pl.totalScore + 1.2816 * sd}
+              cutLine={entry.paidCutoffScore}
+              cashLine={entry.cashCutoffScore}
+              label={`${entry.label} range`}
+            />
+          );
+        })()}
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <details className="min-w-0 flex-1">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[10px] font-semibold text-slate-300 hover:text-white">
+            <ChevronRight className="h-3 w-3 text-slate-400" />
+            Details &amp; Skip Card
+          </summary>
+          <div className="mt-1.5 divide-y divide-white/5 rounded-lg border border-white/8 bg-[#0b0f17] px-2 py-1 text-[10px]">
+            {pl.slots.map((s) => {
+              const ev = s.evaluated;
+              const boostPct =
+                ev.card.powerMultiplier > 1.005
+                  ? Math.round((ev.card.powerMultiplier - 1) * 100)
+                  : 0;
+              return (
+                <div key={ev.card.slug} className="flex items-center justify-between gap-2 py-1">
+                  <div className="min-w-0">
+                    <span className="truncate font-semibold text-slate-100">
+                      {ev.card.playerName}
+                    </span>{" "}
+                    <span className="text-amber-300">{ev.card.starCost}★</span>{" "}
+                    <span className="text-slate-400">
+                      {s.slotScore.toFixed(1)}p · {ev.gamesInSlate}G
+                      {boostPct > 0 ? ` · +${boostPct}%` : ""}
+                    </span>
+                  </div>
+                  {onExcludeCard && (
+                    <button
+                      type="button"
+                      onClick={() => onExcludeCard(ev.card.slug)}
+                      title={`Skip ${ev.card.playerName} and rebuild plan`}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
+                    >
+                      <Ban className="h-2.5 w-2.5" />
+                      Skip
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </details>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={copyLineupText}
+            title="Copy lineup to clipboard"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:border-white/20 hover:text-white"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <button
+            type="button"
+            onClick={() => onApplyEntry(entry)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+          >
+            <Send className="h-3 w-3" />
+            Apply
+          </button>
+          <GoButton url={goUrl} title={goTitle} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export type SuggestedBenchSectionRenderer = ReactNode;

@@ -14,7 +14,7 @@ import {
   type EnergyBoostVerdict,
 } from "../../calculators/energyBoostMath";
 import { SORARE_NBA_CARD_URL } from "../../shared/constants";
-import type { Rarity } from "../../shared/types";
+import type { GalleryCard, Rarity } from "../../shared/types";
 import { openInActiveTab } from "../api";
 
 interface EnergyBoostAdvisorCardProps {
@@ -23,6 +23,8 @@ interface EnergyBoostAdvisorCardProps {
   savedEnergyBalance?: number | null;
   detectedEnergyAmount?: number | null;
   activeRarity?: Rarity;
+  allOwnedCards?: GalleryCard[];
+  defaultOpen?: boolean;
   onUpdateEnergyBalance?: (next: number | null) => void;
 }
 
@@ -68,6 +70,8 @@ export function EnergyBoostAdvisorCard({
   savedEnergyBalance,
   detectedEnergyAmount,
   activeRarity = "limited",
+  allOwnedCards = [],
+  defaultOpen = false,
   onUpdateEnergyBalance,
 }: EnergyBoostAdvisorCardProps) {
   const [stepMode, setStepMode] = useState<EnergyBoostStepMode>("plus_1");
@@ -322,10 +326,17 @@ export function EnergyBoostAdvisorCard({
 
   const hasLiveXp = analysis.recommendations.some((r) => r.xpSource === "live_api");
   const bulkBoostUrl = `https://sorare.com/nba/my-cards/cards/${activeRarity}?selectionMode=boost`;
+  const activeCooldownCards = useMemo(() => {
+    const now = Date.now();
+    return allOwnedCards
+      .filter((c) => typeof c.boostCooldownUntilMs === "number" && c.boostCooldownUntilMs > now)
+      .slice(0, 8);
+  }, [allOwnedCards]);
 
   return (
     <details
       id="sec-energy"
+      open={defaultOpen || undefined}
       className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
     >
       <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-left text-xs hover:bg-white/[0.03]">
@@ -356,6 +367,29 @@ export function EnergyBoostAdvisorCard({
       </summary>
 
       <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
+        <div className="rounded-lg border border-amber-400/20 bg-amber-500/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-300">
+          <strong className="text-amber-200">How XP Reserve works:</strong> Spend reserve XP on any Pro card to push its level (+1% score/level up to Lv 10). Boosting triggers a card cooldown (1d Lv1, 1w Lv2-3, 2-4w Lv4+). Selling a card halves its XP.
+        </div>
+        {activeCooldownCards.length > 0 && (
+          <div className="rounded-lg border border-sky-400/20 bg-[#111726] px-2.5 py-1.5 text-[10px]">
+            <div className="mb-1 font-semibold text-sky-200">
+              Active XP Boost Cooldowns ({activeCooldownCards.length})
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {activeCooldownCards.map((c) => (
+                <span
+                  key={c.slug}
+                  className="rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[9.5px] text-slate-300"
+                >
+                  {c.playerName}:{" "}
+                  <strong className="text-amber-300">
+                    {c.boostCooldownLabel || "Cooldown"}
+                  </strong>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1 text-[10px]">
             {STEP_MODE_OPTIONS.map((opt) => (
