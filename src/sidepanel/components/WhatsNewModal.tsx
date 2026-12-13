@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp1",
+    title: "v3.1.2-exp1: Live Multi-Rarity Essence Gain Animations, Purchase/Collect Auto-Sync & Advent Cooldowns",
+    items: [
+      "Reads exact CardShardsChest Essence counts across Set, Limited, Rare, Super Rare, and Unique directly from Sorare tabs, handles 1.1K compact DOM numbers without overwriting exact counts, and smoothly rolls the header counter + animates floating +E gain chips on every Essence tube bar (plus subtle +N badges on inactive rarity pills).",
+      "Detects newly bought cards, purchase/milestone toasts, and live Collect modal increments automatically, clearing stale collection/gallery cache and auto-refreshing Collections & Gallery in the background.",
+      "Marks Set & Pro Advent Calendar dailies complete as soon as today's cooldown timer (e.g. next door countdown or 'Come back tomorrow') appears, keeping them checked across tabs until the next daily reset.",
+    ],
+  },
+  {
     version: "3.1.1",
     title: "v3.1.1: Suggested Gameweek Plan, Live Craft Overlay, pjampjam Pro Ref & Set Auto-Fill",
     items: [

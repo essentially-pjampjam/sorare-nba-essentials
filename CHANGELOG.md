@@ -2,6 +2,13 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp1 (2026-12-13)
+
+Added & Improved:
+- **Exact Multi-Rarity Essence Sync & Animated Gain Feedback (`accountStateScanner.ts`, `sorareDomParser.ts`, `sorareDetector.ts`, `EssenceTubeBar.tsx`, `index.css`, `App.tsx`):** reads exact `CardShardsChest.cardShardsCount` across all 5 rarities (Set/Common, Limited, Rare, Super Rare, Unique) directly from Sorare's live Apollo cache, parses compact K displays (`1.1K` / `1.15K`) without clobbering exact balances, triggers immediate + follow-up `+950ms` Apollo syncs when Sorare's Essence counter animates, smoothly rolls the header Essence counter over `650ms` in sync with the liquid glass tube sweep, and displays floating `+E` gain chips & inactive-rarity `+N` pill badges across every rarity (and no false animations when switching tabs).
+- **Instant Purchase & Collect Progress Auto-Refresh (`cache.ts`, `background/index.ts`, `sorareDetector.ts`, `App.tsx`):** detects new owned NBA card slugs/counts in Apollo, purchase/reward-claim confirmation toasts/dialogs, and case-insensitive `Collect` modal quest increments; selectively invalidates stale user collection/gallery cache (`invalidateCacheMatching`) and automatically refreshes Collections/Quests & Gallery with a subtle `"New card synced"` / `"Collect synced"` status pill.
+- **Advent Calendar Cooldown Completion (`accountStateScanner.ts`, `sorareDomParser.ts`, `dailyChecklistMath.ts`):** treats future cooldown timestamps (`nextClaimAt`, `cooldownEndsAt`, `resetsAt`, `remainingSeconds`), `canClaim === false`, and visible DOM Advent countdowns / `"Come back tomorrow"` states as completed for today (showing `"Door opened today · Next in ..."` and preserving completion across navigation within the same 07:00 UTC day).
+
 ## 3.1.1 (2026-12-13)
 
 Added:

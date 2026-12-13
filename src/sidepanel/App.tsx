@@ -267,6 +267,33 @@ export function App() {
   >(undefined);
   const scanResultRef = useRef<ScanResult | null>(null);
   scanResultRef.current = scanResult;
+  const [essenceGainByRarity, setEssenceGainByRarity] = useState<
+    Partial<Record<Rarity | "set", { delta: number; key: number }>>
+  >({});
+  const [autoActivityNotice, setAutoActivityNotice] = useState<string | null>(null);
+  const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
+  const gainSeqRef = useRef(0);
+  const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
+  const autoRefreshTimerRef = useRef<number | null>(null);
+  const lastAutoRefreshAtRef = useRef<number>(0);
+  const autoNoticeTimerRef = useRef<number | null>(null);
+  const appLiveRef = useRef<{
+    username: string;
+    activeRarity: Rarity;
+    currency: Currency;
+    inSeasonOnly: boolean;
+    isLoading: boolean;
+    isGalleryLoading: boolean;
+    hasGallery: boolean;
+  }>({
+    username: "",
+    activeRarity: "limited",
+    currency: "EUR",
+    inSeasonOnly: true,
+    isLoading: false,
+    isGalleryLoading: false,
+    hasGallery: false,
+  });
 
   const isDashboardMode = useMemo(() => {
     try {
@@ -552,7 +579,54 @@ export function App() {
       (tab, mode, subTab) => {
         navigateTab(tab, mode, subTab);
       },
-      (essenceByRarity, commonEssence) => {
+      (essenceByRarity, commonEssence, deltasByRarity) => {
+        const prevMap = latestEssenceRef.current;
+        const prevCommon = latestCommonEssenceRef.current ?? 0;
+        const computedDeltas: Array<[Rarity | "set", number]> = [];
+        for (const r of ["limited", "rare", "super_rare", "unique"] as const) {
+          const explicit = deltasByRarity?.[r];
+          const fallback = (essenceByRarity[r] ?? 0) - (prevMap[r] ?? 0);
+          const pos = typeof explicit === "number" && explicit > 0 ? explicit : fallback > 0 ? fallback : 0;
+          if (pos > 0) computedDeltas.push([r, pos]);
+        }
+        const explicitSet = deltasByRarity?.set;
+        const fallbackSet =
+          typeof commonEssence === "number" ? commonEssence - prevCommon : 0;
+        const posSet =
+          typeof explicitSet === "number" && explicitSet > 0
+            ? explicitSet
+            : fallbackSet > 0
+              ? fallbackSet
+              : 0;
+        if (posSet > 0) computedDeltas.push(["set", posSet]);
+
+        latestEssenceRef.current = essenceByRarity;
+        if (typeof commonEssence === "number") {
+          latestCommonEssenceRef.current = commonEssence;
+        }
+
+        if (computedDeltas.length > 0) {
+          setEssenceGainByRarity((prevGains) => {
+            const nextGains = { ...prevGains };
+            for (const [keyRarity, pos] of computedDeltas) {
+              gainSeqRef.current += 1;
+              nextGains[keyRarity] = { delta: pos, key: gainSeqRef.current };
+              const prevTimer = gainClearTimersRef.current[keyRarity];
+              if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+              gainClearTimersRef.current[keyRarity] = window.setTimeout(() => {
+                delete gainClearTimersRef.current[keyRarity];
+                setEssenceGainByRarity((cur) => {
+                  if (!cur[keyRarity]) return cur;
+                  const copy = { ...cur };
+                  delete copy[keyRarity];
+                  return copy;
+                });
+              }, 4000);
+            }
+            return nextGains;
+          });
+        }
+
         setSettings((prev) => ({
           ...prev,
           essenceByRarity,
@@ -597,6 +671,38 @@ export function App() {
       },
       (payload) => {
         setLiveCraft(payload);
+      },
+      (event) => {
+        const live = appLiveRef.current;
+        if (!live.username) return;
+        const label =
+          event.reason === "collect_progress"
+            ? "Collect synced"
+            : event.reason === "claim"
+              ? "Reward synced"
+              : "New card synced";
+        setAutoActivityNotice(label);
+        if (autoNoticeTimerRef.current !== null) window.clearTimeout(autoNoticeTimerRef.current);
+        autoNoticeTimerRef.current = window.setTimeout(() => {
+          autoNoticeTimerRef.current = null;
+          setAutoActivityNotice(null);
+        }, 3200);
+
+        if (autoRefreshTimerRef.current !== null) return;
+        autoRefreshTimerRef.current = window.setTimeout(() => {
+          autoRefreshTimerRef.current = null;
+          const cur = appLiveRef.current;
+          if (!cur.username) return;
+          const now = Date.now();
+          if (now - lastAutoRefreshAtRef.current < 8_000) return;
+          lastAutoRefreshAtRef.current = now;
+          if (!cur.isLoading) {
+            void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
+          }
+          if (cur.hasGallery && !cur.isGalleryLoading) {
+            void loadGallery(cur.username, true, false);
+          }
+        }, 1600);
       },
     );
 
@@ -1032,16 +1138,33 @@ export function App() {
   const commonEssenceTimerRef = useRef<number | null>(null);
   const latestEssenceRef = useRef(settings.essenceByRarity);
   latestEssenceRef.current = settings.essenceByRarity;
+  const latestCommonEssenceRef = useRef(settings.commonEssence);
+  latestCommonEssenceRef.current = settings.commonEssence;
+
+  appLiveRef.current = {
+    username: (settings.username || usernameDraft || detectedUsername || "").trim().toLowerCase(),
+    activeRarity,
+    currency: settings.currency,
+    inSeasonOnly: settings.inSeasonOnly,
+    isLoading,
+    isGalleryLoading,
+    hasGallery: Boolean(galleryResult),
+  };
 
   useEffect(() => {
     return () => {
       if (essenceTimerRef.current !== null) window.clearTimeout(essenceTimerRef.current);
       if (commonEssenceTimerRef.current !== null) window.clearTimeout(commonEssenceTimerRef.current);
+      if (autoRefreshTimerRef.current !== null) window.clearTimeout(autoRefreshTimerRef.current);
+      if (autoNoticeTimerRef.current !== null) window.clearTimeout(autoNoticeTimerRef.current);
+      for (const id of Object.values(gainClearTimersRef.current)) {
+        if (id !== undefined) window.clearTimeout(id);
+      }
     };
   }, []);
 
   const handleEssenceChange = (val: string) => {
-    const parsed = Math.max(0, Math.min(50000, Math.floor(Number(val) || 0)));
+    const parsed = Math.max(0, Math.min(1_000_000, Math.floor(Number(val) || 0)));
     const targetRarity = activeRarity;
     setSettings((prev) => {
       const nextMap = {
@@ -1070,7 +1193,7 @@ export function App() {
 
   const handleCommonEssenceChange = (val: string) => {
     const trimmed = val.trim();
-    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(50000, Math.floor(Number(trimmed) || 0)));
+    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(1_000_000, Math.floor(Number(trimmed) || 0)));
     setSettings((prev) => ({
       ...prev,
       commonEssence: parsed,
@@ -1158,6 +1281,50 @@ export function App() {
   const barPct = isSetBar ? setEssencePct : essencePct;
   const barRarity: Rarity | "set" = isSetBar ? "set" : activeRarity;
   const barReady = isSetBar ? setEssenceGap === 0 : essenceGap === 0;
+  const activeGain = essenceGainByRarity[barRarity] ?? null;
+  const [animatedEssence, setAnimatedEssence] = useState<number>(barAmount);
+  const animatedEssenceRef = useRef<number>(barAmount);
+  const prevBarRarityRef = useRef<Rarity | "set">(barRarity);
+
+  useEffect(() => {
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    if (
+      prevBarRarityRef.current !== barRarity ||
+      essenceInputFocused ||
+      reducedMotion ||
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      prevBarRarityRef.current = barRarity;
+      animatedEssenceRef.current = barAmount;
+      setAnimatedEssence(barAmount);
+      return undefined;
+    }
+
+    const startVal = animatedEssenceRef.current;
+    if (startVal === barAmount) return undefined;
+    const diff = barAmount - startVal;
+    const startTs = performance.now();
+    const durationMs = 650;
+    let rafId = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTs) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(startVal + diff * eased);
+      animatedEssenceRef.current = val;
+      setAnimatedEssence(val);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        animatedEssenceRef.current = barAmount;
+        setAnimatedEssence(barAmount);
+      }
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [barAmount, barRarity, essenceInputFocused]);
   const anyLoading =
     isLoading ||
     isCraftLoading ||
@@ -1529,10 +1696,16 @@ export function App() {
                 }`}
               >
                 Set
+                {playMode !== "set" && essenceGainByRarity.set && (
+                  <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[8.5px] font-bold text-emerald-300">
+                    +{essenceGainByRarity.set.delta}
+                  </span>
+                )}
               </button>
               {RARITIES.map((rarity) => {
                 const meta = RARITY_META[rarity];
                 const active = playMode === "pro" && rarity === activeRarity;
+                const pillGain = !active ? essenceGainByRarity[rarity] : undefined;
                 return (
                   <button
                     key={rarity}
@@ -1555,6 +1728,11 @@ export function App() {
                     ) : (
                       meta.label
                     )}
+                    {pillGain && (
+                      <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[8.5px] font-bold text-emerald-300">
+                        +{pillGain.delta}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1567,10 +1745,16 @@ export function App() {
                   <input
                     type="number"
                     min={0}
-                    max={50000}
+                    max={1000000}
                     step={1}
                     placeholder="--"
-                    value={typeof settings.commonEssence === "number" ? settings.commonEssence : ""}
+                    value={
+                      essenceInputFocused
+                        ? (typeof settings.commonEssence === "number" ? settings.commonEssence : "")
+                        : animatedEssence
+                    }
+                    onFocus={() => setEssenceInputFocused(true)}
+                    onBlur={() => setEssenceInputFocused(false)}
                     onChange={(e) => handleCommonEssenceChange(e.target.value)}
                     className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 placeholder-slate-400 focus:outline-none"
                     aria-label="Current Set Essence balance"
@@ -1585,8 +1769,11 @@ export function App() {
                   <input
                     type="number"
                     min={0}
+                    max={1000000}
                     step={1}
-                    value={activeEssence}
+                    value={essenceInputFocused ? activeEssence : animatedEssence}
+                    onFocus={() => setEssenceInputFocused(true)}
+                    onBlur={() => setEssenceInputFocused(false)}
                     onChange={(e) => handleEssenceChange(e.target.value)}
                     className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 focus:outline-none"
                     aria-label={`Current ${RARITY_META[activeRarity].label} Essence balance`}
@@ -1600,6 +1787,8 @@ export function App() {
                 pct={barPct}
                 amount={barAmount}
                 ready={barReady}
+                gainDelta={activeGain?.delta ?? null}
+                gainEventKey={activeGain?.key}
                 showMilestones={settings.showEssenceMilestones ?? false}
                 ariaLabel={
                   isSetBar
@@ -1797,6 +1986,15 @@ export function App() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 pr-1">
+              {autoActivityNotice && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-200"
+                  role="status"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  {autoActivityNotice}
+                </span>
+              )}
               {liveLineupBadge && (
                 <button
                   type="button"

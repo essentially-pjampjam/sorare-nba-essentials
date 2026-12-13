@@ -139,3 +139,21 @@ export async function clearAllCache(): Promise<void> {
     await chrome.storage.local.remove(cacheKeys);
   }
 }
+
+/**
+ * Selectively removes cached entries matching the given predicate (tested against
+ * the unprefixed cache key, e.g. "scan_v5:pjampjam:..." or "gallery_v8:pjampjam").
+ */
+export async function invalidateCacheMatching(
+  predicate: (cacheKey: string) => boolean,
+): Promise<number> {
+  const all = await chrome.storage.local.get(null);
+  const matching = Object.keys(all).filter((k) => {
+    if (!k.startsWith(CACHE_PREFIX)) return false;
+    return predicate(k.slice(CACHE_PREFIX.length));
+  });
+  if (matching.length > 0) {
+    await chrome.storage.local.remove(matching);
+  }
+  return matching.length;
+}

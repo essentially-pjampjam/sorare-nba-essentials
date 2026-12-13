@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readAccountStateFromPage } from "./accountStateScanner";
+import { mergeAdventStatusForToday, readAccountStateFromPage } from "./accountStateScanner";
 
 describe("readAccountStateFromPage", () => {
   afterEach(() => {
@@ -110,5 +110,70 @@ describe("readAccountStateFromPage", () => {
     vi.stubGlobal("location", { pathname: "/nba/play" });
     const res = readAccountStateFromPage();
     expect("error" in res).toBe(true);
+  });
+
+  it("extracts exact CardShardsChest counts across all 5 rarities, Advent cooldown claims, and owned card slugs", () => {
+    vi.useFakeTimers();
+    const nowMs = Date.UTC(2026, 11, 13, 18, 0, 0);
+    vi.setSystemTime(nowMs);
+
+    const apolloCache = {
+      "CurrentUser:me": {
+        slug: "pjampjam",
+        nbaCardsCount: 53,
+        limitedEssenceBalance: 1100, // stale rounded fallback must yield to exact chest
+      },
+      "CardShardsChest:lim": { __typename: "CardShardsChest", sport: "NBA", rarity: "LIMITED", cardShardsCount: 1147 },
+      "CardShardsChest:rare": { __typename: "CardShardsChest", sport: "NBA", rarity: "RARE", cardShardsCount: 420 },
+      "CardShardsChest:sr": { __typename: "CardShardsChest", sport: "NBA", rarity: "SUPER_RARE", cardShardsCount: 85 },
+      "CardShardsChest:uniq": { __typename: "CardShardsChest", sport: "NBA", rarity: "UNIQUE", cardShardsCount: 10 },
+      "CardShardsChest:set": {
+        __typename: "CardShardsChest",
+        sport: "NBA",
+        cardShardsCount: 350,
+        cardSet: { slug: "wntr-set", endDate: new Date(nowMs + 7 * 86_400_000).toISOString() },
+      },
+      "NBACard:c1": {
+        __typename: "NBACard",
+        slug: "miles-bridges-2026-limited-42",
+        user: { __ref: "CurrentUser:me" },
+      },
+      "AdventCalendarDoor:pro-dec-13": {
+        __typename: "AdventCalendarDoor",
+        slug: "nba-pro-advent-day-13",
+        canClaim: false,
+        nextClaimAt: new Date(nowMs + (18 * 60 + 4) * 60_000).toISOString(),
+      },
+    };
+
+    vi.stubGlobal("window", {
+      __APOLLO_CLIENT__: { cache: { extract: () => apolloCache } },
+    });
+    vi.stubGlobal("location", { pathname: "/nba/play" });
+
+    const snap = readAccountStateFromPage();
+    expect("error" in snap).toBe(false);
+    if ("error" in snap) return;
+
+    expect(snap.essenceByRarity).toEqual({
+      limited: 1147,
+      rare: 420,
+      super_rare: 85,
+      unique: 10,
+      common: 350,
+    });
+    expect(snap.ownedCardSlugs).toContain("miles-bridges-2026-limited-42");
+    expect(snap.ownedCardCount).toBe(53);
+    expect(snap.advent?.proClaimedToday).toBe(true);
+    expect(snap.advent?.proCooldownLabel).toBe("18h 4m");
+
+    // Same-day merge preserves claimedToday: true even when navigating to a tab without Advent state
+    const merged = mergeAdventStatusForToday(
+      snap.advent!,
+      { setClaimedToday: null, proClaimedToday: null, activeInDecember: true, scannedAt: nowMs + 60_000 },
+      nowMs + 60_000,
+    );
+    expect(merged.proClaimedToday).toBe(true);
+    expect(merged.proCooldownLabel).toBe("18h 4m");
   });
 });

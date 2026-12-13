@@ -10,6 +10,8 @@ import {
   CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
   computeTopBarDockPlacement,
+  detectAdventCooldownFromElements,
+  detectPurchaseOrClaimConfirmationText,
   extractBoostBonusPctFromText,
   extractBoostPctFromPillText,
   extractBoostPctFromText,
@@ -35,6 +37,7 @@ import {
   normalizeNameForMatch,
   normalizeSkinEditionToken,
   parseCollectQuestRowText,
+  parseEssenceDisplayText,
   parseWalletButtonText,
   pickCardClickTarget,
   rankLineupCardTileCandidates,
@@ -131,6 +134,10 @@ import type {
   let lastSentWalletSig = "";
   let lastSentCooldownSig = "";
   let lastSentLineupsSig = "";
+  let lastPurchaseOrClaimSig = "";
+  let lastPurchaseOrClaimAt = 0;
+  let lastSentAdventSig = "";
+  let followUpEssenceSyncTimer: number | null = null;
   let currentDetected: string | null = null;
   let currentRouteKind: "craft" | "quests" | "lineups" | "collections" | "market" | "general" = "general";
   let badgeSubEl: HTMLElement | null = null;
@@ -183,11 +190,13 @@ import type {
   }
 
   function hasCollectModalOpen(): boolean {
-    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const dialogs = document.querySelectorAll<HTMLElement>(
+      '[role="dialog"], dialog[open], [aria-modal="true"], [data-radix-dialog-content]',
+    );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
       if (
-        text.includes("COLLECT") &&
+        /\bcollect\b/i.test(text) &&
         (text.includes("Draft 26") ||
           text.includes("Full Collection") ||
           text.includes("Non Playoffs") ||
@@ -219,10 +228,12 @@ import type {
   }
 
   function detectCollectModalProgress(): LiveCollectQuestProgress | null {
-    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const dialogs = document.querySelectorAll<HTMLElement>(
+      '[role="dialog"], dialog[open], [aria-modal="true"], [data-radix-dialog-content]',
+    );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
-      if (!text.includes("COLLECT")) continue;
+      if (!/\bcollect\b/i.test(text)) continue;
       if (
         !text.includes("Draft 26") &&
         !text.includes("Full Collection") &&
@@ -237,7 +248,11 @@ import type {
         const parsed = parseCollectQuestRowText(el.innerText || el.textContent || "");
         if (!parsed) continue;
         const prev = quests[parsed.questId];
-        if (!prev || parsed.current > prev.current) {
+        if (
+          !prev ||
+          parsed.current > prev.current ||
+          (parsed.current === prev.current && parsed.target > (prev.target ?? 0))
+        ) {
           quests[parsed.questId] = {
             current: parsed.current,
             target: parsed.target,
@@ -323,11 +338,15 @@ import type {
     return /\/series(\/|$)/i.test(location.pathname);
   }
 
-  function detectEssenceBalances(): Record<string, number> | null {
+  function detectEssenceBalances(): {
+    balances: Record<string, number>;
+    approximateKeys: string[];
+  } | null {
     const out: Record<string, number> = {};
+    const approx = new Set<string>();
     const setMode = isSetModePage();
 
-    // 1. Live bottom-left nav / header collapsed Essence button (gradient SVG + integer)
+    // 1. Live bottom-left nav / header collapsed Essence button (gradient SVG + integer / K-compact)
     const navButtons = document.querySelectorAll<HTMLElement>(
       "nav button, aside button, header button",
     );
@@ -336,7 +355,7 @@ import type {
         btn.querySelector('linearGradient[id*="essence" i], path[fill*="green-400" i]'),
       );
       if (!hasEssenceIcon) continue;
-      const numMatch = (btn.textContent || "").replace(/[\s,\u00a0]+/g, "").match(/^(\d{1,5})$/);
+      const parsed = parseEssenceDisplayText(btn.textContent || "");
       // Sorare reuses the gradient id `essence-gradient-purple` on BOTH counters (checked live
       // 2026-11-21): the colors tell them apart. Limited Essence is filled with --c-green-400,
       // Set Essence with purple #8567C9. The URL is only a fallback when no color is readable.
@@ -345,11 +364,11 @@ import type {
       );
       const green = fills.some((f) => f.includes("green"));
       const purple = fills.some((f) => f === "#8567c9" || f.includes("purple") || f.includes("violet"));
-      if (numMatch) {
-        const val = Number(numMatch[1]);
-        if (Number.isFinite(val) && val >= 0 && val <= 50000) {
-          const key = green ? "limited" : purple ? "common" : setMode ? "common" : "limited";
-          if (out[key] === undefined) out[key] = val;
+      if (parsed) {
+        const key = green ? "limited" : purple ? "common" : setMode ? "common" : "limited";
+        if (out[key] === undefined) {
+          out[key] = parsed.value;
+          if (parsed.isApproximate) approx.add(key);
         }
       }
     }
@@ -367,30 +386,31 @@ import type {
         ""
       ).toLowerCase();
       if (!label.includes("essence") && !label.includes("craft")) continue;
-      const rawText = (el.textContent || "")
-        .replace(/\b(?:set\s+)?essence\b/gi, "")
-        .replace(/[\s,\u00a0]+/g, "");
-      if (rawText.length > 24 || rawText.includes("/")) continue;
-      const m = rawText.match(/^(\d{1,5})e?$/i);
-      if (!m) continue;
-      const num = Number(m[1]);
-      if (!Number.isFinite(num) || num < 0 || num > 50000) continue;
+      const parsed = parseEssenceDisplayText(el.textContent || "");
+      if (!parsed) continue;
 
+      let targetKey: string | null = null;
       if (label.includes("unique")) {
-        out.unique = num;
+        targetKey = "unique";
       } else if (label.includes("super")) {
-        out.super_rare = num;
+        targetKey = "super_rare";
       } else if (label.includes("rare")) {
-        out.rare = num;
+        targetKey = "rare";
       } else if (label.includes("limited")) {
-        if (out.limited === undefined) out.limited = num;
+        if (out.limited === undefined) targetKey = "limited";
       } else if (label.includes("essence") || label.includes("craft")) {
-        // Unlabeled Essence counter: Set Essence on Set pages, Limited Essence on Pro pages.
         const key = setMode ? "common" : "limited";
-        if (out[key] === undefined) out[key] = num;
+        if (out[key] === undefined) targetKey = key;
+      }
+      if (targetKey) {
+        out[targetKey] = parsed.value;
+        if (parsed.isApproximate) approx.add(targetKey);
+        else approx.delete(targetKey);
       }
     }
-    return Object.keys(out).length > 0 ? out : null;
+    return Object.keys(out).length > 0
+      ? { balances: out, approximateKeys: Array.from(approx) }
+      : null;
   }
 
   function detectWalletBalances(): {
@@ -641,6 +661,126 @@ import type {
     }
   }
 
+  function sendEssenceBalancesAndTriggerSync(): void {
+    const essence = detectEssenceBalances();
+    if (!essence) return;
+    const sig = JSON.stringify(essence);
+    if (sig === lastSentEssenceSig) return;
+    lastSentEssenceSig = sig;
+    try {
+      chrome.runtime.sendMessage({
+        type: "DETECTED_ESSENCE_FROM_CONTENT",
+        balances: essence.balances,
+        approximateKeys: essence.approximateKeys,
+      });
+    } catch {
+      // Ignore
+    }
+    if (isNbaSorareUrl(window.location.href)) {
+      lastAccountStateSyncAt = Date.now();
+      try {
+        chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
+      } catch {
+        // Ignore
+      }
+      if (followUpEssenceSyncTimer !== null) {
+        window.clearTimeout(followUpEssenceSyncTimer);
+      }
+      followUpEssenceSyncTimer = window.setTimeout(() => {
+        followUpEssenceSyncTimer = null;
+        try {
+          chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
+        } catch {
+          // Ignore
+        }
+      }, 950);
+    }
+  }
+
+  function reportCollectProgressIfChanged(): void {
+    const collectProgress = detectCollectModalProgress();
+    if (!collectProgress) return;
+    const collectSig = JSON.stringify({
+      r: collectProgress.rarity,
+      u: collectProgress.username ?? "",
+      q: collectProgress.quests,
+    });
+    if (collectSig === lastSentCollectSig) return;
+    lastSentCollectSig = collectSig;
+    try {
+      chrome.runtime.sendMessage({
+        type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
+        progress: collectProgress,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  function checkPurchaseOrClaimFeedback(): void {
+    if (!isNbaSorareUrl(window.location.href)) return;
+    const nodes = document.querySelectorAll<HTMLElement>(
+      '[role="dialog"], dialog[open], [aria-modal="true"], [role="status"], [role="alert"], [data-sonner-toast], [data-radix-toast-root]',
+    );
+    const now = Date.now();
+    for (const node of nodes) {
+      const text = (node.innerText || node.textContent || "").trim();
+      if (!text) continue;
+      const kind = detectPurchaseOrClaimConfirmationText(text);
+      if (!kind) continue;
+      const sig = `${kind}:${text.slice(0, 80)}`;
+      if (sig === lastPurchaseOrClaimSig && now - lastPurchaseOrClaimAt < 4_000) return;
+      if (now - lastPurchaseOrClaimAt < 1_500) return;
+      lastPurchaseOrClaimSig = sig;
+      lastPurchaseOrClaimAt = now;
+      try {
+        chrome.runtime.sendMessage({
+          type: "SORARE_PURCHASE_OR_CLAIM_DETECTED",
+          kind,
+          sourceUrl: window.location.href,
+        });
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+  }
+
+  function checkAdventCooldownDom(): void {
+    if (!isNbaSorareUrl(window.location.href)) return;
+    const els = document.querySelectorAll<HTMLElement>(
+      'button, a, [role="dialog"] button, [role="dialog"] div, [data-testid*="advent" i], [href*="advent" i]',
+    );
+    const candidates: Array<{ text: string; ariaLabel?: string; href?: string; testId?: string }> = [];
+    for (let i = 0; i < els.length && candidates.length < 160; i += 1) {
+      const el = els[i];
+      const text = (el.innerText || el.textContent || "").trim();
+      if (!text || text.length > 260) continue;
+      candidates.push({
+        text,
+        ariaLabel: el.getAttribute("aria-label") || undefined,
+        href: el.getAttribute("href") || undefined,
+        testId: el.getAttribute("data-testid") || undefined,
+      });
+    }
+    const found = detectAdventCooldownFromElements(candidates);
+    if (!found) return;
+    const mode = isSetModePage() ? "set" : "pro";
+    const sig = `${mode}:${found.cooldownLabel ?? "claimed"}`;
+    if (sig === lastSentAdventSig) return;
+    lastSentAdventSig = sig;
+    try {
+      chrome.runtime.sendMessage({
+        type: "DETECTED_ADVENT_STATUS_FROM_CONTENT",
+        mode,
+        claimedToday: true,
+        cooldownLabel: found.cooldownLabel,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
   function reportContext(): void {
     const found = detectUsername();
     const onCraft = isCraftRoute();
@@ -677,41 +817,10 @@ import type {
       }
     }
 
-    const essence = detectEssenceBalances();
-    if (essence) {
-      const sig = JSON.stringify(essence);
-      if (sig !== lastSentEssenceSig) {
-        lastSentEssenceSig = sig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_ESSENCE_FROM_CONTENT",
-            balances: essence,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
-
-    const collectProgress = detectCollectModalProgress();
-    if (collectProgress) {
-      const collectSig = JSON.stringify({
-        r: collectProgress.rarity,
-        u: collectProgress.username ?? "",
-        q: collectProgress.quests,
-      });
-      if (collectSig !== lastSentCollectSig) {
-        lastSentCollectSig = collectSig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
-            progress: collectProgress,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
+    sendEssenceBalancesAndTriggerSync();
+    reportCollectProgressIfChanged();
+    checkPurchaseOrClaimFeedback();
+    checkAdventCooldownDom();
 
     const wallet = detectWalletBalances();
     if (wallet) {
@@ -3228,21 +3337,10 @@ import type {
   };
 
   function reportEssenceFast(): void {
-    const essence = detectEssenceBalances();
-    if (essence) {
-      const sig = JSON.stringify(essence);
-      if (sig !== lastSentEssenceSig) {
-        lastSentEssenceSig = sig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_ESSENCE_FROM_CONTENT",
-            balances: essence,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
+    sendEssenceBalancesAndTriggerSync();
+    reportCollectProgressIfChanged();
+    checkPurchaseOrClaimFeedback();
+    checkAdventCooldownDom();
     const wallet = detectWalletBalances();
     if (wallet) {
       const wSig = JSON.stringify(wallet);

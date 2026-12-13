@@ -69,4 +69,35 @@ describe("EssenceTubeBar", () => {
     expect(html).toContain('data-ready="true"');
     expect(html).not.toContain("jam-essence-meniscus");
   });
+
+  it("renders positive gain delta chip across Set and Pro rarities and omits chip on negative/null delta", () => {
+    for (const r of ["set", "limited", "rare", "super_rare", "unique"] as const) {
+      const gained = renderToStaticMarkup(
+        <EssenceTubeBar
+          rarity={r}
+          pct={80}
+          amount={1147}
+          ready={true}
+          gainDelta={500}
+          gainEventKey={1}
+          ariaLabel={`${r} Essence`}
+        />,
+      );
+      expect(gained).toContain("jam-essence-gain-chip");
+      expect(gained).toContain("+500E");
+    }
+
+    const spent = renderToStaticMarkup(
+      <EssenceTubeBar
+        rarity="limited"
+        pct={20}
+        amount={200}
+        ready={false}
+        gainDelta={-800}
+        gainEventKey={2}
+        ariaLabel="Limited Essence"
+      />,
+    );
+    expect(spent).not.toContain("jam-essence-gain-chip");
+  });
 });

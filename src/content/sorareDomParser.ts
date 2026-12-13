@@ -3167,3 +3167,120 @@ export function rankLineupCardTileCandidates<T extends CardTileCandidateDescript
 
   return best ? best.cand : null;
 }
+
+/**
+ * Parses an Essence counter display string from Sorare navigation/headers
+ * (e.g. "937", "1,147", "1.1K", "1.15K") while rejecting progress fractions ("18/20")
+ * and currency amounts ("€12", "$5", "0.05 ETH").
+ */
+export function parseEssenceDisplayText(
+  raw: string,
+): { value: number; isApproximate: boolean } | null {
+  if (!raw || /[/\$€£]|\b(?:eth|sol)\b/i.test(raw)) return null;
+  const clean = raw
+    .replace(/\b(?:set\s+)?essence\b/gi, "")
+    .replace(/[\s,\u00a0]+/g, "")
+    .trim();
+  if (!clean || clean.length > 24) return null;
+
+  const exactMatch = clean.match(/^(\d{1,6})e?$/i);
+  if (exactMatch) {
+    const val = Number(exactMatch[1]);
+    if (Number.isFinite(val) && val >= 0 && val <= 1_000_000) {
+      return { value: val, isApproximate: false };
+    }
+    return null;
+  }
+
+  const compactMatch = clean.match(/^(\d{1,3}(?:\.\d{1,2})?)ke?$/i);
+  if (compactMatch) {
+    const val = Math.round(Number(compactMatch[1]) * 1000);
+    if (Number.isFinite(val) && val >= 0 && val <= 1_000_000) {
+      return { value: val, isApproximate: true };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Detects purchase, auction-win, or milestone/reward claim confirmation copy inside
+ * Sorare dialogs or toasts so collection/gallery caches can refresh automatically.
+ */
+export function detectPurchaseOrClaimConfirmationText(
+  raw: string,
+): "purchase" | "claim" | null {
+  const clean = raw.replace(/[\u00a0\s]+/g, " ").trim();
+  if (!clean || clean.length > 600) return null;
+
+  if (
+    /\b(?:you bought|purchase confirmed|purchase successful|card added to your|new card in your gallery|offer accepted|you won the auction|order confirmed|congratulations.*(?:card|purchased|bought|gallery))\b/i.test(
+      clean,
+    )
+  ) {
+    return "purchase";
+  }
+
+  if (
+    /\b(?:milestone completed|milestone reached|reward claimed|essence claimed|claimed your reward|you earned\s+\+?\d[\d,\s]*(?:e|essence))\b/i.test(
+      clean,
+    )
+  ) {
+    return "claim";
+  }
+
+  return null;
+}
+
+function normalizeAdventCooldownLabel(raw: string): string | null {
+  const clean = raw.replace(/[\u00a0\s]+/g, " ").trim();
+  const hmsMatch = clean.match(/\b(\d{1,2}):(\d{2}):(\d{2})\b/);
+  if (hmsMatch) {
+    const h = Number(hmsMatch[1]);
+    const m = Number(hmsMatch[2]);
+    if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+    if (m > 0) return `${m}m`;
+    return `${Number(hmsMatch[3])}s`;
+  }
+  const hmMatch = clean.match(
+    /\b(\d{1,2}\s*h(?:\s*\d{1,2}\s*m)?|\d{1,2}\s*m(?:\s*\d{1,2}\s*s)?)\b/i,
+  );
+  if (hmMatch) {
+    return hmMatch[1].replace(/\s+/g, " ").toLowerCase();
+  }
+  return null;
+}
+
+/**
+ * Detects an already-opened Advent Calendar door from visible cooldown timers or
+ * "come back tomorrow / claimed" copy while ignoring GW cutoff / Daily Reset timers.
+ */
+export function detectAdventCooldownFromElements(
+  candidates: ReadonlyArray<{
+    text: string;
+    ariaLabel?: string;
+    href?: string;
+    testId?: string;
+  }>,
+): { claimedToday: true; cooldownLabel: string | null } | null {
+  for (const cand of candidates) {
+    const text = (cand.text || "").replace(/[\u00a0\s]+/g, " ").trim();
+    const meta = `${cand.ariaLabel || ""} ${cand.href || ""} ${cand.testId || ""} ${text}`.trim();
+    if (!meta || meta.length > 400) continue;
+    if (!/\badvent\b|holiday\s*calendar|december\s*calendar|\/advent\b|daily\s*gift/i.test(meta)) {
+      continue;
+    }
+    if (/\bgw\s*\d+|cutoff|daily\s*reset|starter\s*pack|bronze\s*pack|promo\s*event|wntr\s*shuffle\b/i.test(meta)) {
+      continue;
+    }
+    const cooldownLabel = normalizeAdventCooldownLabel(text || meta);
+    const hasOpenedCopy =
+      /\b(?:come back tomorrow|next door in|opens in|already opened|door opened|claimed|on cooldown)\b/i.test(
+        meta,
+      );
+    if (cooldownLabel || hasOpenedCopy) {
+      return { claimedToday: true, cooldownLabel };
+    }
+  }
+  return null;
+}

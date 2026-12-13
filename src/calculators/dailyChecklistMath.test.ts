@@ -450,5 +450,23 @@ describe("dailyChecklistMath", () => {
       nowMs: JAN_10,
     });
     expect(nonDec.some((i) => i.id.includes("advent"))).toBe(false);
+
+    // Advent on cooldown today displays next cooldown label and counts as done
+    const cooldownItems = buildDailyChecklistItems({
+      shopStatus: null,
+      pickerMissions: {},
+      adventStatus: {
+        setClaimedToday: true,
+        proClaimedToday: true,
+        setCooldownLabel: "18h 04m",
+        proCooldownLabel: "18h 04m",
+        activeInDecember: true,
+        scannedAt: DEC_5,
+      },
+      nowMs: DEC_5,
+    });
+    expect(cooldownItems.find((i) => i.id === "set_advent_calendar")?.done).toBe(true);
+    expect(cooldownItems.find((i) => i.id === "set_advent_calendar")?.sub).toBe("Door opened today · Next in 18h 04m");
+    expect(cooldownItems.find((i) => i.id === "pro_advent_calendar")?.done).toBe(true);
   });
 });

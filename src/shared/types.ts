@@ -1094,6 +1094,8 @@ export interface AdventCalendarStatus {
   proClaimedToday: boolean | null;
   setDayLabel?: string | null;
   proDayLabel?: string | null;
+  setCooldownLabel?: string | null;
+  proCooldownLabel?: string | null;
   activeInDecember: boolean;
   scannedAt: number;
 }
@@ -1339,6 +1341,7 @@ export type BackgroundRequest =
       type: "DETECTED_ESSENCE_FROM_CONTENT";
       /** `common` = Set Essence (read on /series/ pages), never stored as Limited. */
       balances: Partial<EssenceBalances> & { common?: number };
+      approximateKeys?: string[];
     }
   | {
       type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT";
@@ -1450,6 +1453,17 @@ export type BackgroundRequest =
   | { type: "STAMP_SCRAP_GALLERY_CELLS" }
   | { type: "STAMP_DRAWER_CARD_CELLS" }
   | { type: "SYNC_ACCOUNT_STATE_FROM_TABS" }
+  | {
+      type: "SORARE_PURCHASE_OR_CLAIM_DETECTED";
+      kind: "purchase" | "claim";
+      sourceUrl?: string;
+    }
+  | {
+      type: "DETECTED_ADVENT_STATUS_FROM_CONTENT";
+      mode: "set" | "pro";
+      claimedToday: boolean;
+      cooldownLabel?: string | null;
+    }
   | {
       type: "GET_LIVE_CRAFT_ANALYSIS";
       rarity?: Rarity;

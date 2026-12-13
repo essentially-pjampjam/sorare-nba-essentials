@@ -305,7 +305,11 @@ export function connectProgressPort(
     mode?: "pro" | "set",
     subTab?: "daily" | "packs" | "overview" | "upgrades",
   ) => void,
-  onEssenceUpdated?: (balances: EssenceBalances, commonEssence?: number) => void,
+  onEssenceUpdated?: (
+    balances: EssenceBalances,
+    commonEssence?: number,
+    deltasByRarity?: Partial<Record<Rarity | "set", number>>,
+  ) => void,
   onWalletUpdated?: (wallet: WalletBalanceInfo) => void,
   onWatchlistAlerts?: (alerts: WatchlistAlert[]) => void,
   onLineupsUpdated?: (lineups: CurrentLineupEntry[]) => void,
@@ -313,6 +317,10 @@ export function connectProgressPort(
   onCollectQuestsUpdated?: (progress: LiveCollectQuestProgress) => void,
   onOAuthExpired?: () => void,
   onLiveCraftUpdated?: (payload: LiveCraftOverlayPayload) => void,
+  onAccountActivityDetected?: (event: {
+    reason: "purchase" | "collect_progress" | "claim";
+    ts: number;
+  }) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -328,6 +336,9 @@ export function connectProgressPort(
     subTab?: "daily" | "packs" | "overview" | "upgrades";
     essenceByRarity?: EssenceBalances;
     commonEssence?: number;
+    deltasByRarity?: Partial<Record<Rarity | "set", number>>;
+    reason?: "purchase" | "collect_progress" | "claim";
+    ts?: number;
     walletBalance?: WalletBalanceInfo;
     alerts?: WatchlistAlert[];
     lineups?: CurrentLineupEntry[];
@@ -355,7 +366,13 @@ export function connectProgressPort(
       msg.essenceByRarity &&
       onEssenceUpdated
     ) {
-      onEssenceUpdated(msg.essenceByRarity, msg.commonEssence);
+      onEssenceUpdated(msg.essenceByRarity, msg.commonEssence, msg.deltasByRarity);
+    } else if (
+      msg.type === "ACCOUNT_ACTIVITY_DETECTED" &&
+      msg.reason &&
+      onAccountActivityDetected
+    ) {
+      onAccountActivityDetected({ reason: msg.reason, ts: msg.ts ?? Date.now() });
     } else if (
       msg.type === "WALLET_UPDATED" &&
       msg.walletBalance &&

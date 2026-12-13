@@ -294,7 +294,9 @@ export function buildDailyChecklistItems(args: {
           modeBadge: "SET",
           title: "Set Advent Calendar",
           sub: setAdvDone
-            ? "Door opened today"
+            ? args.adventStatus?.setCooldownLabel
+              ? `Door opened today · Next in ${args.adventStatus.setCooldownLabel}`
+              : "Door opened today"
             : args.adventStatus?.setDayLabel
               ? `${args.adventStatus.setDayLabel} • Open before midnight`
               : "Claim today's Set Packs / Essence / Gems door (future days locked by Sorare)",
@@ -483,7 +485,9 @@ export function buildDailyChecklistItems(args: {
           modeBadge: "PRO",
           title: "Pro Advent Calendar",
           sub: proAdvDone
-            ? "Door opened today"
+            ? args.adventStatus?.proCooldownLabel
+              ? `Door opened today · Next in ${args.adventStatus.proCooldownLabel}`
+              : "Door opened today"
             : args.adventStatus?.proDayLabel
               ? `${args.adventStatus.proDayLabel} • Open before midnight`
               : "Claim today's Pro Essence / XP / Clue / Credit door (future days locked by Sorare)",

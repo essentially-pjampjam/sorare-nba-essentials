@@ -527,6 +527,60 @@ dialog::backdrop {
   .jam-essence-meniscus[data-pulse="true"] {
     animation: jam-meniscus-pulse 680ms ease-out 1;
   }
+  .jam-essence-fill[data-gaining="true"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.72) 50%,
+      transparent 100%
+    );
+    animation: jam-essence-sweep 950ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+    pointer-events: none;
+  }
+  .jam-essence-track[data-craft-burst="true"] {
+    animation: jam-craft-burst 1200ms ease-out 1;
+  }
+  .jam-essence-gain-chip {
+    animation: jam-gain-float 2400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+.jam-essence-gain-chip {
+  position: relative;
+  margin-left: 4px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  background: rgba(6, 78, 59, 0.9);
+  padding: 0 5px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  color: #a7f3d0;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+  pointer-events: none;
+}
+
+@keyframes jam-essence-sweep {
+  0% { transform: translateX(-100%); opacity: 0.95; }
+  100% { transform: translateX(120%); opacity: 0; }
+}
+
+@keyframes jam-craft-burst {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
+  60% { box-shadow: 0 0 14px 3px rgba(52, 211, 153, 0.55); }
+  100% { box-shadow: 0 0 12px -2px rgba(52, 211, 153, 0.45); }
+}
+
+@keyframes jam-gain-float {
+  0% { opacity: 0; transform: translateY(4px) scale(0.9); }
+  14% { opacity: 1; transform: translateY(0) scale(1.06); }
+  80% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-2px) scale(0.96); }
 }
 
 @keyframes jam-meniscus-pulse {

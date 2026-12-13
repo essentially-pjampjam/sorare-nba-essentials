@@ -19,6 +19,8 @@ export interface PageAccountStateSnapshot {
   marketCredits: MarketCreditEntry[];
   cooldowns: Array<{ cardSlug: string; cooldownLabel: string; expiresAtMs: number }>;
   advent: AdventCalendarStatus | null;
+  ownedCardSlugs?: string[];
+  ownedCardCount?: number | null;
 }
 
 /**
@@ -86,9 +88,13 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   if (!me || !userSlug) return { error: "Not logged in on this Sorare tab." };
 
   const essenceByRarity: Partial<Record<CardRarity, number>> = {};
+  const chestEssenceByRarity: Partial<Record<CardRarity, number>> = {};
+  const chestCommonHasActiveRef = { value: false };
   const xpReserveByRarity: Partial<Record<Rarity, number>> = {};
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
+  let ownedCardCount: number | null = null;
+  const ownedCardSlugSet = new Set<string>();
   const creditsById = new Map<string, MarketCreditEntry>();
   const cooldownsBySlug = new Map<
     string,
@@ -98,9 +104,39 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   const recordEssence = (rarityRaw: string, rawVal: unknown): void => {
     const rarity = normRarity(rarityRaw);
     const val = num(rawVal);
-    if (rarity && val !== null && val >= 0 && val <= 100_000) {
+    if (rarity && val !== null && val >= 0 && val <= 1_000_000) {
       essenceByRarity[rarity] = Math.round(val);
     }
+  };
+
+  const recordChestNode = (node: Entity | null, keyHint: string): void => {
+    if (!node) return;
+    const sport = str(node.sport).toUpperCase();
+    if (sport && sport !== "NBA") return;
+    if (/(?:football|baseball|mlb|soccer)/i.test(keyHint) && !/nba/i.test(keyHint)) return;
+
+    const amt =
+      num(node.cardShardsCount) ??
+      num(node.shardsCount) ??
+      num(node.amount) ??
+      num(node.balance) ??
+      num(node.shards) ??
+      num(node.value);
+    if (amt === null || amt < 0 || amt > 1_000_000) return;
+
+    const cardSetNode = deref(node.cardSet) ?? (node.cardSet && typeof node.cardSet === "object" ? (node.cardSet as Entity) : null);
+    const cardSetSlug = str(cardSetNode?.slug || cardSetNode?.name);
+    const cardSetEndMs = parseTs(cardSetNode?.endDate ?? cardSetNode?.endsAt ?? node.endDate);
+    const rarityStr = `${str(node.rarity)} ${str(node.scarcity)} ${str(node.type)} ${str(node.currency)} ${cardSetSlug} ${keyHint}`;
+    const detected = normRarity(rarityStr) ?? (cardSetNode ? "common" : null);
+    if (!detected) return;
+
+    if (detected === "common") {
+      const isExpired = cardSetEndMs !== null && cardSetEndMs < now - 60_000;
+      if (isExpired && chestCommonHasActiveRef.value) return;
+      if (!isExpired) chestCommonHasActiveRef.value = true;
+    }
+    chestEssenceByRarity[detected] = Math.round(amt);
   };
 
   const recordCredit = (node: Entity | null, fallbackKey: string): void => {
@@ -170,7 +206,20 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   // 1. Inspect CurrentUser fields directly
   for (const [k, val] of Object.entries(me)) {
     const kl = k.toLowerCase();
-    if (kl === "gems" || kl === "gemscount" || kl === "gembalance" || kl.startsWith("gems(")) {
+    if (/cardshardschest/i.test(k)) {
+      if (Array.isArray(val)) {
+        val.forEach((item, idx) => {
+          const resolved = deref(item) ?? (item && typeof item === "object" ? (item as Entity) : null);
+          recordChestNode(resolved, `${k}:${idx}`);
+        });
+      } else {
+        const resolved = deref(val) ?? (val && typeof val === "object" ? (val as Entity) : null);
+        recordChestNode(resolved, k);
+      }
+    } else if (kl === "nbacardscount" || kl === "cardscount") {
+      const c = num(val);
+      if (c !== null && c >= 0 && c <= 100_000) ownedCardCount = Math.round(c);
+    } else if (kl === "gems" || kl === "gemscount" || kl === "gembalance" || kl.startsWith("gems(")) {
       const g = num(val);
       if (g !== null && g >= 0 && g <= 1_000_000) gemsAmount = Math.round(g);
     } else if (
@@ -217,6 +266,8 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   let proClaimedToday: boolean | null = null;
   let setDayLabel: string | null = null;
   let proDayLabel: string | null = null;
+  let setCooldownLabel: string | null = null;
+  let proCooldownLabel: string | null = null;
   let sawAdventEntity = false;
 
   for (const [key, entity] of Object.entries(ex)) {
@@ -224,7 +275,7 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     const tn = str(entity.__typename).toLowerCase();
     const kl = key.toLowerCase();
 
-    // NBA cards -> XP boost cooldowns
+    // NBA cards -> XP boost cooldowns + owned NBA card tracking for instant purchase detection
     if ((tn.endsWith("card") || /^nbacard:|^card:/i.test(key)) && typeof entity.slug === "string") {
       const slug = entity.slug.trim().toLowerCase();
       const cooldownTs =
@@ -242,6 +293,37 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
           cooldownLabel: formatRemaining(cooldownTs),
         });
       }
+      if (slug && ownedCardSlugSet.size < 500) {
+        const ownerWithRates = deref(entity.ownerWithRates) ?? (entity.ownerWithRates as Entity | null);
+        const directUser =
+          deref(entity.user) ??
+          deref(entity.owner) ??
+          deref(ownerWithRates?.user);
+        const ownerRef =
+          (entity.user as { __ref?: string } | null)?.__ref ??
+          (entity.owner as { __ref?: string } | null)?.__ref ??
+          (ownerWithRates?.user as { __ref?: string } | null)?.__ref ??
+          "";
+        const ownerSlug = str(directUser?.slug).toLowerCase();
+        const isOwnedByMe =
+          entity.ownedByCurrentUser === true ||
+          ownerSlug === userSlug ||
+          (Boolean(meEntry?.[0]) && ownerRef === meEntry?.[0]);
+        if (isOwnedByMe) {
+          ownedCardSlugSet.add(slug);
+        }
+      }
+      continue;
+    }
+
+    // Exact Sorare CardShardsChest balances across all rarities
+    if (
+      tn.includes("cardshardschest") ||
+      kl.includes("cardshardschest") ||
+      tn.includes("cardshards") ||
+      kl.includes("cardshards")
+    ) {
+      recordChestNode(entity, key);
       continue;
     }
 
@@ -278,7 +360,7 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
       continue;
     }
 
-    // Advent calendar daily door entities (Sorare hides future doors server-side)
+    // Advent calendar daily door entities (Sorare hides future doors server-side; cooldown means claimed today)
     if (
       kl.includes("advent") ||
       tn.includes("advent") ||
@@ -287,19 +369,67 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
       sawAdventEntity = true;
       const scopeText = `${str(entity.slug)} ${str(entity.title)} ${str(entity.mode)} ${str(entity.sport)} ${key}`.toLowerCase();
       const stateText = `${str(entity.aasmState)} ${str(entity.state)} ${str(entity.status)}`.toUpperCase();
+      const cooldownTsRaw =
+        parseTs(entity.nextClaimAt) ??
+        parseTs(entity.nextOpenAt) ??
+        parseTs(entity.nextDoorAt) ??
+        parseTs(entity.nextAvailableAt) ??
+        parseTs(entity.unlocksAt) ??
+        parseTs(entity.availableAt) ??
+        parseTs(entity.cooldownEndsAt) ??
+        parseTs(entity.cooldownUntil) ??
+        parseTs(entity.nextRewardAt) ??
+        parseTs(entity.resetsAt);
+      const validCooldownTs =
+        cooldownTsRaw !== null && cooldownTsRaw > now && cooldownTsRaw <= now + 36 * 3600_000
+          ? cooldownTsRaw
+          : null;
+      const cooldownSecs =
+        num(entity.remainingSeconds) ??
+        num(entity.cooldownSeconds) ??
+        num(entity.secondsUntilNextClaim) ??
+        num(entity.timeRemaining);
+      const validCooldownSecs =
+        cooldownSecs !== null && cooldownSecs > 0 && cooldownSecs <= 36 * 3600
+          ? cooldownSecs
+          : null;
+      const cooldownLabel =
+        validCooldownTs !== null
+          ? formatRemaining(validCooldownTs)
+          : validCooldownSecs !== null
+            ? formatRemaining(now + validCooldownSecs * 1000)
+            : null;
+      const explicitUnavailable =
+        entity.canClaim === false ||
+        entity.claimable === false ||
+        entity.isOpenable === false ||
+        entity.openable === false ||
+        entity.hasUnclaimedDoor === false ||
+        entity.hasClaimableDoor === false;
       const isDone =
         entity.claimed === true ||
         entity.opened === true ||
         entity.completed === true ||
-        /CLAIMED|OPENED|COMPLETED|FULFILLED/.test(stateText);
+        /CLAIMED|OPENED|COMPLETED|FULFILLED|COOLDOWN/.test(stateText) ||
+        validCooldownTs !== null ||
+        validCooldownSecs !== null ||
+        explicitUnavailable;
       const dayTitle = str(entity.title) || str(entity.dayLabel) || null;
       if (/set|arcade|common|series/.test(scopeText)) {
         setClaimedToday = Boolean(isDone);
         if (dayTitle) setDayLabel = dayTitle;
+        if (cooldownLabel) setCooldownLabel = cooldownLabel;
       } else {
         proClaimedToday = Boolean(isDone);
         if (dayTitle) proDayLabel = dayTitle;
+        if (cooldownLabel) proCooldownLabel = cooldownLabel;
       }
+    }
+  }
+
+  for (const [rKey, rVal] of Object.entries(chestEssenceByRarity)) {
+    if (typeof rVal === "number" && Number.isFinite(rVal)) {
+      essenceByRarity[rKey as CardRarity] = rVal;
     }
   }
 
@@ -310,6 +440,8 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
           proClaimedToday,
           setDayLabel,
           proDayLabel,
+          setCooldownLabel,
+          proCooldownLabel,
           activeInDecember: inDecWindow || sawAdventEntity,
           scannedAt: now,
         }
@@ -324,7 +456,72 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     marketCredits: Array.from(creditsById.values()),
     cooldowns: Array.from(cooldownsBySlug.values()),
     advent,
+    ownedCardSlugs: Array.from(ownedCardSlugSet),
+    ownedCardCount,
   };
+}
+
+/**
+ * Merges an incoming Advent snapshot with today's saved status so navigating
+ * to pages without Advent data never wipes an already-opened door.
+ */
+function dailyResetMsFor(nowMs: number = Date.now()): number {
+  const d = new Date(nowMs);
+  d.setUTCHours(7, 0, 0, 0);
+  if (d.getTime() > nowMs) {
+    d.setUTCDate(d.getUTCDate() - 1);
+  }
+  return d.getTime();
+}
+
+export function mergeAdventStatusForToday(
+  prev: AdventCalendarStatus | null,
+  incoming: AdventCalendarStatus,
+  nowMs: number = Date.now(),
+): AdventCalendarStatus {
+  const resetMs = dailyResetMsFor(nowMs);
+  if (!prev || prev.scannedAt < resetMs) {
+    return incoming;
+  }
+  const setClaimedToday =
+    incoming.setClaimedToday === true || prev.setClaimedToday === true
+      ? true
+      : (incoming.setClaimedToday ?? prev.setClaimedToday);
+  const proClaimedToday =
+    incoming.proClaimedToday === true || prev.proClaimedToday === true
+      ? true
+      : (incoming.proClaimedToday ?? prev.proClaimedToday);
+  return {
+    setClaimedToday,
+    proClaimedToday,
+    setDayLabel: incoming.setDayLabel ?? prev.setDayLabel ?? null,
+    proDayLabel: incoming.proDayLabel ?? prev.proDayLabel ?? null,
+    setCooldownLabel: incoming.setCooldownLabel ?? prev.setCooldownLabel ?? null,
+    proCooldownLabel: incoming.proCooldownLabel ?? prev.proCooldownLabel ?? null,
+    activeInDecember: prev.activeInDecember || incoming.activeInDecember,
+    scannedAt: Math.max(prev.scannedAt, incoming.scannedAt),
+  };
+}
+
+export async function saveAdventStatusPatch(patch: {
+  mode: "set" | "pro";
+  claimedToday: boolean;
+  cooldownLabel?: string | null;
+  nowMs?: number;
+}): Promise<AdventCalendarStatus> {
+  const nowMs = patch.nowMs ?? Date.now();
+  const prev = await getSavedAdventStatus();
+  const incoming: AdventCalendarStatus = {
+    setClaimedToday: patch.mode === "set" ? patch.claimedToday : null,
+    proClaimedToday: patch.mode === "pro" ? patch.claimedToday : null,
+    setCooldownLabel: patch.mode === "set" ? (patch.cooldownLabel ?? null) : null,
+    proCooldownLabel: patch.mode === "pro" ? (patch.cooldownLabel ?? null) : null,
+    activeInDecember: true,
+    scannedAt: nowMs,
+  };
+  const merged = mergeAdventStatusForToday(prev, incoming, nowMs);
+  await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: merged });
+  return merged;
 }
 
 export async function getSavedAdventStatus(): Promise<AdventCalendarStatus | null> {
@@ -340,6 +537,11 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     marketCredits?: MarketCreditEntry[];
     xpReserveByRarity?: Partial<Record<Rarity, number>>;
   }) => Promise<void>;
+  onOwnedCards?: (info: {
+    userSlug: string;
+    ownedCardSlugs: string[];
+    ownedCardCount: number | null;
+  }) => Promise<void>;
 }): Promise<{ synced: boolean; cooldownsUpdated: number }> {
   if (!chrome.scripting || !chrome.tabs?.query) {
     return { synced: false, cooldownsUpdated: 0 };
@@ -353,6 +555,9 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
   const mergedXpByRarity: Partial<Record<Rarity, number>> = {};
   const allCooldowns: Array<{ cardSlug: string; cooldownLabel: string; expiresAtMs: number }> = [];
   const allCredits = new Map<string, MarketCreditEntry>();
+  const ownedSlugsMerged = new Set<string>();
+  let detectedUserSlug = "";
+  let ownedCardCount: number | null = null;
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
   const nextAdvent: AdventCalendarStatus = {
@@ -360,6 +565,8 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     proClaimedToday: null,
     setDayLabel: null,
     proDayLabel: null,
+    setCooldownLabel: null,
+    proCooldownLabel: null,
     activeInDecember: false,
     scannedAt: 0,
   };
@@ -376,17 +583,34 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
       const data = res?.result as PageAccountStateSnapshot | { error: string } | undefined;
       if (!data || "error" in data) continue;
       anySuccess = true;
+      if (!detectedUserSlug && data.userSlug) detectedUserSlug = data.userSlug;
       Object.assign(mergedEssence, data.essenceByRarity);
       Object.assign(mergedXpByRarity, data.xpReserveByRarity);
       if (typeof data.gemsAmount === "number") gemsAmount = data.gemsAmount;
       if (typeof data.energyAmount === "number") energyAmount = data.energyAmount;
+      if (typeof data.ownedCardCount === "number") {
+        ownedCardCount = ownedCardCount === null ? data.ownedCardCount : Math.max(ownedCardCount, data.ownedCardCount);
+      }
+      if (Array.isArray(data.ownedCardSlugs)) {
+        for (const s of data.ownedCardSlugs) ownedSlugsMerged.add(s);
+      }
       for (const c of data.marketCredits) allCredits.set(c.id, c);
       allCooldowns.push(...data.cooldowns);
       if (data.advent) {
-        if (data.advent.setClaimedToday !== null) nextAdvent.setClaimedToday = data.advent.setClaimedToday;
-        if (data.advent.proClaimedToday !== null) nextAdvent.proClaimedToday = data.advent.proClaimedToday;
+        if (data.advent.setClaimedToday === true) {
+          nextAdvent.setClaimedToday = true;
+        } else if (nextAdvent.setClaimedToday === null && data.advent.setClaimedToday !== null) {
+          nextAdvent.setClaimedToday = data.advent.setClaimedToday;
+        }
+        if (data.advent.proClaimedToday === true) {
+          nextAdvent.proClaimedToday = true;
+        } else if (nextAdvent.proClaimedToday === null && data.advent.proClaimedToday !== null) {
+          nextAdvent.proClaimedToday = data.advent.proClaimedToday;
+        }
         if (data.advent.setDayLabel) nextAdvent.setDayLabel = data.advent.setDayLabel;
         if (data.advent.proDayLabel) nextAdvent.proDayLabel = data.advent.proDayLabel;
+        if (data.advent.setCooldownLabel) nextAdvent.setCooldownLabel = data.advent.setCooldownLabel;
+        if (data.advent.proCooldownLabel) nextAdvent.proCooldownLabel = data.advent.proCooldownLabel;
         nextAdvent.activeInDecember = nextAdvent.activeInDecember || data.advent.activeInDecember;
         nextAdvent.scannedAt = Math.max(nextAdvent.scannedAt, data.advent.scannedAt);
       }
@@ -400,10 +624,24 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     cooldownsUpdated = await saveBoostCooldownOverridesBatch(allCooldowns);
   }
   if (nextAdvent.activeInDecember) {
-    await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: nextAdvent });
+    const prevAdvent = await getSavedAdventStatus();
+    const mergedAdvent = mergeAdventStatusForToday(prevAdvent, nextAdvent);
+    await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: mergedAdvent });
   }
   if (anySuccess && Object.keys(mergedEssence).length > 0 && onApply?.onEssence) {
     await onApply.onEssence(mergedEssence);
+  }
+  if (
+    anySuccess &&
+    detectedUserSlug &&
+    (ownedSlugsMerged.size > 0 || ownedCardCount !== null) &&
+    onApply?.onOwnedCards
+  ) {
+    await onApply.onOwnedCards({
+      userSlug: detectedUserSlug,
+      ownedCardSlugs: Array.from(ownedSlugsMerged),
+      ownedCardCount,
+    });
   }
   if (
     anySuccess &&

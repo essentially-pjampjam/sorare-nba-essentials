@@ -9,6 +9,10 @@ export interface EssenceTubeBarProps {
   ariaLabel: string;
   /** Optional 25% / 50% / 75% etched milestone lines (hidden by default). */
   showMilestones?: boolean;
+  /** Positive Essence delta from live sync to animate gain chip & liquid highlight. */
+  gainDelta?: number | null;
+  /** Monotonic key distinguishing consecutive explicit gain events. */
+  gainEventKey?: number;
 }
 
 export interface EssenceParticleSpec {
@@ -108,22 +112,73 @@ export function EssenceTubeBar({
   ready,
   ariaLabel,
   showMilestones = false,
+  gainDelta = null,
+  gainEventKey,
 }: EssenceTubeBarProps) {
   const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
   const fillPct = amount > 0 ? Math.max(3, clampedPct) : 0;
+  const prevRarityRef = useRef<Rarity | "set">(rarity);
   const prevAmountRef = useRef<number>(amount);
+  const prevReadyRef = useRef<boolean>(ready);
+  const prevEventKeyRef = useRef<number | undefined>(gainEventKey);
   const [pulsing, setPulsing] = useState(false);
+  const [gaining, setGaining] = useState(false);
+  const [craftBurst, setCraftBurst] = useState(false);
+  const [gainChipDelta, setGainChipDelta] = useState<number | null>(() =>
+    gainDelta && gainDelta > 0 ? Math.round(gainDelta) : null,
+  );
 
   useEffect(() => {
-    if (prevAmountRef.current !== amount && amount > 0) {
+    if (prevRarityRef.current !== rarity) {
+      prevRarityRef.current = rarity;
       prevAmountRef.current = amount;
+      prevReadyRef.current = ready;
+      prevEventKeyRef.current = gainEventKey;
+      setPulsing(false);
+      setGaining(false);
+      setCraftBurst(false);
+      setGainChipDelta(gainDelta && gainDelta > 0 ? Math.round(gainDelta) : null);
+      return undefined;
+    }
+
+    const internalDelta = amount - prevAmountRef.current;
+    const explicitDelta =
+      gainEventKey !== undefined && gainEventKey !== prevEventKeyRef.current && (gainDelta ?? 0) > 0
+        ? Math.round(gainDelta!)
+        : 0;
+    const crossedReady =
+      (!prevReadyRef.current && ready) || (prevAmountRef.current < 1000 && amount >= 1000);
+    prevAmountRef.current = amount;
+    prevReadyRef.current = ready;
+    prevEventKeyRef.current = gainEventKey;
+
+    const positiveDelta = Math.max(internalDelta > 0 ? internalDelta : 0, explicitDelta);
+    if (positiveDelta > 0) {
       setPulsing(true);
+      setGaining(true);
+      setGainChipDelta(positiveDelta);
+      if (crossedReady) setCraftBurst(true);
+      const tPulse = window.setTimeout(() => setPulsing(false), 700);
+      const tGain = window.setTimeout(() => setGaining(false), 1800);
+      const tChip = window.setTimeout(() => setGainChipDelta(null), 2600);
+      const tBurst = crossedReady ? window.setTimeout(() => setCraftBurst(false), 1400) : null;
+      return () => {
+        window.clearTimeout(tPulse);
+        window.clearTimeout(tGain);
+        window.clearTimeout(tChip);
+        if (tBurst !== null) window.clearTimeout(tBurst);
+      };
+    }
+
+    if (internalDelta < 0 && amount > 0) {
+      setPulsing(true);
+      setGainChipDelta(null);
       const t = window.setTimeout(() => setPulsing(false), 700);
       return () => window.clearTimeout(t);
     }
-    prevAmountRef.current = amount;
+
     return undefined;
-  }, [amount]);
+  }, [amount, gainDelta, gainEventKey, rarity, ready]);
 
   const particles = useMemo(
     () => generateEssenceParticles(rarity, clampedPct, amount),
@@ -136,6 +191,8 @@ export function EssenceTubeBar({
         className="jam-essence-track"
         data-rarity={rarity}
         data-ready={ready ? "true" : undefined}
+        data-gaining={gaining ? "true" : undefined}
+        data-craft-burst={craftBurst ? "true" : undefined}
         data-milestones={showMilestones ? "true" : undefined}
         role="progressbar"
         aria-label={ariaLabel}
@@ -147,6 +204,7 @@ export function EssenceTubeBar({
           className="jam-essence-fill"
           data-rarity={rarity}
           data-ready={ready ? "true" : undefined}
+          data-gaining={gaining ? "true" : undefined}
           data-empty={fillPct === 0 ? "true" : undefined}
           style={{ width: `${fillPct}%` }}
         >
@@ -192,6 +250,11 @@ export function EssenceTubeBar({
         </div>
         <span className="jam-essence-glass" aria-hidden="true" />
       </div>
+      {gainChipDelta !== null && gainChipDelta > 0 && (
+        <span className="jam-essence-gain-chip" aria-live="polite">
+          +{gainChipDelta.toLocaleString()}E
+        </span>
+      )}
     </div>
   );
 }

@@ -57,6 +57,7 @@ import type {
   PageLineup,
   PageLineupSnapshot,
   DailyPickerPool,
+  EssenceBalances,
   GalleryCard,
   GalleryResult,
   LiveCollectQuestProgress,
@@ -78,7 +79,7 @@ import type {
   LeaderboardBenchmark,
   WrappedActivityLedger,
 } from "../shared/types";
-import { clearAllCache, getCached, pruneExpiredCache, setCached } from "./cache";
+import { clearAllCache, getCached, invalidateCacheMatching, pruneExpiredCache, setCached } from "./cache";
 import {
   fetchDailySlateGames,
   fetchExternalNbaContext,
@@ -107,6 +108,7 @@ import { getSavedPickerMissions, scanPickerMissionsFromOpenTabs, syncAllMissionT
 import { applySealedOverrides, saveBoostCooldownOverride, syncSealedStatesFromOpenTabs, watchSealedStates } from "./cardStateScanner";
 import {
   getSavedAdventStatus,
+  saveAdventStatusPatch,
   syncAccountStateFromOpenTabs,
   watchAccountStatePages,
 } from "./accountStateScanner";
@@ -190,6 +192,8 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "STAMP_SCRAP_GALLERY_CELLS",
   "STAMP_DRAWER_CARD_CELLS",
   "SYNC_ACCOUNT_STATE_FROM_TABS",
+  "SORARE_PURCHASE_OR_CLAIM_DETECTED",
+  "DETECTED_ADVENT_STATUS_FROM_CONTENT",
   "GET_LIVE_CRAFT_ANALYSIS",
   "SCAN_LIVE_CRAFT_STATE",
 ]);
@@ -293,6 +297,48 @@ watchLineupPages((snap) => {
   void recordProProgress(pageLineupsForHistory(snap.lineups), []);
 });
 
+const lastOwnedCardSlugsByUser = new Map<string, Set<string>>();
+const lastOwnedCardCountByUser = new Map<string, number>();
+let essenceFollowUpSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function invalidateUserCollectionAndGalleryCache(username?: string): Promise<void> {
+  const cleanUser = username?.trim().toLowerCase() ?? "";
+  await invalidateCacheMatching((cacheKey) => {
+    const kl = cacheKey.toLowerCase();
+    const isTargetDomain =
+      kl.startsWith("scan_") ||
+      kl.startsWith("gallery_") ||
+      kl.startsWith("collections") ||
+      kl.startsWith("quest");
+    if (!isTargetDomain) return false;
+    return cleanUser ? kl.includes(`:${cleanUser}`) || kl.includes(cleanUser) : true;
+  }).catch(() => 0);
+}
+
+function computeEssenceDeltas(
+  prev: EssenceBalances,
+  next: EssenceBalances,
+  prevCommon: number,
+  nextCommon: number,
+): Partial<Record<Rarity | "set", number>> {
+  const deltas: Partial<Record<Rarity | "set", number>> = {};
+  for (const r of ["limited", "rare", "super_rare", "unique"] as const) {
+    const diff = (next[r] ?? 0) - (prev[r] ?? 0);
+    if (diff !== 0) deltas[r] = diff;
+  }
+  const commonDiff = nextCommon - prevCommon;
+  if (commonDiff !== 0) deltas.set = commonDiff;
+  return deltas;
+}
+
+function scheduleEssenceFollowUpSync(delayMs = 950): void {
+  if (essenceFollowUpSyncTimer !== null) return;
+  essenceFollowUpSyncTimer = setTimeout(() => {
+    essenceFollowUpSyncTimer = null;
+    void syncAccountStateFromTabsHelper().catch(() => {});
+  }, delayMs);
+}
+
 async function syncAccountStateFromTabsHelper(): Promise<{
   synced: boolean;
   cooldownsUpdated: number;
@@ -313,9 +359,15 @@ async function syncAccountStateFromTabsHelper(): Promise<{
       const nextCommon =
         typeof byRarity.common === "number" && Number.isFinite(byRarity.common)
           ? byRarity.common
-          : current.commonEssence;
-      const changedCommon = nextCommon !== current.commonEssence;
+          : (current.commonEssence ?? 0);
+      const changedCommon = nextCommon !== (current.commonEssence ?? 0);
       if (!changedPro && !changedCommon) return;
+      const deltasByRarity = computeEssenceDeltas(
+        current.essenceByRarity,
+        nextEssence,
+        current.commonEssence ?? 0,
+        nextCommon,
+      );
       await saveSettings({
         ...(changedPro ? { essenceByRarity: nextEssence } : {}),
         ...(changedCommon ? { commonEssence: nextCommon } : {}),
@@ -327,7 +379,44 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         type: "ESSENCE_UPDATED",
         essenceByRarity: nextEssence,
         commonEssence: nextCommon,
+        deltasByRarity,
       });
+    },
+    onOwnedCards: async ({ userSlug, ownedCardSlugs, ownedCardCount }) => {
+      const key = userSlug.trim().toLowerCase();
+      if (!key) return;
+      const prevSlugs = lastOwnedCardSlugsByUser.get(key);
+      const prevCount = lastOwnedCardCountByUser.get(key);
+      let newlyAcquired = false;
+      if (prevSlugs) {
+        for (const s of ownedCardSlugs) {
+          if (!prevSlugs.has(s)) {
+            newlyAcquired = true;
+            break;
+          }
+        }
+        const merged = new Set(prevSlugs);
+        for (const s of ownedCardSlugs) {
+          if (merged.size < 600) merged.add(s);
+        }
+        lastOwnedCardSlugsByUser.set(key, merged);
+      } else {
+        lastOwnedCardSlugsByUser.set(key, new Set(ownedCardSlugs));
+      }
+      if (typeof ownedCardCount === "number") {
+        if (typeof prevCount === "number" && ownedCardCount > prevCount) {
+          newlyAcquired = true;
+        }
+        lastOwnedCardCountByUser.set(key, ownedCardCount);
+      }
+      if (newlyAcquired) {
+        await invalidateUserCollectionAndGalleryCache(key);
+        broadcastMessage({
+          type: "ACCOUNT_ACTIVITY_DETECTED",
+          reason: "purchase",
+          ts: Date.now(),
+        });
+      }
     },
     onWallet: async (patch) => {
       const current = await loadSettings();
@@ -2512,6 +2601,9 @@ async function handleMessage(
       case "DETECTED_ESSENCE_FROM_CONTENT": {
         const current = await loadSettings();
         const incoming = msg.balances ?? {};
+        const approximateKeys = new Set<string>(
+          Array.isArray(msg.approximateKeys) ? msg.approximateKeys.map(String) : [],
+        );
         const nextBalances = { ...current.essenceByRarity };
         let changed = false;
         for (const key of ["limited", "rare", "super_rare", "unique"] as const) {
@@ -2520,22 +2612,44 @@ async function handleMessage(
             typeof val === "number" &&
             Number.isFinite(val) &&
             val >= 0 &&
-            val <= 50000
+            val <= 1_000_000
           ) {
             const floored = Math.floor(val);
-            if (nextBalances[key] !== floored) {
+            const existing = nextBalances[key] ?? 0;
+            const skipApproxClobber =
+              approximateKeys.has(key) &&
+              existing >= 1000 &&
+              (Math.floor(existing / 100) * 100 === floored ||
+                Math.round(existing / 100) * 100 === floored ||
+                Math.floor(existing / 1000) * 1000 === floored);
+            if (!skipApproxClobber && nextBalances[key] !== floored) {
               nextBalances[key] = floored;
               changed = true;
             }
           }
         }
         const common = incoming.common;
-        const nextCommon =
-          typeof common === "number" && Number.isFinite(common) && common >= 0 && common <= 50000
+        const rawCommon =
+          typeof common === "number" && Number.isFinite(common) && common >= 0 && common <= 1_000_000
             ? Math.floor(common)
             : undefined;
+        const prevCommonVal = current.commonEssence ?? 0;
+        const skipCommonApproxClobber =
+          rawCommon !== undefined &&
+          approximateKeys.has("common") &&
+          prevCommonVal >= 1000 &&
+          (Math.floor(prevCommonVal / 100) * 100 === rawCommon ||
+            Math.round(prevCommonVal / 100) * 100 === rawCommon ||
+            Math.floor(prevCommonVal / 1000) * 1000 === rawCommon);
+        const nextCommon = skipCommonApproxClobber ? undefined : rawCommon;
         const commonChanged = nextCommon !== undefined && nextCommon !== current.commonEssence;
         if (changed || commonChanged) {
+          const deltasByRarity = computeEssenceDeltas(
+            current.essenceByRarity,
+            nextBalances,
+            prevCommonVal,
+            nextCommon ?? prevCommonVal,
+          );
           await saveSettings({
             ...(changed ? { essenceByRarity: nextBalances } : {}),
             ...(commonChanged ? { commonEssence: nextCommon } : {}),
@@ -2554,18 +2668,47 @@ async function handleMessage(
             type: "ESSENCE_UPDATED",
             essenceByRarity: nextBalances,
             ...(commonChanged ? { commonEssence: nextCommon } : {}),
+            deltasByRarity,
           });
+          // Pull exact Apollo CardShardsChest counts immediately + after animation settles
+          void syncAccountStateFromTabsHelper().catch(() => {});
+          scheduleEssenceFollowUpSync(950);
         }
         return { ok: true, data: nextBalances };
       }
       case "DETECTED_COLLECT_QUESTS_FROM_CONTENT": {
         const current = await loadSettings();
-        const saved = await upsertLiveCollectQuestProgress(msg.progress, current.username);
+        const incomingProgress = msg.progress as LiveCollectQuestProgress | undefined;
+        let questIncreased = false;
+        if (incomingProgress?.quests && incomingProgress.rarity) {
+          const cleanUser = (incomingProgress.username ?? current.username ?? "").trim().toLowerCase();
+          if (cleanUser) {
+            const prev = await getLiveCollectQuestProgress(cleanUser, incomingProgress.rarity);
+            for (const [qId, entry] of Object.entries(incomingProgress.quests)) {
+              const oldCur = prev?.quests?.[qId]?.current ?? -1;
+              if (entry && typeof entry.current === "number" && oldCur >= 0 && entry.current > oldCur) {
+                questIncreased = true;
+                break;
+              }
+            }
+          }
+        }
+        const saved = await upsertLiveCollectQuestProgress(incomingProgress!, current.username);
         if (saved) {
           broadcastMessage({
             type: "COLLECT_QUESTS_UPDATED",
             progress: saved,
           });
+          if (questIncreased) {
+            await invalidateUserCollectionAndGalleryCache(current.username);
+            void syncAccountStateFromTabsHelper().catch(() => {});
+            scheduleEssenceFollowUpSync(950);
+            broadcastMessage({
+              type: "ACCOUNT_ACTIVITY_DETECTED",
+              reason: "collect_progress",
+              ts: Date.now(),
+            });
+          }
         }
         return { ok: true, data: saved };
       }
@@ -3610,6 +3753,26 @@ async function handleMessage(
       case "SYNC_ACCOUNT_STATE_FROM_TABS": {
         const res = await syncAccountStateFromTabsHelper();
         return { ok: true, data: res };
+      }
+      case "SORARE_PURCHASE_OR_CLAIM_DETECTED": {
+        const current = await loadSettings();
+        await invalidateUserCollectionAndGalleryCache(current.username);
+        void syncAccountStateFromTabsHelper().catch(() => {});
+        scheduleEssenceFollowUpSync(1200);
+        broadcastMessage({
+          type: "ACCOUNT_ACTIVITY_DETECTED",
+          reason: msg.kind === "claim" ? "claim" : "purchase",
+          ts: Date.now(),
+        });
+        return { ok: true, data: true };
+      }
+      case "DETECTED_ADVENT_STATUS_FROM_CONTENT": {
+        const updated = await saveAdventStatusPatch({
+          mode: msg.mode === "set" ? "set" : "pro",
+          claimedToday: Boolean(msg.claimedToday),
+          cooldownLabel: typeof msg.cooldownLabel === "string" ? msg.cooldownLabel : null,
+        });
+        return { ok: true, data: updated };
       }
       case "GET_LIVE_CRAFT_ANALYSIS": {
         const payload = await buildLiveCraftOverlayPayload({
