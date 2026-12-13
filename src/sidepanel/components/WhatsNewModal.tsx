@@ -20,90 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.1-exp10",
-    title: "v3.1.1-exp10: Suggested Gameweek Lineups Default View & 2-Phase Full-Roster Allocator",
+    version: "3.1.1",
+    title: "v3.1.1: Suggested Gameweek Plan, Live Craft Overlay, pjampjam Pro Ref & Set Auto-Fill",
     items: [
-      "Promoted Lineups to #1 default tab with a new Suggested view (Gameweek Plan | Custom Builder) and 360px-clean sub-tabs (Suggested, My Lineups, Daily, XP & Buys) so your best multi-lineup plan opens first without scrolling.",
-      "Upgraded the Gameweek Allocator to show Solid-chance lineups immediately (>=25% In-Season, >=15% Classic, or viable Arena) while collapsing remaining low-odds cards into 0-Energy free XP fill lineups underneath (never weakening core lineups or burning Arena Energy), complete with a segmented roster coverage bar and honest bench reasons.",
-      "Fixed Arena Go links on suggested cards to open the active Gameweek Lineups route instead of /ongoing, wired Skip Locked 1-click banner when upcoming lineups are synced, and fed the active Gameweek Plan into XP & Buys boost ROI.",
-    ],
-  },
-  {
-    version: "3.1.1-exp9",
-    title: "v3.1.1-exp9: Pro Duplicate Sell Restoration & <video>/<svg> Scrap Hardening",
-    items: [
-      "Fixes In-Season Pro Limited duplicates being mislabeled as Set Shiny/Holo due to XP/In-Season power multipliers so Sell recommendations work cleanly alongside Set Special/Variant scrap protection.",
-      "Replaces fragile query string stripping on Common queries with explicit schema flags, fixes >1.50 bonus multiplier corruption, rejects <svg> skeleton placeholders in Scrap mode, and completes <video>/--mask-shape/svg image coverage across all Scrap helpers.",
-    ],
-  },
-  {
-    version: "3.1.1-exp8",
-    title: "v3.1.1-exp8: Live skinEdition Sync, /compose-team Auto-Fill Fix, Variant Scrap Protection & Sorare Palette",
-    items: [
-      "Queries Sorare's live NBACard cardSet and skinEdition (skin, variantName, bonus) within the 500 unauthenticated complexity limit, raises Set pagination caps up to 1,500 cards, and bumps gallery_v8 so +15% Four Suits (variant_1), +20% Eclipse, and +20% Action Shot (Franz Wagner variant_2) always keep exact boosts.",
-      "Unblocks /compose-team split-pane Auto-Fill search & MAIN-world fiber stamping (allowing panel sticky <header> search inputs, scanning split-pane pickers without <main>, ignoring infinite-scroll [aria-busy=true] progressbars once cards render, fixing Holo double-count on <video>+--mask-shape, matching interchangeable stacked Common copies by UUID, and preventing cand.power=1.000 from hiding +20%/+15%/+10% badges).",
-      "Fixes Moussa Diabate Four Suits (+15%) and variant scrap protection unconditionally in both Duplicate Advisor and Set Auto-Scrap (plus P.J. Washington slugs and 2000E Standard 4★ scrap eligibility), and aligns UI badge colors everywhere to Sorare's live palette (Violet Legendary, Amber Holo/Special +20%, Cyan Shiny/Four Suits +15%).",
-    ],
-  },
-  {
-    version: "3.1.1-exp7",
-    title: "v3.1.1-exp7: Unified Video/UUID Auto-Fill & Scrap Matcher, Special Protection & pjampjam Pro Ref",
-    items: [
-      "Rebuilt the shared card-tile matcher across Lineup Auto-Fill & Set Scrap using cardsamplepicture UUIDs (<video poster>, video mask, CSS --mask-shape) plus upgraded MAIN-world React fiber stamping (benchObject, skinEdition, numeric bonus, Apollo refs) and fail-closed copy verification so +10% Holo, +15% Four Suits, +20% Prophecy/Eclipse, Full Art, and Legendary cards are matched accurately and never replaced by +0% Standard copies.",
-      "Fixed Auto-Fill All getting stuck/halting (HUD cleanup, stepBusy queue, empty [data-field-card] slot opener before <main> scan, pre-click identity/field snapshots to prevent 360ms double-clicks) and added high-tier +20% / Full Art / Legendary scrap hold protection.",
-      "Added pjampjam Pro (Floor + Matchups) as the global default Lineup Reference (positional DvP, L5 momentum, starter minutes & safer-floor tilt) configurable in Settings -> Gameplay, plus Carter Jr. thumbnail & honest Usage pill fixes.",
-    ],
-  },
-  {
-    version: "3.1.1-exp6",
-    title: "v3.1.1-exp6: Lineup Math Audit Fixes & Optimal Multi-Lineup Gameweek Allocator",
-    items: [
-      "Added Optimal Gameweek Plan inside Recommended Entry & Builder: jointly evaluates 1-lineup vs multi-lineup splits across In-Season Champion (16★), In-Season Contender (11★), Classic Champion/Contender, and Arena Rooms (with Arena toggle, Energy hurdle, and cross-lineup swaps) so 10+ card galleries know when splitting half Champion / half Contender beats playing a single lineup.",
-      "Fixed multi-game Set Solo inflation (single-game clamping), added multi-game CV compression (peakSlateCvFactor), aligned recommendBestFormat to correlation-aware stdDev + Arena Uncapped, and upgraded Monte Carlo teammate correlation to exact per-game -0.05 equicorrelation.",
-    ],
-  },
-  {
-    version: "3.1.1-exp5",
-    title: "v3.1.1-exp5: Live Read-Only Craft Advisor Overlay, Exact 9-Tier Odds & Fixed Essence Links",
-    items: [
-      "Added a draggable, read-only Live Craft Advisor Overlay & floating per-card badges on sorare.com/nba/essence/{rarity} showing Best Team Odds, Top Best Players, Teams Ruled Out (0% won't be for sure), Best Face-Down Card Slot, and live Clue Balances (including automatic support for newly released future clues) that recalculate automatically as you use Division, Position, 50/50, Best Star Rank, or Event Reshuffle clues.",
-      "Auto-detects all active & upcoming NBA crafting promo events with live countdown timers, per-rarity Essence chest balances & Common/Set expiry timers, dynamic 20% (+200E) Refund break-even math from live pull data, and live Sorare NBA tier UI labels (Key+, Key, Reserve+, Reserve).",
-      "Fixed the Open Craft URL to https://sorare.com/nba/essence/{rarity} (plus Pool & Essence History links), aligned Draw Types to Sorare's exact 4 live odds tables (Standard 80%, Full Roster 10%, Full Key 5%, Special Star 5%), and synchronized live active craft state directly into the Side Panel Craft tab.",
-    ],
-  },
-  {
-    version: "3.1.1-exp4",
-    title: "v3.1.1-exp4: Card Factory Craft Overhaul & Auto-Fill Lineup Idle Fix",
-    items: [
-      "Fixed Set / Pro Auto-Fill sitting idle without placing cards: blocks global header search hijacking, supports Set inline pickers, auto-opens empty lineup slots when needed, clicks inner card buttons cleanly with pointer/mouse events, and adds edition fallback + real placement verification.",
-      "Upgraded Craft Advisor for Card Factory: added Draw Type modes (Standard, Special T2+, Aim for Star, Full Star), NBA Division & Nationality clues + EVOI, live Star Ratings & 1ST Collect Quest badges, single-player un-exclude chips, Keep Best 5 EV lift, 10% Essence Refund break-even threshold, and Post-Pick Shuffle / Snowglobe Reshuffle EV.",
-    ],
-  },
-  {
-    version: "3.1.1-exp3",
-    title: "v3.1.1-exp3: Green Set Gems Layout, Async Edition Auto-Select & Reactive Credits",
-    items: [
-      "Moved Set Gems to the Essence progress bar row with Sorare's green Gem icon so the header never clips, and improved green Gem SVG detection.",
-      "Fixed the Auto-Select drawer timing race so Holo, Shiny, and Legendary slots await React-fiber edition stamping before clicking card tiles.",
-      "Made Market Credits hydrate live after scan/sync, added EUR <-> USD cross-currency math, a pre-scan Credits callout, per-rarity XP Reserve + inline Sync button, live Advent/Cooldown updates, cleaner Overview layout, and bridged unfillable Daily Pick'em counts to Dailies.",
-    ],
-  },
-  {
-    version: "3.1.1-exp2",
-    title: "v3.1.1-exp2: Protect Injured / DNP-Tier Superstars from 5E Scrap Traps",
-    items: [
-      "Detects injured stars whose live Sorare tier temporarily dropped to DNP (1★ / 5E) while L10 remains star-level (e.g. Paolo Banchero, Anthony Edwards), displaying Temp vs Normal L10 stars in Gallery and estimated healthy scrap Essence in Set Duplicate Advisor.",
-      "Automatically places those duplicates on Hold across ALL Set Keep Strategies (including Keep 1 Best and Boosted Only) so Auto-Select Scrap never flags a star for 5E unless you explicitly uncheck protection.",
-    ],
-  },
-  {
-    version: "3.1.1-exp1",
-    title: "v3.1.1-exp1: Instant Account Sync, Market Credits Helper, Pro Daily Play & Edition Auto-Fill",
-    items: [
-      "Instant Account State & Set Gems Sync: reads Essence, Set Gems (shown beside Set Essence in header), XP Reserve, Market Credits, Advent Calendar doors, and Card XP Boost Cooldowns directly from open Sorare tabs.",
-      "Primary-Only Market Credits Helper (Deals): evaluates 50% and 100% Market Credits on Primary Auctions & Primary Instant Buys only (secondary sales excluded; 14d/45d resale lock noted) for Best Resale Flip (after 5% fee), Best for Lineups, or Best 1ST Quests.",
-      "Pro Daily Play Top-Level Tab & XP Reserve Clarity: Daily Play sits right beside Overview/Builder/XP & Upgrades; Overview shows a Quick XP Reserve strip; XP & Upgrades opens expanded with an Active Boost Cooldowns list.",
-      "Smarter Explanations, Duplicate Keep Strategies & Auto-Select Fix: adds 'Why weren't other players picked?' under Pro/Solo/Squad lineups, Keep 1 Best / Boosted (>=+5%) Only scrap strategies (always keeping >=1 copy per player), color-coded LEG/HOLO/SHINY edition tags, exact edition matching during Auto-Select Lineup, Set Squad 1-day lock, December Advent Calendar reminders, and auto-completed unfillable Daily Pick'ems.",
+      "Promoted Lineups to #1 default tab opening directly on Suggested -> Gameweek Plan: shows Strong/Solid lineups upfront while packing remaining active cards into collapsed 0-Energy free XP fills with a segmented roster bar, honest bench reasons, 1-click Skip Locked banner, fixed Arena Go links, and unified XP & Buys context.",
+      "Added a draggable read-only Live Craft Advisor overlay & floating card badges on sorare.com/nba/essence/{rarity} displaying Best Team Odds, Top Players, Teams Ruled Out (0%), Best Face-Down Slot, live Clue Balances, Division/Nationality clues + EVOI, promo event timers, Keep Best 5 EV, 20% Refund break-even, and Reshuffle EV.",
+      "Made pjampjam Pro (Floor + Matchups) the global default Lineup Reference alongside multi-game CV stability, Set single-game clamping, -0.05 Monte Carlo teammate correlation, and 'Why weren't other players picked?' omission notes.",
+      "Added a Primary-only Market Credits Helper (50% / 100% caps, 14d/45d resale locks, -5% fee resale flip math), green Set Gems pill beside Set Essence, instant Essence / XP Reserve / Boost Cooldown / Advent sync, Set Squad 1-day lock, and auto-completed unfillable Daily Pick'ems.",
+      "Rebuilt Auto-Fill & Set Scrap card matching with live GraphQL skinEdition/cardSet sync and unified <video>/UUID React fiber stamping so Holo (+10%), Four Suits (+15%), Eclipse/Action Shot (+20%), and Legendary (+30%) cards place accurately, plus Keep 1 Best / Boosted Only strategies and injured-star 5E scrap protection.",
     ],
   },
   {
