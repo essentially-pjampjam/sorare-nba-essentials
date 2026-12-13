@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { GalleryCard, LeaderboardBenchmark } from "../shared/types";
-import { planOptimalGameweekPortfolio } from "./portfolioAllocatorMath";
+import {
+  classifyAllocatedLineupTier,
+  planOptimalGameweekPortfolio,
+} from "./portfolioAllocatorMath";
 
 function makeCard(
   idx: number,
@@ -317,5 +320,118 @@ describe("portfolioAllocatorMath (Optimal Multi-Lineup Gameweek Allocator)", () 
     // Arena Contender costs 75E, Champion 150E, Uncapped 200E -> 50E cap excludes Arena
     expect(lowEnergy.recommendedPlan!.totalArenaEnergyCost).toBe(0);
     expect(lowEnergy.recommendedPlan!.entries.every((e) => e.energyCost === 0)).toBe(true);
+  });
+
+  it("classifies contest-calibrated Solid vs Long-Shot confidence tiers accurately", () => {
+    expect(
+      classifyAllocatedLineupTier({ seasonScope: "arena", cashProb: 46, energyCost: 75, viable: true }),
+    ).toBe("strong");
+    expect(
+      classifyAllocatedLineupTier({ seasonScope: "in_season", cashProb: 46, energyCost: 0, viable: true }),
+    ).toBe("strong");
+    expect(
+      classifyAllocatedLineupTier({ seasonScope: "in_season", cashProb: 25, energyCost: 0, viable: true }),
+    ).toBe("solid");
+    expect(
+      classifyAllocatedLineupTier({ seasonScope: "in_season", cashProb: 20, energyCost: 0, viable: true }),
+    ).toBe("long_shot");
+    expect(
+      classifyAllocatedLineupTier({ seasonScope: "classic", cashProb: 15, energyCost: 0, viable: true }),
+    ).toBe("solid");
+    expect(
+      classifyAllocatedLineupTier({ seasonScope: "classic", cashProb: 12, energyCost: 0, viable: true }),
+    ).toBe("long_shot");
+  });
+
+  it("Phase-2 fills leftover active cards into 0-Energy free contests without touching core lineups or burning Arena Energy", () => {
+    // 5 stars (In-Season Contender core) + 5 medium + 5 low cards -> core takes best 5, Phase-2 packs remaining 10 into free rooms
+    const cards: GalleryCard[] = [
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeCard(i + 1, { starCost: 2.0, sorareClassicProjected: 29 - i }),
+      ),
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeCard(i + 6, { starCost: 2.0, sorareClassicProjected: 12 - i * 0.5 }),
+      ),
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeCard(i + 11, { starCost: 1.5, sorareClassicProjected: 6 - i * 0.3 }),
+      ),
+    ];
+
+    const report = planOptimalGameweekPortfolio(cards, {
+      rarityFilter: "limited",
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      benchmarks: SAMPLE_BENCHMARKS,
+      includeArena: true,
+    });
+
+    const plan = report.recommendedPlan!;
+    expect(plan.entries.length).toBeGreaterThanOrEqual(1);
+    expect(plan.fillEntries.every((f) => f.energyCost === 0 && f.isFreeFill === true)).toBe(true);
+    expect(plan.fullRosterCardsUsedCount).toBe(15);
+    expect(plan.unusedActiveCards).toHaveLength(0);
+    expect(plan.unusedBenchReason).toBe("all_placed");
+    // No duplicate card slug across entries + fillEntries
+    const used = [...plan.entries, ...plan.fillEntries].flatMap((e) =>
+      e.lineup.slots.map((s) => s.evaluated.card.slug),
+    );
+    expect(new Set(used).size).toBe(15);
+  });
+
+  it("handles weak rosters (< 5% hurdle) via promotedFallback and reports honest unusedBenchReason", () => {
+    const weakCards: GalleryCard[] = Array.from({ length: 12 }, (_, idx) =>
+      makeCard(idx + 1, { starCost: 1.5, sorareClassicProjected: 4 + (idx % 3) }),
+    );
+    const weakReport = planOptimalGameweekPortfolio(weakCards, {
+      rarityFilter: "limited",
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      benchmarks: SAMPLE_BENCHMARKS,
+      includeArena: true,
+    });
+
+    const rec = weakReport.recommendedPlan!;
+    expect(rec.promotedFallback).toBe(true);
+    expect(rec.solidEntries).toHaveLength(0);
+    expect(rec.longShotEntries.length).toBe(2);
+    expect(rec.longShotEntries.every((e) => e.energyCost === 0)).toBe(true);
+    expect(rec.unusedActiveCards).toHaveLength(2);
+    expect(rec.unusedBenchReason).toBe("fewer_than_5_left");
+
+    // 5 stars + 5 same-player duplicate leftovers -> duplicate_players_only reason
+    const dupPool: GalleryCard[] = [
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeCard(i + 1, { starCost: 2.0, sorareClassicProjected: 29 }),
+      ),
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeCard(i + 100, {
+          playerSlug: "duplicate-only-player",
+          playerName: "Dup Player",
+          starCost: 1.5,
+          sorareClassicProjected: 10,
+        }),
+      ),
+    ];
+    const dupReport = planOptimalGameweekPortfolio(dupPool, {
+      rarityFilter: "limited",
+      projectionSource: "sorare_projected",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      benchmarks: SAMPLE_BENCHMARKS,
+      includeArena: false,
+    });
+    expect(dupReport.recommendedPlan!.unusedActiveCards).toHaveLength(5);
+    expect(dupReport.recommendedPlan!.unusedBenchReason).toBe("duplicate_players_only");
   });
 });

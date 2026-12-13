@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp10",
+    title: "v3.1.1-exp10: Suggested Gameweek Lineups Default View & 2-Phase Full-Roster Allocator",
+    items: [
+      "Promoted Lineups to #1 default tab with a new Suggested view (Gameweek Plan | Custom Builder) and 360px-clean sub-tabs (Suggested, My Lineups, Daily, XP & Buys) so your best multi-lineup plan opens first without scrolling.",
+      "Upgraded the Gameweek Allocator to show Solid-chance lineups immediately (>=25% In-Season, >=15% Classic, or viable Arena) while collapsing remaining low-odds cards into 0-Energy free XP fill lineups underneath (never weakening core lineups or burning Arena Energy), complete with a segmented roster coverage bar and honest bench reasons.",
+      "Fixed Arena Go links on suggested cards to open the active Gameweek Lineups route instead of /ongoing, wired Skip Locked 1-click banner when upcoming lineups are synced, and fed the active Gameweek Plan into XP & Buys boost ROI.",
+    ],
+  },
+  {
     version: "3.1.1-exp9",
     title: "v3.1.1-exp9: Pro Duplicate Sell Restoration & <video>/<svg> Scrap Hardening",
     items: [

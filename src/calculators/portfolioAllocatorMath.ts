@@ -107,6 +107,15 @@ export type PortfolioAllocatorOptions = Omit<
   lobbyRarity?: CardRarity;
 };
 
+export type LineupConfidenceTier = "strong" | "solid" | "long_shot";
+
+export type UnusedBenchReason =
+  | "all_placed"
+  | "fewer_than_5_left"
+  | "free_caps_full"
+  | "cap_or_season_unfit"
+  | "duplicate_players_only";
+
 export interface AllocatedContestLineup {
   contestId: string;
   format: LineupFormat;
@@ -122,9 +131,12 @@ export interface AllocatedContestLineup {
   grossEvScore: number;
   netEvScore: number;
   viable: boolean;
+  tier: LineupConfidenceTier;
+  isFreeFill?: boolean;
   expectedCashUsd: number;
   expectedEssence: number;
   paidCutoffScore: number;
+  cashCutoffScore: number | null;
   fieldPaidPct: number | undefined;
   totalEntries: number | undefined;
 }
@@ -145,6 +157,13 @@ export interface GameweekPortfolioPlan {
   totalExpectedEssence: number;
   totalArenaEnergyCost: number;
   entries: AllocatedContestLineup[];
+  fillEntries: AllocatedContestLineup[];
+  solidEntries: AllocatedContestLineup[];
+  longShotEntries: AllocatedContestLineup[];
+  promotedFallback: boolean;
+  fullRosterCardsUsedCount: number;
+  unusedActiveCards: EvaluatedLineupCard[];
+  unusedBenchReason: UnusedBenchReason;
   whyBetterThanSingle: string | null;
 }
 
@@ -177,6 +196,22 @@ function resolveLobbyRarity(options: PortfolioAllocatorOptions): CardRarity {
   if (options.lobbyRarity) return options.lobbyRarity;
   if (options.rarityFilter && options.rarityFilter !== "ALL") return options.rarityFilter;
   return "limited";
+}
+
+/**
+ * Contest-calibrated confidence tier:
+ * - `strong`: >= 45% reward odds OR viable Arena entry (beats the pod energy hurdle)
+ * - `solid`: >= 25% In-Season OR >= 15% Classic reward odds
+ * - `long_shot`: free 0-Energy Pro entries below solid thresholds
+ */
+export function classifyAllocatedLineupTier(
+  entry: Pick<AllocatedContestLineup, "seasonScope" | "cashProb" | "energyCost" | "viable">,
+): LineupConfidenceTier {
+  if (entry.seasonScope === "arena" && entry.viable) return "strong";
+  if (entry.cashProb >= 45) return "strong";
+  if (entry.seasonScope === "in_season" && entry.cashProb >= 25) return "solid";
+  if (entry.seasonScope === "classic" && entry.cashProb >= 15) return "solid";
+  return "long_shot";
 }
 
 function getArenaEnergyHurdle(energyCost: number): { hurdleCashPct: number; penalty: number } {
@@ -248,6 +283,15 @@ function evaluateAllocatedLineup(
     }
   }
 
+  const cashCutoffScore =
+    typeof cashCut === "number" && Number.isFinite(cashCut) && cashCut > 0 ? cashCut : null;
+  const tier = classifyAllocatedLineupTier({
+    seasonScope: contest.scope,
+    cashProb: ev.cashProb,
+    energyCost: contest.energyCost,
+    viable,
+  });
+
   return {
     contestId: contest.id,
     format: contest.format,
@@ -263,9 +307,11 @@ function evaluateAllocatedLineup(
     grossEvScore,
     netEvScore,
     viable,
+    tier,
     expectedCashUsd: tierEv?.expectedCashUsd ?? 0,
     expectedEssence: tierEv?.expectedEssence ?? 0,
     paidCutoffScore: thresholds.cashScore,
+    cashCutoffScore,
     fieldPaidPct: bm?.rewardWinRatePct ?? lineup.odds.fieldPaidPct,
     totalEntries: bm?.podSize ?? bm?.totalEntries ?? lineup.odds.totalEntries,
   };
@@ -395,6 +441,8 @@ function rebuildSuggestedLineupFromCards(
       tier1Pct: Math.round(probabilityAtLeast(totalScore, stdDev, tier1Target)),
       podiumTarget,
       podiumPct: Math.round(probabilityAtLeast(totalScore, stdDev, podiumTarget)),
+      estRank: undefined,
+      topPercentilePct: undefined,
     },
   };
 }
@@ -655,6 +703,9 @@ function buildPlanFromEntries(
     }
   }
 
+  const solidEntries = ordered.filter((e) => e.tier === "strong" || e.tier === "solid");
+  const longShotEntries = ordered.filter((e) => e.tier === "long_shot");
+
   return {
     planId,
     label,
@@ -671,7 +722,173 @@ function buildPlanFromEntries(
     totalExpectedEssence,
     totalArenaEnergyCost,
     entries: ordered,
+    fillEntries: [],
+    solidEntries,
+    longShotEntries,
+    promotedFallback: solidEntries.length === 0 && longShotEntries.length > 0,
+    fullRosterCardsUsedCount: cardsUsedCount,
+    unusedActiveCards: [],
+    unusedBenchReason: "all_placed",
     whyBetterThanSingle,
+  };
+}
+
+/**
+ * Phase-2 greedy 0-Energy free-contest overflow fill.
+ * NEVER steals cards from Phase-1 core lineups and NEVER spends Arena Energy.
+ */
+function buildFreeRosterFillEntries(
+  coreEntries: AllocatedContestLineup[],
+  allCards: GalleryCard[],
+  activePool: EvaluatedLineupCard[],
+  options: PortfolioAllocatorOptions,
+  lobbyRarity: CardRarity,
+): {
+  fillEntries: AllocatedContestLineup[];
+  unusedActiveCards: EvaluatedLineupCard[];
+  unusedBenchReason: UnusedBenchReason;
+} {
+  const freeContests = ALLOCATOR_CONTESTS.filter((c) => c.energyCost === 0);
+  const freeMaxByContest = new Map<string, number>();
+  for (const c of freeContests) {
+    freeMaxByContest.set(
+      c.id,
+      getCompetitionEntryLimit({
+        format: c.format,
+        rarity: lobbyRarity,
+        seasonScope: c.scope,
+      }),
+    );
+  }
+
+  const usedCounts = new Map<string, number>();
+  const usedSlugs = new Set<string>();
+  for (const e of coreEntries) {
+    usedCounts.set(e.contestId, (usedCounts.get(e.contestId) ?? 0) + 1);
+    for (const s of e.lineup.slots) usedSlugs.add(s.evaluated.card.slug);
+  }
+
+  const activeBySlug = new Map<string, EvaluatedLineupCard>();
+  for (const ev of activePool) activeBySlug.set(ev.card.slug, ev);
+
+  let remainingCards = allCards.filter((c) => activeBySlug.has(c.slug) && !usedSlugs.has(c.slug));
+  const fillEntries: AllocatedContestLineup[] = [];
+
+  for (let round = 0; round < 20 && remainingCards.length >= 5; round += 1) {
+    const remInSeasonCount = remainingCards.filter((c) => c.inSeasonEligible).length;
+    const remDistinctPlayers = new Set(remainingCards.map((c) => c.playerSlug)).size;
+    if (remDistinctPlayers < 5) break;
+
+    let bestCandidate: AllocatedContestLineup | null = null;
+    for (const contest of freeContests) {
+      const capLimit = freeMaxByContest.get(contest.id) ?? 1;
+      const curCount = usedCounts.get(contest.id) ?? 0;
+      if (curCount >= capLimit) continue;
+      if (remInSeasonCount < contest.minInSeasonCards) continue;
+
+      const res = generateTopLineups(remainingCards, {
+        ...options,
+        format: contest.format,
+        maxLineups: 1,
+        disjointAcrossLineups: true,
+        inSeasonOnly: false,
+        minInSeasonCards: contest.minInSeasonCards,
+        benchmarkSeasonScope: contest.scope,
+        captainBonusPct: 0,
+      });
+      const top = res.lineups[0];
+      if (!top || top.slots.length !== 5) continue;
+
+      const evaluated: AllocatedContestLineup = {
+        ...evaluateAllocatedLineup(
+          contest,
+          top,
+          options.benchmarks,
+          options.ageFilter,
+          curCount + 1,
+        ),
+        isFreeFill: true,
+      };
+      if (
+        !bestCandidate ||
+        evaluated.netEvScore > bestCandidate.netEvScore ||
+        (evaluated.netEvScore === bestCandidate.netEvScore &&
+          (evaluated.cashProb > bestCandidate.cashProb ||
+            (evaluated.cashProb === bestCandidate.cashProb &&
+              evaluated.lineup.totalScore > bestCandidate.lineup.totalScore)))
+      ) {
+        bestCandidate = evaluated;
+      }
+    }
+
+    if (!bestCandidate) break;
+    fillEntries.push(bestCandidate);
+    usedCounts.set(bestCandidate.contestId, (usedCounts.get(bestCandidate.contestId) ?? 0) + 1);
+    const chosenSlugs = new Set(bestCandidate.lineup.slots.map((s) => s.evaluated.card.slug));
+    for (const slug of chosenSlugs) usedSlugs.add(slug);
+    remainingCards = remainingCards.filter((c) => !chosenSlugs.has(c.slug));
+  }
+
+  const unusedActiveCards = activePool.filter((ev) => !usedSlugs.has(ev.card.slug));
+  let unusedBenchReason: UnusedBenchReason = "all_placed";
+  if (unusedActiveCards.length > 0) {
+    const anyFreeCapLeft = freeContests.some(
+      (c) => (usedCounts.get(c.id) ?? 0) < (freeMaxByContest.get(c.id) ?? 1),
+    );
+    const distinctPlayersLeft = new Set(unusedActiveCards.map((ev) => ev.card.playerSlug)).size;
+    if (unusedActiveCards.length < 5) {
+      unusedBenchReason = "fewer_than_5_left";
+    } else if (!anyFreeCapLeft) {
+      unusedBenchReason = "free_caps_full";
+    } else if (distinctPlayersLeft < 5) {
+      unusedBenchReason = "duplicate_players_only";
+    } else {
+      unusedBenchReason = "cap_or_season_unfit";
+    }
+  }
+
+  return { fillEntries, unusedActiveCards, unusedBenchReason };
+}
+
+function enrichPlanWithFullRoster(
+  plan: GameweekPortfolioPlan,
+  allCards: GalleryCard[],
+  activePool: EvaluatedLineupCard[],
+  options: PortfolioAllocatorOptions,
+  lobbyRarity: CardRarity,
+): GameweekPortfolioPlan {
+  const { fillEntries, unusedActiveCards, unusedBenchReason } = buildFreeRosterFillEntries(
+    plan.entries,
+    allCards,
+    activePool,
+    options,
+    lobbyRarity,
+  );
+  const allEntries = [...plan.entries, ...fillEntries];
+  const tierOrder: Record<LineupConfidenceTier, number> = { strong: 0, solid: 1, long_shot: 2 };
+  const solidEntries = allEntries
+    .filter((e) => e.tier === "strong" || e.tier === "solid")
+    .sort(
+      (a, b) =>
+        tierOrder[a.tier] - tierOrder[b.tier] ||
+        b.netEvScore - a.netEvScore ||
+        b.cashProb - a.cashProb,
+    );
+  const longShotEntries = allEntries
+    .filter((e) => e.tier === "long_shot")
+    .sort((a, b) => b.cashProb - a.cashProb || b.lineup.totalScore - a.lineup.totalScore);
+  const fullRosterCardsUsedCount =
+    plan.cardsUsedCount + fillEntries.reduce((s, e) => s + e.lineup.slots.length, 0);
+
+  return {
+    ...plan,
+    fillEntries,
+    solidEntries,
+    longShotEntries,
+    promotedFallback: solidEntries.length === 0 && longShotEntries.length > 0,
+    fullRosterCardsUsedCount,
+    unusedActiveCards,
+    unusedBenchReason,
   };
 }
 
@@ -794,14 +1011,49 @@ export function planOptimalGameweekPortfolio(
   }
 
   if (singlePlans.length === 0) {
+    const { fillEntries, unusedActiveCards, unusedBenchReason } = buildFreeRosterFillEntries(
+      [],
+      cards,
+      activePool,
+      options,
+      lobbyRarity,
+    );
+    if (fillEntries.length === 0) {
+      return {
+        recommendedPlan: null,
+        bestSinglePlan: null,
+        alternativePlans: [],
+        activeCardCount,
+        inSeasonCardCount,
+        maxFeasibleLineups: 0,
+        summary: "No legal 5-card Pro lineup meets cap/season rules with the current active cards.",
+      };
+    }
+    const baseFallback = buildPlanFromEntries(fillEntries, activeCardCount, null);
+    const fallbackPlan: GameweekPortfolioPlan = {
+      ...baseFallback,
+      planId: `fallback:${baseFallback.planId}`,
+      entries: [],
+      fillEntries,
+      solidEntries: [],
+      longShotEntries: [...fillEntries].sort(
+        (a, b) => b.cashProb - a.cashProb || b.lineup.totalScore - a.lineup.totalScore,
+      ),
+      promotedFallback: true,
+      fullRosterCardsUsedCount: fillEntries.reduce((s, e) => s + e.lineup.slots.length, 0),
+      unusedActiveCards,
+      unusedBenchReason,
+      whyBetterThanSingle:
+        "No contest hits the 5%+ EV hurdle yet, so your best 0-Energy free Pro lineups are shown for XP + ceiling upside.",
+    };
     return {
-      recommendedPlan: null,
+      recommendedPlan: fallbackPlan,
       bestSinglePlan: null,
       alternativePlans: [],
       activeCardCount,
       inSeasonCardCount,
       maxFeasibleLineups,
-      summary: "No contest meets the minimum cash/reward hurdle with the current active cards.",
+      summary: `Best Available Plan (${fillEntries.length} Free Pro Lineup${fillEntries.length === 1 ? "" : "s"}, ${fallbackPlan.fullRosterCardsUsedCount}/${activeCardCount} cards for XP + upside).`,
     };
   }
 
@@ -903,18 +1155,36 @@ export function planOptimalGameweekPortfolio(
       a.totalArenaEnergyCost - b.totalArenaEnergyCost,
   );
 
-  const recommendedPlan = allPlans[0] ?? bestSinglePlan;
-  const alternatives: GameweekPortfolioPlan[] = [];
-  const seenLabels = new Set<string>([recommendedPlan.label]);
+  const rawRecommended = allPlans[0] ?? bestSinglePlan;
+  const rawAlternatives: GameweekPortfolioPlan[] = [];
+  const seenLabels = new Set<string>([rawRecommended.label]);
   for (const p of allPlans.slice(1)) {
     if (seenLabels.has(p.label)) continue;
     seenLabels.add(p.label);
-    alternatives.push(p);
-    if (alternatives.length >= 3) break;
+    rawAlternatives.push(p);
+    if (rawAlternatives.length >= 3) break;
   }
   if (!seenLabels.has(bestSinglePlan.label)) {
-    alternatives.push(bestSinglePlan);
+    rawAlternatives.push(bestSinglePlan);
   }
+
+  const recommendedPlan = enrichPlanWithFullRoster(
+    rawRecommended,
+    cards,
+    activePool,
+    options,
+    lobbyRarity,
+  );
+  const enrichedBestSingle = enrichPlanWithFullRoster(
+    bestSinglePlan,
+    cards,
+    activePool,
+    options,
+    lobbyRarity,
+  );
+  const alternatives = rawAlternatives
+    .slice(0, 4)
+    .map((p) => enrichPlanWithFullRoster(p, cards, activePool, options, lobbyRarity));
 
   const summary =
     recommendedPlan.lineupCount > 1
@@ -923,8 +1193,8 @@ export function planOptimalGameweekPortfolio(
 
   return {
     recommendedPlan,
-    bestSinglePlan,
-    alternativePlans: alternatives.slice(0, 4),
+    bestSinglePlan: enrichedBestSingle,
+    alternativePlans: alternatives,
     activeCardCount,
     inSeasonCardCount,
     maxFeasibleLineups,

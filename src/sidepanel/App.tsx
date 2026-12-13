@@ -143,9 +143,7 @@ export function App() {
       return "pro";
     }
   });
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
-    playMode === "set" ? "lineups" : "collections",
-  );
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => "lineups");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [craftPool, setCraftPool] = useState<CraftPoolResult | null>(null);
   const [liveCraft, setLiveCraft] = useState<LiveCraftOverlayPayload | null>(null);
@@ -1699,9 +1697,9 @@ export function App() {
               aria-label="Workspace views"
               onKeyDown={(e) => {
                 const order: ActiveTab[] = [
+                  "lineups",
                   "collections",
                   "craft",
-                  "lineups",
                   "bargains",
                   "gallery",
                 ];
@@ -1720,6 +1718,19 @@ export function App() {
               }}
               className="flex min-w-0 flex-wrap items-center gap-1"
             >
+              <button
+                type="button"
+                role="tab"
+                id="tab-lineups"
+                aria-controls="panel-lineups"
+                aria-selected={activeTab === "lineups"}
+                tabIndex={activeTab === "lineups" ? 0 : -1}
+                onClick={() => navigateTab("lineups")}
+                className="jam-nav-tab"
+              >
+                <Wand2 className="h-3 w-3" />
+                Lineups
+              </button>
               <button
                 type="button"
                 role="tab"
@@ -1749,19 +1760,6 @@ export function App() {
               >
                 <Sparkles className="h-3 w-3" />
                 Craft
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="tab-lineups"
-                aria-controls="panel-lineups"
-                aria-selected={activeTab === "lineups"}
-                tabIndex={activeTab === "lineups" ? 0 : -1}
-                onClick={() => navigateTab("lineups")}
-                className="jam-nav-tab"
-              >
-                <Wand2 className="h-3 w-3" />
-                Lineups
               </button>
               <button
                 type="button"

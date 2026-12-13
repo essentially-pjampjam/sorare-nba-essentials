@@ -2,6 +2,15 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp10 (2026-12-13)
+
+Added & Improved:
+- Full-Roster 2-Phase Gameweek Suggestor (`portfolioAllocatorMath.ts`, `SuggestedPortfolioCard.tsx`, `GameweekSuggestorPanel.tsx`):
+  - **Solid vs. Low-Chance Tiering:** classifies recommended Gameweek lineups using contest-calibrated odds (`strong` >= 45% or viable Arena, `solid` >= 25% In-Season / >= 15% Classic, `long_shot` below) and auto-promotes `#1 Best Available` on thin rosters so the suggestor is never blank.
+  - **0-Energy Free XP Fill Pass:** Phase 1 optimizes core Arena/Pro EV untouched, then Phase 2 greedily packs leftover active cards into 0-Energy free Pro rooms (up to live entry caps, never burning Arena Energy) with a collapsible drawer, segmented roster utilization bar, and honest bench reason (`< 5 cards left`, `Free caps full`, `Cap/season unfit`, or `Same-player duplicates`).
+- Screen-1 Visibility & Navigation Polish (`App.tsx`, `LineupsTab.tsx`):
+  - Promotes `Lineups` to the #1 default workspace tab (`Lineups | Collections | Craft | Deals | Gallery`) and adds concise Pro sub-tabs (`Suggested | My Lineups | Daily | XP & Buys`) with `Gameweek Plan | Custom Builder`, collapsible Filters, 1-click `Skip Locked` banner when submitted lineups exist, fixed Arena lineup `Go` links, unified `XP & Buys` boost advisor context, and removal of duplicate portfolio blocks.
+
 ## 3.1.1-exp9 (2026-12-13)
 
 Fixed:
