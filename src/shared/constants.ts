@@ -506,7 +506,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   autoOpenOnCraft: true,
   autoOpenOnSorare: false,
   autoPriceTopN: AUTO_PRICE_TOP_N,
-  projectionSource: "blended_smart",
+  projectionSource: "pjampjam_ref",
   customProjectionsRaw: "",
   milestoneRulesByRarity: DEFAULT_MILESTONE_RULES,
 };

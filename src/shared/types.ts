@@ -561,6 +561,7 @@ export interface CraftClueFilter {
 }
 
 export type ProjectionSource =
+  | "pjampjam_ref"
   | "blended_smart"
   | "sorare_projected"
   | "sorare_l10"

@@ -30,7 +30,10 @@ export type SetEditionTier = "standard" | "shiny" | "holo" | "legendary";
 export function extractSetSlugFromCard(card: Pick<GalleryCard, "cardEditionName">): string | null {
   const raw = card.cardEditionName?.trim().toLowerCase() ?? "";
   if (!raw) return null;
-  const cleaned = raw.replace(/_(?:standard|shiny|holo|holographic|legendary|mythic|base|foil|special).*$/i, "");
+  const cleaned = raw.replace(
+    /_(?:standard|shiny|holo|holographic|full_art|eclipse|four_suits|prophecy|legendary|mythic|base|foil|special).*$/i,
+    "",
+  );
   return cleaned && /^[a-z0-9-]+$/.test(cleaned) ? cleaned : null;
 }
 
@@ -52,12 +55,34 @@ export function listAvailableSetSlugs(commonCards: GalleryCard[]): Array<{ slug:
     }));
 }
 
-/** Detects the visual edition tier of a Common Set card. */
-export function extractSetEditionTier(card: Pick<GalleryCard, "cardEditionName">): SetEditionTier {
+/** Detects the visual edition tier of a Common Set card from edition string and boost power. */
+export function extractSetEditionTier(
+  card: Pick<GalleryCard, "cardEditionName"> & { powerMultiplier?: number | null },
+): SetEditionTier {
   const raw = card.cardEditionName?.trim().toLowerCase() ?? "";
-  if (raw.includes("legendary") || raw.includes("mythic")) return "legendary";
+  if (
+    raw.includes("legendary") ||
+    raw.includes("mythic") ||
+    raw.includes("full_art") ||
+    raw.includes("full art") ||
+    raw.includes("prophecy") ||
+    raw.includes("eclipse")
+  ) {
+    return "legendary";
+  }
   if (raw.includes("holo")) return "holo";
-  if (raw.includes("shiny")) return "shiny";
+  if (raw.includes("shiny") || raw.includes("four_suits") || raw.includes("four suits")) {
+    return "shiny";
+  }
+  if (raw.includes("standard")) return "standard";
+
+  const pwr =
+    typeof card.powerMultiplier === "number" && Number.isFinite(card.powerMultiplier)
+      ? card.powerMultiplier
+      : 1;
+  if (pwr >= 1.25) return "legendary";
+  if (pwr >= 1.08) return "holo";
+  if (pwr >= 1.03) return "shiny";
   return "standard";
 }
 

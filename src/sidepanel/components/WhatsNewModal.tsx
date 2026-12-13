@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp7",
+    title: "v3.1.1-exp7: Unified Video/UUID Auto-Fill & Scrap Matcher, Special Protection & pjampjam Pro Ref",
+    items: [
+      "Rebuilt the shared card-tile matcher across Lineup Auto-Fill & Set Scrap using cardsamplepicture UUIDs (<video poster>, video mask, CSS --mask-shape) plus upgraded MAIN-world React fiber stamping (benchObject, skinEdition, numeric bonus, Apollo refs) and fail-closed copy verification so +10% Holo, +15% Four Suits, +20% Prophecy/Eclipse, Full Art, and Legendary cards are matched accurately and never replaced by +0% Standard copies.",
+      "Fixed Auto-Fill All getting stuck/halting (HUD cleanup, stepBusy queue, empty [data-field-card] slot opener before <main> scan, pre-click identity/field snapshots to prevent 360ms double-clicks) and added high-tier +20% / Full Art / Legendary scrap hold protection.",
+      "Added pjampjam Pro (Floor + Matchups) as the global default Lineup Reference (positional DvP, L5 momentum, starter minutes & safer-floor tilt) configurable in Settings -> Gameplay, plus Carter Jr. thumbnail & honest Usage pill fixes.",
+    ],
+  },
+  {
     version: "3.1.1-exp6",
     title: "v3.1.1-exp6: Lineup Math Audit Fixes & Optimal Multi-Lineup Gameweek Allocator",
     items: [

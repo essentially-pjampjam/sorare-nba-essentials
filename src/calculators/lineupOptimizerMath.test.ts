@@ -30,6 +30,7 @@ import type {
   GalleryCard,
   InjuryReportEntry,
   LeaderboardBenchmark,
+  TeamSlateSchedule,
 } from "../shared/types";
 
 const TEST_TEAMS = [
@@ -1405,5 +1406,43 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
       },
     );
     expect(rec.candidates.some((cand) => cand.label === "Arena Room Uncapped")).toBe(true);
+  });
+
+  it("applies positional DvP, L5/L10 momentum, starter/bench minutes, and safer-floor tilt in pjampjam_ref", () => {
+    const baseGuard = makeCard("pj-g", "Steady Guard", 32, 32, {
+      l5: 38,
+      l10: 30,
+      avgMinutes: 35,
+      positions: ["basketball_guard"],
+      teamSlug: "boston-celtics",
+      starCost: 3.0,
+    });
+    const easySched: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        teamSlug: "boston-celtics",
+        teamName: "Boston Celtics",
+        abbr: "BOS",
+        games: 3,
+        matchups: ["vs WAS", "vs CHA", "@ UTA"],
+        hasBackToBack: false,
+        difficultyTag: "NEUTRAL",
+        dvpByPos: { G: "EASY", F: "NEUTRAL", C: "TOUGH" },
+      },
+    };
+    const toughSched: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        ...easySched["boston-celtics"],
+        games: 1,
+        dvpByPos: { G: "TOUGH", F: "EASY", C: "EASY" },
+      },
+    };
+    const smartEasy = evaluateCardForLineup(baseGuard, "blended_smart", new Map(), {}, { "boston-celtics": 3 }, easySched);
+    const pjEasy = evaluateCardForLineup(baseGuard, "pjampjam_ref", new Map(), {}, { "boston-celtics": 3 }, easySched);
+    const pjTough = evaluateCardForLineup(baseGuard, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, toughSched);
+    expect(pjEasy.effectiveScore).toBeGreaterThan(smartEasy.effectiveScore);
+    expect(pjEasy.upsideTags.some((t) => t.startsWith("DvP +"))).toBe(true);
+    expect(pjEasy.upsideTags).toContain("Floor Edge");
+    expect(pjTough.riskTags.some((t) => t.startsWith("DvP -"))).toBe(true);
+    expect(pjEasy.effectiveScore).toBeGreaterThan(pjTough.effectiveScore);
   });
 });

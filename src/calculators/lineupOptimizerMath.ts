@@ -528,6 +528,27 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+function computeCardCv(args: {
+  l10: number | null;
+  avgMinutes: number | null;
+  staleZeroProjActiveForm?: boolean;
+  injuryStatus: InjuryStatus;
+  context: SlateContext;
+  gamesInSlate: number;
+}): number {
+  const { l10, avgMinutes, staleZeroProjActiveForm, injuryStatus, context, gamesInSlate } = args;
+  let cv = BASE_PLAYER_CV;
+  if ((l10 ?? 0) < 15) cv += 0.1;
+  if (avgMinutes !== null && avgMinutes >= 32) cv -= 0.04;
+  else if (avgMinutes !== null && avgMinutes > 0 && avgMinutes < 18) cv += 0.07;
+  if (staleZeroProjActiveForm) cv += 0.15;
+  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
+  if (context.backToBack) cv += 0.05;
+  if (context.blowout) cv += 0.05;
+  cv *= peakSlateCvFactor(gamesInSlate);
+  return Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
+}
+
 function buildCardAnalytics(args: {
   card: GalleryCard;
   effectiveScore: number;
@@ -541,6 +562,8 @@ function buildCardAnalytics(args: {
   avgMinutes?: number | null;
   usageBoostPct?: number;
   minutesHaircutApplied?: boolean;
+  dvpDeltaPct?: number;
+  floorEdgeMult?: number;
 }): Pick<
   EvaluatedLineupCard,
   "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
@@ -558,6 +581,8 @@ function buildCardAnalytics(args: {
     avgMinutes = null,
     usageBoostPct = 0,
     minutesHaircutApplied = false,
+    dvpDeltaPct = 0,
+    floorEdgeMult = 1,
   } = args;
   const riskTags: string[] = [];
   const upsideTags: string[] = [];
@@ -579,9 +604,18 @@ function buildCardAnalytics(args: {
   if (minutesHaircutApplied && avgMinutes !== null) {
     riskTags.push(`Low MPG (${avgMinutes.toFixed(0)}m)`);
   }
+  if (dvpDeltaPct <= -0.015 && !noGame) {
+    riskTags.push(`DvP ${(dvpDeltaPct * 100).toFixed(1)}%`);
+  }
   if (gamesInSlate >= 2) upsideTags.push(`${gamesInSlate}G slate`);
   if (context.impliedTeamTotal !== null && context.impliedTeamTotal > LEAGUE_AVG_TEAM_TOTAL + 6) {
     upsideTags.push(`High implied team total (${context.impliedTeamTotal.toFixed(1)})`);
+  }
+  if (dvpDeltaPct >= 0.015 && !noGame) {
+    upsideTags.push(`DvP +${(dvpDeltaPct * 100).toFixed(1)}%`);
+  }
+  if (floorEdgeMult >= 1.004 && !noGame) {
+    upsideTags.push("Floor Edge");
   }
   if (avgMinutes !== null && avgMinutes >= 32 && !noGame) {
     upsideTags.push(`Starter ${Math.round(avgMinutes)}m`);
@@ -591,17 +625,14 @@ function buildCardAnalytics(args: {
   }
   if (l5 !== null && l10 !== null && l10 > 0 && l5 >= l10 * 1.15) upsideTags.push("Hot form (L5 > L10)");
 
-  // Bench / low-minute players swing more; heavy-minute starters (32+ MPG) hold steadier floors.
-  let cv = BASE_PLAYER_CV;
-  if ((l10 ?? 0) < 15) cv += 0.1;
-  if (avgMinutes !== null && avgMinutes >= 32) cv -= 0.04;
-  else if (avgMinutes !== null && avgMinutes > 0 && avgMinutes < 18) cv += 0.07;
-  if (staleZeroProjActiveForm) cv += 0.15;
-  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
-  if (context.backToBack) cv += 0.05;
-  if (context.blowout) cv += 0.05;
-  cv *= peakSlateCvFactor(gamesInSlate);
-  cv = Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
+  const cv = computeCardCv({
+    l10,
+    avgMinutes,
+    staleZeroProjActiveForm,
+    injuryStatus,
+    context,
+    gamesInSlate,
+  });
 
   let p10Floor = 0;
   let p50Median = 0;
@@ -779,14 +810,16 @@ export function evaluateCardForLineup(
       baseProjection =
         custom !== null ? custom * peakMult : blended;
       break;
+    case "pjampjam_ref":
     case "blended_smart":
     default:
       baseProjection = blended;
       break;
   }
 
+  const isSmartModel = projectionSource === "pjampjam_ref" || projectionSource === "blended_smart";
   const mult =
-    projectionSource === "blended_smart" || projectionSource === "custom_csv"
+    isSmartModel || projectionSource === "custom_csv"
       ? injuryFactor(injuryStatus)
       : injuryStatus === "OUT"
         ? 0
@@ -807,9 +840,26 @@ export function evaluateCardForLineup(
   let minutesMult = 1;
   let minutesHaircutApplied = false;
   let usageBoostPct = 0;
+  let dvpDeltaPct = 0;
+  let floorEdgeMult = 1;
+  let pjampjamEdgeMult = 1;
 
-  if (projectionSource === "blended_smart" && injuryAdjustedBase > 0) {
-    if (avgMinutes !== null && avgMinutes >= 32) {
+  if (isSmartModel && injuryAdjustedBase > 0) {
+    if (projectionSource === "pjampjam_ref") {
+      if (avgMinutes !== null && avgMinutes >= 33) {
+        minutesMult = 1.03;
+      } else if (avgMinutes !== null && avgMinutes >= 28) {
+        minutesMult = 1.015;
+      } else if (
+        avgMinutes !== null &&
+        avgMinutes > 0 &&
+        avgMinutes < 18 &&
+        !(sorareProj !== null && l10 !== null && l10 > 0 && sorareProj >= l10 * 1.2)
+      ) {
+        minutesMult = 0.92;
+        minutesHaircutApplied = true;
+      }
+    } else if (avgMinutes !== null && avgMinutes >= 32) {
       minutesMult = 1.02;
     } else if (
       avgMinutes !== null &&
@@ -834,6 +884,48 @@ export function evaluateCardForLineup(
     ) {
       usageBoostPct = teamBoost;
     }
+
+    if (projectionSource === "pjampjam_ref") {
+      // 1. Positional DvP matchup adjustment from schedule
+      if (sched?.dvpByPos) {
+        const posTags = card.positions
+          .map((p) =>
+            p === "basketball_guard" ? "G" : p === "basketball_forward" ? "F" : "C",
+          ) as Array<"G" | "F" | "C">;
+        const relevantTags = posTags.length > 0 ? posTags : (["F"] as const);
+        let sumDvp = 0;
+        let cntDvp = 0;
+        for (const tag of relevantTags) {
+          const rating = sched.dvpByPos[tag];
+          if (!rating) continue;
+          cntDvp += 1;
+          if (rating === "EASY") sumDvp += 0.035;
+          else if (rating === "TOUGH") sumDvp -= 0.035;
+        }
+        if (cntDvp > 0) dvpDeltaPct = sumDvp / cntDvp;
+      }
+
+      // 2. Recent momentum (L5 vs L10) when L10 sample is meaningful
+      let momentumDelta = 0;
+      if (l10 !== null && l10 >= 12 && l5 !== null) {
+        if (l5 >= l10 * 1.15) momentumDelta = 0.025;
+        else if (l5 <= l10 * 0.85) momentumDelta = -0.025;
+      }
+
+      // 3. Safer-floor certainty-equivalent tilt (rewards steady 3G-4G starters slightly over volatile 1G/GTD)
+      const cardCv = computeCardCv({
+        l10,
+        avgMinutes,
+        staleZeroProjActiveForm: isStaleZeroWithActiveForm && !noGame,
+        injuryStatus,
+        context,
+        gamesInSlate: effectiveGamesForPeak,
+      });
+      floorEdgeMult = Math.max(0.96, Math.min(1.02, 1 - 0.15 * (cardCv - 0.28)));
+
+      const rawCombined = (1 + dvpDeltaPct + momentumDelta) * floorEdgeMult;
+      pjampjamEdgeMult = Math.max(0.88, Math.min(1.12, rawCombined));
+    }
   }
 
   const effectiveScore =
@@ -842,7 +934,8 @@ export function evaluateCardForLineup(
     appliedVegasMult *
     appliedRestMult *
     minutesMult *
-    (1 + usageBoostPct);
+    (1 + usageBoostPct) *
+    pjampjamEdgeMult;
   const analytics = buildCardAnalytics({
     card,
     effectiveScore,
@@ -856,6 +949,8 @@ export function evaluateCardForLineup(
     avgMinutes,
     usageBoostPct,
     minutesHaircutApplied,
+    dvpDeltaPct,
+    floorEdgeMult,
   });
 
   return {

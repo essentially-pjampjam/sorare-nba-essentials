@@ -90,7 +90,7 @@ const STAR_TIER_FALLBACK_GAMEPLAY_TIER: ReadonlyArray<[number, string]> = [
 ];
 
 function applyScrapEditionMultiplier(base: number, rank: number): number {
-  const mult = rank >= 4 ? 2 : rank === 3 ? 1.5 : rank === 2 ? 1.25 : 1;
+  const mult = rank >= 5 ? 2 : rank >= 3 ? 1.5 : rank === 2 ? 1.25 : 1;
   if (mult === 1) return base;
   const raw = base * mult;
   if (base >= 100) return Math.round(raw / 10) * 10;
@@ -152,18 +152,46 @@ export function buildLiveTierScrapMap(
   return out;
 }
 
-/** Legendary 4 > Holo 3 > Shiny 2 > Standard 1 (Set editions like `divination_shiny_base`). */
+/** Legendary 6 > Full Art / Prophecy / Holo +20% 5 > Four Suits 4 > Holo +10% 3 > Shiny 2 > Standard 1. */
 export function editionRank(card: GalleryCard): number {
   const e = (card.cardEditionName ?? "").toLowerCase();
-  if (e.includes("legendary") || e.includes("mythic")) return 4;
-  if (e.includes("holo")) return 3;
+  const pwr =
+    typeof card.powerMultiplier === "number" && Number.isFinite(card.powerMultiplier)
+      ? card.powerMultiplier
+      : 1;
+  if (e.includes("legendary") || e.includes("mythic")) return 6;
+  if (
+    e.includes("full_art") ||
+    e.includes("full art") ||
+    e.includes("prophecy") ||
+    e.includes("eclipse")
+  ) {
+    return 5;
+  }
+  if (e.includes("four_suits") || e.includes("four suits")) return e.includes("holo") ? 5 : 4;
+  if (e.includes("holo")) return pwr >= 1.18 ? 5 : 3;
   if (e.includes("shiny")) return 2;
+  if (e.includes("standard")) return 1;
+
+  if (pwr >= 1.25) return 6;
+  if (pwr >= 1.18) return 5;
+  if (pwr >= 1.13) return 4;
+  if (pwr >= 1.08) return 3;
+  if (pwr >= 1.03) return 2;
   return 1;
 }
 
 export function editionLabel(card: GalleryCard): string {
   const r = editionRank(card);
-  if (r === 4) return "Legendary";
+  const e = (card.cardEditionName ?? "").toLowerCase();
+  if (r === 6) return "Legendary";
+  if (r === 5) {
+    if (e.includes("full_art") || e.includes("full art")) return "Full Art";
+    if (e.includes("prophecy")) return "Prophecy";
+    if (e.includes("eclipse")) return "Eclipse +20%";
+    return "Special +20%";
+  }
+  if (r === 4) return "Four Suits";
   if (r === 3) return "Holo";
   if (r === 2) return "Shiny";
   return "Standard";
@@ -173,7 +201,9 @@ export function editionLabel(card: GalleryCard): string {
 export function deriveSetSlugFromEdition(editionName?: string | null): string | null {
   if (!editionName) return null;
   const clean = editionName.trim().toLowerCase();
-  const match = clean.match(/^([a-z0-9-]+)_(?:standard|shiny|holo|legendary|base|foil|prism)/);
+  const match = clean.match(
+    /^([a-z0-9-]+)_(?:standard|shiny|holo|full_art|eclipse|four_suits|prophecy|legendary|base|foil|prism)/,
+  );
   if (match && match[1] && match[1] !== "nba" && match[1] !== "common") {
     return match[1];
   }
@@ -221,14 +251,18 @@ export function estimateScrapEssence(
   return { essence: applyScrapEditionMultiplier(base, rank), isEstimated: true };
 }
 
-/** Set cards: best edition first (Collection bonus). Pro cards: in-season and power first (lineup value). */
+/** Set cards: highest numeric boost & edition tier first (Collection bonus). Pro cards: in-season and power first (lineup value). */
 const betterCard = (a: GalleryCard, b: GalleryCard) => {
+  const boostDiff = (b.powerMultiplier ?? 1) - (a.powerMultiplier ?? 1);
   const edition = editionRank(b) - editionRank(a);
   const play =
     Number(b.inSeasonEligible) - Number(a.inSeasonEligible) ||
-    (b.powerMultiplier ?? 1) - (a.powerMultiplier ?? 1) ||
+    (Math.abs(boostDiff) > 1e-4 ? boostDiff : 0) ||
     (b.grade ?? 0) - (a.grade ?? 0);
-  return a.rarity === "common" ? edition || play : play || edition;
+  if (a.rarity === "common") {
+    return (Math.abs(boostDiff) > 1e-4 ? boostDiff : 0) || edition || play;
+  }
+  return play || edition;
 };
 
 /**
@@ -364,6 +398,25 @@ export function buildDuplicateAdvice(
       }
 
       const rank = editionRank(card);
+      const exactScrap =
+        options.exactScrapBySlug?.[card.slug.toLowerCase()] ?? options.exactScrapBySlug?.[card.slug];
+      if (
+        card.rarity === "common" &&
+        ((rank >= 5 && keptTotalCount > 0) ||
+          (typeof exactScrap === "number" && exactScrap >= 1000 && keptTotalCount > 0))
+      ) {
+        if (options.countSpecialEditionsTowardKeep) keptTowardQuota += 1;
+        return make("hold", "High-tier special / +20% edition: protected from scrap");
+      }
+      if (
+        card.rarity === "common" &&
+        typeof exactScrap === "number" &&
+        exactScrap >= 1000 &&
+        keptTotalCount === 0
+      ) {
+        keptTowardQuota += 1;
+        return make("keep", `High-value special (${exactScrap.toLocaleString()}E)`);
+      }
       const isBoostedFivePlus = (card.powerMultiplier ?? 1) >= 1.045 || rank >= 2;
 
       if (strategy === "keep_boosted_only") {
@@ -465,7 +518,7 @@ export function buildDuplicateAdvice(
               advice[0]?.scrapEssence ??
               5,
             healthyEssence: estimateHealthyScrapEssence(
-              { ...first, cardEditionName: "standard" },
+              { ...first, cardEditionName: "standard", powerMultiplier: 1 },
               depressed.healthyStars,
             ),
             injured,

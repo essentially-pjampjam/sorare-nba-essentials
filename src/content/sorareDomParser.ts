@@ -2582,8 +2582,9 @@ export function isGlobalSiteSearchInput(
 }
 
 /**
- * Picks the best clickable inner button/link inside a matched card tile wrapper,
- * avoiding small info/tag/close/favorite buttons. Returns -1 when the wrapper itself should be clicked.
+ * Picks the best clickable inner button/element inside a matched card tile wrapper,
+ * preferring Sorare's artwork <button> and avoiding navigation links (<a>),
+ * footer stats triggers, Rotowire dialogs, and small info/tag/favorite icons.
  */
 export function pickCardClickTarget(
   candidates: ReadonlyArray<{
@@ -2592,24 +2593,33 @@ export function pickCardClickTarget(
     width: number;
     height: number;
     isJamAssist: boolean;
+    href?: string | null;
+    isDialogTrigger?: boolean;
+    isFooterStats?: boolean;
+    hasCardMedia?: boolean;
   }>,
 ): number {
   let bestIdx = -1;
-  let bestArea = -1;
+  let bestScore = -1;
   for (let i = 0; i < candidates.length; i += 1) {
     const c = candidates[i];
     if (c.isJamAssist) continue;
+    if (c.isDialogTrigger || c.isFooterStats) continue;
+    const tag = c.tagName.toUpperCase();
+    // Never follow card detail links (<a href="/nba/cards/...">) when selecting a lineup card.
+    if (tag === "A" && c.href && /\/cards\//i.test(c.href)) continue;
     if (c.width < 32 || c.height < 28) continue;
     const txt = c.text.trim().toLowerCase();
     if (/^(?:info|details|close|favorite|heart|bookmark|tag|keep|sell|core|trade|×|x)$/.test(txt)) {
       continue;
     }
-    const tag = c.tagName.toUpperCase();
-    const isAction = tag === "BUTTON" || tag === "A";
+    const isButton = tag === "BUTTON" || tag === "DIV" || tag === "SPAN";
     const selectBoost = /\b(?:select|pick|choose|add|place)\b/.test(txt) ? 50_000 : 0;
-    const area = (isAction ? 10_000 : 0) + selectBoost + c.width * c.height;
-    if (area > bestArea) {
-      bestArea = area;
+    const mediaBoost = c.hasCardMedia && tag === "BUTTON" ? 60_000 : 0;
+    const tagBonus = tag === "BUTTON" ? 20_000 : isButton ? 10_000 : 0;
+    const score = tagBonus + selectBoost + mediaBoost + c.width * c.height;
+    if (score > bestScore) {
+      bestScore = score;
       bestIdx = i;
     }
   }
@@ -2841,4 +2851,229 @@ export function formatHudPostPickVerdictLine(
           ? `${reshuffleEventLabel}: Already used on this draw.`
           : `${reshuffleEventLabel}: Price board cards in Side Panel for Shuffle EV.`;
   return `${refundTxt} | ${shufTxt}`;
+}
+
+/**
+ * Extracts Sorare's canonical `cardsamplepicture/<UUID>` (or fallback `tinified-<hash>`)
+ * from any `img[src]`, `video[poster]`, `video.style.mask`, CSS `--mask-shape`, or API `pictureUrl`.
+ */
+export function extractCardSamplePictureUuid(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const picMatch = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+  if (picMatch?.[1]) return picMatch[1].toLowerCase();
+  const tinifiedMatch = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
+  if (tinifiedMatch?.[1]) return tinifiedMatch[1].toLowerCase();
+  return null;
+}
+
+/** Parses boost badge strings such as `"+20"`, `"+15%"`, `"+10"`, `"+5"`, `"+0"`. */
+export function extractBoostPctFromText(raw?: string | null): number | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/\s+/g, " ").trim();
+  const matches = clean.match(/\+(\d{1,2})\s*%?/g);
+  if (!matches) return null;
+  for (const m of matches) {
+    const num = Number(m.replace(/[^\d]/g, ""));
+    if (Number.isFinite(num) && num >= 0 && num <= 50) {
+      return num;
+    }
+  }
+  return null;
+}
+
+/** Normalizes Sorare Set/Pro skin or edition names into canonical tokens without dropping future names. */
+export function normalizeSkinEditionToken(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!clean) return null;
+  if (clean.includes("legendary") || clean.includes("mythic")) return "legendary";
+  if (clean.includes("full_art")) return "full_art";
+  if (clean.includes("prophecy")) return "prophecy";
+  if (clean.includes("eclipse")) return "eclipse";
+  if (clean.includes("four_suits")) return "four_suits";
+  if (clean.includes("holo")) return "holo";
+  if (clean.includes("shiny")) return "shiny";
+  if (clean.includes("standard") || clean === "base") return "standard";
+  return clean;
+}
+
+export interface CardTileCandidateDescriptor {
+  index: number;
+  cardSlug?: string | null;
+  playerSlug?: string | null;
+  nameText?: string | null;
+  pictureUuids?: string[];
+  cardEdition?: string | null;
+  skin?: string | null;
+  boostPct?: number | null;
+  seasonYear?: number | null;
+  disabled?: boolean;
+  alreadySelected?: boolean;
+}
+
+export interface LineupCardTileTarget {
+  cardSlug?: string | null;
+  playerName: string;
+  pictureUrl?: string | null;
+  cardEdition?: string | null;
+  powerMultiplier?: number | null;
+  seasonYear?: number | null;
+  rarity?: string | null;
+}
+
+function normalizeMatchTokens(raw: string): string[] {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function inferWantBoostPct(target: LineupCardTileTarget, wantSkin: string | null): number | null {
+  if (
+    typeof target.powerMultiplier === "number" &&
+    Number.isFinite(target.powerMultiplier) &&
+    target.powerMultiplier > 1.001
+  ) {
+    return Math.round((target.powerMultiplier - 1) * 100);
+  }
+  if (!wantSkin) return target.rarity === "common" ? 0 : null;
+  if (wantSkin === "legendary") return 30;
+  if (wantSkin === "full_art" || wantSkin === "eclipse" || wantSkin === "prophecy") return 20;
+  if (wantSkin === "four_suits") return 15;
+  if (wantSkin === "holo") return 10;
+  if (wantSkin === "shiny") return 5;
+  if (wantSkin === "standard") return 0;
+  return null;
+}
+
+function skinsCompatible(wantSkin: string | null, candSkin: string | null): boolean {
+  if (!wantSkin || !candSkin) return true;
+  if (wantSkin === candSkin) return true;
+  // Sorare returns skin: "HOLO" on both +10% Holos and +20% Eclipse/Prophecy special cards.
+  if (
+    (wantSkin === "eclipse" || wantSkin === "prophecy" || wantSkin === "four_suits") &&
+    candSkin === "holo"
+  ) {
+    return true;
+  }
+  if (wantSkin === "four_suits" && candSkin === "shiny") return true;
+  if (wantSkin === "holo" && (candSkin === "eclipse" || candSkin === "prophecy")) return true;
+  return false;
+}
+
+/**
+ * Unified pure ranker for Auto-Fill lineup tile matching.
+ * Supports `<video>` Holo / Franz Wagner Prophecy (`cardsamplepicture/<UUID>`), stamped `cardSlug`,
+ * and fail-closed edition + numeric boost matching so wrong same-player copies are never chosen.
+ */
+export function rankLineupCardTileCandidates<T extends CardTileCandidateDescriptor>(
+  candidates: readonly T[],
+  target: LineupCardTileTarget,
+  options: { allowSamePlayerFallback?: boolean } = {},
+): T | null {
+  const allowFallback = options.allowSamePlayerFallback === true;
+  const targetSlugLower = target.cardSlug?.trim().toLowerCase() || "";
+  const targetPicUuid = extractCardSamplePictureUuid(target.pictureUrl);
+  const targetPlayerSlugGuess = normalizeMatchTokens(target.playerName).join("-");
+  const nameTokens = normalizeMatchTokens(target.playerName);
+  const lastName = nameTokens[nameTokens.length - 1] ?? "";
+  const firstName = nameTokens[0] ?? "";
+  const fullPhrase = nameTokens.join(" ");
+
+  const wantSkin = normalizeSkinEditionToken(target.cardEdition);
+  const wantBoostPct = inferWantBoostPct(target, wantSkin);
+  const wantsBoostedOrSpecial =
+    (wantBoostPct !== null && wantBoostPct >= 5) ||
+    (wantSkin !== null && wantSkin !== "standard");
+  const wantsExplicitStandard =
+    wantSkin === "standard" ||
+    (target.rarity === "common" &&
+      !wantsBoostedOrSpecial &&
+      (target.powerMultiplier === undefined ||
+        target.powerMultiplier === null ||
+        target.powerMultiplier <= 1.001));
+
+  let best: { cand: T; score: number } | null = null;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (c.disabled || c.alreadySelected) continue;
+
+    const candSlug = c.cardSlug?.trim().toLowerCase() || "";
+    // Hard rejection whenever a tile's explicit cardSlug disagrees with target.cardSlug
+    if (targetSlugLower && candSlug && candSlug !== targetSlugLower && !allowFallback) {
+      continue;
+    }
+
+    // Tier 1: Exact cardSlug match
+    if (targetSlugLower && candSlug === targetSlugLower) {
+      return c;
+    }
+
+    // Tier 2: Exact cardsamplepicture/<UUID> match (works for <video> Holo/Prophecy & lazy tiles!)
+    const candUuids = (c.pictureUuids ?? []).map((u) => u.toLowerCase());
+    if (targetPicUuid && candUuids.includes(targetPicUuid)) {
+      const score = 90_000;
+      if (!best || score > best.score) {
+        best = { cand: c, score };
+      }
+      continue;
+    }
+
+    // Tier 3: Player slug / name match with strict Edition & Numeric Boost verification
+    const candPlayerSlug = c.playerSlug?.trim().toLowerCase() || "";
+    const candTokens = normalizeMatchTokens(c.nameText ?? "");
+    const candJoined = candTokens.join(" ");
+    const slugMatches =
+      Boolean(candPlayerSlug && targetPlayerSlugGuess && candPlayerSlug.startsWith(targetPlayerSlugGuess)) ||
+      Boolean(candSlug && targetPlayerSlugGuess && candSlug.startsWith(`${targetPlayerSlugGuess}-`));
+    const fullNameMatches = Boolean(fullPhrase && candJoined.includes(fullPhrase));
+    const tokenMatches =
+      nameTokens.length >= 2 &&
+      candTokens.includes(firstName) &&
+      candTokens.includes(lastName);
+
+    if (!slugMatches && !fullNameMatches && !tokenMatches) continue;
+
+    const candSkin = normalizeSkinEditionToken(c.skin ?? c.cardEdition);
+    const candBoost =
+      typeof c.boostPct === "number" && Number.isFinite(c.boostPct) ? c.boostPct : null;
+
+    if (!allowFallback) {
+      if (wantsBoostedOrSpecial) {
+        if (!skinsCompatible(wantSkin, candSkin)) continue;
+        if (wantBoostPct !== null && candBoost !== null && Math.abs(candBoost - wantBoostPct) > 1) {
+          continue;
+        }
+        // Fail closed on unverified tiles lacking both boost badge and skin/edition metadata
+        if (candBoost === null && !candSkin && !candSlug) continue;
+      } else if (wantsExplicitStandard) {
+        if (candBoost !== null && candBoost >= 5) continue;
+        if (candSkin && candSkin !== "standard") continue;
+      }
+    }
+
+    let score = fullNameMatches ? 5_000 : slugMatches ? 4_500 : 3_000;
+    if (wantBoostPct !== null && candBoost !== null) {
+      const diff = Math.abs(candBoost - wantBoostPct);
+      if (diff <= 1) score += 2_500;
+      else score -= diff * 25;
+    } else if (wantsExplicitStandard && candBoost === 0) {
+      score += 1_500;
+    }
+    if (wantSkin && candSkin === wantSkin) score += 1_500;
+    else if (wantSkin && skinsCompatible(wantSkin, candSkin)) score += 600;
+    if (target.seasonYear && c.seasonYear) {
+      score += c.seasonYear === target.seasonYear ? 800 : -400;
+    }
+
+    if (!best || score > best.score) {
+      best = { cand: c, score };
+    }
+  }
+
+  return best ? best.cand : null;
 }

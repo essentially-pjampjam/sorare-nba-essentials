@@ -2,6 +2,17 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp7 (2026-12-13)
+
+Added & Fixed:
+- Unified Video / UUID Auto-Fill & Set Scrap Tile Matcher (`sorareDomParser.ts`, `sorareDetector.ts`, `background/index.ts`):
+  - **Holo & Special `<video>` Matching:** extracts `cardsamplepicture/<UUID>` across `img[src]`, `video[poster]`, `video.style.mask`, and CSS `--mask-shape` so `<video>`-backed Holo (`+10%`), Holo Eclipse / Prophecy Fulfilled (`+20%`), `FULL_ART`, `FOUR_SUITS` (`+15%`), and `LEGENDARY` (`+30%`) cards match even when Sorare renders zero player-name text or `<img>` tags in the tile DOM.
+  - **Unified MAIN-World Fiber Stamper & Fail-Closed Copy Selection:** upgrades `STAMP_DRAWER_CARD_CELLS` and `STAMP_SCRAP_GALLERY_CELLS` to read `benchObject`, `anyCard`, `skinEdition.{skin, bonus}`, string `power`, and Apollo `{ __ref }` pointers; bypasses the 350ms throttle after search/open; clears stale attributes on React-recycled nodes; refuses wrong same-player editions/slugs instead of falling back to `+0%` Standard copies.
+  - **`Auto-Fill All` Hang & Misfire Fixes:** adds module-level HUD teardown across `Apply` re-renders, eliminates the `stepBusy` `Stop (Esc)` lock, opens `[data-field-card="true"]` empty slots before scanning `<main>`, snapshots pre-click tile identity + field counts to prevent 360ms double-clicks, avoids `<a>` card detail link navigation, shows edition/boost badges on `#jamassist-lineup-hud` rows, and protects `+20%` / `Full Art` / `Prophecy` / `Legendary` / `>=1000E` Set copies from Scrap.
+- `pjampjam Pro` Default Reference & Lineup Polish (`types.ts`, `constants.ts`, `lineupOptimizerMath.ts`, `SettingsModal.tsx`, `LineupsTab.tsx`, `LineupCardStrip.tsx`):
+  - Adds **`pjampjam Pro (Floor + Matchups)`** (`pjampjam_ref`, now global default) folding positional DvP matchups (`+3.5%` / `-3.5%`), L5/L10 momentum, sharper starter vs bench minutes reliability, and a safer-floor certainty-equivalent tilt, selectable globally in **Settings -> Gameplay -> Default Lineup Reference**.
+  - Fixes generational suffix card labels (`Wendell Carter Jr.` displays `Carter Jr.` instead of `Jr.`) and hides cosmetic `Usage ↑` badges on bench cards receiving `0%` math boost.
+
 ## 3.1.1-exp6 (2026-12-13)
 
 Added & Fixed:

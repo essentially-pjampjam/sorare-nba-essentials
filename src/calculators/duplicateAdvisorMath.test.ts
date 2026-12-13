@@ -37,9 +37,13 @@ function makeCommonCard(slug: string, extra: Partial<GalleryCard> = {}): Gallery
 }
 
 describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap plan)", () => {
-  it("ranks Legendary > Holo > Shiny > Standard and derives Set slug", () => {
-    expect(editionRank(makeCommonCard("a", { cardEditionName: "divination_legendary_base" }))).toBe(4);
+  it("ranks Legendary > Full Art / +20% Special > Four Suits > Holo > Shiny > Standard and derives Set slug", () => {
+    expect(editionRank(makeCommonCard("a", { cardEditionName: "divination_legendary_base" }))).toBe(6);
     expect(editionLabel(makeCommonCard("a", { cardEditionName: "divination_legendary_base" }))).toBe("Legendary");
+    expect(editionRank(makeCommonCard("f", { cardEditionName: "FULL_ART", powerMultiplier: 1.2 }))).toBe(5);
+    expect(editionLabel(makeCommonCard("f", { cardEditionName: "FULL_ART", powerMultiplier: 1.2 }))).toBe("Full Art");
+    expect(editionRank(makeCommonCard("w", { cardEditionName: null, powerMultiplier: 1.2 }))).toBe(5);
+    expect(editionRank(makeCommonCard("s", { cardEditionName: "divination_shiny_four_suits", powerMultiplier: 1.15 }))).toBe(4);
     expect(editionRank(makeCommonCard("b", { cardEditionName: "divination_holo_base" }))).toBe(3);
     expect(editionRank(makeCommonCard("c", { cardEditionName: "divination_shiny_base" }))).toBe(2);
     expect(editionRank(makeCommonCard("d", { cardEditionName: "divination_standard_base" }))).toBe(1);
@@ -360,5 +364,41 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     });
     expect(optedOut[0].extras).toBe(3);
     expect(buildScrapHelperPlan(optedOut).totalCards).toBe(3);
+  });
+
+  it("prioritizes +20% Prophecy / Holo Eclipse over +10% Holo and holds high-tier specials against scrap", () => {
+    const cards = [
+      makeCommonCard("franz-holo-10", {
+        playerSlug: "franz-wagner",
+        playerName: "Franz Wagner",
+        cardEditionName: "divination_holo_base",
+        powerMultiplier: 1.1,
+      }),
+      makeCommonCard("franz-prophecy-20", {
+        playerSlug: "franz-wagner",
+        playerName: "Franz Wagner",
+        cardEditionName: null,
+        powerMultiplier: 1.2,
+      }),
+      makeCommonCard("franz-std", {
+        playerSlug: "franz-wagner",
+        playerName: "Franz Wagner",
+        cardEditionName: "divination_standard_base",
+        powerMultiplier: 1.0,
+      }),
+    ];
+
+    for (const keepStrategy of ["smart_default", "keep_one_best", "keep_boosted_only"] as const) {
+      const groups = buildDuplicateAdvice(cards, {
+        keepStrategy,
+        exactScrapBySlug: { "franz-prophecy-20": 8900, "franz-holo-10": 630, "franz-std": 420 },
+      });
+      expect(groups).toHaveLength(1);
+      // Sorted highest boost first: +20% Prophecy -> +10% Holo -> +0% Standard
+      expect(groups[0].cards[0].card.slug).toBe("franz-prophecy-20");
+      expect(groups[0].cards[0].action).not.toBe("scrap");
+      const plan = buildScrapHelperPlan(groups);
+      expect(plan.targets.some((t) => t.cardSlugs.includes("franz-prophecy-20"))).toBe(false);
+    }
   });
 });

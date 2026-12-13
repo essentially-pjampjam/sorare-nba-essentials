@@ -3334,54 +3334,132 @@ async function handleMessage(
             target: { tabId },
             world: "MAIN",
             func: () => {
+              type Rec = Record<string, unknown>;
+              const apolloExtract = (() => {
+                try {
+                  const client = (
+                    window as unknown as {
+                      __APOLLO_CLIENT__?: { cache?: { extract?: () => Record<string, Rec> } };
+                    }
+                  ).__APOLLO_CLIENT__;
+                  return client?.cache?.extract ? client.cache.extract() : null;
+                } catch {
+                  return null;
+                }
+              })();
+              const deref = (val: unknown): Rec | null => {
+                if (!val || typeof val !== "object") return null;
+                const rec = val as Rec;
+                if (typeof rec.__ref === "string" && apolloExtract && apolloExtract[rec.__ref]) {
+                  return apolloExtract[rec.__ref];
+                }
+                return rec;
+              };
+              const uuidOf = (raw: unknown): string => {
+                if (typeof raw !== "string") return "";
+                const m = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+                if (m?.[1]) return m[1].toLowerCase();
+                const m2 = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
+                return m2?.[1] ? m2[1].toLowerCase() : "";
+              };
               const findCardPropsInFiber = (
                 el: Element,
-              ): { slug: string; edition: string; sealed: boolean } | null => {
+              ): {
+                slug: string;
+                player: string;
+                edition: string;
+                skin: string;
+                power: string;
+                uuid: string;
+                sealed: boolean;
+              } | null => {
                 const keys = Object.keys(el);
                 const fiberKey =
                   keys.find((k) => k.startsWith("__reactFiber$")) ??
                   keys.find((k) => k.startsWith("__reactInternalInstance$")) ??
                   keys.find((k) => k.startsWith("__reactProps$"));
                 if (!fiberKey) return null;
-                let cur: Record<string, unknown> | null = (
-                  el as unknown as Record<string, Record<string, unknown> | null>
-                )[fiberKey];
-                for (let hops = 0; hops < 18 && cur; hops += 1) {
-                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as
-                    | Record<string, unknown>
-                    | undefined;
-                  const card = (props?.card ?? props?.nft ?? null) as Record<string, unknown> | null;
-                  if (card && typeof card.slug === "string" && /-\d{4}-/.test(card.slug)) {
-                    const editionObj = card.cardEdition as Record<string, unknown> | null | undefined;
-                    const editionRaw =
-                      card.cardEditionName ??
-                      card.editionName ??
-                      editionObj?.name ??
+                let cur: Rec | null = (el as unknown as Record<string, Rec | null>)[fiberKey];
+                for (let hops = 0; hops < 22 && cur; hops += 1) {
+                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as Rec | undefined;
+                  const bench = deref(props?.benchObject);
+                  if (bench) {
+                    const anyCard = deref(bench.anyCard) ?? deref(bench.card);
+                    const anyPlayer = deref(bench.anyPlayer) ?? deref(bench.player);
+                    const slot = deref(anyCard?.myCardCollectionSlot);
+                    const skinEd = deref(slot?.skinEdition) ?? deref(anyCard?.skinEdition);
+                    const slug =
+                      (typeof anyCard?.slug === "string" && anyCard.slug) ||
+                      (typeof bench.slug === "string" && bench.slug) ||
                       "";
+                    if (slug && /-common-|-\d{4}-/.test(slug)) {
+                      const editionRaw =
+                        anyCard?.cardEditionName ??
+                        anyCard?.editionName ??
+                        skinEd?.skin ??
+                        anyCard?.cardSkin ??
+                        "";
+                      const skinRaw = String(skinEd?.skin ?? anyCard?.cardSkin ?? "").trim().toLowerCase();
+                      const bonusNum = Number(bench.bonus ?? skinEd?.bonus ?? anyCard?.power);
+                      const powerStr =
+                        Number.isFinite(bonusNum) && bonusNum > 0 ? bonusNum.toFixed(2) : "";
+                      const uuid =
+                        uuidOf(bench.pictureUrl) ||
+                        uuidOf(anyCard?.pictureUrl) ||
+                        uuidOf(anyCard?.picture);
+                      return {
+                        slug: slug.trim().toLowerCase(),
+                        player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
+                        edition: String(editionRaw ?? "").trim().toLowerCase(),
+                        skin: skinRaw,
+                        power: powerStr,
+                        uuid,
+                        sealed: Boolean(anyCard?.sealed ?? bench.sealed),
+                      };
+                    }
+                  }
+                  const card =
+                    deref(props?.card) ??
+                    deref(props?.anyCard) ??
+                    deref(props?.nbaCard) ??
+                    deref(props?.commonCard) ??
+                    deref(props?.nft) ??
+                    deref(props?.item) ??
+                    deref(props?.node);
+                  const cand =
+                    card && typeof card.slug === "string"
+                      ? card
+                      : props && typeof props.slug === "string"
+                        ? props
+                        : null;
+                  if (cand && typeof cand.slug === "string" && /-common-|-\d{4}-/.test(cand.slug)) {
+                    const editionObj = deref(cand.cardEdition);
+                    const slot = deref(cand.myCardCollectionSlot);
+                    const skinEd = deref(cand.skinEdition) ?? deref(slot?.skinEdition);
+                    const anyPlayer = deref(cand.anyPlayer) ?? deref(cand.player);
+                    const editionRaw =
+                      cand.cardEditionName ??
+                      cand.editionName ??
+                      editionObj?.name ??
+                      skinEd?.skin ??
+                      cand.cardSkin ??
+                      "";
+                    const skinRaw = String(skinEd?.skin ?? cand.cardSkin ?? "").trim().toLowerCase();
+                    const pwrNum = Number(skinEd?.bonus ?? cand.bonus ?? cand.powerMultiplier ?? cand.power);
+                    const powerStr =
+                      Number.isFinite(pwrNum) && pwrNum > 0 ? pwrNum.toFixed(2) : "";
+                    const uuid = uuidOf(cand.pictureUrl) || uuidOf(cand.picture);
                     return {
-                      slug: card.slug.trim().toLowerCase(),
+                      slug: cand.slug.trim().toLowerCase(),
+                      player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
                       edition: String(editionRaw ?? "").trim().toLowerCase(),
-                      sealed: Boolean(card.sealed),
+                      skin: skinRaw,
+                      power: powerStr,
+                      uuid,
+                      sealed: Boolean(cand.sealed),
                     };
                   }
-                  if (
-                    props &&
-                    typeof props.slug === "string" &&
-                    /-common-|-\d{4}-/.test(props.slug)
-                  ) {
-                    const editionObj = props.cardEdition as Record<string, unknown> | null | undefined;
-                    const editionRaw =
-                      props.cardEditionName ??
-                      props.editionName ??
-                      editionObj?.name ??
-                      "";
-                    return {
-                      slug: props.slug.trim().toLowerCase(),
-                      edition: String(editionRaw ?? "").trim().toLowerCase(),
-                      sealed: Boolean(props.sealed),
-                    };
-                  }
-                  cur = (cur.return as Record<string, unknown> | null) ?? null;
+                  cur = (cur.return as Rec | null) ?? null;
                 }
                 return null;
               };
@@ -3389,7 +3467,7 @@ async function handleMessage(
               let stamped = 0;
               const seenCells = new Set<HTMLElement>();
               const nodes = document.querySelectorAll(
-                'main img[src*="assets.sorare.com"], main video[poster], main a[href*="card="], main button',
+                'main video[poster], main video[style*="cardsamplepicture"], main img[src*="assets.sorare.com"], main [style*="--mask-shape"], main a[href*="card="], main button',
               );
               for (const node of Array.from(nodes)) {
                 if (!(node instanceof Element)) continue;
@@ -3400,12 +3478,12 @@ async function handleMessage(
                   const tag = cell.tagName.toLowerCase();
                   if (tag === "main" || tag === "body" || tag === "html") break;
                   const r = cell.getBoundingClientRect();
-                  if (r.width > 460 || r.height > 720) break;
+                  if (r.width > 460 || r.height > 760) break;
                   const mediaCount = cell.querySelectorAll(
-                    'video[poster], img[src*="cardsamplepicture"], img[src*="card"]',
+                    'video[poster], video[style*="cardsamplepicture"], img[src*="cardsamplepicture"], img[src*="card"], [style*="--mask-shape"]',
                   ).length;
                   if (mediaCount > 1) break;
-                  if (r.width >= 110 && r.height >= 160) {
+                  if (r.width >= 100 && r.height >= 150) {
                     bestCell = cell;
                   }
                   cell = cell.parentElement;
@@ -3417,7 +3495,7 @@ async function handleMessage(
                   if (artBtn) info = findCardPropsInFiber(artBtn);
                 }
                 if (!info) {
-                  for (const btn of Array.from(bestCell.querySelectorAll("button"))) {
+                  for (const btn of Array.from(bestCell.querySelectorAll("button, a"))) {
                     info = findCardPropsInFiber(btn);
                     if (info) break;
                   }
@@ -3426,6 +3504,14 @@ async function handleMessage(
                 seenCells.add(bestCell);
                 bestCell.setAttribute("data-jamassist-card-slug", info.slug);
                 bestCell.setAttribute("data-jamassist-card-edition", info.edition);
+                if (info.player) bestCell.setAttribute("data-jamassist-card-player", info.player);
+                else bestCell.removeAttribute("data-jamassist-card-player");
+                if (info.skin) bestCell.setAttribute("data-jamassist-card-skin", info.skin);
+                else bestCell.removeAttribute("data-jamassist-card-skin");
+                if (info.power) bestCell.setAttribute("data-jamassist-card-power", info.power);
+                else bestCell.removeAttribute("data-jamassist-card-power");
+                if (info.uuid) bestCell.setAttribute("data-jamassist-card-uuid", info.uuid);
+                else bestCell.removeAttribute("data-jamassist-card-uuid");
                 bestCell.setAttribute("data-jamassist-card-sealed", info.sealed ? "1" : "0");
                 stamped += 1;
               }
@@ -3483,23 +3569,98 @@ async function handleMessage(
             target: { tabId },
             world: "MAIN",
             func: () => {
+              type Rec = Record<string, unknown>;
+              const apolloExtract = (() => {
+                try {
+                  const client = (
+                    window as unknown as {
+                      __APOLLO_CLIENT__?: { cache?: { extract?: () => Record<string, Rec> } };
+                    }
+                  ).__APOLLO_CLIENT__;
+                  return client?.cache?.extract ? client.cache.extract() : null;
+                } catch {
+                  return null;
+                }
+              })();
+              const deref = (val: unknown): Rec | null => {
+                if (!val || typeof val !== "object") return null;
+                const rec = val as Rec;
+                if (typeof rec.__ref === "string" && apolloExtract && apolloExtract[rec.__ref]) {
+                  return apolloExtract[rec.__ref];
+                }
+                return rec;
+              };
+              const uuidOf = (raw: unknown): string => {
+                if (typeof raw !== "string") return "";
+                const m = raw.match(/cardsamplepicture\/([0-9a-f-]{8,})/i);
+                if (m?.[1]) return m[1].toLowerCase();
+                const m2 = raw.match(/\/picture\/(tinified-[0-9a-f]{8,})/i);
+                return m2?.[1] ? m2[1].toLowerCase() : "";
+              };
               const findCardPropsInFiber = (
                 el: Element,
-              ): { slug: string; edition: string; power: string } | null => {
+              ): {
+                slug: string;
+                player: string;
+                edition: string;
+                skin: string;
+                power: string;
+                uuid: string;
+                selected: boolean;
+              } | null => {
                 const keys = Object.keys(el);
                 const fiberKey =
                   keys.find((k) => k.startsWith("__reactFiber$")) ??
                   keys.find((k) => k.startsWith("__reactInternalInstance$")) ??
                   keys.find((k) => k.startsWith("__reactProps$"));
                 if (!fiberKey) return null;
-                let cur: Record<string, unknown> | null = (
-                  el as unknown as Record<string, Record<string, unknown> | null>
-                )[fiberKey];
-                for (let hops = 0; hops < 18 && cur; hops += 1) {
-                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as
-                    | Record<string, unknown>
-                    | undefined;
-                  const card = (props?.card ?? props?.nft ?? null) as Record<string, unknown> | null;
+                let cur: Rec | null = (el as unknown as Record<string, Rec | null>)[fiberKey];
+                for (let hops = 0; hops < 22 && cur; hops += 1) {
+                  const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as Rec | undefined;
+                  const bench = deref(props?.benchObject);
+                  if (bench) {
+                    const anyCard = deref(bench.anyCard) ?? deref(bench.card);
+                    const anyPlayer = deref(bench.anyPlayer) ?? deref(bench.player);
+                    const slot = deref(anyCard?.myCardCollectionSlot);
+                    const skinEd = deref(slot?.skinEdition) ?? deref(anyCard?.skinEdition);
+                    const slug =
+                      (typeof anyCard?.slug === "string" && anyCard.slug) ||
+                      (typeof bench.slug === "string" && bench.slug) ||
+                      "";
+                    if (slug && /-common-|-\d{4}-/.test(slug)) {
+                      const editionRaw =
+                        anyCard?.cardEditionName ??
+                        anyCard?.editionName ??
+                        skinEd?.skin ??
+                        anyCard?.cardSkin ??
+                        "";
+                      const skinRaw = String(skinEd?.skin ?? anyCard?.cardSkin ?? "").trim().toLowerCase();
+                      const bonusNum = Number(bench.bonus ?? skinEd?.bonus ?? anyCard?.power);
+                      const powerStr =
+                        Number.isFinite(bonusNum) && bonusNum > 0 ? bonusNum.toFixed(2) : "";
+                      const uuid =
+                        uuidOf(bench.pictureUrl) ||
+                        uuidOf(anyCard?.pictureUrl) ||
+                        uuidOf(anyCard?.picture);
+                      return {
+                        slug: slug.trim().toLowerCase(),
+                        player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
+                        edition: String(editionRaw ?? "").trim().toLowerCase(),
+                        skin: skinRaw,
+                        power: powerStr,
+                        uuid,
+                        selected: Boolean(props?.selected === true || bench.selected === true),
+                      };
+                    }
+                  }
+                  const card =
+                    deref(props?.card) ??
+                    deref(props?.anyCard) ??
+                    deref(props?.nbaCard) ??
+                    deref(props?.commonCard) ??
+                    deref(props?.nft) ??
+                    deref(props?.item) ??
+                    deref(props?.node);
                   const cand =
                     card && typeof card.slug === "string"
                       ? card
@@ -3507,22 +3668,33 @@ async function handleMessage(
                         ? props
                         : null;
                   if (cand && typeof cand.slug === "string" && /-common-|-\d{4}-/.test(cand.slug)) {
-                    const editionObj = cand.cardEdition as Record<string, unknown> | null | undefined;
+                    const editionObj = deref(cand.cardEdition);
+                    const slot = deref(cand.myCardCollectionSlot);
+                    const skinEd = deref(cand.skinEdition) ?? deref(slot?.skinEdition);
+                    const anyPlayer = deref(cand.anyPlayer) ?? deref(cand.player);
                     const editionRaw =
-                      cand.cardEditionName ?? cand.editionName ?? editionObj?.name ?? "";
-                    const powerRaw =
-                      typeof cand.power === "number"
-                        ? String(cand.power)
-                        : typeof cand.powerMultiplier === "number"
-                          ? String(cand.powerMultiplier)
-                          : "";
+                      cand.cardEditionName ??
+                      cand.editionName ??
+                      editionObj?.name ??
+                      skinEd?.skin ??
+                      cand.cardSkin ??
+                      "";
+                    const skinRaw = String(skinEd?.skin ?? cand.cardSkin ?? "").trim().toLowerCase();
+                    const pwrNum = Number(skinEd?.bonus ?? cand.bonus ?? cand.powerMultiplier ?? cand.power);
+                    const powerStr =
+                      Number.isFinite(pwrNum) && pwrNum > 0 ? pwrNum.toFixed(2) : "";
+                    const uuid = uuidOf(cand.pictureUrl) || uuidOf(cand.picture);
                     return {
                       slug: cand.slug.trim().toLowerCase(),
+                      player: String(anyPlayer?.displayName ?? anyPlayer?.name ?? "").trim(),
                       edition: String(editionRaw ?? "").trim().toLowerCase(),
-                      power: powerRaw,
+                      skin: skinRaw,
+                      power: powerStr,
+                      uuid,
+                      selected: Boolean(props?.selected === true || cand.selected === true),
                     };
                   }
-                  cur = (cur.return as Record<string, unknown> | null) ?? null;
+                  cur = (cur.return as Rec | null) ?? null;
                 }
                 return null;
               };
@@ -3530,54 +3702,82 @@ async function handleMessage(
               let stamped = 0;
               const roots = Array.from(
                 document.querySelectorAll(
-                  '[role="dialog"], [aria-modal="true"], [data-radix-popper-content-wrapper], aside, [role="tabpanel"], main',
+                  '[role="dialog"], [aria-modal="true"], aside, [role="tabpanel"], main',
                 ),
               );
-              const seen = new Set<HTMLElement>();
+              const seenCells = new Set<HTMLElement>();
               for (const root of roots) {
-                if (
-                  root.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav")
-                ) {
+                if (root.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav")) {
                   continue;
                 }
-                const els = root.querySelectorAll("button, a, article, [role='button']");
-                for (const el of Array.from(els)) {
-                  if (!(el instanceof HTMLElement) || seen.has(el)) continue;
+                const mediaNodes = root.querySelectorAll(
+                  'video[poster], video[style*="cardsamplepicture"], img[src*="cardsamplepicture"], img[src*="assets.sorare.com"], [style*="--mask-shape"], .c4aesdd50, button, a[href*="card="]',
+                );
+                for (const node of Array.from(mediaNodes)) {
+                  if (!(node instanceof Element)) continue;
                   if (
-                    el.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav") ||
-                    el.hasAttribute("data-jamassist-tag-btn")
+                    node.closest("#jamassist-sorare-root, #jamassist-lineup-hud, header, nav") ||
+                    node.hasAttribute("data-jamassist-tag-btn")
                   ) {
                     continue;
                   }
-                  const r = el.getBoundingClientRect();
-                  if (r.width < 56 || r.height < 56 || r.width > 520 || r.height > 620) continue;
-                  const info = findCardPropsInFiber(el);
-                  if (!info) continue;
-                  seen.add(el);
-                  el.setAttribute("data-jamassist-card-slug", info.slug);
-                  el.setAttribute("data-jamassist-card-edition", info.edition);
-                  if (info.power) el.setAttribute("data-jamassist-card-power", info.power);
-                  stamped += 1;
+                  let cell: HTMLElement | null =
+                    node instanceof HTMLElement ? node : node.parentElement;
+                  let bestCell: HTMLElement | null = null;
+                  for (let d = 0; d < 12 && cell && cell !== root && cell !== document.body; d += 1) {
+                    const tag = cell.tagName.toLowerCase();
+                    if (tag === "main" || tag === "aside" || tag === "body" || tag === "html") break;
+                    // Never stamp inner card navigation links as the canonical cell
+                    if (tag === "a") {
+                      cell = cell.parentElement;
+                      continue;
+                    }
+                    const r = cell.getBoundingClientRect();
+                    if (r.width > 560 || r.height > 760) break;
+                    const mediaCount = cell.querySelectorAll(
+                      'video[poster], video[style*="cardsamplepicture"], img[src*="cardsamplepicture"], [style*="--mask-shape"]',
+                    ).length;
+                    if (mediaCount > 1) break;
+                    if (r.width >= 30 && r.height >= 30) {
+                      bestCell = cell;
+                    }
+                    cell = cell.parentElement;
+                  }
+                  if (!bestCell || seenCells.has(bestCell)) continue;
+                  seenCells.add(bestCell);
 
-                  if (el.tagName !== "BUTTON" && el.tagName !== "A") {
-                    const innerButtons = Array.from(el.querySelectorAll("button, a"));
-                    for (const btn of innerButtons) {
-                      if (!(btn instanceof HTMLElement) || seen.has(btn)) continue;
-                      if (btn.hasAttribute("data-jamassist-tag-btn")) continue;
-                      const br = btn.getBoundingClientRect();
-                      const txt = (btn.textContent ?? "").trim().toLowerCase();
-                      if (
-                        br.width >= 36 &&
-                        br.height >= 28 &&
-                        !/^(?:info|details|close|tag|keep|sell|core|trade|×|x)$/i.test(txt)
-                      ) {
-                        seen.add(btn);
-                        btn.setAttribute("data-jamassist-card-slug", info.slug);
-                        btn.setAttribute("data-jamassist-card-edition", info.edition);
-                        if (info.power) btn.setAttribute("data-jamassist-card-power", info.power);
-                      }
+                  let info = findCardPropsInFiber(node) ?? findCardPropsInFiber(bestCell);
+                  if (!info) {
+                    for (const btn of Array.from(bestCell.querySelectorAll("button"))) {
+                      info = findCardPropsInFiber(btn);
+                      if (info) break;
                     }
                   }
+                  if (!info) {
+                    if (bestCell.hasAttribute("data-jamassist-card-slug")) {
+                      bestCell.removeAttribute("data-jamassist-card-slug");
+                      bestCell.removeAttribute("data-jamassist-card-player");
+                      bestCell.removeAttribute("data-jamassist-card-edition");
+                      bestCell.removeAttribute("data-jamassist-card-skin");
+                      bestCell.removeAttribute("data-jamassist-card-power");
+                      bestCell.removeAttribute("data-jamassist-card-uuid");
+                      bestCell.removeAttribute("data-jamassist-card-selected");
+                    }
+                    continue;
+                  }
+                  bestCell.setAttribute("data-jamassist-card-slug", info.slug);
+                  bestCell.setAttribute("data-jamassist-card-edition", info.edition);
+                  if (info.player) bestCell.setAttribute("data-jamassist-card-player", info.player);
+                  else bestCell.removeAttribute("data-jamassist-card-player");
+                  if (info.skin) bestCell.setAttribute("data-jamassist-card-skin", info.skin);
+                  else bestCell.removeAttribute("data-jamassist-card-skin");
+                  if (info.power) bestCell.setAttribute("data-jamassist-card-power", info.power);
+                  else bestCell.removeAttribute("data-jamassist-card-power");
+                  if (info.uuid) bestCell.setAttribute("data-jamassist-card-uuid", info.uuid);
+                  else bestCell.removeAttribute("data-jamassist-card-uuid");
+                  if (info.selected) bestCell.setAttribute("data-jamassist-card-selected", "true");
+                  else bestCell.removeAttribute("data-jamassist-card-selected");
+                  stamped += 1;
                 }
               }
               return stamped;

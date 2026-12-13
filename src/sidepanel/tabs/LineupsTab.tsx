@@ -168,6 +168,7 @@ const FORMAT_OPTIONS: Array<{ id: LineupFormat; label: string; sub: string }> = 
 ];
 
 const SOURCE_OPTIONS: Array<{ id: ProjectionSource; label: string }> = [
+  { id: "pjampjam_ref", label: "pjampjam Pro (Floor + Matchups)" },
   { id: "blended_smart", label: "Smart Consensus (Inj-Adj)" },
   { id: "sorare_projected", label: "Sorare Fixture Predictor" },
   { id: "sorare_l10", label: "Sorare L10 Baseline" },
@@ -2368,6 +2369,7 @@ export function LineupsTab({
                   aria-label="Set projection source"
                   className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2 py-1.5 text-[10.5px] font-medium text-slate-100 focus:border-set-400 focus:outline-none"
                 >
+                  <option value="pjampjam_ref">pjampjam Pro (Floor + Matchups)</option>
                   <option value="blended_smart">Smart Consensus (RW + L5 + L10)</option>
                   <option value="sorare_projected">Sorare / RotoWire Projected</option>
                   <option value="sorare_l10">Sorare L10 Baseline</option>
@@ -4090,7 +4092,9 @@ export function LineupsTab({
                     const games = Math.max(0, ev.gamesInSlate ?? 1);
                     // Undo injuryFactor applied inside evaluateCardForLineup so playProbability doesn't double-discount GTD/Doubtful.
                     const appliedInjFactor =
-                      projectionSource === "blended_smart" || projectionSource === "custom_csv"
+                      projectionSource === "pjampjam_ref" ||
+                      projectionSource === "blended_smart" ||
+                      projectionSource === "custom_csv"
                         ? ev.injuryStatus === "DOUBTFUL"
                           ? 0.25
                           : ev.injuryStatus === "QUESTIONABLE" || ev.injuryStatus === "DAY_TO_DAY"
@@ -4202,7 +4206,9 @@ export function LineupsTab({
                       ? Math.round(slot.slotScore - ev.effectiveScore)
                       : 0;
                   const usageBoost =
-                    c.teamSlug && ev.injuryStatus === "ACTIVE"
+                    c.teamSlug &&
+                    ev.injuryStatus === "ACTIVE" &&
+                    ev.upsideTags.some((t) => t.startsWith("Usage +"))
                       ? teamOutBoostMap[c.teamSlug]
                       : undefined;
                   const posLabel =

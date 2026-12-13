@@ -1355,14 +1355,24 @@ export class SorareClient {
         : undefined;
 
       const editionLower = (n.cardEditionName ?? "").toLowerCase();
-      const editionFallbackPower =
-        n.rarityTyped === "common"
-          ? editionLower.includes("holo")
-            ? 1.2
-            : editionLower.includes("shiny")
-              ? 1.1
-              : 1
-          : 1;
+      const editionFallbackPower = (() => {
+        if (n.rarityTyped !== "common") return 1;
+        if (editionLower.includes("legendary") || editionLower.includes("mythic")) return 1.3;
+        if (
+          editionLower.includes("full_art") ||
+          editionLower.includes("full art") ||
+          editionLower.includes("eclipse") ||
+          editionLower.includes("prophecy")
+        ) {
+          return 1.2;
+        }
+        if (editionLower.includes("four_suits") || editionLower.includes("four suits")) {
+          return editionLower.includes("holo") ? 1.2 : 1.15;
+        }
+        if (editionLower.includes("holo")) return 1.1;
+        if (editionLower.includes("shiny")) return 1.05;
+        return 1;
+      })();
       const effectivePower =
         Number.isFinite(pwr) && pwr > 1.0001 ? pwr : editionFallbackPower;
 

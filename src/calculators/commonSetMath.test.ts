@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSetTeams,
+  extractSetEditionTier,
+  extractSetSlugFromCard,
   normalizeSetSoloTiming,
   rankDailyPickerCandidates,
 } from "./commonSetMath";
@@ -250,5 +252,19 @@ describe("commonSetMath", () => {
     const names = res.soloTeams[0].lineup.slots.map((s) => s.evaluated.card.playerName);
     expect(names.every((n) => n.startsWith("One Game"))).toBe(true);
     expect(res.soloTeams[0].projectedTotal).toBeCloseTo(140, 1);
+  });
+
+  it("extracts Set slugs & tiers for Full Art, Eclipse, Four Suits, Prophecy, and numeric boosts", () => {
+    expect(extractSetSlugFromCard({ cardEditionName: "divination_shiny_four_suits" })).toBe("divination");
+    expect(extractSetSlugFromCard({ cardEditionName: "divination_holo_eclipse" })).toBe("divination");
+    expect(extractSetSlugFromCard({ cardEditionName: "divination_full_art" })).toBe("divination");
+
+    expect(extractSetEditionTier({ cardEditionName: "divination_legendary_base" })).toBe("legendary");
+    expect(extractSetEditionTier({ cardEditionName: "FULL_ART" })).toBe("legendary");
+    expect(extractSetEditionTier({ cardEditionName: "divination_holo_eclipse", powerMultiplier: 1.2 })).toBe("legendary");
+    expect(extractSetEditionTier({ cardEditionName: "divination_holo_base", powerMultiplier: 1.1 })).toBe("holo");
+    expect(extractSetEditionTier({ cardEditionName: "divination_shiny_four_suits", powerMultiplier: 1.15 })).toBe("shiny");
+    expect(extractSetEditionTier({ cardEditionName: null, powerMultiplier: 1.2 })).toBe("holo");
+    expect(extractSetEditionTier({ cardEditionName: "divination_standard_base", powerMultiplier: 1.0 })).toBe("standard");
   });
 });

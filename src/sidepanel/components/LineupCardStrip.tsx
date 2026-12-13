@@ -74,11 +74,17 @@ function badgeColorClass(badge?: string | null): string {
   return "bg-sky-500/85 text-slate-950";
 }
 
+const NAME_SUFFIXES = new Set(["jr.", "jr", "sr.", "sr", "ii", "iii", "iv", "v"]);
+
 function shortLastName(name: string): string {
   const parts = name.trim().split(/\s+/);
-  if (parts.length <= 1) return name.slice(0, 10);
+  if (parts.length <= 1) return name.slice(0, 12);
   const last = parts[parts.length - 1];
-  return last.length > 10 ? `${last.slice(0, 9)}.` : last;
+  if (parts.length >= 2 && NAME_SUFFIXES.has(last.toLowerCase())) {
+    const combo = `${parts[parts.length - 2]} ${last}`;
+    return combo.length > 13 ? `${combo.slice(0, 12)}.` : combo;
+  }
+  return last.length > 11 ? `${last.slice(0, 10)}.` : last;
 }
 
 function initialsOf(name: string): string {

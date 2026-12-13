@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractBoostPctFromText,
+  extractCardSamplePictureUuid,
   isNbaSorareUrl,
   isOwnCardsOrLineupsRoute,
+  normalizeSkinEditionToken,
   parseCollectQuestRowText,
   parseWalletAmount,
   parseWalletButtonText,
+  pickCardClickTarget,
+  rankLineupCardTileCandidates,
+  type CardTileCandidateDescriptor,
 } from "./sorareDomParser";
 
 describe("parseWalletAmount", () => {
@@ -113,5 +119,159 @@ describe("isNbaSorareUrl", () => {
     expect(nonPlay).toMatchObject({ questId: "non-playoffs-26", current: 20, target: 35, rewardEssence: 1000 });
     expect(play).toMatchObject({ questId: "playoffs-26", current: 15, target: 25, rewardEssence: 500 });
     expect(conf).toMatchObject({ questId: "conf-finals-26", current: 2, target: 10, rewardEssence: 500 });
+  });
+});
+
+describe("extractCardSamplePictureUuid & CardTile Identity Resolver", () => {
+  it("extracts canonical cardsamplepicture UUID across img src, video poster, and CSS mask-shape", () => {
+    const u1 = "https://assets.sorare.com/cardsamplepicture/5b6da080-f83f-4ee9-a424-32b1c87a1787/picture/tinified-e0616e5bf54c506917245e5887474a89.png";
+    const u2 = "https://assets.sorare.com/image-resize/cardsamplepicture/6d0bb6de-f278-4450-bb78-d674d43f6c03/picture/tinified-e7ce701a52e48fd9ba9bbb6e1abde1ac.png?width=320";
+    const mask = "--mask-shape: url(https://assets.sorare.com/image-resize/cardsamplepicture/67572e89-d10e-4920-89a3-41c1c1ced5e0/picture/tinified-e66a819c6e2896328eb506f8a264eeaf.png?width=320);";
+
+    expect(extractCardSamplePictureUuid(u1)).toBe("5b6da080-f83f-4ee9-a424-32b1c87a1787");
+    expect(extractCardSamplePictureUuid(u2)).toBe("6d0bb6de-f278-4450-bb78-d674d43f6c03");
+    expect(extractCardSamplePictureUuid(mask)).toBe("67572e89-d10e-4920-89a3-41c1c1ced5e0");
+    expect(extractCardSamplePictureUuid("not-a-card-url")).toBeNull();
+
+    expect(extractBoostPctFromText("29\n+10\nGSW\nMEM")).toBe(10);
+    expect(extractBoostPctFromText("+20%")).toBe(20);
+    expect(extractBoostPctFromText("+0")).toBe(0);
+
+    expect(normalizeSkinEditionToken("FULL_ART")).toBe("full_art");
+    expect(normalizeSkinEditionToken("divination_shiny_four_suits")).toBe("four_suits");
+    expect(normalizeSkinEditionToken("divination_holo_eclipse")).toBe("eclipse");
+  });
+
+  it("matches <video> Holo (Brandin Podziemski), +20% Franz Wagner Prophecy, Four Suits, Full Art & Legendary while rejecting wrong copies fail-closed", () => {
+    const tiles: CardTileCandidateDescriptor[] = [
+      {
+        index: 0,
+        nameText: "Brandon Miller - common",
+        pictureUuids: ["afdf4731-5e16-4ed9-b14c-689a8b09afd4"],
+        skin: "shiny",
+        boostPct: 5,
+      },
+      {
+        // Live bug: Holo video tile has NO player name in DOM at all, only cardsamplepicture UUID!
+        index: 1,
+        nameText: "29 +10 GSW MEM Tue 03:00 29 +4",
+        pictureUuids: ["5b6da080-f83f-4ee9-a424-32b1c87a1787"],
+        skin: "holo",
+        boostPct: 10,
+      },
+      {
+        index: 2,
+        cardSlug: "tyrese-maxey-20001104-2026-common-std",
+        nameText: "Tyrese Maxey - common +0",
+        pictureUuids: ["92eb365a-1111-4444-8888-111111111111"],
+        skin: "standard",
+        boostPct: 0,
+      },
+      {
+        index: 3,
+        nameText: "Tyrese Maxey +10",
+        pictureUuids: ["67572e89-d10e-4920-89a3-41c1c1ced5e0"],
+        skin: "holo",
+        boostPct: 10,
+      },
+      {
+        // Franz Wagner Prophecy Fulfilled (+20%, video poster UUID only)
+        index: 4,
+        nameText: "38 +20 ORL DAL +2",
+        pictureUuids: ["6d0bb6de-f278-4450-bb78-d674d43f6c03"],
+        skin: "holo",
+        boostPct: 20,
+      },
+    ];
+
+    // 1. Brandin Podziemski Holo <video> matched by UUID even with zero DOM player name
+    const podz = rankLineupCardTileCandidates(tiles, {
+      cardSlug: "brandin-podziemski-20030225-2026-common-holo",
+      playerName: "Brandin Podziemski",
+      pictureUrl: "https://assets.sorare.com/cardsamplepicture/5b6da080-f83f-4ee9-a424-32b1c87a1787/picture/tinified-e0616e5bf54c506917245e5887474a89.png",
+      cardEdition: "divination_holo_base",
+      powerMultiplier: 1.1,
+      rarity: "common",
+    });
+    expect(podz?.index).toBe(1);
+
+    // 2. Tyrese Maxey Holo +10% picks idx 3, NEVER idx 2 Standard +0%
+    const maxeyHolo = rankLineupCardTileCandidates(tiles, {
+      cardSlug: "tyrese-maxey-20001104-2026-common-11c75af7",
+      playerName: "Tyrese Maxey",
+      pictureUrl: "https://assets.sorare.com/cardsamplepicture/67572e89-d10e-4920-89a3-41c1c1ced5e0/picture/tinified-e66a819c6e2896328eb506f8a264eeaf.png",
+      cardEdition: "divination_holo_base",
+      powerMultiplier: 1.1,
+      rarity: "common",
+    });
+    expect(maxeyHolo?.index).toBe(3);
+
+    // 3. Even if Holo tile is missing, fail-closed NEVER picks Standard +0% when Holo +10% was asked!
+    const missingHolo = rankLineupCardTileCandidates([tiles[2]], {
+      cardSlug: "tyrese-maxey-20001104-2026-common-11c75af7",
+      playerName: "Tyrese Maxey",
+      cardEdition: "divination_holo_base",
+      powerMultiplier: 1.1,
+      rarity: "common",
+    });
+    expect(missingHolo).toBeNull();
+
+    // 4. Franz Wagner +20% Prophecy card matched cleanly by UUID
+    const franz = rankLineupCardTileCandidates(tiles, {
+      cardSlug: "franz-wagner-20010827-2026-common-7bf713ae",
+      playerName: "Franz Wagner",
+      pictureUrl: "https://assets.sorare.com/cardsamplepicture/6d0bb6de-f278-4450-bb78-d674d43f6c03/picture/tinified-e7ce701a52e48fd9ba9bbb6e1abde1ac.png",
+      cardEdition: null,
+      powerMultiplier: 1.2,
+      rarity: "common",
+    });
+    expect(franz?.index).toBe(4);
+
+    // 5. Four Suits (+15%), Full Art, and Legendary (+30%) + disabled exclusion + wrong-slug rejection
+    const specialTiles: CardTileCandidateDescriptor[] = [
+      { index: 0, cardSlug: "p-disabled", nameText: "Aaron Gordon", boostPct: 15, skin: "four_suits", disabled: true },
+      { index: 1, cardSlug: "p-four-suits", nameText: "Aaron Gordon", boostPct: 15, skin: "four_suits" },
+      { index: 2, cardSlug: "p-full-art", nameText: "Aaron Gordon", boostPct: 20, skin: "full_art" },
+      { index: 3, cardSlug: "p-legendary", nameText: "Aaron Gordon", boostPct: 30, skin: "legendary" },
+    ];
+    expect(
+      rankLineupCardTileCandidates(specialTiles, {
+        cardSlug: "aaron-gordon-wrong-slug",
+        playerName: "Aaron Gordon",
+        cardEdition: "divination_shiny_four_suits",
+        powerMultiplier: 1.15,
+      }),
+    ).toBeNull();
+    expect(
+      rankLineupCardTileCandidates(specialTiles, {
+        playerName: "Aaron Gordon",
+        cardEdition: "divination_shiny_four_suits",
+        powerMultiplier: 1.15,
+      })?.index,
+    ).toBe(1);
+    expect(
+      rankLineupCardTileCandidates(specialTiles, {
+        playerName: "Aaron Gordon",
+        cardEdition: "FULL_ART",
+        powerMultiplier: 1.2,
+      })?.index,
+    ).toBe(2);
+    expect(
+      rankLineupCardTileCandidates(specialTiles, {
+        playerName: "Aaron Gordon",
+        cardEdition: "divination_legendary_base",
+        powerMultiplier: 1.3,
+      })?.index,
+    ).toBe(3);
+
+    // 6. pickCardClickTarget skips <a> card links, footer stats & Rotowire dialogs
+    expect(
+      pickCardClickTarget([
+        { tagName: "A", text: "View", width: 130, height: 210, href: "/nba/cards/abc", isJamAssist: false },
+        { tagName: "BUTTON", text: "29 +10 GSW", width: 120, height: 45, isFooterStats: true, isJamAssist: false },
+        { tagName: "BUTTON", text: "29 +4", width: 55, height: 20, isDialogTrigger: true, isJamAssist: false },
+        { tagName: "BUTTON", text: "", width: 129, height: 209, hasCardMedia: true, isJamAssist: false },
+      ]),
+    ).toBe(3);
   });
 });
