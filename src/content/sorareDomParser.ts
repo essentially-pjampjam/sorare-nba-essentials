@@ -2873,7 +2873,12 @@ export function extractCardSamplePictureUuid(raw?: string | null): string | null
 export function extractBoostPctFromPillText(raw?: string | null): number | null {
   if (!raw || typeof raw !== "string") return null;
   const clean = raw.replace(/\s+/g, " ").trim();
-  const m = clean.match(/^\+\s*(0|5|10|15|20|25|30)\s*%?$/);
+  const explicitPct = clean.match(/^\+\s*(\d{1,3})\s*%$/);
+  if (explicitPct?.[1]) {
+    const num = Number(explicitPct[1]);
+    return Number.isFinite(num) && num <= 150 ? num : null;
+  }
+  const m = clean.match(/^\+\s*(0|5|10|15|20|25|30|40|50)$/);
   if (!m?.[1]) return null;
   const num = Number(m[1]);
   return Number.isFinite(num) ? num : null;
@@ -2918,11 +2923,11 @@ export function isTopLevelSiteHeaderElement(
 export function extractBoostPctFromText(raw?: string | null): number | null {
   if (!raw || typeof raw !== "string") return null;
   const clean = raw.replace(/\s+/g, " ").trim();
-  const matches = clean.match(/\+(\d{1,2})\s*%?/g);
+  const matches = clean.match(/\+(\d{1,3})\s*%?/g);
   if (!matches) return null;
   for (const m of matches) {
     const num = Number(m.replace(/[^\d]/g, ""));
-    if (Number.isFinite(num) && num >= 0 && num <= 50) {
+    if (Number.isFinite(num) && num >= 0 && num <= 150) {
       return num;
     }
   }

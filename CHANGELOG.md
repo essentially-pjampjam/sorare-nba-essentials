@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.1-exp9 (2026-12-13)
+
+Fixed:
+- Pro Duplicate Sell Guard (`duplicateAdvisorMath.ts`): scopes Set Shiny/Holo/Variant tier ranking strictly to Common/Set cards (or explicit `skinEdition`), so In-Season Pro Limited duplicates with `+5%..+14%` XP/In-Season power multipliers are no longer mislabeled Shiny/Holo or blocked from Sell suggestions.
+- Explicit Common Query & Bonus Multiplier Guard (`sorareClient.ts`, `background/index.ts`, `sorareDetector.ts`, `sorareDomParser.ts`, `LineupsTab.tsx`): passes explicit `includeProExtra = false` to `buildCardsQuery` for Set/Common queries, fixes raw-percent normalization (`>= 3` instead of `> 1.5`) so legitimate `> 1.50` multipliers never corrupt, rejects unverified `<svg>` skeleton placeholders in Set Scrap, adds bare `video` / `[style*="--mask-shape"]` / `svg image[href]` selectors across remaining Scrap DOM helpers & UUID extraction, raises boost pill/text regex caps to `150%`, and forwards `skin`/`variantName` from Pro `applyLineupHighlight` buttons too.
+
 ## 3.1.1-exp8 (2026-12-13)
 
 Added & Fixed:

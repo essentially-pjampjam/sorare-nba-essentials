@@ -3377,7 +3377,7 @@ async function handleMessage(
                   if (raw === null || raw === undefined || raw === "") return null;
                   const n = Number(raw);
                   if (!Number.isFinite(n) || n <= 0) return null;
-                  return n > 1.5 ? 1 + n / 100 : n;
+                  return n >= 3 ? 1 + n / 100 : n;
                 };
                 const sNum = normPwr(skinBonus);
                 const bNum = normPwr(benchBonus);
@@ -3714,7 +3714,7 @@ async function handleMessage(
                   if (raw === null || raw === undefined || raw === "") return null;
                   const n = Number(raw);
                   if (!Number.isFinite(n) || n <= 0) return null;
-                  return n > 1.5 ? 1 + n / 100 : n;
+                  return n >= 3 ? 1 + n / 100 : n;
                 };
                 const sNum = normPwr(skinBonus);
                 const bNum = normPwr(benchBonus);

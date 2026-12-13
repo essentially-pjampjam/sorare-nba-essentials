@@ -472,5 +472,31 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
       exactScrapBySlug: { "star-std-1": 2000, "star-std-2": 2000 },
     });
     expect(starGroups[0].cards.map((a) => a.action)).toEqual(["keep", "scrap"]);
+
+    // In-Season Pro Limited duplicates carrying XP/In-Season power bonuses (1.09 / 1.12)
+    // must keep editionRank 1 and remain eligible to Sell (never blocked as Shiny/Holo).
+    const proLimitedDupes: GalleryCard[] = [
+      makeCommonCard("pro-lim-1", {
+        rarity: "limited",
+        cardEditionName: "classic",
+        powerMultiplier: 1.12,
+        playerSlug: "pro-star",
+        playerName: "Pro Star",
+        lowestAskCents: 1800,
+      }),
+      makeCommonCard("pro-lim-2", {
+        rarity: "limited",
+        cardEditionName: "classic",
+        powerMultiplier: 1.09,
+        playerSlug: "pro-star",
+        playerName: "Pro Star",
+        lowestAskCents: 1800,
+      }),
+    ];
+    expect(editionRank(proLimitedDupes[0])).toBe(1);
+    expect(editionRank(proLimitedDupes[1])).toBe(1);
+    expect(editionLabel(proLimitedDupes[0])).toBe("Standard");
+    const proGroups = buildDuplicateAdvice(proLimitedDupes, { keepPerPlayer: 1 });
+    expect(proGroups[0].cards.map((a) => a.action)).toEqual(["keep", "sell"]);
   });
 });

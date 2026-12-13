@@ -152,7 +152,7 @@ export function buildLiveTierScrapMap(
   return out;
 }
 
-/** Legendary 6 > Holo Variant/Special +20% 5 > Shiny Variant/Four Suits +15% 4 > Holo +10% 3 > Shiny +5% 2 > Standard 1. Fails closed on unknown skins. */
+/** Legendary 6 > Holo Variant/Special +20% 5 > Shiny Variant/Four Suits +15% 4 > Holo +10% 3 > Shiny +5% 2 > Standard 1. Fails closed on unknown Set skins without blocking Pro duplicates. */
 export function editionRank(card: GalleryCard): number {
   const skin = (card.skinEdition?.skin ?? "").trim().toUpperCase();
   const variant = (card.skinEdition?.variant ?? "").trim().toUpperCase();
@@ -167,9 +167,18 @@ export function editionRank(card: GalleryCard): number {
       : 1,
     skinBonus,
   );
-  const hasVariant = (variant !== "" && variant !== "BASE") || /\bvariant(?:_\d+)?\b/.test(e) || e.includes("_variant");
+  const useNumericSetTiers = card.rarity === "common" || Boolean(skin);
+  const hasVariant =
+    (variant !== "" && variant !== "BASE") ||
+    (useNumericSetTiers && (/\bvariant(?:_\d+)?\b/.test(e) || e.includes("_variant")));
 
-  if (skin === "LEGENDARY" || skin === "MYTHIC" || e.includes("legendary") || e.includes("mythic") || pwr >= 1.25) {
+  if (
+    skin === "LEGENDARY" ||
+    skin === "MYTHIC" ||
+    e.includes("legendary") ||
+    e.includes("mythic") ||
+    (useNumericSetTiers && pwr >= 1.25)
+  ) {
     return 6;
   }
   if (
@@ -178,23 +187,24 @@ export function editionRank(card: GalleryCard): number {
     e.includes("prophecy") ||
     e.includes("eclipse") ||
     e.includes("action_shot") ||
-    ((skin === "HOLO" || e.includes("holo")) && (pwr >= 1.18 || hasVariant)) ||
-    pwr >= 1.18
+    ((skin === "HOLO" || e.includes("holo")) && ((useNumericSetTiers && pwr >= 1.18) || hasVariant)) ||
+    (useNumericSetTiers && pwr >= 1.18)
   ) {
     return 5;
   }
   if (
     e.includes("four_suits") ||
     e.includes("four suits") ||
-    ((skin === "SHINY" || e.includes("shiny")) && (pwr >= 1.13 || hasVariant)) ||
+    ((skin === "SHINY" || e.includes("shiny")) && ((useNumericSetTiers && pwr >= 1.13) || hasVariant)) ||
     hasVariant ||
-    pwr >= 1.13
+    (useNumericSetTiers && pwr >= 1.13)
   ) {
     return 4;
   }
-  if (skin === "HOLO" || e.includes("holo") || pwr >= 1.08) return 3;
-  if (skin === "SHINY" || e.includes("shiny") || pwr >= 1.03) return 2;
+  if (skin === "HOLO" || e.includes("holo") || (useNumericSetTiers && pwr >= 1.08)) return 3;
+  if (skin === "SHINY" || e.includes("shiny") || (useNumericSetTiers && pwr >= 1.03)) return 2;
   if (
+    !useNumericSetTiers ||
     skin === "STANDARD" ||
     e.includes("standard") ||
     ((!skin || skin === "BASE") && (!e || e === "rookie" || e === "classic") && pwr <= 1.001)
@@ -202,12 +212,19 @@ export function editionRank(card: GalleryCard): number {
     return 1;
   }
   // Fail closed on unrecognized non-standard future Set skins/editions so they are never auto-scrapped.
-  return card.rarity === "common" ? 4 : 1;
+  return 4;
 }
 
 export function editionLabel(card: GalleryCard): string {
   const variantName = card.skinEdition?.variantName?.trim();
   if (variantName) return variantName;
+  if (card.rarity !== "common" && !card.skinEdition?.skin) {
+    const rawEd = card.cardEditionName?.trim() ?? "";
+    if (!rawEd || rawEd.toLowerCase() === "classic" || rawEd.toLowerCase() === "standard") {
+      return "Standard";
+    }
+    return rawEd.replace(/[_-]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
   const r = editionRank(card);
   const skinName = card.skinEdition?.skinName?.trim();
   if (skinName && r <= 3) return skinName;

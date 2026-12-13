@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.1-exp9",
+    title: "v3.1.1-exp9: Pro Duplicate Sell Restoration & <video>/<svg> Scrap Hardening",
+    items: [
+      "Fixes In-Season Pro Limited duplicates being mislabeled as Set Shiny/Holo due to XP/In-Season power multipliers so Sell recommendations work cleanly alongside Set Special/Variant scrap protection.",
+      "Replaces fragile query string stripping on Common queries with explicit schema flags, fixes >1.50 bonus multiplier corruption, rejects <svg> skeleton placeholders in Scrap mode, and completes <video>/--mask-shape/svg image coverage across all Scrap helpers.",
+    ],
+  },
+  {
     version: "3.1.1-exp8",
     title: "v3.1.1-exp8: Live skinEdition Sync, /compose-team Auto-Fill Fix, Variant Scrap Protection & Sorare Palette",
     items: [

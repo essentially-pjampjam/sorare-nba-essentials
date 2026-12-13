@@ -2202,6 +2202,8 @@ export function LineupsTab({
                                     teamSlug: s.evaluated.card.teamSlug,
                                     cardEdition: s.evaluated.card.cardEditionName ?? null,
                                     powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                                    skin: s.evaluated.card.skinEdition?.skin ?? null,
+                                    variantName: s.evaluated.card.skinEdition?.variantName ?? null,
                                   })),
                                 )
                               }
@@ -4040,6 +4042,8 @@ export function LineupsTab({
                           teamSlug: s.evaluated.card.teamSlug,
                           cardEdition: s.evaluated.card.cardEditionName ?? null,
                           powerMultiplier: s.evaluated.card.powerMultiplier ?? null,
+                          skin: s.evaluated.card.skinEdition?.skin ?? null,
+                          variantName: s.evaluated.card.skinEdition?.variantName ?? null,
                         })),
                       )
                     }

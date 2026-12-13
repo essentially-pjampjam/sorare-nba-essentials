@@ -1186,7 +1186,11 @@ export class SorareClient {
                 draft
               }`;
 
-    const buildCardsQuery = (raritiesLiteral: string, includeSetMeta: boolean) => `
+    const buildCardsQuery = (
+      raritiesLiteral: string,
+      includeProExtra: boolean,
+      includeSetMeta: boolean,
+    ) => `
       query GalleryAndFixtures($slug: String!, $first: Int!, $after: String) {
         user(slug: $slug) {
           cards(
@@ -1226,7 +1230,7 @@ export class SorareClient {
               sealed
               sealedAt
               sealableFor
-              unsealableAt${proExtraFields}
+              unsealableAt${includeProExtra ? proExtraFields : ""}
             }
           }
         }
@@ -1368,7 +1372,7 @@ export class SorareClient {
         typeof n.skinEdition?.bonus === "number" &&
         Number.isFinite(n.skinEdition.bonus) &&
         n.skinEdition.bonus > 0
-          ? n.skinEdition.bonus > 1.5
+          ? n.skinEdition.bonus >= 3
             ? 1 + n.skinEdition.bonus / 100
             : n.skinEdition.bonus
           : null;
@@ -1471,7 +1475,7 @@ export class SorareClient {
     let after: string | null = null;
     let pages = 0;
     const maxProPages = 10;
-    const proQuery = buildCardsQuery("limited, rare, super_rare, unique", useFast);
+    const proQuery = buildCardsQuery("limited, rare, super_rare, unique", true, useFast);
     while (pages < maxProPages) {
       pages += 1;
       const data: Resp = await this.postGraphQL<Resp>(
@@ -1499,7 +1503,7 @@ export class SorareClient {
     }
 
     // 2) Set / Common Cards (live Set skinEdition + cardSet fit easily under 500 complexity at first: 8)
-    const commonQuery = buildCardsQuery("common", true).replace(proExtraFields, "");
+    const commonQuery = buildCardsQuery("common", false, true);
     const commonPageSize = useFast ? 50 : 8;
     let commonAfter: string | null = null;
     let commonPages = 0;

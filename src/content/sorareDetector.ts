@@ -3773,11 +3773,15 @@ import type {
     };
     addFromRaw(tile.getAttribute("data-jamassist-card-uuid"));
     tile
-      .querySelectorAll("img[src], video[poster], video[src], source[src], video[style], [style*='--mask-shape']")
+      .querySelectorAll(
+        "img[src], video[poster], video[src], source[src], video[style], [style*='--mask-shape'], svg image",
+      )
       .forEach((el) => {
         addFromRaw(el.getAttribute("src"));
         addFromRaw(el.getAttribute("poster"));
         addFromRaw(el.getAttribute("style"));
+        addFromRaw(el.getAttribute("href"));
+        addFromRaw(el.getAttribute("xlink:href"));
       });
     return Array.from(uuids);
   }
@@ -5401,6 +5405,10 @@ import type {
           (s) => containsExactSlug(src, s) || containsExactSlug(href, s),
         );
 
+      // Never scrap lazy unverified <svg> loading placeholders before card media/slug resolves.
+      if (!dataSlug && cellUuids.length === 0 && cell.querySelector("svg")) {
+        continue;
+      }
       // Unconditional hard safety guards (NEVER bypassed even when exactSlug matches!):
       // Standard cards never render <video>; block all <video>, >= +10%, variants, Holo, and Legendary cards.
       if (cell.querySelector("video")) continue;
@@ -5640,7 +5648,7 @@ import type {
       if (!enable) return;
 
       const nodes = document.querySelectorAll(
-        'main [data-jamassist-card-slug], main img[src*="assets.sorare.com"], main video[poster], main a[href*="/nba/cards/"], main a[href*="?card="]',
+        'main [data-jamassist-card-slug], main video, main [style*="--mask-shape"], main img[src*="assets.sorare.com"], main a[href*="/nba/cards/"], main a[href*="?card="]',
       );
       const seenCells = new Set<HTMLElement>();
       const selectedCells: HTMLElement[] = [];
@@ -5821,7 +5829,7 @@ import type {
           const normName = normalizeNameForMatch(target.playerName);
           const slugLower = target.playerSlug.trim().toLowerCase();
           const candidates = document.querySelectorAll(
-            'img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
+            'video, [style*="--mask-shape"], img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
           );
           for (const node of Array.from(candidates)) {
             const c = findScrapCardCell(node);
@@ -6037,7 +6045,9 @@ import type {
       };
 
       const hasVisibleUnstampedCells = (): boolean => {
-        const imgs = document.querySelectorAll('main img[src*="assets.sorare.com"], main video[poster]');
+        const imgs = document.querySelectorAll(
+          'main img[src*="assets.sorare.com"], main video, main [style*="--mask-shape"]',
+        );
         for (const node of Array.from(imgs)) {
           if (!isElementVisible(node)) continue;
           const c = findScrapCardCell(node);
