@@ -43,6 +43,7 @@ import { GameweekSuggestorPanel } from "../components/GameweekSuggestorPanel";
 import { exportLineupSharePng } from "../utils/lineupShareCard";
 import { evaluateInjuryBeneficiaries } from "../../calculators/injuryImpactMath";
 import {
+  isValidBoostCooldownExpiry,
   lineupContextFromSuggestedLineup,
   lineupContextsFromCurrentLineups,
 } from "../../calculators/energyBoostMath";
@@ -61,6 +62,7 @@ import {
 import {
   buildBudgetLineups,
   compareCurrentVsOptimalLineups,
+  computeTeamOutUsageBoostMap,
   explainOmittedLineupCards,
   findMutualCrossLineupSwaps,
   generateTopLineups,
@@ -560,6 +562,16 @@ export function LineupsTab({
     return out;
   }, [dailyPool?.statsByName, gallery]);
 
+  // Derive teammate-OUT usage boosts once across the entire known roster (Pro + Common + live daily rosters)
+  // so every optimizer & replacement advisor shares identical injury-redistribution context.
+  const usageBoostPctByTeam = useMemo(() => {
+    if (!gallery) return {};
+    return computeTeamOutUsageBoostMap(
+      [...gallery.cards, ...(gallery.commonCards ?? []), ...(dailyPool?.rosterCards ?? [])],
+      gallery.injuriesByName,
+    );
+  }, [dailyPool?.rosterCards, gallery]);
+
   const formatRec = useMemo(() => {
     if (!gallery) return null;
     return recommendBestFormat(gallery.cards, {
@@ -571,6 +583,7 @@ export function LineupsTab({
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
+      usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -595,6 +608,7 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
+    usageBoostPctByTeam,
   ]);
 
   const [swapPoolMode, setSwapPoolMode] = useState<"bench_only" | "all">("bench_only");
@@ -615,6 +629,7 @@ export function LineupsTab({
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
+      usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -630,6 +645,7 @@ export function LineupsTab({
         b.currentProjected - a.currentProjected,
     );
   }, [
+    avgMinutesByName,
     benchmarkSeasonScope,
     customProjectionsRaw,
     excludeOut,
@@ -641,6 +657,7 @@ export function LineupsTab({
     resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
+    usageBoostPctByTeam,
   ]);
 
   const mutualCrossLineupSwaps = useMemo(() => {
@@ -658,6 +675,7 @@ export function LineupsTab({
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
+      usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -668,6 +686,7 @@ export function LineupsTab({
       benchmarkSeasonScope,
     });
   }, [
+    avgMinutesByName,
     benchmarkSeasonScope,
     customProjectionsRaw,
     excludeOut,
@@ -679,6 +698,7 @@ export function LineupsTab({
     resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
+    usageBoostPctByTeam,
   ]);
 
   const commonPool = gallery?.commonCards ?? [];
@@ -771,6 +791,7 @@ export function LineupsTab({
       allGamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
+      usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable: setSkipGtd,
       disjointAcrossTeams: disjointLineups,
@@ -799,6 +820,7 @@ export function LineupsTab({
     projectionSource,
     setBuildMode,
     effectiveSetTeams,
+    usageBoostPctByTeam,
   ]);
 
   // Skip Locked also covers lineups synced from sorare.com pages (names only, no card ids).
@@ -826,6 +848,7 @@ export function LineupsTab({
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
+      usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -861,6 +884,7 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
+    usageBoostPctByTeam,
   ]);
 
   const shownLineups = useMemo(
@@ -982,6 +1006,7 @@ export function LineupsTab({
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
+      usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable,
       excludeSubmittedCards,
@@ -1010,6 +1035,7 @@ export function LineupsTab({
     proSubTab,
     projectionSource,
     resolvedAllowedRarities,
+    usageBoostPctByTeam,
   ]);
 
   const planChoices = useMemo<GameweekPortfolioPlan[]>(() => {
@@ -1079,6 +1105,7 @@ export function LineupsTab({
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
+        usageBoostPctByTeam,
         excludeSubmittedCards,
       },
     });
@@ -1092,6 +1119,7 @@ export function LineupsTab({
     gallery,
     projectionSource,
     resolvedAllowedRarities,
+    usageBoostPctByTeam,
   ]);
 
   const generatedLineupBoostContexts = useMemo(() => {
@@ -1477,8 +1505,8 @@ export function LineupsTab({
                 </button>
                 {(() => {
                   const now = Date.now();
-                  const cdCount = gallery.cards.filter(
-                    (c) => typeof c.boostCooldownUntilMs === "number" && c.boostCooldownUntilMs > now,
+                  const cdCount = gallery.cards.filter((c) =>
+                    isValidBoostCooldownExpiry(c.boostCooldownUntilMs, now),
                   ).length;
                   return cdCount > 0 ? (
                     <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-px text-[9.5px] font-semibold text-sky-200">

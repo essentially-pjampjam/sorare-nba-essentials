@@ -1445,4 +1445,101 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     expect(pjTough.riskTags.some((t) => t.startsWith("DvP -"))).toBe(true);
     expect(pjEasy.effectiveScore).toBeGreaterThan(pjTough.effectiveScore);
   });
+
+  it("handles Set singleGameScoring daily vs multi-game classic projection and Pro rawClassic=0 recovery", () => {
+    const bothCard = makeCard("sg-1", "Daily Test", 40, 30, {
+      sorareClassicProjected: 40,
+      sorareDailyProjected: 30,
+      teamSlug: "boston-celtics",
+    });
+    const classicOnlyCard = makeCard("sg-2", "Classic Only", 33.6, 30, {
+      sorareClassicProjected: 33.6,
+      sorareDailyProjected: null,
+      teamSlug: "boston-celtics",
+    });
+    const proStaleZero = makeCard("pro-zero", "Pro Recovery", 0, 26, {
+      sorareClassicProjected: 0,
+      sorareDailyProjected: 25,
+      teamSlug: "boston-celtics",
+    });
+
+    // Set single-game prefers sorareDailyProjected over multi-game sorareClassicProjected
+    const sgBoth = evaluateCardForLineup(
+      bothCard,
+      "sorare_projected",
+      new Map(),
+      {},
+      { "boston-celtics": 2 },
+      undefined,
+      { singleGameScoring: true },
+    );
+    expect(sgBoth.baseProjection).toBeCloseTo(30, 1);
+
+    // When sorareDailyProjected is absent on a 2G slate, deflate classic by 1.12
+    const sgClassic = evaluateCardForLineup(
+      classicOnlyCard,
+      "sorare_projected",
+      new Map(),
+      {},
+      { "boston-celtics": 2 },
+      undefined,
+      { singleGameScoring: true },
+    );
+    expect(sgClassic.baseProjection).toBeCloseTo(33.6 / 1.12, 1);
+
+    // Pro rawClassic === 0 with positive rawDaily recovers instead of zeroing out as DNP
+    const proRec = evaluateCardForLineup(
+      proStaleZero,
+      "sorare_projected",
+      new Map(),
+      {},
+      { "boston-celtics": 2 },
+    );
+    expect(proRec.baseProjection).toBeCloseTo(25 * 1.12, 1);
+  });
+
+  it("halves uniform opponent-strength DvP proxy when Vegas ITT is active and ramps momentum smoothly", () => {
+    const g = makeCard("dvp-g", "Ramp Guard", 30, 30, {
+      l10: 30,
+      l5: 33, // ratio 1.10 -> smooth ramp (+0.10 * 0.14 = +0.014) vs old 0.00 cliff
+      avgMinutes: 30,
+      positions: ["basketball_guard"],
+      teamSlug: "boston-celtics",
+    });
+    const proxyWithVegas: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        teamSlug: "boston-celtics",
+        teamName: "Boston Celtics",
+        abbr: "BOS",
+        games: 1,
+        matchups: ["vs WAS"],
+        hasBackToBack: false,
+        difficultyTag: "EASY",
+        dvpByPos: { G: "EASY", F: "EASY", C: "EASY" },
+        impliedTeamTotal: 118,
+      },
+    };
+    const proxyNoVegas: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        ...proxyWithVegas["boston-celtics"],
+        impliedTeamTotal: null,
+      },
+    };
+    const withVegas = evaluateCardForLineup(g, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyWithVegas);
+    const noVegas = evaluateCardForLineup(g, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyNoVegas);
+    // Uniform proxy with Vegas ITT adds +1.8% (0.0175), without Vegas adds +3.5% (0.035)
+    expect(withVegas.upsideTags).toContain("DvP +1.8%");
+    expect(noVegas.upsideTags).toContain("DvP +3.5%");
+
+    // Smooth momentum check: L5=33 vs L10=30 scores higher than L5=30 vs L10=30 (no 1.15 cliff)
+    const flatG = makeCard("dvp-flat", "Flat Guard", 30, 30, {
+      l10: 30,
+      l5: 30,
+      avgMinutes: 30,
+      positions: ["basketball_guard"],
+      teamSlug: "boston-celtics",
+    });
+    const flatEv = evaluateCardForLineup(flatG, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyNoVegas);
+    expect(noVegas.effectiveScore).toBeGreaterThan(flatEv.effectiveScore);
+  });
 });

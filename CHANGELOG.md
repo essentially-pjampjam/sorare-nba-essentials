@@ -2,6 +2,13 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp6 (2026-12-20)
+
+Fixed & Improved:
+- **`pjampjam_ref` & Set/Pro Projection Hardening (`lineupOptimizerMath.ts`):** Set single-game scoring (`singleGameScoring`) now prefers `sorareDailyProjected` and deflates multi-game `sorareClassicProjected` when daily is absent; Pro recovers positive `sorareDailyProjected` when `sorareClassicProjected` is stale `0`; halves uniform G/F/C opponent-strength proxy (`+-1.75%`) when Vegas ITT is already active to prevent double-counting; replaces the discontinuous `1.15`/`0.85` momentum cliff with a smooth bounded ramp (`+-5%` deadband, capped `+-2.5%`); softens non-ACTIVE `floorEdgeMult` floor (`0.975`) and clamps combined edge to `[0.90, 1.10]`.
+- **Unified Full-Roster Usage Boosts (`LineupsTab.tsx`, `lineupReplacementMath.ts`):** computes `usageBoostPctByTeam` once across Pro + Common + live daily rosters and passes it into every optimizer (`formatRec`, `currentLineupComparisons`, `mutualCrossLineupSwaps`, `setAutoBuilt`, `built`, `portfolioPlan`, and `planReplacementReport`).
+- **Cooldown UI Consistency & Hydration Dedupe (`App.tsx`, `LineupsTab.tsx`):** filters Quick XP Strip `cdCount` with `isValidBoostCooldownExpiry`, clears purged/expired cooldowns live on `chrome.storage.onChanged`, and skips redundant `loadGallery` rescans within `8s` of an incremental `GALLERY_UPDATED` card hydration.
+
 ## 3.1.2-exp5 (2026-12-20)
 
 Fixed & Improved:

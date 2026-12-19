@@ -732,7 +732,21 @@ export function evaluateCardForLineup(
     typeof card.sorareDailyProjected === "number" && Number.isFinite(card.sorareDailyProjected)
       ? card.sorareDailyProjected
       : null;
-  const sorareProj = rawClassic !== null ? rawClassic : rawDaily;
+  const sorareProj = (() => {
+    if (extra?.singleGameScoring) {
+      if (rawDaily !== null && rawDaily > 0) return rawDaily;
+      if (rawClassic !== null && rawClassic > 0) {
+        return gamesInSlate >= 2
+          ? rawClassic / slatePeakMultiplier(gamesInSlate)
+          : rawClassic;
+      }
+      return rawDaily !== null ? rawDaily : rawClassic;
+    }
+    if (rawClassic === 0 && rawDaily !== null && rawDaily > 0) {
+      return rawDaily * (gamesInSlate >= 2 ? slatePeakMultiplier(gamesInSlate) : 1);
+    }
+    return rawClassic !== null ? rawClassic : rawDaily;
+  })();
   const isExplicitZeroProj = sorareProj === 0 && (!hasSchedule || gamesInSlate > 0);
   const l10 = card.l10 ?? null;
   const l5 = card.l5 ?? null;
@@ -886,8 +900,21 @@ export function evaluateCardForLineup(
     }
 
     if (projectionSource === "pjampjam_ref") {
-      // 1. Positional DvP matchup adjustment from schedule
+      // 1. Positional DvP matchup adjustment from schedule.
+      // When ESPN supplies a uniform opponent-strength proxy across G/F/C AND Vegas ITT is already active,
+      // halve the step (±1.75%) to avoid double-counting opponent defense/pace.
       if (sched?.dvpByPos) {
+        const isUniformProxy =
+          sched.dvpByPos.G === sched.dvpByPos.F &&
+          sched.dvpByPos.F === sched.dvpByPos.C;
+        const hasVegasItt =
+          context.impliedTeamTotal !== null ||
+          Boolean(
+            sched.gameContexts?.some(
+              (g) => typeof g.impliedTeamTotal === "number" && Number.isFinite(g.impliedTeamTotal),
+            ),
+          );
+        const dvpStep = isUniformProxy && hasVegasItt ? 0.0175 : 0.035;
         const posTags = card.positions
           .map((p) =>
             p === "basketball_guard" ? "G" : p === "basketball_forward" ? "F" : "C",
@@ -899,20 +926,23 @@ export function evaluateCardForLineup(
           const rating = sched.dvpByPos[tag];
           if (!rating) continue;
           cntDvp += 1;
-          if (rating === "EASY") sumDvp += 0.035;
-          else if (rating === "TOUGH") sumDvp -= 0.035;
+          if (rating === "EASY") sumDvp += dvpStep;
+          else if (rating === "TOUGH") sumDvp -= dvpStep;
         }
         if (cntDvp > 0) dvpDeltaPct = sumDvp / cntDvp;
       }
 
-      // 2. Recent momentum (L5 vs L10) when L10 sample is meaningful
+      // 2. Smooth bounded recent momentum ramp (L5 vs L10, deadband ±5%, saturates at ±2.5%)
       let momentumDelta = 0;
       if (l10 !== null && l10 >= 12 && l5 !== null) {
-        if (l5 >= l10 * 1.15) momentumDelta = 0.025;
-        else if (l5 <= l10 * 0.85) momentumDelta = -0.025;
+        const ratio = l5 / l10;
+        if (Math.abs(ratio - 1) > 0.05) {
+          momentumDelta = Math.max(-0.025, Math.min(0.025, (ratio - 1) * 0.14));
+        }
       }
 
-      // 3. Safer-floor certainty-equivalent tilt (rewards steady 3G-4G starters slightly over volatile 1G/GTD)
+      // 3. Safer-floor certainty-equivalent tilt (rewards steady 3G-4G starters slightly over volatile 1G/GTD,
+      // with a gentler floor for non-ACTIVE cards already discounted by injuryFactor).
       const cardCv = computeCardCv({
         l10,
         avgMinutes,
@@ -921,10 +951,11 @@ export function evaluateCardForLineup(
         context,
         gamesInSlate: effectiveGamesForPeak,
       });
-      floorEdgeMult = Math.max(0.96, Math.min(1.02, 1 - 0.15 * (cardCv - 0.28)));
+      const floorMin = injuryStatus === "ACTIVE" ? 0.96 : 0.975;
+      floorEdgeMult = Math.max(floorMin, Math.min(1.02, 1 - 0.15 * (cardCv - 0.28)));
 
       const rawCombined = (1 + dvpDeltaPct + momentumDelta) * floorEdgeMult;
-      pjampjamEdgeMult = Math.max(0.88, Math.min(1.12, rawCombined));
+      pjampjamEdgeMult = Math.max(0.90, Math.min(1.10, rawCombined));
     }
   }
 

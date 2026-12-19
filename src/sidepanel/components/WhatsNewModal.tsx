@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp6",
+    title: "v3.1.2-exp6: Hardened pjampjam Pro Ref Math, Unified Usage Boosts & Live Cooldown Purge",
+    items: [
+      "Hardened pjampjam Pro (Floor + Matchups): Set single-game mode prefers daily projections and deflates multi-game GW peaks, Pro recovers stale 0 classic projections when daily is positive, avoids double-counting Vegas ITT + uniform DvP proxy, and uses a smooth L5/L10 momentum ramp.",
+      "Unified teammate-OUT usage boosts across Pro + Common + daily rosters inside all lineup builders and replacement advisors.",
+      "Live-purged expired/corrupted cooldowns directly in the open Side Panel and skipped redundant auto-rescans right after an instant new-card hydration.",
+    ],
+  },
+  {
     version: "3.1.2-exp5",
     title: "v3.1.2-exp5: Accurate +1%/Lvl XP Math, Clean Cooldowns, Instant New Cards & Faster Scans",
     items: [

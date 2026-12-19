@@ -79,6 +79,7 @@ export interface AnalyzePlanReplacementsOptions {
   gamesPerTeam: Record<string, number>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
   avgMinutesByName?: Record<string, number>;
+  usageBoostPctByTeam?: Record<string, number>;
   excludeSubmittedCards: boolean;
 }
 
@@ -182,7 +183,8 @@ function resolveSubmittedLineups(
   options: AnalyzePlanReplacementsOptions,
 ): ResolvedSubmittedLineup[] {
   const customMap = parseCustomProjections(options.customProjectionsRaw);
-  const usageBoostMap = computeTeamOutUsageBoostMap(cards, options.injuriesByName);
+  const usageBoostMap =
+    options.usageBoostPctByTeam ?? computeTeamOutUsageBoostMap(cards, options.injuriesByName);
   const evalExtra = {
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam: usageBoostMap,

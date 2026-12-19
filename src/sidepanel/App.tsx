@@ -28,6 +28,10 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { analyzeCollections } from "../calculators/collectionEssenceMath";
 import { normalizeSavedRosters, setCardTagInMap } from "../calculators/cardTagsMath";
 import {
+  formatBoostCooldownRemaining,
+  isValidBoostCooldownExpiry,
+} from "../calculators/energyBoostMath";
+import {
   DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
   RARITIES,
@@ -273,6 +277,7 @@ export function App() {
   const [autoActivityNotice, setAutoActivityNotice] = useState<string | null>(null);
   const [galleryUpdateNote, setGalleryUpdateNote] = useState<string | null>(null);
   const galleryNoteTimerRef = useRef<number | null>(null);
+  const lastGalleryHydratedAtRef = useRef<number>(0);
   const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
   const gainSeqRef = useRef(0);
   const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
@@ -747,6 +752,9 @@ export function App() {
             }
             return;
           }
+          if (Date.now() - lastGalleryHydratedAtRef.current < 8_000 && cur.activeTab !== "collections") {
+            return;
+          }
           if (cur.activeTab === "collections" && !cur.isLoading) {
             void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
           } else if (cur.hasGallery && !cur.isGalleryLoading) {
@@ -756,6 +764,7 @@ export function App() {
         }, 1600);
       },
       ({ gallery: updatedGallery, addedPlayerNames }) => {
+        lastGalleryHydratedAtRef.current = Date.now();
         setGalleryResult(updatedGallery);
         const note =
           addedPlayerNames.length > 0
@@ -884,12 +893,24 @@ export function App() {
           let changed = false;
           const nextCards = prev.cards.map((c) => {
             const cd = updatedCooldowns[c.slug.toLowerCase()];
-            if (cd && cd.expiresAtMs > now && c.boostCooldownUntilMs !== cd.expiresAtMs) {
+            if (cd && isValidBoostCooldownExpiry(cd.expiresAtMs, now)) {
+              const liveLabel = formatBoostCooldownRemaining(cd.expiresAtMs, now) ?? cd.label;
+              if (c.boostCooldownUntilMs !== cd.expiresAtMs || c.boostCooldownLabel !== liveLabel) {
+                changed = true;
+                return {
+                  ...c,
+                  boostCooldownUntilMs: cd.expiresAtMs,
+                  boostCooldownLabel: liveLabel,
+                };
+              }
+              return c;
+            }
+            if (c.boostCooldownUntilMs !== undefined || c.boostCooldownLabel !== undefined) {
               changed = true;
               return {
                 ...c,
-                boostCooldownUntilMs: cd.expiresAtMs,
-                boostCooldownLabel: cd.label,
+                boostCooldownUntilMs: undefined,
+                boostCooldownLabel: undefined,
               };
             }
             return c;

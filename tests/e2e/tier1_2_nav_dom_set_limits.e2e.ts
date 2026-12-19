@@ -2026,6 +2026,7 @@ describe("Feature 5: Multi-Lineup Builder Limits & Slot Expansion (0 SET / 5)", 
         playerName: `Squad Player ${idx}`,
         l10: 15 + (idx % 15),
         sorareClassicProjected: 18 + (idx % 15),
+        sorareDailyProjected: 18 + (idx % 15),
         starCost: 1.5 + (idx % 6) * 0.5,
       }),
     );
