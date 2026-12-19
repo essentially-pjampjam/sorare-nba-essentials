@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp7 (2026-12-20)
+
+Fixed & Improved:
+- **Deal Finder Health & Season-Activity Filtering (`bargainHunterMath.ts`, `creditOptimizerMath.ts`, `sorareClient.ts`, `background/index.ts`, `BargainsTab.tsx`, `types.ts`):** fixes inactive/hiatus/retired players (such as Kristaps Porzingis with stale prior-season L10) ranking as #1 Best Deal by enriching every bargain scan (`bargains_v7`) with live ESPN season games played/minutes (guarded at `>= 200` players), live ESPN injury status (`OUT` / `DOUBTFUL` / `GTD`), explicit DNP checks (`projected === 0` with no recent L5), and Sorare `age` (chunk size lowered safely to `9` unauthenticated). Zeroes `valueScore` for `0G` inactive players, discounts injured/DNP deals, hardens `evaluateCreditDeals` (`excludedInactiveCount` + `0x` lineup value for `0G`), and adds a default-on `Hide Inactive/OUT` filter toggle plus clear `INACTIVE 0G` / `OUT` / `DOUBTFUL` / `GTD` / `DNP (Proj 0)` badges and avg-minutes subline.
+- **Lineup Buy Advisor Parity & Multi-Target Selector (`lineupOptimizerMath.ts`, `LineupsTab.tsx`):** introduces shared `bargainToSyntheticCard` carrying `seasonGamesPlayed`, `avgMinutes`, `playerAge`, and `dailyProjected` across `buildBudgetLineups`, `recommendLineupMarketBuys`, `recommendTwoCardComboSwaps`, and `analyzeFocusStrength`; excludes `0G` inactive, `OUT`, `DOUBTFUL`, and age-ineligible listings (U23 / Veterans Arena); passes `avgMinutesByName` and `usageBoostPctByTeam` so market buys score identically to owned cards under `pjampjam_ref`; computes live Reward Cutoff odds delta (`+X% Rew`) for 1-for-1 and 2-Card combo swaps; fixes `ownedPlayerSlugs` to ignore sealed/ineligible-rarity cards; and adds a **Target Lineup Selector** so you can optimize your **Suggested Gameweek Plan**, **Submitted/Open Lineups** (`buildSuggestedLineupFromCurrentEntry`), or **Custom Builder #1**.
+
 ## 3.1.2-exp6 (2026-12-20)
 
 Fixed & Improved:

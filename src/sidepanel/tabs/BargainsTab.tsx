@@ -14,7 +14,11 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { filterAndRankBargains } from "../../calculators/bargainHunterMath";
+import {
+  enrichBargainListingsWithHealth,
+  filterAndRankBargains,
+  isBargainInactiveOrOut,
+} from "../../calculators/bargainHunterMath";
 import {
   evaluateCreditDeals,
   type CreditGoalMode,
@@ -82,6 +86,7 @@ export function BargainsTab({
   const [minL10, setMinL10] = useState<number>(12);
   const [inSeasonOnly, setInSeasonOnly] = useState<boolean>(false);
   const [firstOwnerEligibleOnly, setFirstOwnerEligibleOnly] = useState<boolean>(false);
+  const [hideInactiveOrOut, setHideInactiveOrOut] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const fx = gallery?.fxEurToUsd ?? DEFAULT_EUR_TO_USD;
@@ -107,37 +112,55 @@ export function BargainsTab({
 
   const rarityMeta = RARITY_META[rarity];
 
+  const annotatedListings = useMemo(() => {
+    if (!bargains) return [];
+    // Pass {} for seasonStats so background's full 470-player seasonGamesPlayed/avgMinutes stay intact
+    // while live injury updates from the gallery overlay immediately.
+    return enrichBargainListingsWithHealth(
+      bargains.listings,
+      {},
+      gallery?.injuriesByName ?? {},
+    );
+  }, [bargains, gallery?.injuriesByName]);
+
+  const hiddenInactiveCount = useMemo(
+    () => annotatedListings.filter(isBargainInactiveOrOut).length,
+    [annotatedListings],
+  );
+
   const ranked = useMemo(() => {
     if (!bargains) return [];
-    return filterAndRankBargains(bargains.listings, {
+    return filterAndRankBargains(annotatedListings, {
       minL10,
       inSeasonOnly,
       firstOwnerEligibleOnly,
+      hideInactiveOrOut,
       searchQuery,
       maxPriceCents: null,
       sortBy,
     });
-  }, [bargains, firstOwnerEligibleOnly, inSeasonOnly, minL10, searchQuery, sortBy]);
+  }, [annotatedListings, bargains, firstOwnerEligibleOnly, hideInactiveOrOut, inSeasonOnly, minL10, searchQuery, sortBy]);
 
   const secondaryFloorByPlayer = useMemo(() => {
     const out: Record<string, number> = {};
     if (!bargains) return out;
-    for (const item of bargains.listings) {
+    for (const item of annotatedListings) {
       if (item.isPrimaryOffer || item.saleType === "auction" || item.priceCents === null) continue;
       const converted = convertCardPriceCents(item.priceCents, item.currency, currency, fx) ?? item.priceCents;
       const prev = out[item.playerSlug];
       if (prev === undefined || converted < prev) out[item.playerSlug] = converted;
     }
     return out;
-  }, [bargains, currency, fx]);
+  }, [annotatedListings, bargains, currency, fx]);
 
   const creditAmountCents = Math.max(0, Math.round((Number(creditBalanceDraft) || 0) * 100));
   const creditSummary = useMemo(() => {
     if (!useCreditsHelper || !bargains) return null;
-    const poolForCredits = filterAndRankBargains(bargains.listings, {
+    const poolForCredits = filterAndRankBargains(annotatedListings, {
       minL10,
       inSeasonOnly,
       firstOwnerEligibleOnly: false,
+      hideInactiveOrOut,
       searchQuery,
       maxPriceCents: null,
       sortBy,
@@ -151,12 +174,15 @@ export function BargainsTab({
       secondaryFloorByPlayerSlug: secondaryFloorByPlayer,
       minL10,
       fxEurToUsd: fx,
+      hideInactiveOrOut,
     });
   }, [
     useCreditsHelper,
     bargains,
+    annotatedListings,
     minL10,
     inSeasonOnly,
+    hideInactiveOrOut,
     searchQuery,
     sortBy,
     creditAmountCents,
@@ -742,6 +768,19 @@ export function BargainsTab({
           >
             1ST Quest Only
           </button>
+          <button
+            type="button"
+            onClick={() => setHideInactiveOrOut((v) => !v)}
+            className={`rounded-xl border px-2.5 py-1 text-[10px] font-medium transition ${
+              hideInactiveOrOut
+                ? "border-rose-400/45 bg-rose-500/15 text-rose-200"
+                : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+            }`}
+            title="Hide inactive/hiatus players (0 games played this season with stale L10), OUT, DOUBTFUL, and Proj-0 DNP cards"
+          >
+            Hide Inactive/OUT
+            {hiddenInactiveCount > 0 ? ` (${hiddenInactiveCount})` : ""}
+          </button>
         </div>
 
         <div className="flex items-center justify-between text-[10px] text-slate-400">
@@ -791,6 +830,42 @@ export function BargainsTab({
                 pictureUrl={item.pictureUrl}
                 statusBadge={
                   <div className="flex flex-wrap items-center gap-1">
+                    {item.seasonGamesPlayed === 0 ? (
+                      <span
+                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[9px] font-bold text-rose-200"
+                        title="0 NBA games played this season (hiatus, retired, or out all year); L10 is from a prior season"
+                      >
+                        INACTIVE 0G
+                      </span>
+                    ) : item.injuryStatus === "OUT" ? (
+                      <span
+                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[9px] font-bold text-rose-200"
+                        title={item.injuryDetail ?? "Listed OUT on ESPN injury report"}
+                      >
+                        OUT
+                      </span>
+                    ) : item.injuryStatus === "DOUBTFUL" ? (
+                      <span
+                        className="rounded border border-orange-400/45 bg-orange-500/20 px-1 text-[9px] font-bold text-orange-200"
+                        title={item.injuryDetail ?? "Listed DOUBTFUL on ESPN injury report"}
+                      >
+                        DOUBTFUL
+                      </span>
+                    ) : item.injuryStatus === "QUESTIONABLE" || item.injuryStatus === "DAY_TO_DAY" ? (
+                      <span
+                        className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[9px] font-bold text-amber-200"
+                        title={item.injuryDetail ?? "Questionable / Day-to-day on ESPN injury report"}
+                      >
+                        GTD
+                      </span>
+                    ) : item.projected === 0 && (item.l5 === null || item.l5 <= 0) ? (
+                      <span
+                        className="rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[9px] font-bold text-rose-200"
+                        title="Projected 0 pts with no recent L5 score (likely DNP)"
+                      >
+                        DNP (Proj 0)
+                      </span>
+                    ) : null}
                     {item.isPrimaryOffer ? (
                       <span className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1 text-[9px] font-bold text-emerald-200">
                         1ST INSTANT (+20)
@@ -838,6 +913,9 @@ export function BargainsTab({
                       </span>
                     )}
                     <span>• {item.starCost}★</span>
+                    {typeof item.avgMinutes === "number" && item.avgMinutes > 0 && (
+                      <span>• {Math.round(item.avgMinutes)}m</span>
+                    )}
                   </>
                 }
                 heroRight={

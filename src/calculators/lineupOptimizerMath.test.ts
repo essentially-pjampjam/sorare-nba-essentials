@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzeFocusStrength,
   annotateSeasonActivity,
   buildBudgetLineups,
+  buildSuggestedLineupFromCurrentEntry,
   compareCurrentVsOptimalLineups,
   computeStarCost,
   computeTeamOutUsageBoostMap,
@@ -1541,5 +1543,242 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     });
     const flatEv = evaluateCardForLineup(flatG, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyNoVegas);
     expect(noVegas.effectiveScore).toBeGreaterThan(flatEv.effectiveScore);
+  });
+
+  it("rejects inactive 0G (KP) and age-ineligible listings across buy advisor, combo swaps, budget lineups, and focus strength", () => {
+    const owned = [
+      makeCard("o1", "Owned One", 22, 22, { starCost: 2.0, playerAge: 21, teamSlug: "boston-celtics" }),
+      makeCard("o2", "Owned Two", 20, 20, { starCost: 2.0, playerAge: 21, teamSlug: "denver-nuggets" }),
+      makeCard("o3", "Owned Three", 18, 18, { starCost: 2.0, playerAge: 22, teamSlug: "new-york-knicks" }),
+      makeCard("o4", "Owned Four", 17, 17, { starCost: 2.0, playerAge: 20, teamSlug: "charlotte-hornets" }),
+      makeCard("o5", "Owned Five", 15, 15, { starCost: 2.0, playerAge: 22, teamSlug: "atlanta-hawks" }),
+    ];
+    const baseLineup = generateTopLineups(owned, {
+      format: "contender_11",
+      rarityFilter: "limited",
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: false,
+      minInSeasonCards: 0,
+      disjointAcrossLineups: false,
+      maxLineups: 1,
+    }).lineups[0];
+    expect(baseLineup).toBeDefined();
+
+    const makeDeal = (slug: string, name: string, overrides: Partial<BargainListing> = {}): BargainListing => ({
+      cardSlug: slug,
+      assetId: `a-${slug}`,
+      playerSlug: slug,
+      playerName: name,
+      teamName: "Boston Celtics",
+      teamSlug: "boston-celtics",
+      positions: ["basketball_guard"],
+      rarity: "limited",
+      seasonYear: 2026,
+      inSeasonEligible: true,
+      l10: 36,
+      l5: 36,
+      projected: 36,
+      starCost: 3.0,
+      saleType: "instant_buy",
+      priceCents: 400,
+      currency: "EUR",
+      endDate: null,
+      bidsCount: null,
+      centsPerL10: 11.1,
+      valueScore: 72,
+      marketUrl: `https://sorare.com/nba/cards/${slug}`,
+      ...overrides,
+    });
+
+    const inactiveKp = makeDeal("kp-hiatus", "Kristaps Porzingis", {
+      l10: 42,
+      l5: null,
+      projected: 42,
+      seasonGamesPlayed: 0,
+      playerAge: 31,
+      starCost: 2.5,
+      priceCents: 150,
+    });
+    const oldStar = makeDeal("vet-star", "Veteran Star", {
+      l10: 38,
+      projected: 38,
+      seasonGamesPlayed: 20,
+      playerAge: 30,
+      starCost: 3.0,
+      priceCents: 500,
+    });
+    const youngUpgrade = makeDeal("young-gem", "Young Gem", {
+      l10: 30,
+      projected: 30,
+      seasonGamesPlayed: 22,
+      avgMinutes: 33,
+      playerAge: 21,
+      starCost: 3.0,
+      priceCents: 500,
+      teamSlug: "cleveland-cavaliers",
+    });
+
+    const benchmarks: LeaderboardBenchmark[] = [
+      {
+        fixtureSlug: "gw-15",
+        fixtureName: "Game Week 15",
+        leaderboardSlug: "nba_contender_limited_in_season",
+        displayName: "Contender",
+        format: "contender_11",
+        rarity: "limited",
+        seasonScope: "in_season",
+        ageScope: "all",
+        totalEntries: 1000,
+        paidPlaces: 200,
+        rewardWinRatePct: 20,
+        paidCutoffScore: 108,
+        top20Score: 125,
+        top5Score: 145,
+        podiumScore: 160,
+        top1Score: 170,
+      },
+    ];
+
+    const buys = recommendLineupMarketBuys(
+      baseLineup,
+      new Set(owned.map((c) => c.playerSlug)),
+      new Set(),
+      [inactiveKp, oldStar, youngUpgrade],
+      {
+        format: "contender_11",
+        rarityFilter: "limited",
+        seasonRule: "any_season",
+        rankMode: "max_upgrade",
+        projectionSource: "pjampjam_ref",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        ageFilter: "u23",
+        benchmarks,
+        benchmarkSeasonScope: "in_season",
+        avgMinutesByName: { "young gem": 33 },
+        usageBoostPctByTeam: { "cleveland-cavaliers": 0.05 },
+      },
+    );
+    expect(buys.topOverallBuys.map((b) => b.listing.cardSlug)).toEqual(["young-gem"]);
+    expect(buys.topOverallBuys[0].deltaRewardPct).toBeGreaterThan(0);
+
+    const combos = recommendTwoCardComboSwaps(
+      baseLineup,
+      owned,
+      [inactiveKp, oldStar, youngUpgrade],
+      {
+        format: "contender_11",
+        rarityFilter: "limited",
+        seasonRule: "any_season",
+        rankMode: "max_upgrade",
+        projectionSource: "pjampjam_ref",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        ageFilter: "u23",
+        benchmarks,
+        benchmarkSeasonScope: "in_season",
+      },
+    );
+    for (const c of combos) {
+      expect(c.inCards.map((x) => x.playerName)).not.toContain("Kristaps Porzingis");
+      expect(c.inCards.map((x) => x.playerName)).not.toContain("Veteran Star");
+    }
+
+    const budgetPicks = buildBudgetLineups(owned, [inactiveKp, oldStar, youngUpgrade], {
+      format: "contender_11",
+      rarityFilter: "limited",
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      ageFilter: "u23",
+      budgetCents: 1000,
+      includeOwned: true,
+      inSeasonOnly: false,
+    });
+    expect(budgetPicks.length).toBeGreaterThan(0);
+    for (const s of budgetPicks[0].slots) {
+      expect(s.evaluated.card.playerName).not.toBe("Kristaps Porzingis");
+      expect(s.evaluated.card.playerName).not.toBe("Veteran Star");
+    }
+
+    const focus = analyzeFocusStrength(
+      owned,
+      {
+        format: "contender_11",
+        rarityFilter: "limited",
+        projectionSource: "pjampjam_ref",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        excludeOut: true,
+        excludeQuestionable: false,
+        inSeasonOnly: false,
+        minInSeasonCards: 0,
+        disjointAcrossLineups: false,
+        ageFilter: "u23",
+      },
+      [inactiveKp, oldStar, youngUpgrade],
+    );
+    expect(focus.topReplacements.map((r) => r.cardSlug)).not.toContain("kp-hiatus");
+    expect(focus.topReplacements.map((r) => r.cardSlug)).not.toContain("vet-star");
+  });
+
+  it("resolves a submitted CurrentLineupEntry into a Buy Advisor target with inferred format and scope", () => {
+    const cards = [
+      makeCard("s1", "Alpha One", 25, 25, { starCost: 2.5, teamSlug: "boston-celtics" }),
+      makeCard("s2", "Beta Two", 22, 22, { starCost: 2.0, teamSlug: "denver-nuggets" }),
+      makeCard("s3", "Gamma Three", 20, 20, { starCost: 2.0, teamSlug: "new-york-knicks" }),
+      makeCard("s4", "Delta Four", 19, 19, { starCost: 2.0, teamSlug: "charlotte-hornets" }),
+      makeCard("s5", "Epsilon Five", 18, 18, { starCost: 2.0, teamSlug: "atlanta-hawks" }),
+    ];
+    const arenaEntry: CurrentLineupEntry = {
+      id: "entry-arena-1",
+      name: "Arena Contender 11★",
+      leaderboardSlug: "nba_arena_contender_limited",
+      leaderboardName: "Arena Contender 11★",
+      draft: false,
+      captainCardSlug: null,
+      cardSlugs: [],
+      playerNames: cards.map((c) => c.playerName),
+    };
+    const resolved = buildSuggestedLineupFromCurrentEntry(arenaEntry, cards, {
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+    });
+    expect(resolved).not.toBeNull();
+    expect(resolved?.format).toBe("arena_contender_12");
+    expect(resolved?.seasonScope).toBe("arena");
+    expect(resolved?.seasonRule).toBe("any_season");
+    expect(resolved?.lineup.slots).toHaveLength(5);
+
+    const inSeasonChamp: CurrentLineupEntry = {
+      id: "entry-champ-1",
+      name: "In Season Champion",
+      leaderboardSlug: "nba_in_season_champion_limited",
+      leaderboardName: "In Season Champion",
+      draft: false,
+      captainCardSlug: null,
+      cardSlugs: cards.map((c) => c.slug),
+      playerNames: [],
+    };
+    const resolvedChamp = buildSuggestedLineupFromCurrentEntry(inSeasonChamp, cards, {
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+    });
+    expect(resolvedChamp?.format).toBe("champion_16");
+    expect(resolvedChamp?.seasonScope).toBe("in_season");
+    expect(resolvedChamp?.seasonRule).toBe("4_in_1_classic");
   });
 });

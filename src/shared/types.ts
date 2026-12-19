@@ -1086,6 +1086,18 @@ export interface BargainListing {
   marketUrl: string;
   /** Live Sealing Points Sorare gives for sealing this card (`Card.sealableFor`, public). */
   sealingPoints?: number | null;
+  /** Live NBA games played this season (ESPN feed). `0` marks hiatus/retired/inactive players with stale L10. */
+  seasonGamesPlayed?: number | null;
+  /** Season-average minutes per game from ESPN stats. */
+  avgMinutes?: number | null;
+  /** Live ESPN injury status for the player. */
+  injuryStatus?: InjuryStatus;
+  /** Short injury detail / note from ESPN feed. */
+  injuryDetail?: string | null;
+  /** Player age from Sorare GraphQL (used for U23 / Veterans Arena eligibility). */
+  playerAge?: number | null;
+  /** Sorare next daily fixture projected score (optional). */
+  dailyProjected?: number | null;
 }
 
 export interface BargainsResult {

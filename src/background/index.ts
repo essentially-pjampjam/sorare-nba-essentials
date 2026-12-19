@@ -1,4 +1,5 @@
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
+import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
 import { isValidCardTagSlug, sanitizeCardTagsMap, setCardTagInMap } from "../calculators/cardTagsMath";
 import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } from "../calculators/lineupOptimizerMath";
 import { convertCardPriceCents, convertCurrencyCents } from "../calculators/portfolioMath";
@@ -2675,7 +2676,7 @@ async function fetchBargainsResult(
   forceRefresh = false,
   cacheOnly = false,
 ): Promise<BargainsResult | null> {
-  const cacheKey = `bargains_v6:${rarity}:${mode}:${currency}`;
+  const cacheKey = `bargains_v7:${rarity}:${mode}:${currency}`;
   if (!forceRefresh) {
     const cached = await getCached<BargainsResult>(cacheKey);
     if (cached) {
@@ -2704,11 +2705,20 @@ async function fetchBargainsResult(
     }...`,
   });
 
-  const listings = await sorareClient.fetchNbaBargains(
-    rarity,
-    mode,
-    currency,
-    controller.signal,
+  const [rawListings, seasonStats, extCtx] = await Promise.all([
+    sorareClient.fetchNbaBargains(
+      rarity,
+      mode,
+      currency,
+      controller.signal,
+    ),
+    fetchPlayerSeasonStats().catch(() => ({})),
+    fetchExternalNbaContext().catch(() => null),
+  ]);
+  const listings = enrichBargainListingsWithHealth(
+    rawListings,
+    seasonStats,
+    extCtx?.injuriesByName ?? {},
   );
 
   const result: BargainsResult = {

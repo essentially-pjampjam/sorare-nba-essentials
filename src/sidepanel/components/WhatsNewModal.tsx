@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp7",
+    title: "v3.1.2-exp7: Deal Finder Inactive/Injury Guard & Multi-Target Lineup Buy Advisor",
+    items: [
+      "Fixed inactive/hiatus players with stale prior-season L10 (like Kristaps Porzingis) appearing as #1 Best Deal: every scan now checks live ESPN season games played (0G -> score 0), injuries (OUT/DOUBTFUL/GTD), DNP projections, and player age, with a default-on Hide Inactive/OUT filter and clear status badges.",
+      "Hardened Market Credits Helper so inactive/OUT cards cannot rank #1 for Best for Lineups.",
+      "Upgraded Lineup Buy Advisor, 2-Card Combos, Budget Lineups, and Focus Grade to filter inactive/age-ineligible cards, match pjampjam Pro minutes & usage boosts, show +X% Reward odds gain, and let you target Suggested Plan, Submitted/Open, or Custom Builder lineups.",
+    ],
+  },
+  {
     version: "3.1.2-exp6",
     title: "v3.1.2-exp6: Hardened pjampjam Pro Ref Math, Unified Usage Boosts & Live Cooldown Purge",
     items: [

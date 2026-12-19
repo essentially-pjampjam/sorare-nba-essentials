@@ -1,4 +1,5 @@
 import type { BargainListing, Currency } from "../shared/types";
+import { isBargainInactiveOrOut } from "./bargainHunterMath";
 import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "./portfolioMath";
 
 export type CreditGoalMode = "resale_profit" | "lineup_upgrade" | "quest_value";
@@ -30,6 +31,7 @@ export interface CreditDealSummary {
   totalListingsChecked: number;
   primaryListingsEligible: number;
   excludedSecondaryCount: number;
+  excludedInactiveCount: number;
 }
 
 /**
@@ -49,6 +51,7 @@ export function evaluateCreditDeals(
     secondaryFloorByPlayerSlug?: Record<string, number>;
     minL10?: number;
     fxEurToUsd?: number;
+    hideInactiveOrOut?: boolean;
   },
 ): CreditDealSummary {
   const creditPool = Math.max(0, Math.round(options.creditAmountCents));
@@ -60,6 +63,7 @@ export function evaluateCreditDeals(
       : DEFAULT_EUR_TO_USD;
 
   let excludedSecondaryCount = 0;
+  let excludedInactiveCount = 0;
   let primaryListingsEligible = 0;
   const out: CreditDealEvaluation[] = [];
 
@@ -73,6 +77,10 @@ export function evaluateCreditDeals(
       continue;
     }
     if ((item.l10 ?? 0) < minL10) continue;
+    if (options.hideInactiveOrOut && isBargainInactiveOrOut(item)) {
+      excludedInactiveCount += 1;
+      continue;
+    }
 
     const itemPriceInTargetCents =
       item.currency === options.currency
@@ -100,7 +108,17 @@ export function evaluateCreditDeals(
       (item.isFirstOwnerEligible && options.collectionNeedSlugs?.has(item.playerSlug) ? 1 : 0);
     const l10 = item.l10 ?? 0;
     const effectiveCashDollars = Math.max(0.25, outOfPocketCents / 100);
-    const lineupScorePerDollar = Math.round((l10 / effectiveCashDollars) * 10) / 10;
+    let healthMult = 1;
+    if (item.seasonGamesPlayed === 0) {
+      healthMult = 0;
+    } else if (item.injuryStatus === "OUT") {
+      healthMult = 0.25;
+    } else if (item.injuryStatus === "DOUBTFUL") {
+      healthMult = 0.5;
+    } else if (item.projected === 0 && (item.l5 === null || item.l5 <= 0)) {
+      healthMult = 0.4;
+    }
+    const lineupScorePerDollar = Math.round(((l10 * healthMult) / effectiveCashDollars) * 10) / 10;
 
     out.push({
       listing: item,
@@ -143,5 +161,6 @@ export function evaluateCreditDeals(
     totalListingsChecked: listings.length,
     primaryListingsEligible,
     excludedSecondaryCount,
+    excludedInactiveCount,
   };
 }

@@ -157,6 +157,50 @@ describe("evaluateCreditDeals", () => {
     expect(byQuest.deals[0].questMatchCount).toBe(3);
   });
 
+  it("filters out inactive/OUT deals when hideInactiveOrOut is true and zeroes lineupScorePerDollar for 0G players", () => {
+    const inactiveKp = makeListing("kp-prim", {
+      playerSlug: "kristaps-porzingis",
+      priceCents: 200,
+      l10: 38,
+      seasonGamesPlayed: 0,
+    });
+    const outStar = makeListing("out-prim", {
+      playerSlug: "out-player",
+      priceCents: 300,
+      l10: 40,
+      seasonGamesPlayed: 10,
+      injuryStatus: "OUT",
+    });
+    const healthy = makeListing("healthy-prim", {
+      playerSlug: "healthy-player",
+      priceCents: 500,
+      l10: 28,
+      seasonGamesPlayed: 20,
+      injuryStatus: "ACTIVE",
+    });
+
+    const filtered = evaluateCreditDeals([inactiveKp, outStar, healthy], {
+      creditAmountCents: 1000,
+      discountPct: 50,
+      currency: "EUR",
+      goal: "lineup_upgrade",
+      hideInactiveOrOut: true,
+    });
+    expect(filtered.excludedInactiveCount).toBe(2);
+    expect(filtered.deals.map((d) => d.listing.cardSlug)).toEqual(["healthy-prim"]);
+
+    const unfiltered = evaluateCreditDeals([inactiveKp, healthy], {
+      creditAmountCents: 1000,
+      discountPct: 50,
+      currency: "EUR",
+      goal: "lineup_upgrade",
+      hideInactiveOrOut: false,
+    });
+    expect(unfiltered.deals[0].listing.cardSlug).toBe("healthy-prim");
+    const kpRow = unfiltered.deals.find((d) => d.listing.cardSlug === "kp-prim");
+    expect(kpRow?.lineupScorePerDollar).toBe(0);
+  });
+
   it("converts USD primary listings into EUR credit currency using fxEurToUsd", () => {
     const usdPrimary = makeListing("usd-prim", {
       playerSlug: "usd-star",

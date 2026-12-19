@@ -2411,6 +2411,7 @@ export class SorareClient {
           anyPlayer {
             slug
             displayName
+            age
             anyPositions
             l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
             l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
@@ -2463,6 +2464,7 @@ export class SorareClient {
           anyPlayer {
             slug
             displayName
+            age
             anyPositions
             l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
             l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
@@ -2502,6 +2504,7 @@ export class SorareClient {
       anyPlayer: {
         slug: string;
         displayName: string;
+        age?: number | null;
         anyPositions: string[];
         l10: number | null;
         l5: number | null;
@@ -2538,8 +2541,8 @@ export class SorareClient {
     }
 
     const useFast = this.hasElevatedAuth();
-    const hydrateChunkSize = useFast ? 35 : 10; // 10 cards ~ complexity 470 without a key (12 = 517)
-    const auctionChunkSize = useFast ? 35 : 10;
+    const hydrateChunkSize = useFast ? 35 : 9; // 9 cards ~ complexity 430 without a key (stays well under 500)
+    const auctionChunkSize = useFast ? 35 : 9;
     const activeSeasonStr = String(getActiveNbaSeasonYear());
     const activeSeasonNum = Number(activeSeasonStr);
     const draft26SlugValues = Array.from(NBA_26_DRAFT_TOP_30_SLUGS).map(
@@ -2669,6 +2672,7 @@ export class SorareClient {
         valueScore,
         marketUrl: `${SORARE_NBA_CARD_URL}/${c.slug}`,
         sealingPoints: typeof c.sealableFor === "number" ? c.sealableFor : null,
+        playerAge: typeof c.anyPlayer.age === "number" ? c.anyPlayer.age : null,
       });
     };
 

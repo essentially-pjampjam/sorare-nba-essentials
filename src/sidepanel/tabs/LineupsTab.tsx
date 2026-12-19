@@ -59,8 +59,10 @@ import {
   type SetBuildMode,
   type SetSoloTiming,
 } from "../../calculators/commonSetMath";
+import { enrichBargainListingsWithHealth } from "../../calculators/bargainHunterMath";
 import {
   buildBudgetLineups,
+  buildSuggestedLineupFromCurrentEntry,
   compareCurrentVsOptimalLineups,
   computeTeamOutUsageBoostMap,
   explainOmittedLineupCards,
@@ -68,7 +70,9 @@ import {
   generateTopLineups,
   analyzeFocusStrength,
   getCompetitionEntryLimit,
+  getFormatStarCap,
   getSorareNbaLobbyRarityRule,
+  isCardRarityEligible,
   normalizePlayerName,
   recommendBestFormat,
   resolveEligibleLineupRarities,
@@ -76,10 +80,12 @@ import {
   recommendLineupMarketBuys,
   recommendTwoCardComboSwaps,
   type BuyAdvisorRankMode,
+  type ContestScope,
   type LineupBuyRecommendation,
   type LineupRarityEligibilityMode,
   type LineupSeasonRule,
   type LineupSlotPick,
+  type SuggestedLineup,
 } from "../../calculators/lineupOptimizerMath";
 import { buildTeamOutStarMap } from "../../calculators/questOptimizerMath";
 import {
@@ -333,6 +339,7 @@ export function LineupsTab({
   const [buySlotFilter, setBuySlotFilter] = useState<
     "split" | "classic" | "in_season"
   >("split");
+  const [selectedBuyTargetId, setSelectedBuyTargetId] = useState<string>("");
   const [compareSlugs, setCompareSlugs] = useState<string[]>([]);
   const [disjointLineups, setDisjointLineups] = useState(true);
   const [excludeSubmittedCards, setExcludeSubmittedCards] = useState(false);
@@ -904,13 +911,16 @@ export function LineupsTab({
     });
   }, [customProjectionsRaw, gallery, projectionSource]);
 
-  const effectiveMarketListings = useMemo(
-    () =>
+  const effectiveMarketListings = useMemo(() => {
+    const raw =
       allScannedBargains.length > 0
         ? allScannedBargains
-        : (bargains?.listings ?? []),
-    [allScannedBargains, bargains],
-  );
+        : (bargains?.listings ?? []);
+    if (raw.length === 0) return raw;
+    // Cross-enrich with live gallery injuries so cached scans immediately reflect OUT/DOUBTFUL/GTD
+    // while keeping background seasonGamesPlayed/avgMinutes intact.
+    return enrichBargainListingsWithHealth(raw, {}, gallery?.injuriesByName ?? {});
+  }, [allScannedBargains, bargains, gallery?.injuriesByName]);
 
   // Focus grade (computed only while its panel is open: it scans market listings).
   const [focusOpen, setFocusOpen] = useState(false);
@@ -927,6 +937,8 @@ export function LineupsTab({
         injuriesByName: gallery.injuriesByName,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
+        avgMinutesByName,
+        usageBoostPctByTeam,
         excludeOut,
         excludeQuestionable,
         inSeasonOnly: strictInSeasonOnly,
@@ -960,6 +972,7 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
+    usageBoostPctByTeam,
   ]);
 
   const budgetLineups = useMemo(() => {
@@ -973,6 +986,10 @@ export function LineupsTab({
       injuriesByName: gallery.injuriesByName,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
+      usageBoostPctByTeam,
+      ageFilter,
+      excludeOut,
       budgetCents,
       includeOwned: includeOwnedInBudget,
       inSeasonOnly: strictInSeasonOnly,
@@ -980,9 +997,12 @@ export function LineupsTab({
       captainBonusPct: 0,
     });
   }, [
+    ageFilter,
+    avgMinutesByName,
     budgetCents,
     customProjectionsRaw,
     effectiveMarketListings,
+    excludeOut,
     format,
     gallery,
     includeOwnedInBudget,
@@ -991,6 +1011,7 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
+    usageBoostPctByTeam,
   ]);
 
   const portfolioPlan = useMemo(() => {
@@ -1185,27 +1206,143 @@ export function LineupsTab({
     });
   }, [gallery]);
 
+  interface BuyAdvisorTarget {
+    id: string;
+    label: string;
+    source: "plan" | "submitted" | "builder";
+    lineup: SuggestedLineup;
+    format: LineupFormat;
+    seasonRule: LineupSeasonRule;
+    seasonScope: ContestScope;
+  }
+
+  const buyAdvisorTargets = useMemo<BuyAdvisorTarget[]>(() => {
+    if (!gallery) return [];
+    const targets: BuyAdvisorTarget[] = [];
+    const seenSigs = new Set<string>();
+    const sigOf = (lu: SuggestedLineup) =>
+      lu.slots
+        .map((s) => s.evaluated.card.slug)
+        .sort()
+        .join("|");
+
+    // 1. Suggested Gameweek Plan lineups
+    for (const entry of activePortfolioPlan?.entries ?? []) {
+      const sig = sigOf(entry.lineup);
+      if (seenSigs.has(sig)) continue;
+      seenSigs.add(sig);
+      targets.push({
+        id: `plan:${entry.contestId}:${entry.entryIndex}`,
+        label: `Plan: ${entry.label}${entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""}`,
+        source: "plan",
+        lineup: entry.lineup,
+        format: entry.format,
+        seasonRule: entry.seasonScope === "in_season" ? "4_in_1_classic" : "any_season",
+        seasonScope: entry.seasonScope,
+      });
+    }
+
+    // 2. Current submitted / open lineups
+    for (let i = 0; i < (gallery.currentLineups ?? []).length; i += 1) {
+      const entry = gallery.currentLineups![i];
+      const resolved = buildSuggestedLineupFromCurrentEntry(entry, gallery.cards, {
+        projectionSource,
+        customProjectionsRaw,
+        injuriesByName: gallery.injuriesByName,
+        gamesPerTeam: gallery.gamesPerTeam,
+        scheduleByTeam: gallery.scheduleByTeam,
+        avgMinutesByName,
+        usageBoostPctByTeam,
+        benchmarks: gallery.leaderboardBenchmarks,
+      });
+      if (!resolved) continue;
+      const sig = sigOf(resolved.lineup);
+      if (seenSigs.has(sig)) continue;
+      seenSigs.add(sig);
+      targets.push({
+        id: `submitted:${entry.id ?? entry.leaderboardSlug}:${i}`,
+        label: `Submitted: ${resolved.label}`,
+        source: "submitted",
+        lineup: resolved.lineup,
+        format: resolved.format,
+        seasonRule: resolved.seasonRule,
+        seasonScope: resolved.seasonScope,
+      });
+    }
+
+    // 3. Custom Builder #1
+    const topBuilder = built?.lineups[0];
+    if (topBuilder) {
+      const sig = sigOf(topBuilder);
+      if (!seenSigs.has(sig)) {
+        const fmtLabel = FORMAT_OPTIONS.find((f) => f.id === format)?.label ?? format;
+        targets.push({
+          id: `builder:${format}`,
+          label: `Builder: ${fmtLabel} #1`,
+          source: "builder",
+          lineup: topBuilder,
+          format,
+          seasonRule,
+          seasonScope: format.startsWith("arena") ? "arena" : benchmarkSeasonScope,
+        });
+      }
+    }
+
+    return targets;
+  }, [
+    activePortfolioPlan,
+    avgMinutesByName,
+    benchmarkSeasonScope,
+    built,
+    customProjectionsRaw,
+    format,
+    gallery,
+    projectionSource,
+    seasonRule,
+    usageBoostPctByTeam,
+  ]);
+
+  const activeBuyTarget = useMemo(
+    () =>
+      buyAdvisorTargets.find((t) => t.id === selectedBuyTargetId) ??
+      buyAdvisorTargets[0] ??
+      null,
+    [buyAdvisorTargets, selectedBuyTargetId],
+  );
+
   const dualBuyAdvisor = useMemo(() => {
-    const topLineup = built?.lineups[0];
-    if (!gallery || !topLineup || effectiveMarketListings.length === 0) {
+    if (!gallery || !activeBuyTarget || effectiveMarketListings.length === 0) {
       return null;
     }
-    const ownedPlayerSlugs = new Set(gallery.cards.map((c) => c.playerSlug));
+    const ownedPlayerSlugs = new Set(
+      gallery.cards
+        .filter((c) => {
+          if (c.sealed) return false;
+          if (!isCardRarityEligible(c.rarity, effectiveRarityFilter, resolvedAllowedRarities)) {
+            return false;
+          }
+          if (activeBuyTarget.seasonRule === "5_in_season" && !c.inSeasonEligible) {
+            return false;
+          }
+          return true;
+        })
+        .map((c) => c.playerSlug),
+    );
     const maxPriceNum = Number(buyMaxPriceEuros);
     const maxPriceCents =
       buyMaxPriceEuros.trim() && Number.isFinite(maxPriceNum) && maxPriceNum > 0
         ? Math.round(maxPriceNum * 100)
         : null;
     return recommendLineupMarketBuys(
-      topLineup,
+      activeBuyTarget.lineup,
       ownedPlayerSlugs,
       collectionNeedSlugs ?? new Set<string>(),
       effectiveMarketListings,
       {
-        format,
+        format: activeBuyTarget.format,
         rarityFilter: effectiveRarityFilter,
         allowedRarities: resolvedAllowedRarities,
-        seasonRule,
+        seasonRule: activeBuyTarget.seasonRule,
         rankMode: buyRankMode,
         maxPriceCents,
         projectionSource,
@@ -1213,13 +1350,20 @@ export function LineupsTab({
         injuriesByName: gallery.injuriesByName,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
+        avgMinutesByName,
+        usageBoostPctByTeam,
+        ageFilter,
+        benchmarks: gallery.leaderboardBenchmarks,
+        benchmarkSeasonScope: activeBuyTarget.seasonScope,
         excludeOut,
         excludeQuestionable,
         captainBonusPct: 0,
       },
     );
   }, [
-    built,
+    activeBuyTarget,
+    ageFilter,
+    avgMinutesByName,
     buyMaxPriceEuros,
     buyRankMode,
     collectionNeedSlugs,
@@ -1227,17 +1371,15 @@ export function LineupsTab({
     effectiveMarketListings,
     excludeOut,
     excludeQuestionable,
-    format,
     gallery,
     projectionSource,
     effectiveRarityFilter,
     resolvedAllowedRarities,
-    seasonRule,
+    usageBoostPctByTeam,
   ]);
 
   const comboSwaps = useMemo(() => {
-    const topLineup = built?.lineups[0];
-    if (!gallery || !topLineup || effectiveMarketListings.length === 0) {
+    if (!gallery || !activeBuyTarget || effectiveMarketListings.length === 0) {
       return [];
     }
     const maxPriceNum = Number(buyMaxPriceEuros);
@@ -1246,14 +1388,14 @@ export function LineupsTab({
         ? Math.round(maxPriceNum * 100)
         : null;
     return recommendTwoCardComboSwaps(
-      topLineup,
+      activeBuyTarget.lineup,
       gallery.cards,
       effectiveMarketListings,
       {
-        format,
+        format: activeBuyTarget.format,
         rarityFilter: effectiveRarityFilter,
         allowedRarities: resolvedAllowedRarities,
-        seasonRule,
+        seasonRule: activeBuyTarget.seasonRule,
         rankMode: buyRankMode,
         maxPriceCents,
         projectionSource,
@@ -1261,25 +1403,31 @@ export function LineupsTab({
         injuriesByName: gallery.injuriesByName,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
+        avgMinutesByName,
+        usageBoostPctByTeam,
+        ageFilter,
+        benchmarks: gallery.leaderboardBenchmarks,
+        benchmarkSeasonScope: activeBuyTarget.seasonScope,
         excludeOut,
         excludeQuestionable,
         captainBonusPct: 0,
       },
     );
   }, [
-    built,
+    activeBuyTarget,
+    ageFilter,
+    avgMinutesByName,
     buyMaxPriceEuros,
     buyRankMode,
     customProjectionsRaw,
     effectiveMarketListings,
     excludeOut,
     excludeQuestionable,
-    format,
     gallery,
     projectionSource,
     effectiveRarityFilter,
     resolvedAllowedRarities,
-    seasonRule,
+    usageBoostPctByTeam,
   ]);
 
   const compareCards = useMemo(() => {
@@ -4825,6 +4973,39 @@ export function LineupsTab({
         </summary>
 
         <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
+          {activeBuyTarget && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#111726] px-2.5 py-1.5 text-[10px]">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="shrink-0 font-semibold text-slate-400">Target:</span>
+                {buyAdvisorTargets.length > 1 ? (
+                  <select
+                    value={activeBuyTarget.id}
+                    onChange={(e) => setSelectedBuyTargetId(e.target.value)}
+                    aria-label="Lineup target for Buy Advisor"
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-0.5 text-[10px] font-semibold text-sky-200 focus:border-sky-400/50 focus:outline-none"
+                  >
+                    {buyAdvisorTargets.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label} ({t.lineup.totalScore.toFixed(1)} pts)
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="truncate font-semibold text-sky-200">
+                    {activeBuyTarget.label}
+                  </span>
+                )}
+              </div>
+              <span className="shrink-0 tabular-nums text-slate-300">
+                {activeBuyTarget.lineup.totalScore.toFixed(1)} pts •{" "}
+                {activeBuyTarget.lineup.totalStars}/{getFormatStarCap(activeBuyTarget.format) ?? "∞"}★ •{" "}
+                <strong className="text-emerald-300">
+                  {activeBuyTarget.lineup.odds.essencePct}% Rew
+                </strong>
+              </span>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
             <div className="flex flex-wrap items-center gap-1">
               {(
@@ -4878,9 +5059,12 @@ export function LineupsTab({
               <div className="rounded-xl border border-white/6 bg-[#111726] p-3 text-center text-[11px] text-slate-400">
                 {effectiveMarketListings.length === 0
                   ? "Click Scan Market Buys above to scan live Sorare NBA Instant Buys (best value + lowest price) for 1-for-1 and 2-Card upgrades."
-                  : `Checked ${effectiveMarketListings.length} live market listings - no 1-for-1 or 2-Card market upgrades beat your #1 lineup under current cap (${
-                      FORMAT_OPTIONS.find((f) => f.id === format)?.sub ?? format
-                    }), season rule, and price filter. Try clearing Max € or switching Buy Rank Mode.`}
+                  : `Checked ${effectiveMarketListings.length} live market listings - no 1-for-1 or 2-Card market upgrades beat ${
+                      activeBuyTarget ? activeBuyTarget.label : "your #1 lineup"
+                    } under current cap (${
+                      FORMAT_OPTIONS.find((f) => f.id === (activeBuyTarget?.format ?? format))?.sub ??
+                      (activeBuyTarget?.format ?? format)
+                    }), season rule, and price filter. Try clearing Max € or switching Target / Buy Rank Mode.`}
               </div>
             )}
 
@@ -4929,7 +5113,7 @@ export function LineupsTab({
                         {
                           key: "classic",
                           title:
-                            seasonRule === "5_in_season"
+                            (activeBuyTarget?.seasonRule ?? seasonRule) === "5_in_season"
                               ? "Out-of-Season Disabled (5/5 In-Season Rule)"
                               : "Best Out-of-Season Steals (1 Allowed Classic Slot)",
                           tone: "text-violet-300",
@@ -4981,6 +5165,15 @@ export function LineupsTab({
                                 1ST
                               </span>
                             )}
+                            {(rec.listing.injuryStatus === "QUESTIONABLE" ||
+                              rec.listing.injuryStatus === "DAY_TO_DAY") && (
+                              <span
+                                className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200"
+                                title={rec.listing.injuryDetail ?? "Questionable / Day-to-day"}
+                              >
+                                GTD
+                              </span>
+                            )}
                             {rec.advancesCollection && (
                               <span className="inline-flex items-center gap-0.5 rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[8.5px] font-bold text-violet-200">
                                 <Trophy className="h-2 w-2" />
@@ -4992,7 +5185,12 @@ export function LineupsTab({
                             {rec.listing.starCost}★ • Replaces {rec.replacesPlayerName} ({rec.replacesSlotLabel}) •{" "}
                             <strong className="text-emerald-300">
                               +{rec.deltaLineupPts} pts
-                            </strong>{" "}
+                            </strong>
+                            {typeof rec.deltaRewardPct === "number" && rec.deltaRewardPct > 0 && (
+                              <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-bold text-emerald-200">
+                                +{rec.deltaRewardPct}% Rew
+                              </span>
+                            )}{" "}
                             <span className="text-sky-300">
                               ({rec.ptsGainPerEuro} pts/€)
                             </span>
@@ -5030,7 +5228,13 @@ export function LineupsTab({
                           {combo.inCards[1].playerName} ({combo.inCards[1].starCost}★)
                         </div>
                         <span className="shrink-0 font-bold text-emerald-300">
-                          +{combo.deltaLineupPts} pts ({combo.ptsGainPerEuro} pts/€)
+                          +{combo.deltaLineupPts} pts
+                          {typeof combo.deltaRewardPct === "number" && combo.deltaRewardPct > 0 && (
+                            <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-bold text-emerald-200">
+                              +{combo.deltaRewardPct}% Rew
+                            </span>
+                          )}{" "}
+                          ({combo.ptsGainPerEuro} pts/€)
                         </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-slate-400">
