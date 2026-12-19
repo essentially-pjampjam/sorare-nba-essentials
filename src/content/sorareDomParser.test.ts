@@ -9,8 +9,10 @@ import {
   isOwnCardsOrLineupsRoute,
   isTopLevelSiteHeaderElement,
   normalizeSkinEditionToken,
+  parseCardPageBalanceText,
   parseCollectQuestRowText,
   parseEssenceDisplayText,
+  parseStrictBoostCooldownLabel,
   parseWalletAmount,
   parseWalletButtonText,
   parseXpOrEnergyDisplayText,
@@ -385,5 +387,38 @@ describe("extractCardSamplePictureUuid & CardTile Identity Resolver", () => {
         { text: "Daily reset 19h 51m", ariaLabel: "Daily reset" },
       ]),
     ).toBeNull();
+  });
+
+  it("strictly parses standalone boost cooldown labels and rejects concatenated balance strings", () => {
+    expect(parseStrictBoostCooldownLabel("23h 59m")).toEqual({
+      label: "23h 59m",
+      durationMs: (23 * 60 + 59) * 60_000,
+    });
+    expect(parseStrictBoostCooldownLabel("6d 23h")).toEqual({
+      label: "6d 23h",
+      durationMs: (6 * 24 + 23) * 3_600_000,
+    });
+    expect(parseStrictBoostCooldownLabel("14d")).toEqual({
+      label: "14d",
+      durationMs: 14 * 86_400_000,
+    });
+    expect(parseStrictBoostCooldownLabel("45m")).toEqual({
+      label: "45m",
+      durationMs: 45 * 60_000,
+    });
+
+    // Reject corrupted strings seen on live Sorare card pages
+    expect(parseStrictBoostCooldownLabel("Balance: 1,09723h 59m")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("09723h 59m")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("3826d 23h")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("6432d 20h")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("12523h 59m")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("40d")).toBeNull();
+
+    // Exact card-page XP balance parser
+    expect(parseCardPageBalanceText("Balance: 1,097")).toBe(1097);
+    expect(parseCardPageBalanceText("Balance: 420")).toBe(420);
+    expect(parseCardPageBalanceText("Balance: 1,097 23h 59m")).toBeNull();
+    expect(parseCardPageBalanceText("1.1K")).toBeNull();
   });
 });

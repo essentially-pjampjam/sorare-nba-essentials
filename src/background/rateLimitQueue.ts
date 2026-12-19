@@ -144,6 +144,21 @@ export class RateLimitQueue {
     }
   }
 
+  /** Rejects only queued tasks whose AbortSignal is already aborted, leaving other domains untouched. */
+  pruneAborted(reason = "Scan cancelled"): void {
+    if (this.queue.length === 0) return;
+    const keep: QueueItem<unknown>[] = [];
+    while (this.queue.length > 0) {
+      const item = this.queue.shift()!;
+      if (item.signal?.aborted) {
+        item.reject(new ScanCancelledError(reason));
+      } else {
+        keep.push(item);
+      }
+    }
+    this.queue.push(...keep);
+  }
+
   getStats(): { pending: number; active: number; windowCount: number } {
     this.pruneWindow();
     return {

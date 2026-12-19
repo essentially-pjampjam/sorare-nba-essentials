@@ -1283,6 +1283,7 @@ export type BackgroundRequest =
       username: string;
       forceRefresh?: boolean;
       cacheOnly?: boolean;
+      scope?: "all" | "pro" | "set";
     }
   | {
       type: "FETCH_BARGAINS";

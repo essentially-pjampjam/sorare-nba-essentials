@@ -1149,110 +1149,13 @@ export class SorareClient {
     }
   }
 
-  /**
-   * Fetches the user's NBA gallery cards (Pro + Common/Set), upcoming Game Week fixtures,
-   * and open/submitted SO5 lineups (when available within complexity limits).
-   */
-  async fetchUserGalleryAndFixtures(
-    username: string,
-    signal?: AbortSignal,
-  ): Promise<{
-    cards: GalleryCard[];
-    commonCards: GalleryCard[];
-    fixtures: So5FixtureSummary[];
-    currentLineups: CurrentLineupEntry[];
-    leaderboardBenchmarks: LeaderboardBenchmark[];
-  }> {
-    const useFast = this.hasElevatedAuth();
-    const proExtraFields = useFast
-      ? `
-              powerBreakdown {
-                xp
-                season
-                collection
-                scarcity
-              }
-              openedSo5Lineups {
-                id
-                name
-                draft
-                so5Leaderboard { slug displayName }
-                so5Rankings { ranking score }
-              }`
-      : `
-              openedSo5Lineups {
-                id
-                name
-                draft
-              }`;
-
-    const buildCardsQuery = (
-      raritiesLiteral: string,
-      includeProExtra: boolean,
-      includeSetMeta: boolean,
-    ) => `
-      query GalleryAndFixtures($slug: String!, $first: Int!, $after: String) {
-        user(slug: $slug) {
-          cards(
-            sport: NBA
-            rarities: [${raritiesLiteral}]
-            first: $first
-            after: $after
-          ) {
-            pageInfo { hasNextPage endCursor }
-            nodes {
-              slug
-              rarityTyped
-              seasonYear
-              inSeasonEligible
-              grade
-              xp
-              xpNeededForCurrentGrade
-              xpNeededForNextGrade
-              power
-              pictureUrl(derivative: "tinified")
-              ownershipHistory { transferType }
-              ... on NBACard {
-                cardEditionName${includeSetMeta ? "\n                cardSet { slug name }\n                skinEdition { skin skinName variant variantName bonus }" : ""}
-              }
-              anyTeam { name slug }
-              anyPlayer {
-                slug
-                displayName
-                age
-                anyPositions
-                l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
-                l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
-                nextClassicFixtureProjectedScore
-                nextDailyFixtureProjectedScore
-                ... on NBAPlayer { gameplayTier }
-              }
-              sealed
-              sealedAt
-              sealableFor
-              unsealableAt${includeProExtra ? proExtraFields : ""}
-            }
-          }
-        }
-        config { gameplayTierRatings(sport: NBA) { gameplayTier stars } }
-        so5 {
-          featuredSo5Fixtures(sport: NBA, first: 4) {
-            slug
-            displayName
-            cutOffDate
-            endDate
-            aasmState
-          }
-        }
-      }
-    `;
-
-    interface RawCardNode {
+  private mapRawGalleryCardNode(
+    n: {
       slug: string;
       rarityTyped: CardRarity;
       seasonYear: number;
       inSeasonEligible: boolean;
-      grade: number;
+      grade?: number | null;
       xp?: number | null;
       xpNeededForCurrentGrade?: number | null;
       xpNeededForNextGrade?: number | null;
@@ -1297,38 +1200,19 @@ export class SorareClient {
         so5Leaderboard?: { slug: string; displayName: string } | null;
         so5Rankings?: Array<{ ranking: number | null; score: number | null }> | null;
       }>;
-    }
-
-    interface Resp {
-      user: {
-        cards: {
-          pageInfo: { hasNextPage: boolean; endCursor: string | null };
-          nodes: RawCardNode[];
-        };
-      } | null;
-      config?: { gameplayTierRatings?: Array<{ gameplayTier: string; stars: number }> } | null;
-      so5: {
-        featuredSo5Fixtures: So5FixtureSummary[];
-      };
-    }
-
-    // No-key limit is complexity 500: 10 cards/page measured 720, 6 fits (checked 2026-11-20).
-    const pageSize = useFast ? 50 : 6;
-    let tierStars = buildTierStarMap(null);
-    const cards: GalleryCard[] = [];
-    const commonCards: GalleryCard[] = [];
-    let fixtures: So5FixtureSummary[] = [];
-    const lineupsById = new Map<string, CurrentLineupEntry>();
-
-    const mapNode = (n: RawCardNode): GalleryCard => {
-      const pwr = Number(n.power);
-      const positions = (n.anyPlayer.anyPositions ?? []).filter(
-        (pos): pos is NbaPosition =>
-          pos === "basketball_guard" ||
-          pos === "basketball_forward" ||
-          pos === "basketball_center",
-      );
-      const openedIds: string[] = [];
+    },
+    tierStars: ReturnType<typeof buildTierStarMap>,
+    lineupsById?: Map<string, CurrentLineupEntry>,
+  ): GalleryCard {
+    const pwr = Number(n.power);
+    const positions = (n.anyPlayer.anyPositions ?? []).filter(
+      (pos): pos is NbaPosition =>
+        pos === "basketball_guard" ||
+        pos === "basketball_forward" ||
+        pos === "basketball_center",
+    );
+    const openedIds: string[] = [];
+    if (lineupsById) {
       for (const ln of n.openedSo5Lineups ?? []) {
         openedIds.push(ln.id);
         const existing = lineupsById.get(ln.id);
@@ -1354,182 +1238,486 @@ export class SorareClient {
             captainCardSlug: null,
             source: "api",
             rank: ln.so5Rankings?.[0]?.ranking ?? null,
-            score: typeof ln.so5Rankings?.[0]?.score === "number" ? Math.round(ln.so5Rankings[0].score * 10) / 10 : null,
+            score:
+              typeof ln.so5Rankings?.[0]?.score === "number"
+                ? Math.round(ln.so5Rankings[0].score * 10) / 10
+                : null,
           });
         }
       }
-
-      const pb = n.powerBreakdown
-        ? {
-            xp: Number(n.powerBreakdown.xp ?? 0) || 0,
-            season: Number(n.powerBreakdown.season ?? 0) || 0,
-            collection: Number(n.powerBreakdown.collection ?? 0) || 0,
-            scarcity: Number(n.powerBreakdown.scarcity ?? 0) || 0,
-          }
-        : undefined;
-
-      const skinBonus =
-        typeof n.skinEdition?.bonus === "number" &&
-        Number.isFinite(n.skinEdition.bonus) &&
-        n.skinEdition.bonus > 0
-          ? n.skinEdition.bonus >= 3
-            ? 1 + n.skinEdition.bonus / 100
-            : n.skinEdition.bonus
-          : null;
-      const editionLower = (n.cardEditionName ?? "").toLowerCase();
-      const editionFallbackPower = (() => {
-        if (n.rarityTyped !== "common") return 1;
-        if (editionLower.includes("legendary") || editionLower.includes("mythic")) return 1.3;
-        if (
-          (editionLower.includes("holo") &&
-            (editionLower.includes("variant") ||
-              editionLower.includes("eclipse") ||
-              editionLower.includes("prophecy") ||
-              editionLower.includes("action") ||
-              editionLower.includes("full_art") ||
-              editionLower.includes("full art"))) ||
-          editionLower.includes("full_art") ||
-          editionLower.includes("full art") ||
-          editionLower.includes("eclipse") ||
-          editionLower.includes("prophecy")
-        ) {
-          return 1.2;
-        }
-        if (
-          editionLower.includes("shiny") &&
-          (editionLower.includes("variant") ||
-            editionLower.includes("four_suits") ||
-            editionLower.includes("four suits"))
-        ) {
-          return 1.15;
-        }
-        if (editionLower.includes("four_suits") || editionLower.includes("four suits")) {
-          return editionLower.includes("holo") ? 1.2 : 1.15;
-        }
-        if (editionLower.includes("holo")) return 1.1;
-        if (editionLower.includes("shiny")) return 1.05;
-        return 1;
-      })();
-      const effectivePower =
-        Number.isFinite(pwr) && pwr > 1.0001
-          ? pwr
-          : skinBonus !== null && skinBonus > 1.0001
-            ? skinBonus
-            : editionFallbackPower;
-
-      const transfers = n.ownershipHistory ?? [];
-      return {
-        slug: n.slug,
-        rarity: n.rarityTyped,
-        seasonYear: n.seasonYear,
-        inSeasonEligible: n.inSeasonEligible,
-        grade: n.grade,
-        xp: typeof n.xp === "number" ? n.xp : null,
-        xpNeededForCurrentGrade:
-          typeof n.xpNeededForCurrentGrade === "number" ? n.xpNeededForCurrentGrade : null,
-        xpNeededForNextGrade:
-          typeof n.xpNeededForNextGrade === "number" ? n.xpNeededForNextGrade : null,
-        powerMultiplier: effectivePower,
-        pictureUrl: n.pictureUrl ?? null,
-        isFirstOwner: transfers.length === 1,
-        playerAge: typeof n.anyPlayer.age === "number" ? n.anyPlayer.age : null,
-        cardEditionName: n.cardEditionName ?? null,
-        cardSet: n.cardSet?.slug
-          ? { slug: n.cardSet.slug, name: n.cardSet.name ?? null }
-          : null,
-        skinEdition: n.skinEdition
-          ? {
-              skin: n.skinEdition.skin ?? null,
-              skinName: n.skinEdition.skinName ?? null,
-              variant: n.skinEdition.variant ?? null,
-              variantName: n.skinEdition.variantName ?? null,
-              bonus: skinBonus,
-            }
-          : null,
-        acquisitionType:
-          transfers.length > 0 ? transfers[transfers.length - 1]?.transferType ?? null : null,
-        powerBreakdown: pb,
-        openedLineupIds: openedIds.length > 0 ? openedIds : undefined,
-        teamName: n.anyTeam?.name ?? null,
-        teamSlug: n.anyTeam?.slug ?? null,
-        playerSlug: n.anyPlayer.slug,
-        playerName: n.anyPlayer.displayName,
-        positions,
-        l10: n.anyPlayer.l10,
-        l5: n.anyPlayer.l5,
-        sorareClassicProjected: n.anyPlayer.nextClassicFixtureProjectedScore,
-        sorareDailyProjected: n.anyPlayer.nextDailyFixtureProjectedScore,
-        ...(() => {
-          const rating = resolveStarRating(n.anyPlayer.gameplayTier, n.anyPlayer.l10, tierStars);
-          return { starCost: rating.stars, starSource: rating.source };
-        })(),
-        gameplayTier: n.anyPlayer.gameplayTier ?? null,
-        sealed: n.sealed === true,
-        sealedAt: n.sealedAt ?? null,
-        sealingPoints: typeof n.sealableFor === "number" ? n.sealableFor : null,
-        unsealableAt: n.unsealableAt ?? null,
-      };
-    };
-
-    // 1) Pro Cards (Limited / Rare / Super Rare / Unique)
-    let after: string | null = null;
-    let pages = 0;
-    const maxProPages = 10;
-    const proQuery = buildCardsQuery("limited, rare, super_rare, unique", true, useFast);
-    while (pages < maxProPages) {
-      pages += 1;
-      const data: Resp = await this.postGraphQL<Resp>(
-        proQuery,
-        { slug: username, first: pageSize, after },
-        `gallery:${username}:${pageSize}:${after ?? "first"}`,
-        signal,
-      );
-      if (!data.user) {
-        throw new Error(`Sorare user "${username}" not found.`);
-      }
-      if (pages === 1 && data.so5?.featuredSo5Fixtures) {
-        fixtures = data.so5.featuredSo5Fixtures;
-      }
-      if (pages === 1 && data.config?.gameplayTierRatings) {
-        tierStars = buildTierStarMap(data.config.gameplayTierRatings);
-      }
-      for (const n of data.user.cards?.nodes ?? []) {
-        cards.push(mapNode(n));
-      }
-      if (!data.user.cards?.pageInfo?.hasNextPage || !data.user.cards.pageInfo.endCursor) {
-        break;
-      }
-      after = data.user.cards.pageInfo.endCursor;
     }
 
-    // 2) Set / Common Cards (live Set skinEdition + cardSet fit easily under 500 complexity at first: 8)
-    const commonQuery = buildCardsQuery("common", false, true);
-    const commonPageSize = useFast ? 50 : 8;
-    let commonAfter: string | null = null;
-    let commonPages = 0;
-    while (commonPages < 30) {
-      commonPages += 1;
-      const data: Resp = await this.postGraphQL<Resp>(
-        commonQuery,
-        { slug: username, first: commonPageSize, after: commonAfter },
-        `gallery_common_v2:${username}:${commonPageSize}:${commonAfter ?? "first"}`,
-        signal,
-      );
-      for (const n of data.user?.cards?.nodes ?? []) {
-        commonCards.push(mapNode(n));
+    const pb = n.powerBreakdown
+      ? {
+          xp: Number(n.powerBreakdown.xp ?? 0) || 0,
+          season: Number(n.powerBreakdown.season ?? 0) || 0,
+          collection: Number(n.powerBreakdown.collection ?? 0) || 0,
+          scarcity: Number(n.powerBreakdown.scarcity ?? 0) || 0,
+        }
+      : undefined;
+
+    const skinBonus =
+      typeof n.skinEdition?.bonus === "number" &&
+      Number.isFinite(n.skinEdition.bonus) &&
+      n.skinEdition.bonus > 0
+        ? n.skinEdition.bonus >= 3
+          ? 1 + n.skinEdition.bonus / 100
+          : n.skinEdition.bonus
+        : null;
+    const editionLower = (n.cardEditionName ?? "").toLowerCase();
+    const editionFallbackPower = (() => {
+      if (n.rarityTyped !== "common") return 1;
+      if (editionLower.includes("legendary") || editionLower.includes("mythic")) return 1.3;
+      if (
+        (editionLower.includes("holo") &&
+          (editionLower.includes("variant") ||
+            editionLower.includes("eclipse") ||
+            editionLower.includes("prophecy") ||
+            editionLower.includes("action") ||
+            editionLower.includes("full_art") ||
+            editionLower.includes("full art"))) ||
+        editionLower.includes("full_art") ||
+        editionLower.includes("full art") ||
+        editionLower.includes("eclipse") ||
+        editionLower.includes("prophecy")
+      ) {
+        return 1.2;
       }
       if (
-        !data.user?.cards?.pageInfo?.hasNextPage ||
-        !data.user.cards.pageInfo.endCursor
+        editionLower.includes("shiny") &&
+        (editionLower.includes("variant") ||
+          editionLower.includes("four_suits") ||
+          editionLower.includes("four suits"))
       ) {
-        break;
+        return 1.15;
       }
-      commonAfter = data.user.cards.pageInfo.endCursor;
+      if (editionLower.includes("four_suits") || editionLower.includes("four suits")) {
+        return editionLower.includes("holo") ? 1.2 : 1.15;
+      }
+      if (editionLower.includes("holo")) return 1.1;
+      if (editionLower.includes("shiny")) return 1.05;
+      return 1;
+    })();
+    const effectivePower =
+      Number.isFinite(pwr) && pwr > 1.0001
+        ? pwr
+        : skinBonus !== null && skinBonus > 1.0001
+          ? skinBonus
+          : editionFallbackPower;
+
+    const transfers = n.ownershipHistory ?? [];
+    const rating = resolveStarRating(n.anyPlayer.gameplayTier, n.anyPlayer.l10, tierStars);
+    return {
+      slug: n.slug,
+      rarity: n.rarityTyped,
+      seasonYear: n.seasonYear,
+      inSeasonEligible: n.inSeasonEligible,
+      grade: typeof n.grade === "number" ? n.grade : 0,
+      xp: typeof n.xp === "number" ? n.xp : null,
+      xpNeededForCurrentGrade:
+        typeof n.xpNeededForCurrentGrade === "number" ? n.xpNeededForCurrentGrade : null,
+      xpNeededForNextGrade:
+        typeof n.xpNeededForNextGrade === "number" ? n.xpNeededForNextGrade : null,
+      powerMultiplier: effectivePower,
+      pictureUrl: n.pictureUrl ?? null,
+      isFirstOwner: transfers.length === 1,
+      playerAge: typeof n.anyPlayer.age === "number" ? n.anyPlayer.age : null,
+      cardEditionName: n.cardEditionName ?? null,
+      cardSet: n.cardSet?.slug
+        ? { slug: n.cardSet.slug, name: n.cardSet.name ?? null }
+        : null,
+      skinEdition: n.skinEdition
+        ? {
+            skin: n.skinEdition.skin ?? null,
+            skinName: n.skinEdition.skinName ?? null,
+            variant: n.skinEdition.variant ?? null,
+            variantName: n.skinEdition.variantName ?? null,
+            bonus: skinBonus,
+          }
+        : null,
+      acquisitionType:
+        transfers.length > 0 ? transfers[transfers.length - 1]?.transferType ?? null : null,
+      powerBreakdown: pb,
+      openedLineupIds: openedIds.length > 0 ? openedIds : undefined,
+      teamName: n.anyTeam?.name ?? null,
+      teamSlug: n.anyTeam?.slug ?? null,
+      playerSlug: n.anyPlayer.slug,
+      playerName: n.anyPlayer.displayName,
+      positions,
+      l10: n.anyPlayer.l10,
+      l5: n.anyPlayer.l5,
+      sorareClassicProjected: n.anyPlayer.nextClassicFixtureProjectedScore,
+      sorareDailyProjected: n.anyPlayer.nextDailyFixtureProjectedScore,
+      starCost: rating.stars,
+      starSource: rating.source,
+      gameplayTier: n.anyPlayer.gameplayTier ?? null,
+      sealed: n.sealed === true,
+      sealedAt: n.sealedAt ?? null,
+      sealingPoints: typeof n.sealableFor === "number" ? n.sealableFor : null,
+      unsealableAt: n.unsealableAt ?? null,
+    };
+  }
+
+  /**
+   * Fetches specific NBA cards by slug using `anyCards(slugs:)` for fast incremental
+   * hydration after a purchase, craft, or pack claim without rescanning the entire gallery.
+   */
+  async fetchCardsBySlugs(
+    slugs: string[],
+    signal?: AbortSignal,
+  ): Promise<GalleryCard[]> {
+    const cleanSlugs = Array.from(
+      new Set(slugs.map((s) => s.trim().toLowerCase()).filter((s) => /^[a-z0-9_-]+$/.test(s))),
+    ).slice(0, 20);
+    if (cleanSlugs.length === 0) return [];
+
+    const useFast = this.hasElevatedAuth();
+    const chunkSize = useFast ? 20 : 6;
+    const out: GalleryCard[] = [];
+    let tierStars = buildTierStarMap(null);
+
+    const buildHydrateQuery = (includeMetaRoot: boolean) => `
+      query HydrateNewGalleryCards($slugs: [String!]!) {
+        anyCards(slugs: $slugs) {
+          slug
+          rarityTyped
+          seasonYear
+          inSeasonEligible
+          grade
+          xp
+          xpNeededForCurrentGrade
+          xpNeededForNextGrade
+          power
+          pictureUrl(derivative: "tinified")
+          ownershipHistory { transferType }
+          ... on NBACard {
+            cardEditionName
+            cardSet { slug name }
+            skinEdition { skin skinName variant variantName bonus }
+          }
+          anyTeam { name slug }
+          anyPlayer {
+            slug
+            displayName
+            age
+            anyPositions
+            l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
+            l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
+            nextClassicFixtureProjectedScore
+            nextDailyFixtureProjectedScore
+            ... on NBAPlayer { gameplayTier }
+          }
+          sealed
+          sealedAt
+          sealableFor
+          unsealableAt${
+            useFast
+              ? `
+          powerBreakdown {
+            xp
+            season
+            collection
+            scarcity
+          }`
+              : ""
+          }
+        }${
+          includeMetaRoot
+            ? `
+        config { gameplayTierRatings(sport: NBA) { gameplayTier stars } }`
+            : ""
+        }
+      }
+    `;
+
+    interface HydrateResp {
+      anyCards?: Parameters<SorareClient["mapRawGalleryCardNode"]>[0][] | null;
+      config?: { gameplayTierRatings?: Array<{ gameplayTier: string; stars: number }> } | null;
+    }
+
+    for (let i = 0; i < cleanSlugs.length; i += chunkSize) {
+      const slice = cleanSlugs.slice(i, i + chunkSize);
+      const isFirst = i === 0;
+      const data = await this.postGraphQL<HydrateResp>(
+        buildHydrateQuery(isFirst),
+        { slugs: slice },
+        `hydrate_cards_v1:${slice.slice().sort().join(",")}`,
+        signal,
+      );
+      if (isFirst && data.config?.gameplayTierRatings) {
+        tierStars = buildTierStarMap(data.config.gameplayTierRatings);
+      }
+      for (const node of data.anyCards ?? []) {
+        if (node && typeof node.slug === "string") {
+          out.push(this.mapRawGalleryCardNode(node, tierStars));
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * Fetches the user's NBA gallery cards (Pro + Common/Set), upcoming Game Week fixtures,
+   * and open/submitted SO5 lineups (when available within complexity limits).
+   */
+  async fetchUserGalleryAndFixtures(
+    username: string,
+    signal?: AbortSignal,
+    options?: {
+      scope?: "all" | "pro" | "set";
+      cachedFixtures?: So5FixtureSummary[];
+      cachedBenchmarks?: LeaderboardBenchmark[];
+      cachedClosedFixtureSlug?: string | null;
+      onProgress?: (p: { completed: number; total: number; message: string }) => void;
+    },
+  ): Promise<{
+    cards: GalleryCard[];
+    commonCards: GalleryCard[];
+    fixtures: So5FixtureSummary[];
+    currentLineups: CurrentLineupEntry[];
+    leaderboardBenchmarks: LeaderboardBenchmark[];
+  }> {
+    const scope = options?.scope ?? "all";
+    const fetchPro = scope === "all" || scope === "pro";
+    const fetchCommon = scope === "all" || scope === "set";
+    const useFast = this.hasElevatedAuth();
+    const proExtraFields = useFast
+      ? `
+              powerBreakdown {
+                xp
+                season
+                collection
+                scarcity
+              }
+              openedSo5Lineups {
+                id
+                name
+                draft
+                so5Leaderboard { slug displayName }
+                so5Rankings { ranking score }
+              }`
+      : `
+              openedSo5Lineups {
+                id
+                name
+                draft
+              }`;
+
+    const buildCardsQuery = (
+      raritiesLiteral: string,
+      includeProExtra: boolean,
+      includeSetMeta: boolean,
+      includeMetaRoot: boolean,
+    ) => `
+      query GalleryAndFixtures($slug: String!, $first: Int!, $after: String) {
+        user(slug: $slug) {
+          cards(
+            sport: NBA
+            rarities: [${raritiesLiteral}]
+            first: $first
+            after: $after
+          ) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              slug
+              rarityTyped
+              seasonYear
+              inSeasonEligible${
+                includeProExtra
+                  ? `
+              grade
+              xp
+              xpNeededForCurrentGrade
+              xpNeededForNextGrade`
+                  : ""
+              }
+              power
+              pictureUrl(derivative: "tinified")${
+                includeProExtra
+                  ? `
+              ownershipHistory { transferType }`
+                  : ""
+              }
+              ... on NBACard {
+                cardEditionName${includeSetMeta ? "\n                cardSet { slug name }\n                skinEdition { skin skinName variant variantName bonus }" : ""}
+              }
+              anyTeam { name slug }
+              anyPlayer {
+                slug
+                displayName
+                age
+                anyPositions
+                l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
+                l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
+                nextClassicFixtureProjectedScore
+                nextDailyFixtureProjectedScore
+                ... on NBAPlayer { gameplayTier }
+              }${
+                includeProExtra
+                  ? `
+              sealed
+              sealedAt
+              sealableFor
+              unsealableAt${proExtraFields}`
+                  : ""
+              }
+            }
+          }
+        }${
+          includeMetaRoot
+            ? `
+        config { gameplayTierRatings(sport: NBA) { gameplayTier stars } }
+        so5 {
+          featuredSo5Fixtures(sport: NBA, first: 4) {
+            slug
+            displayName
+            cutOffDate
+            endDate
+            aasmState
+          }
+        }`
+            : ""
+        }
+      }
+    `;
+
+    type RawCardNode = Parameters<SorareClient["mapRawGalleryCardNode"]>[0];
+
+    interface Resp {
+      user: {
+        cards: {
+          pageInfo: { hasNextPage: boolean; endCursor: string | null };
+          nodes: RawCardNode[];
+        };
+      } | null;
+      config?: { gameplayTierRatings?: Array<{ gameplayTier: string; stars: number }> } | null;
+      so5?: {
+        featuredSo5Fixtures: So5FixtureSummary[];
+      };
+    }
+
+    // No-key limit is complexity 500: 10 cards/page measured 720, 6 fits (checked 2026-11-20).
+    const pageSize = useFast ? 50 : 6;
+    let tierStars = buildTierStarMap(null);
+    const cards: GalleryCard[] = [];
+    const commonCards: GalleryCard[] = [];
+    let fixtures: So5FixtureSummary[] = options?.cachedFixtures ?? [];
+    const lineupsById = new Map<string, CurrentLineupEntry>();
+    let fetchedMetaRoot = false;
+
+    const mapNode = (n: RawCardNode): GalleryCard =>
+      this.mapRawGalleryCardNode(n, tierStars, lineupsById);
+
+    // 1) Pro Cards (Limited / Rare / Super Rare / Unique)
+    if (fetchPro) {
+      let after: string | null = null;
+      let pages = 0;
+      const maxProPages = 10;
+      const proFirstPageQuery = buildCardsQuery(
+        "limited, rare, super_rare, unique",
+        true,
+        useFast,
+        true,
+      );
+      const proNextPageQuery = buildCardsQuery(
+        "limited, rare, super_rare, unique",
+        true,
+        useFast,
+        false,
+      );
+      while (pages < maxProPages) {
+        pages += 1;
+        const needMeta = !fetchedMetaRoot;
+        const data: Resp = await this.postGraphQL<Resp>(
+          needMeta ? proFirstPageQuery : proNextPageQuery,
+          { slug: username, first: pageSize, after },
+          `gallery:${username}:${pageSize}:${after ?? "first"}`,
+          signal,
+        );
+        if (!data.user) {
+          throw new Error(`Sorare user "${username}" not found.`);
+        }
+        if (needMeta) {
+          fetchedMetaRoot = true;
+          if (data.so5?.featuredSo5Fixtures) {
+            fixtures = data.so5.featuredSo5Fixtures;
+          }
+          if (data.config?.gameplayTierRatings) {
+            tierStars = buildTierStarMap(data.config.gameplayTierRatings);
+          }
+        }
+        for (const n of data.user.cards?.nodes ?? []) {
+          cards.push(mapNode(n));
+        }
+        const hasMore = Boolean(
+          data.user.cards?.pageInfo?.hasNextPage && data.user.cards.pageInfo.endCursor,
+        );
+        options?.onProgress?.({
+          completed: hasMore ? pages : Math.max(pages, 1),
+          total: hasMore ? pages + (fetchCommon ? 3 : 1) : Math.max(pages, 1) + (fetchCommon ? 2 : 0),
+          message: `Loaded ${cards.length} Pro cards${hasMore ? "..." : ""}`,
+        });
+        if (!hasMore) break;
+        after = data.user.cards.pageInfo.endCursor;
+      }
+    }
+
+    // 2) Set / Common Cards (omits Pro-only XP/ownership/sealing/lineup fields to stay ~45% lighter)
+    if (fetchCommon) {
+      const commonFirstQuery = buildCardsQuery("common", false, true, true);
+      const commonNextQuery = buildCardsQuery("common", false, true, false);
+      const commonPageSize = useFast ? 50 : 12;
+      let commonAfter: string | null = null;
+      let commonPages = 0;
+      while (commonPages < 30) {
+        commonPages += 1;
+        const needMeta = !fetchedMetaRoot;
+        const data: Resp = await this.postGraphQL<Resp>(
+          needMeta ? commonFirstQuery : commonNextQuery,
+          { slug: username, first: commonPageSize, after: commonAfter },
+          `gallery_common_v3:${username}:${commonPageSize}:${commonAfter ?? "first"}`,
+          signal,
+        );
+        if (needMeta) {
+          if (!data.user) {
+            throw new Error(`Sorare user "${username}" not found.`);
+          }
+          fetchedMetaRoot = true;
+          if (data.so5?.featuredSo5Fixtures) {
+            fixtures = data.so5.featuredSo5Fixtures;
+          }
+          if (data.config?.gameplayTierRatings) {
+            tierStars = buildTierStarMap(data.config.gameplayTierRatings);
+          }
+        }
+        for (const n of data.user?.cards?.nodes ?? []) {
+          commonCards.push(mapNode(n));
+        }
+        const hasMore = Boolean(
+          data.user?.cards?.pageInfo?.hasNextPage && data.user.cards.pageInfo.endCursor,
+        );
+        options?.onProgress?.({
+          completed: (fetchPro ? 1 : 0) + commonPages,
+          total: (fetchPro ? 1 : 0) + commonPages + (hasMore ? 2 : 0),
+          message: `Loaded ${commonCards.length} Set cards${hasMore ? "..." : ""}`,
+        });
+        if (!hasMore) break;
+        commonAfter = data.user?.cards?.pageInfo?.endCursor ?? null;
+      }
     }
 
     const closedFixture = fixtures.find((f) => f.aasmState === "closed") ?? null;
     let leaderboardBenchmarks: LeaderboardBenchmark[] = [];
-    if (closedFixture) {
+    if (
+      closedFixture &&
+      options?.cachedClosedFixtureSlug &&
+      closedFixture.slug === options.cachedClosedFixtureSlug &&
+      Array.isArray(options.cachedBenchmarks) &&
+      options.cachedBenchmarks.length > 0
+    ) {
+      leaderboardBenchmarks = options.cachedBenchmarks;
+    } else if (closedFixture) {
       try {
         leaderboardBenchmarks = await this.fetchClosedLeaderboardBenchmarks(
           closedFixture.slug,

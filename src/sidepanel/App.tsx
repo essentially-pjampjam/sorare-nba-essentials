@@ -271,6 +271,8 @@ export function App() {
     Partial<Record<Rarity | "set", { delta: number; key: number }>>
   >({});
   const [autoActivityNotice, setAutoActivityNotice] = useState<string | null>(null);
+  const [galleryUpdateNote, setGalleryUpdateNote] = useState<string | null>(null);
+  const galleryNoteTimerRef = useRef<number | null>(null);
   const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
   const gainSeqRef = useRef(0);
   const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
@@ -286,6 +288,8 @@ export function App() {
     activeRarity: Rarity;
     currency: Currency;
     inSeasonOnly: boolean;
+    activeTab: ActiveTab;
+    playMode: "pro" | "set";
     isLoading: boolean;
     isGalleryLoading: boolean;
     hasGallery: boolean;
@@ -294,6 +298,8 @@ export function App() {
     activeRarity: "limited",
     currency: "EUR",
     inSeasonOnly: true,
+    activeTab: "lineups",
+    playMode: "pro",
     isLoading: false,
     isGalleryLoading: false,
     hasGallery: false,
@@ -400,7 +406,12 @@ export function App() {
   );
 
   const loadGallery = useCallback(
-    async (username: string, forceRefresh = false, cacheOnly = false) => {
+    async (
+      username: string,
+      forceRefresh = false,
+      cacheOnly = false,
+      scope: "all" | "pro" | "set" = "all",
+    ) => {
       const clean = username.trim().toLowerCase();
       if (!clean) return;
       if (!cacheOnly) {
@@ -413,6 +424,7 @@ export function App() {
           clean,
           forceRefresh,
           cacheOnly,
+          scope,
         );
         if (res) {
           setGalleryResult(res);
@@ -673,16 +685,24 @@ export function App() {
       (domLineups) => {
         setGalleryResult((prev) => {
           if (!prev) return prev;
+          const nextLineups = mergeApiAndDomLineups(prev.currentLineups ?? [], domLineups, "live");
+          if (JSON.stringify(prev.currentLineups ?? []) === JSON.stringify(nextLineups)) {
+            return prev;
+          }
           return {
             ...prev,
-            currentLineups: mergeApiAndDomLineups(prev.currentLineups ?? [], domLineups, "live"),
+            currentLineups: nextLineups,
           };
         });
       },
       (pageLineups) => {
-        setGalleryResult((prev) =>
-          prev && (!prev.username || prev.username === pageLineups.userSlug) ? { ...prev, pageLineups } : prev,
-        );
+        setGalleryResult((prev) => {
+          if (!prev || (prev.username && prev.username !== pageLineups.userSlug)) return prev;
+          if (JSON.stringify(prev.pageLineups?.lineups ?? []) === JSON.stringify(pageLineups.lineups)) {
+            return prev;
+          }
+          return { ...prev, pageLineups };
+        });
       },
       (collectProgress) => {
         setScanResult((prev) =>
@@ -719,15 +739,34 @@ export function App() {
           const cur = appLiveRef.current;
           if (!cur.username) return;
           const now = Date.now();
-          if (now - lastAutoRefreshAtRef.current < 8_000) return;
+          if (now - lastAutoRefreshAtRef.current < 15_000) return;
           lastAutoRefreshAtRef.current = now;
-          if (!cur.isLoading) {
-            void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
+          if (event.reason === "collect_progress") {
+            if (cur.activeTab === "collections" && !cur.isLoading) {
+              void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
+            }
+            return;
           }
-          if (cur.hasGallery && !cur.isGalleryLoading) {
-            void loadGallery(cur.username, true, false);
+          if (cur.activeTab === "collections" && !cur.isLoading) {
+            void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
+          } else if (cur.hasGallery && !cur.isGalleryLoading) {
+            const scoped = cur.playMode === "set" ? "set" : "pro";
+            void loadGallery(cur.username, true, false, scoped);
           }
         }, 1600);
+      },
+      ({ gallery: updatedGallery, addedPlayerNames }) => {
+        setGalleryResult(updatedGallery);
+        const note =
+          addedPlayerNames.length > 0
+            ? `Added ${addedPlayerNames.slice(0, 2).join(", ")}${addedPlayerNames.length > 2 ? ` +${addedPlayerNames.length - 2}` : ""} - lineups updated`
+            : "New card added - lineups updated";
+        setGalleryUpdateNote(note);
+        if (galleryNoteTimerRef.current !== null) window.clearTimeout(galleryNoteTimerRef.current);
+        galleryNoteTimerRef.current = window.setTimeout(() => {
+          galleryNoteTimerRef.current = null;
+          setGalleryUpdateNote(null);
+        }, 6000);
       },
     );
 
@@ -1156,7 +1195,10 @@ export function App() {
     }
     const targetUser = (settings.username || usernameDraft).trim();
     if (activeTab === "lineups" || activeTab === "gallery") {
-      if (targetUser) void loadGallery(targetUser, true, false);
+      if (targetUser) {
+        const scope = galleryResult ? (playMode === "set" ? "set" : "pro") : "all";
+        void loadGallery(targetUser, true, false, scope);
+      }
       return;
     }
     if (targetUser) {
@@ -1205,6 +1247,8 @@ export function App() {
     activeRarity,
     currency: settings.currency,
     inSeasonOnly: settings.inSeasonOnly,
+    activeTab,
+    playMode,
     isLoading,
     isGalleryLoading,
     hasGallery: Boolean(galleryResult),
@@ -1726,6 +1770,19 @@ export function App() {
                     <button type="button" onClick={() => void handleToggleCurrency()} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
                       <Wallet className="h-3.5 w-3.5 text-slate-400" /> Currency <span className="ml-auto font-semibold">{settings.currency}</span>
                     </button>
+                    {(settings.username || usernameDraft).trim() && (
+                      <button
+                        type="button"
+                        disabled={anyLoading}
+                        onClick={() => {
+                          const targetUser = (settings.username || usernameDraft).trim();
+                          if (targetUser) void loadGallery(targetUser, true, false, "all");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8 disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 text-sky-400" /> Full sync (Pro + Set)
+                      </button>
+                    )}
                     {!isDashboardMode && (
                       <button type="button" onClick={() => void openDashboardTab(activeTab)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
                         <Maximize2 className="h-3.5 w-3.5 text-slate-400" /> Pop out dashboard
@@ -2274,48 +2331,79 @@ export function App() {
             </div>
           )}
 
-        {anyLoading && !isActiveTabInitialLoading && (
-          <div className="glass-pill mb-3 space-y-1.5 rounded-xl border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
-            <div className="flex items-center justify-between gap-2">
-              <div role="status" aria-live="polite" className="flex min-w-0 items-center gap-2">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-300" />
-                <span className="truncate">
-                  {progress?.message ?? "Loading Sorare NBA data..."}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {progress && progress.total > 0 && (
-                  <span className="tabular-nums text-[10.5px] font-semibold text-sky-200">
-                    {Math.min(100, Math.round((progress.completed / progress.total) * 100))}%
+        {anyLoading && !isActiveTabInitialLoading && (() => {
+          const isThrottled = Boolean(
+            progress?.message && /pacing|cooldown|rate limit/i.test(progress.message),
+          );
+          return (
+            <div
+              className={`glass-pill mb-3 space-y-1.5 rounded-xl px-3 py-2 text-xs ${
+                isThrottled
+                  ? "border-amber-400/35 bg-amber-500/12 text-amber-100"
+                  : "border-sky-400/30 bg-sky-500/10 text-sky-100"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div role="status" aria-live="polite" className="flex min-w-0 items-center gap-2">
+                  <Loader2
+                    className={`h-3.5 w-3.5 shrink-0 animate-spin ${
+                      isThrottled ? "text-amber-300" : "text-sky-300"
+                    }`}
+                  />
+                  <span className="truncate">
+                    {progress?.message ?? "Loading Sorare NBA data..."}
                   </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleCancelScan()}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
-                >
-                  <X className="h-3 w-3" />
-                  Cancel
-                </button>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {isThrottled && !settings.sorareApiKey && !settings.cloudSyncUsername && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsInitialTab("account");
+                        setShowSettings(true);
+                      }}
+                      className="shrink-0 cursor-pointer rounded-lg border border-amber-400/45 bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/30"
+                    >
+                      Sign in for 4x speed
+                    </button>
+                  )}
+                  {progress && progress.total > 0 && (
+                    <span
+                      className={`tabular-nums text-[10.5px] font-semibold ${
+                        isThrottled ? "text-amber-200" : "text-sky-200"
+                      }`}
+                    >
+                      {Math.min(100, Math.round((progress.completed / progress.total) * 100))}%
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelScan()}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
+                  >
+                    <X className="h-3 w-3" />
+                    Cancel
+                  </button>
+                </div>
               </div>
+              {progress && progress.total > 0 ? (
+                <progress
+                  className="jam-progress"
+                  data-rarity={progressAccentRarity}
+                  value={Math.min(progress.completed, progress.total)}
+                  max={progress.total}
+                  aria-label="Scan progress"
+                />
+              ) : (
+                <progress
+                  className="jam-progress"
+                  data-rarity={progressAccentRarity}
+                  aria-label="Scan in progress"
+                />
+              )}
             </div>
-            {progress && progress.total > 0 ? (
-              <progress
-                className="jam-progress"
-                data-rarity={progressAccentRarity}
-                value={Math.min(progress.completed, progress.total)}
-                max={progress.total}
-                aria-label="Scan progress"
-              />
-            ) : (
-              <progress
-                className="jam-progress"
-                data-rarity={progressAccentRarity}
-                aria-label="Scan in progress"
-              />
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {error && (
           <div className="mb-3 flex items-start gap-2 rounded-xl border border-rose-400/35 bg-rose-500/10 p-2.5 text-xs text-rose-200">
@@ -2504,6 +2592,9 @@ export function App() {
               customProjectionsRaw={settings.customProjectionsRaw}
               hasUsername={Boolean((settings.username || usernameDraft).trim())}
               isLoading={isGalleryLoading}
+              isSyncing={isGalleryLoading}
+              syncProgressMessage={progress?.message ?? null}
+              galleryUpdateNote={galleryUpdateNote}
               isMarketLoading={isBargainsLoading}
               cutoffReminderEnabled={settings.cutoffReminderEnabled === true}
               onToggleCutoffReminder={(enabled) =>
@@ -2524,13 +2615,16 @@ export function App() {
               onSaveCustomProjections={(raw: string) =>
                 void updateSettings({ customProjectionsRaw: raw })
               }
-              onLoadGallery={(force) =>
+              onLoadGallery={(force) => {
+                const scope =
+                  force && galleryResult ? (playMode === "set" ? "set" : "pro") : "all";
                 void loadGallery(
                   settings.username || usernameDraft,
                   Boolean(force),
                   false,
-                )
-              }
+                  scope,
+                );
+              }}
               onTryDemo={() => {
                 setUsernameDraft("pjampjam");
                 void updateSettings({ username: "pjampjam", usernameLockedByUser: false });

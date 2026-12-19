@@ -247,7 +247,18 @@ function isExtensionPageSender(sender: chrome.runtime.MessageSender): boolean {
 }
 
 const activePorts = new Set<chrome.runtime.Port>();
-let currentScanAbort: AbortController | null = null;
+const activeScanAborts = new Map<string, AbortController>();
+
+function startDomainScan(domain: string): AbortController {
+  const prev = activeScanAborts.get(domain);
+  if (prev) {
+    prev.abort();
+    queue.pruneAborted("Superseded by newer scan");
+  }
+  const controller = new AbortController();
+  activeScanAborts.set(domain, controller);
+  return controller;
+}
 
 function broadcastMessage(payload: Record<string, unknown>): void {
   for (const port of activePorts) {
@@ -385,31 +396,69 @@ async function syncAccountStateFromTabsHelper(): Promise<{
     onOwnedCards: async ({ userSlug, ownedCardSlugs, ownedCardCount }) => {
       const key = userSlug.trim().toLowerCase();
       if (!key) return;
+      const cacheKey = `${GALLERY_CACHE_PREFIX}:${key}`;
+      const cached = await getCached<GalleryResult>(cacheKey).catch(() => null);
+      const cachedKnownSlugs = new Set<string>();
+      if (cached?.value) {
+        for (const c of cached.value.cards) cachedKnownSlugs.add(c.slug.toLowerCase());
+        for (const c of cached.value.commonCards ?? []) cachedKnownSlugs.add(c.slug.toLowerCase());
+      }
       const prevSlugs = lastOwnedCardSlugsByUser.get(key);
       const prevCount = lastOwnedCardCountByUser.get(key);
-      let newlyAcquired = false;
-      if (prevSlugs) {
-        for (const s of ownedCardSlugs) {
-          if (!prevSlugs.has(s)) {
-            newlyAcquired = true;
-            break;
-          }
+
+      // Ignore slugs that are already present in the cached gallery (kills false-positive rescan storms on SW restart or gallery paging).
+      const candidateMissing: string[] = [];
+      for (const s of ownedCardSlugs) {
+        const sl = s.trim().toLowerCase();
+        if (!sl) continue;
+        if (cachedKnownSlugs.size > 0 && cachedKnownSlugs.has(sl)) continue;
+        if (prevSlugs && prevSlugs.has(sl)) continue;
+        if (prevSlugs || cachedKnownSlugs.size > 0) {
+          candidateMissing.push(sl);
         }
+      }
+
+      if (prevSlugs) {
         const merged = new Set(prevSlugs);
         for (const s of ownedCardSlugs) {
-          if (merged.size < 600) merged.add(s);
+          if (merged.size < 1200) merged.add(s.trim().toLowerCase());
         }
         lastOwnedCardSlugsByUser.set(key, merged);
       } else {
-        lastOwnedCardSlugsByUser.set(key, new Set(ownedCardSlugs));
+        const seed = new Set<string>();
+        for (const s of cachedKnownSlugs) {
+          if (seed.size < 1200) seed.add(s);
+        }
+        for (const s of ownedCardSlugs) {
+          if (seed.size < 1200) seed.add(s.trim().toLowerCase());
+        }
+        lastOwnedCardSlugsByUser.set(key, seed);
       }
+
+      let countIncreased = false;
       if (typeof ownedCardCount === "number") {
         if (typeof prevCount === "number" && ownedCardCount > prevCount) {
-          newlyAcquired = true;
+          countIncreased = true;
         }
         lastOwnedCardCountByUser.set(key, ownedCardCount);
       }
-      if (newlyAcquired) {
+
+      if (candidateMissing.length === 0 && !countIncreased) return;
+
+      // Fast path: incrementally hydrate the newly acquired card(s) straight into the cached gallery (<1s, zero full rescan).
+      if (cached?.value && candidateMissing.length > 0) {
+        const hydrated = await hydrateNewCardsIntoCachedGallery(key, candidateMissing, "purchase");
+        if (hydrated) {
+          // Only invalidate Collections cache so Quest counts update; keep the freshly-hydrated gallery intact!
+          await invalidateCacheMatching((k) => {
+            const kl = k.toLowerCase();
+            return kl.startsWith("scan_") && kl.includes(`:${key}:`);
+          });
+          return;
+        }
+      }
+
+      if (countIncreased) {
         await invalidateUserCollectionAndGalleryCache(key);
         broadcastMessage({
           type: "ACCOUNT_ACTIVITY_DETECTED",
@@ -455,10 +504,10 @@ watchAccountStatePages(() => syncAccountStateFromTabsHelper());
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
   if (tier === "api_key") {
-    // Pipeline up to 2 in-flight queries in Fast Mode while still strictly enforcing 45/min & 220ms spacing.
-    queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 2);
+    // Pipeline up to 3 in-flight queries in Fast Mode while strictly enforcing 60/min & 150ms spacing.
+    queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 3);
   } else if (tier === "oauth") {
-    // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 36/min.
+    // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 45/min.
     queue.setLimits(OAUTH_MODE_REQUESTS_PER_MINUTE, OAUTH_MODE_SPACING_MS, 2);
   } else {
     queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
@@ -525,6 +574,9 @@ ensurePortfolioSnapshotAlarm();
 void pruneExpiredCache().catch(() => {});
 
 const GALLERY_CACHE_PREFIX = "gallery_v8";
+const BENCHMARKS_CACHE_PREFIX = "benchmarks_v1";
+const BENCHMARKS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const SCOPED_PRESERVE_MAX_AGE_MS = 60 * 60 * 1000;
 
 async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
   const settings = await loadSettings();
@@ -970,11 +1022,20 @@ function pickTopCollectionsToAutoPrice(
     .slice(0, limit);
 }
 
-function cancelActiveScan(): void {
-  if (currentScanAbort) {
-    currentScanAbort.abort();
-    currentScanAbort = null;
+function cancelActiveScan(domain?: string): void {
+  if (domain) {
+    const existing = activeScanAborts.get(domain);
+    if (existing) {
+      existing.abort();
+      activeScanAborts.delete(domain);
+      queue.pruneAborted("Superseded or cancelled by user");
+    }
+    return;
   }
+  for (const controller of activeScanAborts.values()) {
+    controller.abort();
+  }
+  activeScanAborts.clear();
   queue.clearPending("Superseded or cancelled by user");
 }
 
@@ -1122,9 +1183,7 @@ async function scanUserCollections(
   const settings = await loadSettings();
   await assertNoCooldown();
 
-  cancelActiveScan();
-  const controller = new AbortController();
-  currentScanAbort = controller;
+  const controller = startDomainScan("collections");
   const signal = controller.signal;
 
   broadcastProgress({
@@ -1294,9 +1353,7 @@ async function priceCollectionsBatch(
 
   if (targets.length === 0) return current;
 
-  cancelActiveScan();
-  const controller = new AbortController();
-  currentScanAbort = controller;
+  const controller = startDomainScan("price");
   const signal = controller.signal;
 
   const newMissingMap = { ...current.missingSlotsByCollection };
@@ -1384,10 +1441,8 @@ async function fetchCraftPoolResult(
   await assertNoCooldown();
 
   const isBg = Boolean(options.background);
-  const controller = new AbortController();
+  const controller = isBg ? new AbortController() : startDomainScan("craft");
   if (!isBg) {
-    cancelActiveScan();
-    currentScanAbort = controller;
     broadcastProgress({
       phase: "market",
       completed: 0,
@@ -1815,12 +1870,95 @@ async function recordProProgress(lineups: CurrentLineupEntry[], benchmarks: Lead
   scheduleAutoCloudSync();
 }
 
-const inFlightGalleryByKey = new Map<string, Promise<GalleryResult | null>>();
+type GalleryFetchScope = "all" | "pro" | "set";
+const inFlightGalleryByKey = new Map<
+  string,
+  { scope: GalleryFetchScope; promise: Promise<GalleryResult | null> }
+>();
+
+/**
+ * Incrementally fetches newly acquired card slugs via `anyCards(slugs:)` and merges them
+ * directly into the cached gallery so purchases/crafts/pack pulls appear in <1s without
+ * triggering a full paginated gallery rescan.
+ */
+async function hydrateNewCardsIntoCachedGallery(
+  cleanUser: string,
+  candidateSlugs: string[],
+  reason: "purchase" | "claim" | "craft",
+): Promise<boolean> {
+  const cacheKey = `${GALLERY_CACHE_PREFIX}:${cleanUser}`;
+  const cached = await getCached<GalleryResult>(cacheKey).catch(() => null);
+  if (!cached?.value) return false;
+
+  const known = new Set<string>();
+  for (const c of cached.value.cards) known.add(c.slug.toLowerCase());
+  for (const c of cached.value.commonCards ?? []) known.add(c.slug.toLowerCase());
+
+  const missingSlugs = Array.from(
+    new Set(
+      candidateSlugs
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.length > 0 && !known.has(s)),
+    ),
+  ).slice(0, 20);
+  if (missingSlugs.length === 0) return false;
+
+  let fetched: GalleryCard[] = [];
+  try {
+    fetched = await sorareClient.fetchCardsBySlugs(missingSlugs);
+  } catch {
+    return false;
+  }
+  if (fetched.length === 0) return false;
+
+  const seasonStats = await fetchPlayerSeasonStats().catch(() => ({}));
+  const annotated = await applySealedOverrides(
+    annotateSeasonActivity(fetched, seasonStats),
+    Date.now(),
+  );
+
+  const proMap = new Map(cached.value.cards.map((c) => [c.slug.toLowerCase(), c] as const));
+  const commonMap = new Map(
+    (cached.value.commonCards ?? []).map((c) => [c.slug.toLowerCase(), c] as const),
+  );
+  const addedPlayerNames: string[] = [];
+
+  for (const card of annotated) {
+    const slugLower = card.slug.toLowerCase();
+    const isCommon = card.rarity === "common";
+    if (isCommon) {
+      if (!commonMap.has(slugLower)) addedPlayerNames.push(card.playerName);
+      commonMap.set(slugLower, card);
+    } else {
+      if (!proMap.has(slugLower)) addedPlayerNames.push(card.playerName);
+      proMap.set(slugLower, card);
+    }
+  }
+  if (addedPlayerNames.length === 0) return false;
+
+  const updatedGallery: GalleryResult = {
+    ...cached.value,
+    cards: Array.from(proMap.values()),
+    commonCards: Array.from(commonMap.values()),
+    fetchedAt: Date.now(),
+    fromCache: false,
+  };
+  await setCached(cacheKey, updatedGallery);
+  await syncOverlayLookup(updatedGallery.cards, updatedGallery.commonCards ?? [], updatedGallery.username, true);
+  broadcastMessage({
+    type: "GALLERY_UPDATED",
+    gallery: updatedGallery,
+    addedPlayerNames: Array.from(new Set(addedPlayerNames)).slice(0, 6),
+    reason,
+  });
+  return true;
+}
 
 async function fetchGalleryForLineups(
   username: string,
   forceRefresh = false,
   cacheOnly = false,
+  requestedScope: GalleryFetchScope = "all",
 ): Promise<GalleryResult | null> {
   const cleanUser = username.trim().toLowerCase();
   if (!cleanUser) {
@@ -1860,43 +1998,126 @@ async function fetchGalleryForLineups(
     }
   }
 
-  // Coalesce duplicate concurrent live loads for the same manager (e.g. visibility focus + Refresh click)
+  // Decide effective scope: preserve the other side only when it is cached and < 60 min old.
+  const snapVal = staleFloorSnapshot?.value;
+  const snapAgeMs = snapVal ? Date.now() - snapVal.fetchedAt : Infinity;
+  let effectiveScope: GalleryFetchScope = requestedScope;
+  if (
+    requestedScope === "pro" &&
+    (!snapVal || (snapVal.commonCards ?? []).length === 0 || snapAgeMs > SCOPED_PRESERVE_MAX_AGE_MS)
+  ) {
+    effectiveScope = "all";
+  } else if (
+    requestedScope === "set" &&
+    (!snapVal || snapVal.cards.length === 0 || snapAgeMs > SCOPED_PRESERVE_MAX_AGE_MS)
+  ) {
+    effectiveScope = "all";
+  }
+
+  // Coalesce duplicate concurrent live loads when an in-flight scan already covers the requested scope.
   const existingFlight = inFlightGalleryByKey.get(cacheKey);
-  if (existingFlight && !forceRefresh) {
-    return existingFlight;
+  if (
+    existingFlight &&
+    (existingFlight.scope === "all" || existingFlight.scope === effectiveScope)
+  ) {
+    return existingFlight.promise;
   }
 
   const task = (async (): Promise<GalleryResult | null> => {
     await loadSettings();
     await assertNoCooldown();
 
-    cancelActiveScan();
-    const controller = new AbortController();
-    currentScanAbort = controller;
+    const controller = startDomainScan("gallery");
+
+    const scopeLabel =
+      effectiveScope === "pro"
+        ? "Pro cards"
+        : effectiveScope === "set"
+          ? "Set cards"
+          : "NBA gallery (Pro + Common)";
 
     broadcastProgress({
       phase: "collections",
       completed: 0,
-      total: 2,
-      message: `Loading ${cleanUser}'s NBA gallery (Pro + Common), live cutoffs & ESPN injuries...`,
+      total: effectiveScope === "all" ? 4 : 2,
+      message: `Loading ${cleanUser}'s ${scopeLabel}, live cutoffs & ESPN injuries...`,
     });
+
+    const cachedClosedFixture =
+      snapVal?.fixtures?.find((f) => f.aasmState === "closed") ?? null;
+    const benchmarkCacheKey = cachedClosedFixture
+      ? `${BENCHMARKS_CACHE_PREFIX}:${cachedClosedFixture.slug}:limited`
+      : null;
+    const cachedBmEntry = benchmarkCacheKey
+      ? await getCached<LeaderboardBenchmark[]>(benchmarkCacheKey, BENCHMARKS_CACHE_TTL_MS).catch(
+          () => null,
+        )
+      : null;
 
     // Run independent non-Sorare work (ESPN season stats + local tab readers + persisted ledger) in parallel with Sorare GraphQL.
     const [
-      { cards, commonCards, fixtures, currentLineups, leaderboardBenchmarks },
+      {
+        cards: fetchedProCards,
+        commonCards: fetchedCommonCards,
+        fixtures,
+        currentLineups: fetchedCurrentLineups,
+        leaderboardBenchmarks,
+      },
       domLineups,
       pageLineups,
       seasonStats,
       ,
       persistedLedger,
     ] = await Promise.all([
-      sorareClient.fetchUserGalleryAndFixtures(cleanUser, controller.signal),
+      sorareClient.fetchUserGalleryAndFixtures(cleanUser, controller.signal, {
+        scope: effectiveScope,
+        cachedFixtures: snapVal?.fixtures,
+        cachedBenchmarks: cachedBmEntry?.value ?? snapVal?.leaderboardBenchmarks,
+        cachedClosedFixtureSlug: cachedClosedFixture?.slug ?? null,
+        onProgress: (p) => {
+          if (!controller.signal.aborted) {
+            broadcastProgress({
+              phase: "collections",
+              completed: p.completed,
+              total: p.total,
+              message: p.message,
+            });
+          }
+        },
+      }),
       readStoredDomLineups(),
       syncLineupsFromOpenTabs(cleanUser),
       fetchPlayerSeasonStats().catch(() => ({})),
       syncSealedStatesFromOpenTabs().catch(() => undefined),
       loadWrappedLedger(cleanUser).catch(() => null),
     ]);
+
+    const cards =
+      effectiveScope === "set" && snapVal ? snapVal.cards : fetchedProCards;
+    const commonCards =
+      effectiveScope === "pro" && snapVal ? (snapVal.commonCards ?? []) : fetchedCommonCards;
+    const currentLineups =
+      effectiveScope === "set" && snapVal
+        ? (snapVal.currentLineups ?? [])
+        : fetchedCurrentLineups;
+
+    const freshClosedFixture = fixtures.find((f) => f.aasmState === "closed") ?? null;
+    if (freshClosedFixture && leaderboardBenchmarks.length > 0) {
+      void setCached(
+        `${BENCHMARKS_CACHE_PREFIX}:${freshClosedFixture.slug}:limited`,
+        leaderboardBenchmarks,
+        BENCHMARKS_CACHE_TTL_MS,
+      ).catch(() => {});
+    }
+
+    if (!controller.signal.aborted) {
+      broadcastProgress({
+        phase: "collections",
+        completed: 1,
+        total: 1,
+        message: "Syncing ESPN schedule & injuries...",
+      });
+    }
     // Count ESPN games inside the opened Game Week (cutoff -> end), not a rolling window.
     const openGw = selectOpenGameWeek(fixtures, Date.now());
     const external = await fetchExternalNbaContext(
@@ -2001,9 +2222,10 @@ async function fetchGalleryForLineups(
     return result;
   })();
 
-  inFlightGalleryByKey.set(cacheKey, task);
+  inFlightGalleryByKey.set(cacheKey, { scope: effectiveScope, promise: task });
   const cleanup = () => {
-    if (inFlightGalleryByKey.get(cacheKey) === task) {
+    const cur = inFlightGalleryByKey.get(cacheKey);
+    if (cur && cur.promise === task) {
       inFlightGalleryByKey.delete(cacheKey);
     }
   };
@@ -2351,7 +2573,13 @@ function doesListingMatchRule(
   }
 }
 
+let inFlightWatchlistCheck: Promise<WatchlistAlert[]> | null = null;
+
 async function runWatchlistCheck(forceRefresh = false): Promise<WatchlistAlert[]> {
+  if (inFlightWatchlistCheck) {
+    return inFlightWatchlistCheck;
+  }
+  const run = (async (): Promise<WatchlistAlert[]> => {
   try {
     const settings = await loadSettings();
     const rules = settings.watchlist ?? [];
@@ -2431,6 +2659,13 @@ async function runWatchlistCheck(forceRefresh = false): Promise<WatchlistAlert[]
   } catch {
     return [];
   }
+  })();
+  inFlightWatchlistCheck = run;
+  const clear = () => {
+    if (inFlightWatchlistCheck === run) inFlightWatchlistCheck = null;
+  };
+  run.then(clear, clear);
+  return run;
 }
 
 async function fetchBargainsResult(
@@ -2454,9 +2689,7 @@ async function fetchBargainsResult(
   await loadSettings();
   await assertNoCooldown();
 
-  cancelActiveScan();
-  const controller = new AbortController();
-  currentScanAbort = controller;
+  const controller = startDomainScan("bargains");
 
   broadcastProgress({
     phase: "market",
@@ -2896,10 +3129,13 @@ async function handleMessage(
         if (!msg.cacheOnly) {
           void syncAccountStateFromTabsHelper().catch(() => {});
         }
+        const scope =
+          msg.scope === "pro" || msg.scope === "set" ? msg.scope : "all";
         const result = await fetchGalleryForLineups(
           msg.username,
           msg.forceRefresh,
           msg.cacheOnly,
+          scope,
         );
         if (result && result.cards.length > 0 && result.username) {
           void recordGalleryXpToLedger(result.username, result.cards).catch(() => {});
@@ -2929,9 +3165,7 @@ async function handleMessage(
         }
         await loadSettings();
         await assertNoCooldown();
-        cancelActiveScan();
-        const controller = new AbortController();
-        currentScanAbort = controller;
+        const controller = startDomainScan("price");
 
         broadcastProgress({
           phase: "market",
@@ -3837,12 +4071,21 @@ async function handleMessage(
       }
       case "SORARE_PURCHASE_OR_CLAIM_DETECTED": {
         const current = await loadSettings();
-        await invalidateUserCollectionAndGalleryCache(current.username);
-        void syncAccountStateFromTabsHelper().catch(() => {});
+        const reason = msg.kind === "claim" ? "claim" : "purchase";
+        // Sync Apollo first so newly acquired cards hydrate incrementally (<1s) without wiping the gallery cache.
+        await syncAccountStateFromTabsHelper().catch(() => undefined);
         scheduleEssenceFollowUpSync(1200);
+        // Only invalidate Collections cache and notify Side Panel for a lightweight scoped check.
+        if (current.username) {
+          const clean = current.username.trim().toLowerCase();
+          await invalidateCacheMatching((k) => {
+            const kl = k.toLowerCase();
+            return kl.startsWith("scan_") && (!clean || kl.includes(`:${clean}:`));
+          });
+        }
         broadcastMessage({
           type: "ACCOUNT_ACTIVITY_DETECTED",
-          reason: msg.kind === "claim" ? "claim" : "purchase",
+          reason,
           ts: Date.now(),
         });
         return { ok: true, data: true };

@@ -167,12 +167,14 @@ export function fetchGalleryForLineups(
   username: string,
   forceRefresh = false,
   cacheOnly = false,
+  scope: "all" | "pro" | "set" = "all",
 ): Promise<GalleryResult | null> {
   return sendBackground<GalleryResult | null>({
     type: "FETCH_GALLERY_FOR_LINEUPS",
     username,
     forceRefresh,
     cacheOnly,
+    scope,
   });
 }
 
@@ -321,6 +323,11 @@ export function connectProgressPort(
     reason: "purchase" | "collect_progress" | "claim";
     ts: number;
   }) => void,
+  onGalleryUpdated?: (payload: {
+    gallery: GalleryResult;
+    addedPlayerNames: string[];
+    reason: "purchase" | "claim" | "craft";
+  }) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -343,6 +350,8 @@ export function connectProgressPort(
     alerts?: WatchlistAlert[];
     lineups?: CurrentLineupEntry[];
     snapshot?: PageLineupSnapshot;
+    gallery?: GalleryResult;
+    addedPlayerNames?: string[];
   }) => {
     if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
@@ -401,6 +410,12 @@ export function connectProgressPort(
       onLiveCraftUpdated
     ) {
       onLiveCraftUpdated(msg.payload);
+    } else if (msg.type === "GALLERY_UPDATED" && msg.gallery && onGalleryUpdated) {
+      onGalleryUpdated({
+        gallery: msg.gallery,
+        addedPlayerNames: Array.isArray(msg.addedPlayerNames) ? msg.addedPlayerNames : [],
+        reason: msg.reason === "claim" ? "claim" : "purchase",
+      });
     }
   };
 

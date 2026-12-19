@@ -32,10 +32,10 @@ import {
  * Pure Sorare NBA Energy & Card Level-Up Boost ROI Calculator.
  *
  * Models:
- * 1. Card level progression (grade 0..20), where each +1 level grants +0.5% (+0.005)
- *    to the card's power multiplier (up to +10% at level 20).
- * 2. Convex Energy / XP cost curve across levels 0->20, where early levels (0->5) are
- *    cheap and high-leverage while late levels (15->20) require heavy Energy investment.
+ * 1. Card level progression (grade 0..10), where each +1 level grants +1% (+0.01)
+ *    to the card's power multiplier (up to +10% at level 10).
+ * 2. Convex Energy / XP cost curve across levels 0->10, where early levels (0->3) are
+ *    cheap and high-leverage while late levels (7->10) require heavy Energy investment.
  * 3. Lineup cutoff impact (+Delta Reward %, +Delta Cash %, +Delta Podium %) and
  *    payout EV gain (+$ EV, +Essence EV, efficiency per 100 Energy spent) based on how
  *    close the lineup sits to competition cut lines and the starter's base projection.
@@ -43,9 +43,11 @@ import {
  *    pool across rostered starters to maximize total expected value.
  */
 
-export const MAX_CARD_LEVEL = 20;
-export const XP_BONUS_PER_LEVEL = 0.005;
-export const CARD_LEVEL_MILESTONES: readonly number[] = [5, 10, 15, 20];
+export const MAX_CARD_LEVEL = 10;
+export const XP_BONUS_PER_LEVEL = 0.01;
+export const CARD_LEVEL_MILESTONES: readonly number[] = [3, 5, 10];
+/** Sanity ceiling for a Sorare NBA XP boost cooldown (real range is 1d up to ~4w). */
+export const MAX_BOOST_COOLDOWN_MS = 35 * 24 * 3_600_000;
 
 /**
  * XP cost required to advance a Pro card by 1 level from `grade = index` to `index + 1`.
@@ -62,16 +64,6 @@ export const LEVEL_UP_ENERGY_COST_BY_GRADE: readonly number[] = [
   2900, // 7 -> 8
   3600, // 8 -> 9
   4400, // 9 -> 10
-  5300, // 10 -> 11
-  6300, // 11 -> 12
-  7400, // 12 -> 13
-  8600, // 13 -> 14
-  10000, // 14 -> 15
-  11500, // 15 -> 16
-  13200, // 16 -> 17
-  15000, // 17 -> 18
-  17000, // 18 -> 19
-  19500, // 19 -> 20
 ];
 
 export type EnergyBoostStepMode =
@@ -243,7 +235,33 @@ export function clampCardLevel(grade: number | null | undefined): number {
   return Math.max(0, Math.min(MAX_CARD_LEVEL, Math.round(grade)));
 }
 
-/** Energy cost for the single step `currentGrade -> currentGrade + 1` (0 when already >= 20). */
+/** True only when a boost cooldown expiry is in the future and within Sorare NBA's plausible max window (35d). */
+export function isValidBoostCooldownExpiry(
+  expiresAtMs: number | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (typeof expiresAtMs !== "number" || !Number.isFinite(expiresAtMs)) return false;
+  const remaining = expiresAtMs - nowMs;
+  return remaining > 0 && remaining <= MAX_BOOST_COOLDOWN_MS;
+}
+
+/** Dynamically formats a valid remaining XP boost cooldown duration (`Xd Yh`, `Xh Ym`, or `Xm`). */
+export function formatBoostCooldownRemaining(
+  expiresAtMs: number | null | undefined,
+  nowMs = Date.now(),
+): string | null {
+  if (!isValidBoostCooldownExpiry(expiresAtMs, nowMs)) return null;
+  const remainingMs = Math.max(60_000, (expiresAtMs as number) - nowMs);
+  const totalMins = Math.ceil(remainingMs / 60_000);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  return `${mins}m`;
+}
+
+/** Energy cost for the single step `currentGrade -> currentGrade + 1` (0 when already >= 10). */
 export function energyCostForNextLevel(currentGrade: number | null | undefined): number {
   const g = clampCardLevel(currentGrade);
   if (g >= MAX_CARD_LEVEL) return 0;
@@ -323,7 +341,7 @@ export function maxReachableLevelForBudget(
   };
 }
 
-/** Next 5-level milestone (5, 10, 15, 20) strictly above `currentGrade`. */
+/** Next level milestone (3, 5, 10) strictly above `currentGrade`. */
 export function nextMilestoneLevel(currentGrade: number | null | undefined): number {
   const g = clampCardLevel(currentGrade);
   for (const m of CARD_LEVEL_MILESTONES) {
@@ -429,8 +447,8 @@ export function resolveTargetLevelForStep(
  * Computes the pre-power base score and projected score gain from leveling up a slot card.
  *
  * In Sorare NBA, `slotScore = rawPrePowerSlotScore * powerMultiplier`.
- * Adding `levelsGained` levels adds `levelsGained * 0.005` to `powerMultiplier`,
- * which increases the card's slot projection by `rawPrePowerSlotScore * (levelsGained * 0.005)`.
+ * Adding `levelsGained` levels adds `levelsGained * 0.01` to `powerMultiplier`,
+ * which increases the card's slot projection by `rawPrePowerSlotScore * (levelsGained * 0.01)`.
  */
 export function computeSlotLevelBoostGain(input: {
   currentSlotScore: number;
@@ -661,8 +679,8 @@ function classifyBoostVerdict(args: {
   if (args.currentGrade >= MAX_CARD_LEVEL) {
     return {
       verdict: "max_level",
-      badgeLabel: "Max Lv 20",
-      reason: "Already at maximum card level (Lv 20, +10% XP power bonus).",
+      badgeLabel: "Max Lv 10",
+      reason: "Already at maximum card level (Lv 10, +10% XP power bonus).",
     };
   }
 
@@ -707,7 +725,7 @@ function classifyBoostVerdict(args: {
   }
 
   // Expensive high-level card with poor return per 100 XP
-  if (args.currentGrade >= 14 && args.evPer100Energy < 0.08 && args.ptsPer100Energy < 0.04) {
+  if (args.currentGrade >= 8 && args.evPer100Energy < 0.08 && args.ptsPer100Energy < 0.04) {
     return {
       verdict: "save_energy",
       badgeLabel: "Save XP",
@@ -767,12 +785,12 @@ export function evaluateSlotEnergyBoost(
       ? Math.floor(options.availableEnergy)
       : null;
 
+  const nowMs = Date.now();
   const liveStep = liveXpNeededForNextLevel(slot.card);
-  const onCooldown =
-    typeof slot.card.boostCooldownUntilMs === "number" &&
-    Number.isFinite(slot.card.boostCooldownUntilMs) &&
-    slot.card.boostCooldownUntilMs > Date.now();
-  const cooldownLabel = onCooldown ? (slot.card.boostCooldownLabel ?? "Cooldown") : null;
+  const onCooldown = isValidBoostCooldownExpiry(slot.card.boostCooldownUntilMs, nowMs);
+  const cooldownLabel = onCooldown
+    ? (formatBoostCooldownRemaining(slot.card.boostCooldownUntilMs, nowMs) ?? "Cooldown")
+    : null;
   const step = resolveTargetLevelForStep(
     slot.card.grade,
     stepMode,
@@ -1059,11 +1077,7 @@ export function allocateEnergyBudgetPlan(
       seenCardSlugs.add(slot.card.slug);
       const g = clampCardLevel(slot.card.grade);
       if (g >= MAX_CARD_LEVEL) continue;
-      if (
-        typeof slot.card.boostCooldownUntilMs === "number" &&
-        Number.isFinite(slot.card.boostCooldownUntilMs) &&
-        slot.card.boostCooldownUntilMs > Date.now()
-      ) {
+      if (isValidBoostCooldownExpiry(slot.card.boostCooldownUntilMs)) {
         continue;
       }
       if (slot.injuryStatus === "OUT" || slot.gamesInSlate === 0 || slot.slotScore <= 0) continue;

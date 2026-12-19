@@ -361,7 +361,7 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
         parseTs(entity.levelUpCooldownUntil) ??
         parseTs(entity.boostCooldownEndAt) ??
         parseTs(entity.xpBoostCooldownUntil);
-      if (slug && cooldownTs !== null && cooldownTs > now) {
+      if (slug && cooldownTs !== null && cooldownTs > now && cooldownTs <= now + 35 * 86_400_000) {
         cooldownsBySlug.set(slug, {
           cardSlug: slug,
           expiresAtMs: cooldownTs,

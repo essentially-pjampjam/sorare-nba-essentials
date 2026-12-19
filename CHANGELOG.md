@@ -2,6 +2,13 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp5 (2026-12-20)
+
+Fixed & Improved:
+- **XP Boost Math & Card Cooldown Detection (`energyBoostMath.ts`, `sorareDomParser.ts`, `sorareDetector.ts`, `cardStateScanner.ts`, `accountStateScanner.ts`, `EnergyBoostAdvisorCard.tsx`):** aligns level progression to Sorare NBA's real **+1% per level up to Lv 10** (+10% max, milestones Lv 3 / 5 / 10); fixes concatenated balance/timer bugs (`09723h 59m`, `12523h 59m`, `3826d 23h`) with strict leaf-pill anchored parsing and a 35-day ceiling; auto-purges corrupted stored cooldowns on read/write and formats live remaining time; extracts exact card-page `Balance: 1,097` XP over rounded sidebar `1.1K`.
+- **Faster Scoped Scanning & Incremental New-Card Hydration (`constants.ts`, `sorareClient.ts`, `background/index.ts`, `api.ts`, `App.tsx`):** adds `fetchCardsBySlugs` (`anyCards(slugs:)`) to merge newly bought, crafted, or claimed cards straight into the cached gallery in <1s without wiping the cache; eliminates false-positive `onOwnedCards` rescan storms; splits `currentScanAbort` into per-domain AbortControllers; caches closed-GW benchmarks for 6 hours; omits `config`/`so5` on page 2+ and Pro-only fields on Common pages (larger public page size 12); supports scoped `pro` / `set` refreshes (plus `Full sync (Pro + Set)` in header menu); raises safe authenticated limits (`OAuth 45/min @ 220ms`, `APIKEY 60/min @ 150ms, concurrency 3`).
+- **Stable Lineups & Visual Sync / Rebuild Indicators (`App.tsx`, `LineupsTab.tsx`):** deduplicates unchanged DOM/page lineup polls and increases `ACCOUNT_ACTIVITY_DETECTED` debounce to `15s` so lineups stop shifting silently; adds live in-tab sync banners, emerald `"Added <Player> - lineups updated"` pills, amber throttle/cooldown progress bars with a 1-click sign-in shortcut, subtle dimming during refresh/rebuild, and animated spinning `"Rebuilding..."` + confirmation notices on both Set `Rebuild` and Pro `Auto-Build` buttons.
+
 ## 3.1.2-exp4 (2026-12-13)
 
 Fixed:

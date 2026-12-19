@@ -3323,3 +3323,69 @@ export function detectAdventCooldownFromElements(
   }
   return null;
 }
+
+export const MAX_BOOST_COOLDOWN_MS = 35 * 24 * 3_600_000;
+
+/**
+ * Strictly parses a standalone Sorare NBA XP boost cooldown label such as "23h 59m",
+ * "6d 23h", "14d", or "45m". Rejects concatenated balance strings like "09723h 59m"
+ * or "Balance: 1,09723h 59m" and out-of-range durations (>35 days).
+ */
+export function parseStrictBoostCooldownLabel(
+  raw: string,
+): { label: string; durationMs: number } | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/[\u00a0\u202f\s]+/g, " ").trim();
+  if (!clean || clean.length > 20 || clean.includes(",")) return null;
+  const m = clean.match(
+    /^(?:(\d{1,2})\s*d(?:\s+(\d{1,2})\s*h)?(?:\s+(\d{1,2})\s*m)?|(\d{1,2})\s*h(?:\s+(\d{1,2})\s*m)?|(\d{1,2})\s*m(?:\s+(\d{1,2})\s*s)?)$/i,
+  );
+  if (!m) return null;
+
+  let days = 0;
+  let hours = 0;
+  let mins = 0;
+  let secs = 0;
+  if (m[1] !== undefined) {
+    days = Number(m[1]);
+    hours = m[2] !== undefined ? Number(m[2]) : 0;
+    mins = m[3] !== undefined ? Number(m[3]) : 0;
+    if (days > 35 || hours > 23 || mins > 59) return null;
+  } else if (m[4] !== undefined) {
+    hours = Number(m[4]);
+    mins = m[5] !== undefined ? Number(m[5]) : 0;
+    if (hours > 72 || mins > 59) return null;
+  } else if (m[6] !== undefined) {
+    mins = Number(m[6]);
+    secs = m[7] !== undefined ? Number(m[7]) : 0;
+    if (mins > 59 || secs > 59) return null;
+  }
+
+  const durationMs =
+    days * 86_400_000 + hours * 3_600_000 + mins * 60_000 + secs * 1000;
+  if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > MAX_BOOST_COOLDOWN_MS) {
+    return null;
+  }
+
+  let label: string;
+  if (days > 0) label = hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  else if (hours > 0) label = mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  else label = `${mins}m`;
+
+  return { label, durationMs };
+}
+
+/**
+ * Extracts an exact XP Reserve integer from a card-page pill like "Balance: 1,097"
+ * (beats rounded sidebar displays like "1.1K").
+ */
+export function parseCardPageBalanceText(raw: string): number | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/[\u00a0\u202f\s]+/g, " ").trim();
+  const match = clean.match(/^balance\s*:\s*([\d,]+)$/i);
+  if (!match) return null;
+  const digits = match[1].replace(/,/g, "");
+  if (!/^\d{1,6}$/.test(digits)) return null;
+  const val = Number(digits);
+  return Number.isFinite(val) && val >= 0 && val <= 250_000 ? Math.round(val) : null;
+}

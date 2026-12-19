@@ -13,6 +13,7 @@ import {
   Flame,
   ImageDown,
   Info,
+  Loader2,
   Lock,
   RefreshCw,
   Send,
@@ -157,6 +158,9 @@ interface LineupsTabProps {
   customProjectionsRaw: string;
   hasUsername: boolean;
   isLoading: boolean;
+  isSyncing?: boolean;
+  syncProgressMessage?: string | null;
+  galleryUpdateNote?: string | null;
   isMarketLoading?: boolean;
   onUpdateProjectionSource: (source: ProjectionSource) => void;
   onSaveCustomProjections: (raw: string) => void;
@@ -270,6 +274,9 @@ export function LineupsTab({
   customProjectionsRaw,
   hasUsername,
   isLoading,
+  isSyncing = false,
+  syncProgressMessage = null,
+  galleryUpdateNote = null,
   isMarketLoading = false,
   onUpdateProjectionSource,
   onSaveCustomProjections,
@@ -373,7 +380,11 @@ export function LineupsTab({
   );
   const [buildSeed, setBuildSeed] = useState(0);
   const [rebuildNotice, setRebuildNotice] = useState<string | null>(null);
+  const [isRebuildingPro, setIsRebuildingPro] = useState(false);
+  const [setModeRebuildNotice, setSetModeRebuildNotice] = useState<string | null>(null);
+  const [isRebuildingSet, setIsRebuildingSet] = useState(false);
   const lineupsResultRef = useRef<HTMLDivElement>(null);
+  const setTeamsResultRef = useRef<HTMLDivElement>(null);
   const [budgetCents, setBudgetCents] = useState<number>(1000);
   const [includeOwnedInBudget, setIncludeOwnedInBudget] = useState<boolean>(true);
   const [includeArenaInPlan, setIncludeArenaInPlan] = useState<boolean>(true);
@@ -1291,6 +1302,27 @@ export function LineupsTab({
 
   return (
     <div className="space-y-3">
+      {isSyncing && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] font-medium text-sky-100"
+        >
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-300" />
+          <span className="truncate">
+            {syncProgressMessage ?? "Updating gallery & lineups..."}
+          </span>
+        </div>
+      )}
+      {!isSyncing && galleryUpdateNote && (
+        <div
+          role="status"
+          className="flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[10.5px] font-semibold text-emerald-200"
+        >
+          <Check className="h-3 w-3 shrink-0 text-emerald-300" />
+          <span className="truncate">{galleryUpdateNote}</span>
+        </div>
+      )}
       <StatusStrip
         gallery={gallery}
         mode={arenaMode}
@@ -2703,15 +2735,55 @@ export function LineupsTab({
 
             <button
               type="button"
-              onClick={() => setBuildSeed((s) => s + 1)}
-              className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm"
+              disabled={isRebuildingSet}
+              onClick={() => {
+                setIsRebuildingSet(true);
+                window.setTimeout(() => {
+                  setBuildSeed((s) => s + 1);
+                  const modeLabel =
+                    setBuildMode === "solo"
+                      ? `${effectiveSetTeams} Solo Team${effectiveSetTeams === 1 ? "" : "s"}`
+                      : "Squad Team";
+                  const topPts =
+                    setBuildMode === "solo"
+                      ? setAutoBuilt?.soloTeams[0]?.projectedTotal
+                      : setAutoBuilt?.squadTeamSummaries[0]?.projectedTotal;
+                  setSetModeRebuildNotice(
+                    topPts != null
+                      ? `Rebuilt ${modeLabel} · ${commonPool.length} eligible Set cards · #1 ${topPts.toFixed(1)} pts`
+                      : `Checked ${modeLabel} · ${commonPool.length} eligible Set cards`,
+                  );
+                  setIsRebuildingSet(false);
+                  setTeamsResultRef.current?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                  });
+                  window.setTimeout(() => setSetModeRebuildNotice(null), 2800);
+                }, 140);
+              }}
+              className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm transition active:scale-[0.99] disabled:opacity-70"
             >
-              <Wand2 className="h-3.5 w-3.5" />
-              Rebuild {effectiveSetTeams}{" "}
-              {setBuildMode === "solo"
-                ? `Solo Team${effectiveSetTeams === 1 ? "" : "s"} (5 cards, 16★)`
-                : "Squad Team (5 cards, 16★)"}
+              {isRebuildingSet ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" />
+              )}
+              {isRebuildingSet
+                ? "Rebuilding..."
+                : `Rebuild ${effectiveSetTeams} ${
+                    setBuildMode === "solo"
+                      ? `Solo Team${effectiveSetTeams === 1 ? "" : "s"} (5 cards, 16★)`
+                      : "Squad Team (5 cards, 16★)"
+                  }`}
             </button>
+            {setModeRebuildNotice && (
+              <div
+                role="status"
+                className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[10.5px] font-semibold text-emerald-200"
+              >
+                {setModeRebuildNotice}
+              </div>
+            )}
 
             {/* Saved Set Roster Presets */}
             {savedRosters.some((p) => /^Set\s/i.test(p.formatLabel)) && (
@@ -2764,7 +2836,10 @@ export function LineupsTab({
 
             {/* SOLO MODE TEAM CARDS */}
             {setAutoBuilt && setBuildMode === "solo" && (
-              <div className="space-y-2.5">
+              <div
+                ref={setTeamsResultRef}
+                className={`space-y-2.5 transition-opacity ${isSyncing || isRebuildingSet ? "opacity-75" : ""}`}
+              >
                 {setAutoBuilt.soloTeams.length === 0 && (
                   <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
                     Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;All days (GW)&quot;, or clearing Lock/Exclude filters.
@@ -3862,26 +3937,35 @@ export function LineupsTab({
 
         <button
           type="button"
+          disabled={isRebuildingPro}
           onClick={() => {
-            setBuildSeed((s) => s + 1);
-            const fmtName =
-              FORMAT_OPTIONS.find((f) => f.id === format)?.label ?? format;
-            const count = built?.lineups.length ?? 0;
-            setRebuildNotice(
-              count > 0
-                ? `Rebuilt top ${count} ${fmtName} lineup${count > 1 ? "s" : ""} below`
-                : `Checked ${fmtName} pool - adjust filters above`,
-            );
-            lineupsResultRef.current?.scrollIntoView({
-              behavior: "smooth",
-              block: "nearest",
-            });
-            window.setTimeout(() => setRebuildNotice(null), 2600);
+            setIsRebuildingPro(true);
+            window.setTimeout(() => {
+              setBuildSeed((s) => s + 1);
+              const fmtName =
+                FORMAT_OPTIONS.find((f) => f.id === format)?.label ?? format;
+              const count = built?.lineups.length ?? 0;
+              setRebuildNotice(
+                count > 0
+                  ? `Rebuilt top ${count} ${fmtName} lineup${count > 1 ? "s" : ""} below`
+                  : `Checked ${fmtName} pool - adjust filters above`,
+              );
+              setIsRebuildingPro(false);
+              lineupsResultRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "nearest",
+              });
+              window.setTimeout(() => setRebuildNotice(null), 2600);
+            }, 140);
           }}
-          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm transition active:scale-[0.99]"
+          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm transition active:scale-[0.99] disabled:opacity-70"
         >
-          <Wand2 className="h-3.5 w-3.5" />
-          Auto-Build Best Pro Lineups
+          {isRebuildingPro ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Wand2 className="h-3.5 w-3.5" />
+          )}
+          {isRebuildingPro ? "Rebuilding..." : "Auto-Build Best Pro Lineups"}
         </button>
         {rebuildNotice && (
           <div className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[10.5px] font-semibold text-emerald-200">
@@ -3903,7 +3987,10 @@ export function LineupsTab({
       />
 
       {/* Suggested Top Pro Lineups */}
-      <div ref={lineupsResultRef} className="space-y-3">
+      <div
+        ref={lineupsResultRef}
+        className={`space-y-3 transition-opacity ${isSyncing || isRebuildingPro ? "opacity-75" : ""}`}
+      >
       {built && built.lineups.length > 0 && (
         <div className="px-1 text-[10px] text-slate-400">
           <div className="flex flex-wrap items-center gap-1">

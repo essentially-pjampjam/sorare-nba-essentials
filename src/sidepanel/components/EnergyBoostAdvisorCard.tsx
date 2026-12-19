@@ -8,6 +8,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   evaluateLineupEnergyBoosts,
+  formatBoostCooldownRemaining,
+  isValidBoostCooldownExpiry,
   type EnergyBoostLineupContext,
   type EnergyBoostRecommendation,
   type EnergyBoostStepMode,
@@ -33,13 +35,13 @@ const STEP_MODE_OPTIONS: Array<{
   label: string;
   hint: string;
 }> = [
-  { id: "plus_1", label: "+1 Lvl", hint: "Next single level (+0.5% card score)" },
-  { id: "plus_3", label: "+3 Lvls", hint: "3-level boost (+1.5% card score)" },
-  { id: "plus_5", label: "+5 Lvls", hint: "5-level boost (+2.5% card score)" },
+  { id: "plus_1", label: "+1 Lvl", hint: "Next single level (+1% card score)" },
+  { id: "plus_3", label: "+3 Lvls", hint: "3-level boost (+3% card score)" },
+  { id: "plus_5", label: "+5 Lvls", hint: "5-level boost (+5% card score)" },
   {
     id: "next_milestone",
     label: "Milestone",
-    hint: "Boost to next 5-level milestone (Lv 5 / 10 / 15 / 20)",
+    hint: "Boost to next level milestone (Lv 3 / 5 / 10)",
   },
   {
     id: "within_budget",
@@ -378,7 +380,12 @@ export function EnergyBoostAdvisorCard({
   const activeCooldownCards = useMemo(() => {
     const now = Date.now();
     return allOwnedCards
-      .filter((c) => typeof c.boostCooldownUntilMs === "number" && c.boostCooldownUntilMs > now)
+      .filter((c) => isValidBoostCooldownExpiry(c.boostCooldownUntilMs, now))
+      .map((c) => ({
+        slug: c.slug,
+        playerName: c.playerName,
+        label: formatBoostCooldownRemaining(c.boostCooldownUntilMs, now) ?? "Cooldown",
+      }))
       .slice(0, 8);
   }, [allOwnedCards]);
 
@@ -432,7 +439,7 @@ export function EnergyBoostAdvisorCard({
                 >
                   {c.playerName}:{" "}
                   <strong className="text-amber-300">
-                    {c.boostCooldownLabel || "Cooldown"}
+                    {c.label}
                   </strong>
                 </span>
               ))}

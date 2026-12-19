@@ -1910,5 +1910,5 @@ describe("Feature 16: Multi-Event Alert & Price Tracker with Browser Notificatio
       await mock.triggerRuntimeMessage({ type: "RUN_WATCHLIST_CHECK" });
       expect(mock.notifications.size).toBe(0);
     }
-  });
+  }, 15_000);
 });

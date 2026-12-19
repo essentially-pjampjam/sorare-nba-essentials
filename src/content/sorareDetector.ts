@@ -36,8 +36,10 @@ import {
   isValidContentCardSlug,
   normalizeNameForMatch,
   normalizeSkinEditionToken,
+  parseCardPageBalanceText,
   parseCollectQuestRowText,
   parseEssenceDisplayText,
+  parseStrictBoostCooldownLabel,
   parseWalletButtonText,
   parseXpOrEnergyDisplayText,
   pickCardClickTarget,
@@ -537,6 +539,31 @@ import type {
       }
     }
 
+    // Exact card-page XP reserve pill ("Balance: 1,097") overrides rounded sidebar displays like "1.1K".
+    if (isCardDetailLocation(window.location.pathname, window.location.search)) {
+      const balanceRoots = document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], main');
+      for (const root of balanceRoots) {
+        const pills = root.querySelectorAll<HTMLElement>("button, div, span, p");
+        for (const el of pills) {
+          if (el.children.length > 2) continue;
+          const raw = (el.textContent || "").replace(/[\u00a0\u202f\s]+/g, " ").trim();
+          if (!raw || raw.length > 32) continue;
+          const exactBalance = parseCardPageBalanceText(raw);
+          if (exactBalance === null) continue;
+          const ctxTxt = (
+            el.parentElement?.parentElement?.textContent ||
+            el.parentElement?.textContent ||
+            ""
+          ).toLowerCase();
+          if (/(level|xp|boost|cooldown|balance)/i.test(ctxTxt)) {
+            recordEnergyParsed({ value: exactBalance, isApproximate: false });
+            break;
+          }
+        }
+        if (energyAmount !== null && !energyApproximate) break;
+      }
+    }
+
     if (energyAmount === null || energyApproximate) {
       const energyNodes = document.querySelectorAll<HTMLElement>(
         'a[href*="/energy" i], a[href*="/xp" i], [aria-label*="energy" i], [aria-label*="xp" i], [data-testid*="energy" i], [data-testid*="xp" i], [title*="energy" i], [title*="xp" i]',
@@ -588,17 +615,6 @@ import type {
     };
   }
 
-  function parseCooldownMsFromLabel(label: string): number {
-    let totalMs = 0;
-    const d = label.match(/(\d+)\s*d/i);
-    const h = label.match(/(\d+)\s*h/i);
-    const m = label.match(/(\d+)\s*m/i);
-    if (d) totalMs += Number(d[1]) * 86_400_000;
-    if (h) totalMs += Number(h[1]) * 3_600_000;
-    if (m) totalMs += Number(m[1]) * 60_000;
-    return totalMs;
-  }
-
   function detectCardBoostCooldownFromDom(): {
     cardSlug: string;
     cooldownLabel: string;
@@ -618,23 +634,33 @@ import type {
     const searchContainers = roots.length > 0 ? roots : [document.body];
     for (const root of searchContainers) {
       if (!root) continue;
-      const candidates = root.querySelectorAll<HTMLElement>("span, div, p");
+      const candidates = root.querySelectorAll<HTMLElement>("span, div, p, button");
       for (const el of candidates) {
-        if (el.children.length > 2) continue;
-        const txt = (el.textContent || "").trim();
-        if (!txt || txt.length > 24) continue;
-        const match = txt.match(/(\d+\s*d(?:\s+\d+\s*h)?|\d+\s*h(?:\s+\d+\s*m)?|\d+\s*m)/i);
-        if (!match) continue;
+        // Only inspect leaf pills (or icon + text pills) so sibling "Balance: 1,097" never concatenates into the timer.
+        if (el.children.length > 1) continue;
+        if (el.children.length === 1 && !/^(svg|i|img)$/i.test(el.children[0].tagName)) continue;
+        const txt = (el.textContent || "").replace(/[\u00a0\u202f\s]+/g, " ").trim();
+        if (!txt || txt.length > 20 || txt.includes(",")) continue;
+        const parsed = parseStrictBoostCooldownLabel(txt);
+        if (!parsed) continue;
         const parentTxt = (
           el.parentElement?.parentElement?.textContent ||
           el.parentElement?.textContent ||
           ""
         ).toLowerCase();
         if (
+          /\b(?:advent|holiday\s*calendar|gw\s*\d+|cutoff|daily\s*reset|starter\s*pack|bronze\s*pack|wntr\s*shuffle)\b/i.test(
+            parentTxt,
+          )
+        ) {
+          continue;
+        }
+        if (
           !parentTxt.includes("xp") &&
           !parentTxt.includes("level") &&
           !parentTxt.includes("boost") &&
-          !parentTxt.includes("cooldown")
+          !parentTxt.includes("cooldown") &&
+          !parentTxt.includes("balance")
         ) {
           continue;
         }
@@ -644,14 +670,11 @@ import type {
           stampedParent?.getAttribute("data-card-slug")?.trim().toLowerCase() ||
           routeCardSlug;
         if (!resolvedSlug) continue;
-        const ms = parseCooldownMsFromLabel(match[1]);
-        if (ms > 0) {
-          return {
-            cardSlug: resolvedSlug,
-            cooldownLabel: match[1].replace(/\s+/g, " "),
-            expiresAtMs: Date.now() + ms,
-          };
-        }
+        return {
+          cardSlug: resolvedSlug,
+          cooldownLabel: parsed.label,
+          expiresAtMs: Date.now() + parsed.durationMs,
+        };
       }
     }
     return null;

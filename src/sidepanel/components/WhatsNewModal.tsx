@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp5",
+    title: "v3.1.2-exp5: Accurate +1%/Lvl XP Math, Clean Cooldowns, Instant New Cards & Faster Scans",
+    items: [
+      "Fixed XP Boost math to match Sorare NBA's real +1% per level up to Lv 10 (+10% max, milestones Lv 3/5/10), eliminated corrupted cooldowns like 09723h 59m (auto-purges existing bad entries), and reads exact card-page Balance XP.",
+      "New cards bought, crafted, or claimed now hydrate directly into your cached gallery in under 1 second via anyCards(slugs:) instead of forcing a full rescan.",
+      "Faster scoped Pro/Set gallery refreshes with live card-count progress, per-domain scan aborts, 6-hour benchmark caching, and clearer Rebuilding / Syncing visual feedback across Lineups.",
+    ],
+  },
+  {
     version: "3.1.2-exp4",
     title: "v3.1.2-exp4: Apply Window Top-Layer Fix & Honest Submitted Matching",
     items: [
