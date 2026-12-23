@@ -670,7 +670,7 @@ export interface GalleryCard {
    * be last season's), null / undefined = unknown.
    */
   seasonGamesPlayed?: number | null;
-  /** Season average NBA minutes per game (ESPN season stats), used for minutes reliability & variance. */
+  /** Expected NBA minutes (ESPN: last 3 games and season average), used for minutes reliability & variance. */
   avgMinutes?: number | null;
   teamName: string | null;
   teamSlug: string | null;
@@ -855,6 +855,7 @@ export interface DailyPickerWindow {
 /** ESPN season averages (statistics/byathlete). */
 export interface PlayerSeasonStats {
   avgRebounds: number;
+  /** Expected minutes: last 3 games and season average (`expectedMinutes`). */
   avgMinutes: number;
   avgPoints: number;
   gamesPlayed: number;
@@ -1125,7 +1126,7 @@ export interface BargainListing {
   sealingPoints?: number | null;
   /** Live NBA games played this season (ESPN feed). `0` marks hiatus/retired/inactive players with stale L10. */
   seasonGamesPlayed?: number | null;
-  /** Season-average minutes per game from ESPN stats. */
+  /** Expected minutes from ESPN (last 3 games and season average). */
   avgMinutes?: number | null;
   /** Live ESPN injury status for the player. */
   injuryStatus?: InjuryStatus;

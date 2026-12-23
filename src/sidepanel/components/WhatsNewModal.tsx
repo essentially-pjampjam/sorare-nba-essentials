@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.3",
+    title: "v3.1.3: Minutes follow a player's current role",
+    items: [
+      "Players who just became starters no longer show as Bench or lose points for it. Players who lost their spot are lowered sooner.",
+      "Minutes now come from the last 3 games and the season average together.",
+    ],
+  },
+  {
     version: "3.1.2",
     title: "v3.1.2: Swap advice, live Sorare rules and a cleaner look",
     items: [

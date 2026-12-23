@@ -196,8 +196,8 @@ export function LineupCardStrip({
                         }
                         title={
                           card.avgMinutes < 20
-                            ? `Bench role (${Math.round(card.avgMinutes)} min/game)`
-                            : `Season average ${Math.round(card.avgMinutes)} min/game`
+                            ? `Bench role: about ${Math.round(card.avgMinutes)} minutes expected`
+                            : `About ${Math.round(card.avgMinutes)} minutes expected (last 3 games and season average)`
                         }
                       >
                         {card.avgMinutes < 20 ? "Bench" : `${Math.round(card.avgMinutes)}m`}
