@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAllCache, getCached, pruneExpiredCache, setCached } from "./cache";
+import { clearAllCache, getCached, invalidateCacheMatching, pruneExpiredCache, setCached } from "./cache";
 
 function installMockStorage(options?: { maxEntries?: number }) {
   const store = new Map<string, unknown>();
@@ -155,5 +155,20 @@ describe("cache quota recovery and expiration", () => {
     await clearAllCache();
     expect(store.has("jamassist_cache:b")).toBe(false);
     expect(store.has("jamassist_settings_v1")).toBe(true);
+  });
+
+  it("invalidateCacheMatching selectively drops matching scan/gallery keys only", async () => {
+    const { store } = installMockStorage();
+    await setCached("scan_v5:pjampjam:limited:EUR:inseason", { ok: true }, 60_000);
+    await setCached("gallery_v8:pjampjam", { ok: true }, 60_000);
+    await setCached("bargains_v3:limited:EUR", { ok: true }, 60_000);
+
+    const removed = await invalidateCacheMatching(
+      (k) => k.includes(":pjampjam") && (k.startsWith("scan_") || k.startsWith("gallery_")),
+    );
+    expect(removed).toBe(2);
+    expect(store.has("jamassist_cache:scan_v5:pjampjam:limited:EUR:inseason")).toBe(false);
+    expect(store.has("jamassist_cache:gallery_v8:pjampjam")).toBe(false);
+    expect(store.has("jamassist_cache:bargains_v3:limited:EUR")).toBe(true);
   });
 });

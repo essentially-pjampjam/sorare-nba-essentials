@@ -1,3 +1,4 @@
+import { mergeAdventStatus } from "../calculators/adventMath";
 import type {
   AdventCalendarStatus,
   CardRarity,
@@ -18,7 +19,9 @@ export interface PageAccountStateSnapshot {
   xpReserveByRarity: Partial<Record<Rarity, number>>;
   marketCredits: MarketCreditEntry[];
   cooldowns: Array<{ cardSlug: string; cooldownLabel: string; expiresAtMs: number }>;
-  advent: AdventCalendarStatus | null;
+  advent: AdventCalendarStatus;
+  ownedCardSlugs?: string[];
+  ownedCardCount?: number | null;
 }
 
 /**
@@ -86,9 +89,13 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   if (!me || !userSlug) return { error: "Not logged in on this Sorare tab." };
 
   const essenceByRarity: Partial<Record<CardRarity, number>> = {};
+  const chestEssenceByRarity: Partial<Record<CardRarity, number>> = {};
+  const chestCommonHasActiveRef = { value: false };
   const xpReserveByRarity: Partial<Record<Rarity, number>> = {};
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
+  let ownedCardCount: number | null = null;
+  const ownedCardSlugSet = new Set<string>();
   const creditsById = new Map<string, MarketCreditEntry>();
   const cooldownsBySlug = new Map<
     string,
@@ -98,9 +105,96 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   const recordEssence = (rarityRaw: string, rawVal: unknown): void => {
     const rarity = normRarity(rarityRaw);
     const val = num(rawVal);
-    if (rarity && val !== null && val >= 0 && val <= 100_000) {
+    if (rarity && val !== null && val >= 0 && val <= 1_000_000) {
       essenceByRarity[rarity] = Math.round(val);
     }
+  };
+
+  const extractEnergyVal = (raw: unknown): number | null => {
+    const direct = num(raw);
+    if (direct !== null && direct >= 0 && direct <= 250_000) {
+      return Math.round(direct);
+    }
+    const obj = deref(raw);
+    if (!obj || typeof obj !== "object") return null;
+    const candidates = [
+      obj.amount,
+      obj.balance,
+      obj.count,
+      obj.points,
+      obj.value,
+      obj.remaining,
+      obj.available,
+      obj.xp,
+      obj.energy,
+      obj.xpAmount,
+      obj.energyAmount,
+      obj.total,
+    ];
+    for (const c of candidates) {
+      const n = num(c);
+      if (n !== null && n >= 0 && n <= 250_000) {
+        return Math.round(n);
+      }
+    }
+    return null;
+  };
+
+  const isEnergyOrXpKey = (kl: string): boolean => {
+    if (/(?:xpneeded|nextgrade|level|rank|neededfor|cooldown|multiplier|pct)/i.test(kl)) {
+      return false;
+    }
+    return (
+      kl === "energy" ||
+      kl === "nbaenergy" ||
+      kl === "arenaenergy" ||
+      kl === "energybalance" ||
+      kl === "energycount" ||
+      kl === "energypoints" ||
+      kl === "xpreserve" ||
+      kl === "xpbalance" ||
+      kl === "xpamount" ||
+      kl === "xppoints" ||
+      kl === "availablexp" ||
+      kl === "freexp" ||
+      kl === "nbaxp" ||
+      kl === "cardxp" ||
+      kl === "xpwallet" ||
+      kl.startsWith("energy(") ||
+      kl.startsWith("xpreserve(") ||
+      kl.startsWith("xpbalance(") ||
+      kl.startsWith("nbaenergy(")
+    );
+  };
+
+  const recordChestNode = (node: Entity | null, keyHint: string): void => {
+    if (!node) return;
+    const sport = str(node.sport).toUpperCase();
+    if (sport && sport !== "NBA") return;
+    if (/(?:football|baseball|mlb|soccer)/i.test(keyHint) && !/nba/i.test(keyHint)) return;
+
+    const amt =
+      num(node.cardShardsCount) ??
+      num(node.shardsCount) ??
+      num(node.amount) ??
+      num(node.balance) ??
+      num(node.shards) ??
+      num(node.value);
+    if (amt === null || amt < 0 || amt > 1_000_000) return;
+
+    const cardSetNode = deref(node.cardSet) ?? (node.cardSet && typeof node.cardSet === "object" ? (node.cardSet as Entity) : null);
+    const cardSetSlug = str(cardSetNode?.slug || cardSetNode?.name);
+    const cardSetEndMs = parseTs(cardSetNode?.endDate ?? cardSetNode?.endsAt ?? node.endDate);
+    const rarityStr = `${str(node.rarity)} ${str(node.scarcity)} ${str(node.type)} ${str(node.currency)} ${cardSetSlug} ${keyHint}`;
+    const detected = normRarity(rarityStr) ?? (cardSetNode ? "common" : null);
+    if (!detected) return;
+
+    if (detected === "common") {
+      const isExpired = cardSetEndMs !== null && cardSetEndMs < now - 60_000;
+      if (isExpired && chestCommonHasActiveRef.value) return;
+      if (!isExpired) chestCommonHasActiveRef.value = true;
+    }
+    chestEssenceByRarity[detected] = Math.round(amt);
   };
 
   const recordCredit = (node: Entity | null, fallbackKey: string): void => {
@@ -170,17 +264,61 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   // 1. Inspect CurrentUser fields directly
   for (const [k, val] of Object.entries(me)) {
     const kl = k.toLowerCase();
-    if (kl === "gems" || kl === "gemscount" || kl === "gembalance" || kl.startsWith("gems(")) {
+    if (/^inGameCurrencyBalances\b/.test(k) && Array.isArray(val)) {
+      // Exact gems and XP per rarity. A query for one currency leaves its name only in the key.
+      if (/"sport":"(?!NBA)/.test(k)) continue;
+      const asked = k.match(/"inGameCurrencies":\["([A-Z_]+)"\]/)?.[1] ?? "";
+      for (const item of val) {
+        const node = deref(item) ?? (item as Entity | null);
+        const currency = str(node?.currency) || asked;
+        const amount = num(node?.amount);
+        if (amount === null || amount < 0 || amount > 1_000_000) continue;
+        if (currency === "COMMON_GEM") gemsAmount = Math.round(amount);
+        const xpRarity = currency.match(/^(LIMITED|RARE|SUPER_RARE|UNIQUE)_XP$/)?.[1];
+        if (xpRarity) xpReserveByRarity[xpRarity.toLowerCase() as Rarity] = Math.round(amount);
+      }
+    } else if (/cardshardschest/i.test(k)) {
+      if (Array.isArray(val)) {
+        val.forEach((item, idx) => {
+          const resolved = deref(item) ?? (item && typeof item === "object" ? (item as Entity) : null);
+          recordChestNode(resolved, `${k}:${idx}`);
+        });
+      } else {
+        const resolved = deref(val) ?? (val && typeof val === "object" ? (val as Entity) : null);
+        recordChestNode(resolved, k);
+      }
+    } else if (kl === "nbacardscount" || kl === "cardscount") {
+      const c = num(val);
+      if (c !== null && c >= 0 && c <= 100_000) ownedCardCount = Math.round(c);
+    } else if (kl === "gems" || kl === "gemscount" || kl === "gembalance" || kl.startsWith("gems(")) {
       const g = num(val);
       if (g !== null && g >= 0 && g <= 1_000_000) gemsAmount = Math.round(g);
+    } else if (isEnergyOrXpKey(kl)) {
+      const e = extractEnergyVal(val);
+      if (e !== null) energyAmount = e;
     } else if (
-      kl === "energy" ||
-      kl === "xpreserve" ||
-      kl === "xpbalance" ||
-      kl.startsWith("xpreserve(")
+      (kl === "nbauser" ||
+        kl === "sportuser" ||
+        kl === "nbaprofile" ||
+        kl === "wallet" ||
+        kl === "account" ||
+        kl.startsWith("sportuser(") ||
+        kl.startsWith("nbauser(")) &&
+      val &&
+      typeof val === "object"
     ) {
-      const e = num(val);
-      if (e !== null && e >= 0 && e <= 250_000) energyAmount = Math.round(e);
+      const subObj = deref(val);
+      if (subObj) {
+        const subSport = str(subObj.sport).toUpperCase();
+        if (!subSport || subSport === "NBA") {
+          for (const [sk, sv] of Object.entries(subObj)) {
+            if (isEnergyOrXpKey(sk.toLowerCase())) {
+              const e = extractEnergyVal(sv);
+              if (e !== null) energyAmount = e;
+            }
+          }
+        }
+      }
     } else if (kl.includes("essence") && typeof val !== "object") {
       if (kl.includes("common") || kl.includes("set") || kl.includes("arcade")) {
         recordEssence("common", val);
@@ -211,20 +349,12 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
 
   // 2. Inspect specialized cache entities (Essence, Gems, XP Reserve, Credits, Cards, Advent)
   const onSetRoute = /\/series(\/|$)/i.test(location.pathname);
-  const nowDate = new Date(now);
-  const inDecWindow = nowDate.getUTCMonth() === 11 && nowDate.getUTCDate() <= 24;
-  let setClaimedToday: boolean | null = null;
-  let proClaimedToday: boolean | null = null;
-  let setDayLabel: string | null = null;
-  let proDayLabel: string | null = null;
-  let sawAdventEntity = false;
-
   for (const [key, entity] of Object.entries(ex)) {
     if (!entity || typeof entity !== "object") continue;
     const tn = str(entity.__typename).toLowerCase();
     const kl = key.toLowerCase();
 
-    // NBA cards -> XP boost cooldowns
+    // NBA cards -> XP boost cooldowns + owned NBA card tracking for instant purchase detection
     if ((tn.endsWith("card") || /^nbacard:|^card:/i.test(key)) && typeof entity.slug === "string") {
       const slug = entity.slug.trim().toLowerCase();
       const cooldownTs =
@@ -235,39 +365,83 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
         parseTs(entity.levelUpCooldownUntil) ??
         parseTs(entity.boostCooldownEndAt) ??
         parseTs(entity.xpBoostCooldownUntil);
-      if (slug && cooldownTs !== null && cooldownTs > now) {
+      if (slug && cooldownTs !== null && cooldownTs > now && cooldownTs <= now + 35 * 86_400_000) {
         cooldownsBySlug.set(slug, {
           cardSlug: slug,
           expiresAtMs: cooldownTs,
           cooldownLabel: formatRemaining(cooldownTs),
         });
       }
+      if (slug && ownedCardSlugSet.size < 500) {
+        const ownerWithRates = deref(entity.ownerWithRates) ?? (entity.ownerWithRates as Entity | null);
+        const directUser =
+          deref(entity.user) ??
+          deref(entity.owner) ??
+          deref(ownerWithRates?.user);
+        const ownerRef =
+          (entity.user as { __ref?: string } | null)?.__ref ??
+          (entity.owner as { __ref?: string } | null)?.__ref ??
+          (ownerWithRates?.user as { __ref?: string } | null)?.__ref ??
+          "";
+        const ownerSlug = str(directUser?.slug).toLowerCase();
+        const isOwnedByMe =
+          entity.ownedByCurrentUser === true ||
+          ownerSlug === userSlug ||
+          (Boolean(meEntry?.[0]) && ownerRef === meEntry?.[0]);
+        if (isOwnedByMe) {
+          ownedCardSlugSet.add(slug);
+        }
+      }
       continue;
     }
 
-    // Essence / Gem / XP reserve currency buckets
+    // Exact Sorare CardShardsChest balances across all rarities
+    if (
+      tn.includes("cardshardschest") ||
+      kl.includes("cardshardschest") ||
+      tn.includes("cardshards") ||
+      kl.includes("cardshards")
+    ) {
+      recordChestNode(entity, key);
+      continue;
+    }
+
+    // Essence / Gem / XP reserve / Energy currency buckets
     if (
       tn.includes("essence") ||
       tn.includes("currencybalance") ||
       tn.includes("xpreserve") ||
+      tn.includes("xpbalance") ||
+      tn.includes("xpwallet") ||
+      tn.includes("xpchest") ||
+      tn.includes("userxp") ||
+      tn.includes("energy") ||
       kl.includes("essence") ||
-      kl.includes("xpreserve")
+      kl.includes("xpreserve") ||
+      kl.includes("xpbalance") ||
+      kl.includes("xpwallet") ||
+      kl.includes("arenaenergy") ||
+      kl.includes("energy")
     ) {
       const sport = str(entity.sport).toUpperCase();
       if (sport && sport !== "NBA") continue;
-      const labelStr = `${str(entity.rarity)} ${str(entity.type)} ${str(entity.currency)} ${str(entity.name)} ${key}`;
+      if (/(?:football|baseball|mlb|soccer)/i.test(`${tn} ${kl}`) && !/nba/i.test(`${tn} ${kl}`)) {
+        continue;
+      }
+      const labelStr = `${str(entity.rarity)} ${str(entity.type)} ${str(entity.currency)} ${str(entity.name)} ${tn} ${key}`;
       const amt = num(entity.amount) ?? num(entity.balance) ?? num(entity.value);
-      if (amt !== null && amt >= 0) {
-        if (/gem/i.test(labelStr)) {
-          gemsAmount = Math.round(amt);
-        } else if (/xp|energy/i.test(labelStr) && !/essence/i.test(labelStr)) {
+      if (/gem/i.test(labelStr)) {
+        if (amt !== null && amt >= 0) gemsAmount = Math.round(amt);
+      } else if (/xp|energy/i.test(labelStr) && !/essence/i.test(labelStr)) {
+        const xpVal = extractEnergyVal(entity);
+        if (xpVal !== null) {
           const r = normRarity(labelStr);
-          if (r && r !== "common") xpReserveByRarity[r] = Math.round(amt);
-          if (energyAmount === null) energyAmount = Math.round(amt);
-        } else {
-          const r = normRarity(labelStr) ?? (onSetRoute ? "common" : null);
-          if (r) recordEssence(r, amt);
+          if (r && r !== "common") xpReserveByRarity[r] = xpVal;
+          if (!r || energyAmount === null) energyAmount = xpVal;
         }
+      } else if (amt !== null && amt >= 0) {
+        const r = normRarity(labelStr) ?? (onSetRoute ? "common" : null);
+        if (r) recordEssence(r, amt);
       }
       continue;
     }
@@ -278,42 +452,32 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
       continue;
     }
 
-    // Advent calendar daily door entities (Sorare hides future doors server-side)
-    if (
-      kl.includes("advent") ||
-      tn.includes("advent") ||
-      /december.*calendar|calendar.*door/i.test(`${str(entity.slug)} ${str(entity.title)} ${key}`)
-    ) {
-      sawAdventEntity = true;
-      const scopeText = `${str(entity.slug)} ${str(entity.title)} ${str(entity.mode)} ${str(entity.sport)} ${key}`.toLowerCase();
-      const stateText = `${str(entity.aasmState)} ${str(entity.state)} ${str(entity.status)}`.toUpperCase();
-      const isDone =
-        entity.claimed === true ||
-        entity.opened === true ||
-        entity.completed === true ||
-        /CLAIMED|OPENED|COMPLETED|FULFILLED/.test(stateText);
-      const dayTitle = str(entity.title) || str(entity.dayLabel) || null;
-      if (/set|arcade|common|series/.test(scopeText)) {
-        setClaimedToday = Boolean(isDone);
-        if (dayTitle) setDayLabel = dayTitle;
-      } else {
-        proClaimedToday = Boolean(isDone);
-        if (dayTitle) proDayLabel = dayTitle;
-      }
+  }
+
+  for (const [rKey, rVal] of Object.entries(chestEssenceByRarity)) {
+    if (typeof rVal === "number" && Number.isFinite(rVal)) {
+      essenceByRarity[rKey as CardRarity] = rVal;
     }
   }
 
-  const advent: AdventCalendarStatus | null =
-    inDecWindow || sawAdventEntity
-      ? {
-          setClaimedToday,
-          proClaimedToday,
-          setDayLabel,
-          proDayLabel,
-          activeInDecember: inDecWindow || sawAdventEntity,
-          scannedAt: now,
-        }
-      : null;
+  // December calendars: CurrentUser.calendarTasksTrack({"sport":"NBA"}) is Set, with
+  // "gameMode":"PRO" it is Pro. The first step that is not finished is the next door.
+  const advent: AdventCalendarStatus = {};
+  for (const [k, val] of Object.entries(me)) {
+    if (!/^calendarTasksTrack\b/.test(k) || !/NBA/.test(k)) continue;
+    const track = deref(val);
+    const steps = Array.isArray(track?.steps) ? (track.steps as unknown[]).map((s) => deref(s)) : [];
+    if (!track || steps.length === 0) continue;
+    const nextIdx = steps.findIndex((s) => !/^(CLAIMED|ARCHIVED|CANCELED|FAILED)$/.test(str(s?.aasmState)));
+    const next = nextIdx >= 0 ? steps[nextIdx] : null;
+    advent[/PRO/.test(k) ? "pro" : "set"] = {
+      id: str(track.id),
+      total: steps.length,
+      nextDoor: next ? nextIdx + 1 : null,
+      nextOpenAtMs: next && !/^(READY|COMPLETED)$/.test(str(next.aasmState)) ? parseTs(next.claimableAt) : null,
+      seenAtMs: now,
+    };
+  }
 
   return {
     userSlug,
@@ -324,6 +488,8 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     marketCredits: Array.from(creditsById.values()),
     cooldowns: Array.from(cooldownsBySlug.values()),
     advent,
+    ownedCardSlugs: Array.from(ownedCardSlugSet),
+    ownedCardCount,
   };
 }
 
@@ -340,6 +506,11 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     marketCredits?: MarketCreditEntry[];
     xpReserveByRarity?: Partial<Record<Rarity, number>>;
   }) => Promise<void>;
+  onOwnedCards?: (info: {
+    userSlug: string;
+    ownedCardSlugs: string[];
+    ownedCardCount: number | null;
+  }) => Promise<void>;
 }): Promise<{ synced: boolean; cooldownsUpdated: number }> {
   if (!chrome.scripting || !chrome.tabs?.query) {
     return { synced: false, cooldownsUpdated: 0 };
@@ -348,21 +519,19 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     .query({ url: ["https://sorare.com/nba/*", "https://sorare.com/*/nba/*"] })
     .catch(() => []);
   if (tabs.length === 0) return { synced: false, cooldownsUpdated: 0 };
+  // Later reads win below, so the tab used last goes last: an old tab may hold old balances.
+  tabs.sort((x, y) => (x.lastAccessed ?? 0) - (y.lastAccessed ?? 0));
 
   const mergedEssence: Partial<Record<CardRarity, number>> = {};
   const mergedXpByRarity: Partial<Record<Rarity, number>> = {};
   const allCooldowns: Array<{ cardSlug: string; cooldownLabel: string; expiresAtMs: number }> = [];
   const allCredits = new Map<string, MarketCreditEntry>();
+  const ownedSlugsMerged = new Set<string>();
+  let detectedUserSlug = "";
+  let ownedCardCount: number | null = null;
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
-  const nextAdvent: AdventCalendarStatus = {
-    setClaimedToday: null,
-    proClaimedToday: null,
-    setDayLabel: null,
-    proDayLabel: null,
-    activeInDecember: false,
-    scannedAt: 0,
-  };
+  let nextAdvent: AdventCalendarStatus = {};
   let anySuccess = false;
 
   for (const tab of tabs) {
@@ -376,20 +545,20 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
       const data = res?.result as PageAccountStateSnapshot | { error: string } | undefined;
       if (!data || "error" in data) continue;
       anySuccess = true;
+      if (!detectedUserSlug && data.userSlug) detectedUserSlug = data.userSlug;
       Object.assign(mergedEssence, data.essenceByRarity);
       Object.assign(mergedXpByRarity, data.xpReserveByRarity);
       if (typeof data.gemsAmount === "number") gemsAmount = data.gemsAmount;
       if (typeof data.energyAmount === "number") energyAmount = data.energyAmount;
+      if (typeof data.ownedCardCount === "number") {
+        ownedCardCount = ownedCardCount === null ? data.ownedCardCount : Math.max(ownedCardCount, data.ownedCardCount);
+      }
+      if (Array.isArray(data.ownedCardSlugs)) {
+        for (const s of data.ownedCardSlugs) ownedSlugsMerged.add(s);
+      }
       for (const c of data.marketCredits) allCredits.set(c.id, c);
       allCooldowns.push(...data.cooldowns);
-      if (data.advent) {
-        if (data.advent.setClaimedToday !== null) nextAdvent.setClaimedToday = data.advent.setClaimedToday;
-        if (data.advent.proClaimedToday !== null) nextAdvent.proClaimedToday = data.advent.proClaimedToday;
-        if (data.advent.setDayLabel) nextAdvent.setDayLabel = data.advent.setDayLabel;
-        if (data.advent.proDayLabel) nextAdvent.proDayLabel = data.advent.proDayLabel;
-        nextAdvent.activeInDecember = nextAdvent.activeInDecember || data.advent.activeInDecember;
-        nextAdvent.scannedAt = Math.max(nextAdvent.scannedAt, data.advent.scannedAt);
-      }
+      nextAdvent = mergeAdventStatus(nextAdvent, data.advent);
     } catch {
       // Tab navigated or not ready
     }
@@ -399,11 +568,24 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
   if (allCooldowns.length > 0) {
     cooldownsUpdated = await saveBoostCooldownOverridesBatch(allCooldowns);
   }
-  if (nextAdvent.activeInDecember) {
-    await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: nextAdvent });
+  if (nextAdvent.set || nextAdvent.pro) {
+    const saved = await getSavedAdventStatus();
+    await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: mergeAdventStatus(saved, nextAdvent) });
   }
   if (anySuccess && Object.keys(mergedEssence).length > 0 && onApply?.onEssence) {
     await onApply.onEssence(mergedEssence);
+  }
+  if (
+    anySuccess &&
+    detectedUserSlug &&
+    (ownedSlugsMerged.size > 0 || ownedCardCount !== null) &&
+    onApply?.onOwnedCards
+  ) {
+    await onApply.onOwnedCards({
+      userSlug: detectedUserSlug,
+      ownedCardSlugs: Array.from(ownedSlugsMerged),
+      ownedCardCount,
+    });
   }
   if (
     anySuccess &&

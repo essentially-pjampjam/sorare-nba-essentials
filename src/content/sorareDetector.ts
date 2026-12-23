@@ -5,11 +5,15 @@
  * 3. Supports optional auto-open on Craft / Sorare pages on first user gesture.
  * Imports only ./sorareDomParser (inlined by Rollup into a classic zero-import/zero-export IIFE).
  */
+import { setLiveGameRules, type GameRules } from "../shared/gameRules";
+import { QUEST_LABEL } from "../shared/seasonData";
+import { createSettleGate } from "../shared/settleGate";
 import {
   buildLiveCraftHudMetaView,
   CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
   computeTopBarDockPlacement,
+  detectPurchaseOrClaimConfirmationText,
   extractBoostBonusPctFromText,
   extractBoostPctFromPillText,
   extractBoostPctFromText,
@@ -34,8 +38,12 @@ import {
   isValidContentCardSlug,
   normalizeNameForMatch,
   normalizeSkinEditionToken,
+  parseCardPageBalanceText,
   parseCollectQuestRowText,
+  parseEssenceDisplayText,
+  parseStrictBoostCooldownLabel,
   parseWalletButtonText,
+  parseXpOrEnergyDisplayText,
   pickCardClickTarget,
   rankLineupCardTileCandidates,
   shouldHideUnselectedScrapCards,
@@ -44,6 +52,7 @@ import {
   type DomDetectedLineup,
   type RectBoxLike,
 } from "./sorareDomParser";
+import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
@@ -126,11 +135,19 @@ import type {
 
   let lastSentUser = "";
   let lastCraftState: boolean | null = null;
-  let lastSentEssenceSig = "";
   let lastSentCollectSig = "";
-  let lastSentWalletSig = "";
   let lastSentCooldownSig = "";
   let lastSentLineupsSig = "";
+  let lastPurchaseOrClaimSig = "";
+  let lastPurchaseOrClaimAt = 0;
+  const PAGE_SCAN_MIN_GAP_MS = 700;
+  const PAGE_SCAN_IDLE_MS = 3000;
+  let lastPageScanAt = 0;
+  /** A balance must stand still this long before it is reported. */
+  const BALANCE_QUIET_MS = 500;
+  const essenceGate = createSettleGate(BALANCE_QUIET_MS);
+  const walletGate = createSettleGate(BALANCE_QUIET_MS);
+  let settleTimer: number | null = null;
   let currentDetected: string | null = null;
   let currentRouteKind: "craft" | "quests" | "lineups" | "collections" | "market" | "general" = "general";
   let badgeSubEl: HTMLElement | null = null;
@@ -139,8 +156,6 @@ import type {
   let decoratingBusy = false;
   let redecoratePending = false;
   let clearBeforeRedecorate = false;
-  let publicGalleryTagsUser = "";
-  let publicGalleryTagsMap: Record<string, string> = {};
   let lastHref = window.location.href;
   let lastPathname = window.location.pathname;
   let observerTimer: number | null = null;
@@ -160,6 +175,7 @@ import type {
   let craftBadgeRafId: number | null = null;
   let craftMoveAnnounceTimer: number | null = null;
   let craftCountdownTimer: number | null = null;
+  let craftClickPollTimer: number | null = null;
   let craftHudHostEl: HTMLDivElement | null = null;
   let craftHudShadowRoot: ShadowRoot | null = null;
   let craftBadgeHostEl: HTMLDivElement | null = null;
@@ -183,11 +199,13 @@ import type {
   }
 
   function hasCollectModalOpen(): boolean {
-    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const dialogs = document.querySelectorAll<HTMLElement>(
+      '[role="dialog"], dialog[open], [aria-modal="true"], [data-radix-dialog-content]',
+    );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
       if (
-        text.includes("COLLECT") &&
+        /\bcollect\b/i.test(text) &&
         (text.includes("Draft 26") ||
           text.includes("Full Collection") ||
           text.includes("Non Playoffs") ||
@@ -219,10 +237,12 @@ import type {
   }
 
   function detectCollectModalProgress(): LiveCollectQuestProgress | null {
-    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const dialogs = document.querySelectorAll<HTMLElement>(
+      '[role="dialog"], dialog[open], [aria-modal="true"], [data-radix-dialog-content]',
+    );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
-      if (!text.includes("COLLECT")) continue;
+      if (!/\bcollect\b/i.test(text)) continue;
       if (
         !text.includes("Draft 26") &&
         !text.includes("Full Collection") &&
@@ -237,7 +257,11 @@ import type {
         const parsed = parseCollectQuestRowText(el.innerText || el.textContent || "");
         if (!parsed) continue;
         const prev = quests[parsed.questId];
-        if (!prev || parsed.current > prev.current) {
+        if (
+          !prev ||
+          parsed.current > prev.current ||
+          (parsed.current === prev.current && parsed.target > (prev.target ?? 0))
+        ) {
           quests[parsed.questId] = {
             current: parsed.current,
             target: parsed.target,
@@ -323,11 +347,15 @@ import type {
     return /\/series(\/|$)/i.test(location.pathname);
   }
 
-  function detectEssenceBalances(): Record<string, number> | null {
+  function detectEssenceBalances(): {
+    balances: Record<string, number>;
+    approximateKeys: string[];
+  } | null {
     const out: Record<string, number> = {};
+    const approx = new Set<string>();
     const setMode = isSetModePage();
 
-    // 1. Live bottom-left nav / header collapsed Essence button (gradient SVG + integer)
+    // 1. Live bottom-left nav / header collapsed Essence button (gradient SVG + integer / K-compact)
     const navButtons = document.querySelectorAll<HTMLElement>(
       "nav button, aside button, header button",
     );
@@ -336,7 +364,7 @@ import type {
         btn.querySelector('linearGradient[id*="essence" i], path[fill*="green-400" i]'),
       );
       if (!hasEssenceIcon) continue;
-      const numMatch = (btn.textContent || "").replace(/[\s,\u00a0]+/g, "").match(/^(\d{1,5})$/);
+      const parsed = parseEssenceDisplayText(btn.textContent || "");
       // Sorare reuses the gradient id `essence-gradient-purple` on BOTH counters (checked live
       // 2026-11-21): the colors tell them apart. Limited Essence is filled with --c-green-400,
       // Set Essence with purple #8567C9. The URL is only a fallback when no color is readable.
@@ -345,11 +373,11 @@ import type {
       );
       const green = fills.some((f) => f.includes("green"));
       const purple = fills.some((f) => f === "#8567c9" || f.includes("purple") || f.includes("violet"));
-      if (numMatch) {
-        const val = Number(numMatch[1]);
-        if (Number.isFinite(val) && val >= 0 && val <= 50000) {
-          const key = green ? "limited" : purple ? "common" : setMode ? "common" : "limited";
-          if (out[key] === undefined) out[key] = val;
+      if (parsed) {
+        const key = green ? "limited" : purple ? "common" : setMode ? "common" : "limited";
+        if (out[key] === undefined) {
+          out[key] = parsed.value;
+          if (parsed.isApproximate) approx.add(key);
         }
       }
     }
@@ -367,30 +395,31 @@ import type {
         ""
       ).toLowerCase();
       if (!label.includes("essence") && !label.includes("craft")) continue;
-      const rawText = (el.textContent || "")
-        .replace(/\b(?:set\s+)?essence\b/gi, "")
-        .replace(/[\s,\u00a0]+/g, "");
-      if (rawText.length > 24 || rawText.includes("/")) continue;
-      const m = rawText.match(/^(\d{1,5})e?$/i);
-      if (!m) continue;
-      const num = Number(m[1]);
-      if (!Number.isFinite(num) || num < 0 || num > 50000) continue;
+      const parsed = parseEssenceDisplayText(el.textContent || "");
+      if (!parsed) continue;
 
+      let targetKey: string | null = null;
       if (label.includes("unique")) {
-        out.unique = num;
+        targetKey = "unique";
       } else if (label.includes("super")) {
-        out.super_rare = num;
+        targetKey = "super_rare";
       } else if (label.includes("rare")) {
-        out.rare = num;
+        targetKey = "rare";
       } else if (label.includes("limited")) {
-        if (out.limited === undefined) out.limited = num;
+        if (out.limited === undefined) targetKey = "limited";
       } else if (label.includes("essence") || label.includes("craft")) {
-        // Unlabeled Essence counter: Set Essence on Set pages, Limited Essence on Pro pages.
         const key = setMode ? "common" : "limited";
-        if (out[key] === undefined) out[key] = num;
+        if (out[key] === undefined) targetKey = key;
+      }
+      if (targetKey) {
+        out[targetKey] = parsed.value;
+        if (parsed.isApproximate) approx.add(targetKey);
+        else approx.delete(targetKey);
       }
     }
-    return Object.keys(out).length > 0 ? out : null;
+    return Object.keys(out).length > 0
+      ? { balances: out, approximateKeys: Array.from(approx) }
+      : null;
   }
 
   function detectWalletBalances(): {
@@ -399,6 +428,7 @@ import type {
     ethAmount: number | null;
     cluesCount: number | null;
     energyAmount: number | null;
+    energyApproximate?: boolean;
     gemsAmount: number | null;
   } | null {
     let cashAmount: number | null = null;
@@ -406,7 +436,19 @@ import type {
     let ethAmount: number | null = null;
     let cluesCount: number | null = null;
     let energyAmount: number | null = null;
+    let energyApproximate = false;
     let gemsAmount: number | null = null;
+
+    const recordEnergyParsed = (parsed: { value: number; isApproximate: boolean } | null): void => {
+      if (!parsed) return;
+      if (energyAmount === null || (!parsed.isApproximate && energyApproximate)) {
+        energyAmount = parsed.value;
+        energyApproximate = parsed.isApproximate;
+      }
+    };
+
+    const setMode = isSetModePage();
+    let proEssenceBtn: HTMLElement | null = null;
 
     const buttons = document.querySelectorAll<HTMLElement>(
       "nav button, aside button, header button, nav a, aside a, header a",
@@ -422,6 +464,13 @@ import type {
         }
       }
 
+      const isEssenceCounterBtn = Boolean(
+        btn.querySelector('linearGradient[id*="essence" i], path[fill*="green-400" i]'),
+      );
+      if (isEssenceCounterBtn && !setMode && !proEssenceBtn) {
+        proEssenceBtn = btn;
+      }
+
       const hrefAttr = btn.getAttribute("href") || "";
       const ariaTitle = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`;
       const hasGemSvg = Boolean(
@@ -431,7 +480,7 @@ import type {
           /\bgems?\b/i.test(ariaTitle) ||
           /\/gems?\b/i.test(hrefAttr),
       );
-      if (hasGemSvg && isSetModePage()) {
+      if (hasGemSvg && setMode) {
         const gemMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*gems?)?$/i);
         if (gemMatch) {
           const gVal = Number(gemMatch[1]);
@@ -441,24 +490,20 @@ import type {
         }
       }
       const hasEnergySvg =
-        !(isSetModePage() && hasGemSvg) &&
+        !(setMode && hasGemSvg) &&
+        !isEssenceCounterBtn &&
         Boolean(
           btn.querySelector(
-            'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i]',
+            'linearGradient[id*="energy" i], linearGradient[id*="lightning" i], linearGradient[id*="bolt" i], linearGradient[id*="teal" i], linearGradient[id*="cyan" i], linearGradient[id*="xp" i], path[fill*="#22c55e" i], path[fill*="#10b981" i], path[fill*="#34d399" i], path[fill*="#06b6d4" i], path[fill*="#22d3ee" i], path[fill*="#2dd4bf" i], path[fill*="#14b8a6" i], path[fill*="teal" i], path[fill*="cyan" i], path[fill*="emerald" i], path[fill*="mint" i], path[stroke*="#22c55e" i], path[stroke*="#22d3ee" i], svg[class*="energy" i], svg[class*="xp" i], svg[data-icon*="bolt" i], svg[data-icon*="zap" i], svg[data-icon*="lightning" i]',
           ),
         );
       if (
-        hasEnergySvg ||
-        /\/(energy|xp)\b/i.test(hrefAttr) ||
-        /(energy|xp\s*reserve)/i.test(ariaTitle)
+        !isEssenceCounterBtn &&
+        (hasEnergySvg ||
+          /\/(energy|xp)\b/i.test(hrefAttr) ||
+          /(energy|xp\s*reserve)/i.test(ariaTitle))
       ) {
-        const energyMatch = text.replace(/[\s,]+/g, "").match(/^(\d{1,6})(?:\s*(?:E|XP))?$/i);
-        if (energyMatch) {
-          const val = Number(energyMatch[1]);
-          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-            energyAmount = val;
-          }
-        }
+        recordEnergyParsed(parseXpOrEnergyDisplayText(text));
       }
 
       const parsed = parseWalletButtonText(text);
@@ -472,45 +517,85 @@ import type {
       }
     }
 
-    if (energyAmount === null) {
+    // Pro sidebar paired counter fallback: bottom-left Sorare wallet pairs Essence + XP Reserve side-by-side
+    if (energyAmount === null && !setMode && proEssenceBtn) {
+      let rowContainer: HTMLElement | null = proEssenceBtn.parentElement;
+      if (rowContainer && rowContainer.querySelectorAll("button, a").length <= 1) {
+        rowContainer = rowContainer.parentElement;
+      }
+      if (rowContainer) {
+        const siblings = Array.from(rowContainer.querySelectorAll<HTMLElement>("button, a"));
+        if (siblings.length >= 2 && siblings.length <= 4) {
+          for (const sib of siblings) {
+            if (sib === proEssenceBtn) continue;
+            if (sib.querySelector('linearGradient[id*="essence" i], path[fill*="green-400" i]')) {
+              continue;
+            }
+            const sibText = (sib.textContent || "").replace(/[\u00a0\u202f]/g, " ").trim();
+            if (!sibText || parseWalletButtonText(sibText)) continue;
+            if (/\b(sol|eth|deposit|gem|gems|clue|clues)\b/i.test(sibText)) continue;
+            const parsedXp = parseXpOrEnergyDisplayText(sibText);
+            if (parsedXp) {
+              recordEnergyParsed(parsedXp);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Exact card-page XP reserve pill ("Balance: 1,097") overrides rounded sidebar displays like "1.1K".
+    if (isCardDetailLocation(window.location.pathname, window.location.search)) {
+      const balanceRoots = document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], main');
+      for (const root of balanceRoots) {
+        const pills = root.querySelectorAll<HTMLElement>("button, div, span, p");
+        for (const el of pills) {
+          if (el.children.length > 2) continue;
+          const raw = (el.textContent || "").replace(/[\u00a0\u202f\s]+/g, " ").trim();
+          if (!raw || raw.length > 32) continue;
+          const exactBalance = parseCardPageBalanceText(raw);
+          if (exactBalance === null) continue;
+          const ctxTxt = (
+            el.parentElement?.parentElement?.textContent ||
+            el.parentElement?.textContent ||
+            ""
+          ).toLowerCase();
+          if (/(level|xp|boost|cooldown|balance)/i.test(ctxTxt)) {
+            recordEnergyParsed({ value: exactBalance, isApproximate: false });
+            break;
+          }
+        }
+        if (energyAmount !== null && !energyApproximate) break;
+      }
+    }
+
+    if (energyAmount === null || energyApproximate) {
       const energyNodes = document.querySelectorAll<HTMLElement>(
         'a[href*="/energy" i], a[href*="/xp" i], [aria-label*="energy" i], [aria-label*="xp" i], [data-testid*="energy" i], [data-testid*="xp" i], [title*="energy" i], [title*="xp" i]',
       );
       for (const el of energyNodes) {
-        const raw = (el.textContent || "").replace(/[\s,\u00a0]+/g, "");
-        const m = raw.match(/^(\d{1,6})(?:e|xp|energy)?$/i);
-        if (m) {
-          const val = Number(m[1]);
-          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-            energyAmount = val;
-            break;
-          }
+        const raw = (el.textContent || "").replace(/[\u00a0\u202f]/g, " ").trim();
+        const parsed = parseXpOrEnergyDisplayText(raw);
+        if (parsed) {
+          recordEnergyParsed(parsed);
+          if (!energyApproximate) break;
         }
       }
     }
 
-    if (energyAmount === null) {
-      const sideContainers = document.querySelectorAll<HTMLElement>("aside, nav");
+    if (energyAmount === null || energyApproximate) {
+      const sideContainers = document.querySelectorAll<HTMLElement>('aside, nav, [role="dialog"], main');
       for (const sc of sideContainers) {
         const txt = (sc.textContent || "").replace(/[\u00a0\u202f]/g, " ");
-        const m = txt.match(/XP\s*RESERVE\s*(\d[\d,]{0,6})/i);
+        const m =
+          txt.match(/(?:XP\s*RESERVE|AVAILABLE\s*XP|YOUR\s*XP)\s*:?\s*([\d.,]+\s*k?(?:\s*xp)?)/i) ??
+          txt.match(/\b([\d.,]+\s*k?)\s*XP\s*available\b/i);
         if (m?.[1]) {
-          const val = Number(m[1].replace(/,/g, ""));
-          if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-            energyAmount = val;
-            break;
+          const parsed = parseXpOrEnergyDisplayText(m[1]);
+          if (parsed) {
+            recordEnergyParsed(parsed);
+            if (!energyApproximate) break;
           }
-        }
-      }
-    }
-
-    if (energyAmount === null && /\/nba\/cards\//i.test(window.location.pathname)) {
-      const mainEl = document.querySelector("main") ?? document.body;
-      const m = (mainEl?.textContent || "").match(/\b(\d[\d,]{0,6})\s*XP\s*available\b/i);
-      if (m?.[1]) {
-        const val = Number(m[1].replace(/,/g, ""));
-        if (Number.isFinite(val) && val >= 0 && val <= 250000) {
-          energyAmount = val;
         }
       }
     }
@@ -524,18 +609,15 @@ import type {
     ) {
       return null;
     }
-    return { cashAmount, cashSymbol, ethAmount, cluesCount, energyAmount, gemsAmount };
-  }
-
-  function parseCooldownMsFromLabel(label: string): number {
-    let totalMs = 0;
-    const d = label.match(/(\d+)\s*d/i);
-    const h = label.match(/(\d+)\s*h/i);
-    const m = label.match(/(\d+)\s*m/i);
-    if (d) totalMs += Number(d[1]) * 86_400_000;
-    if (h) totalMs += Number(h[1]) * 3_600_000;
-    if (m) totalMs += Number(m[1]) * 60_000;
-    return totalMs;
+    return {
+      cashAmount,
+      cashSymbol,
+      ethAmount,
+      cluesCount,
+      energyAmount,
+      ...(energyAmount !== null ? { energyApproximate } : {}),
+      gemsAmount,
+    };
   }
 
   function detectCardBoostCooldownFromDom(): {
@@ -557,23 +639,33 @@ import type {
     const searchContainers = roots.length > 0 ? roots : [document.body];
     for (const root of searchContainers) {
       if (!root) continue;
-      const candidates = root.querySelectorAll<HTMLElement>("span, div, p");
+      const candidates = root.querySelectorAll<HTMLElement>("span, div, p, button");
       for (const el of candidates) {
-        if (el.children.length > 2) continue;
-        const txt = (el.textContent || "").trim();
-        if (!txt || txt.length > 24) continue;
-        const match = txt.match(/(\d+\s*d(?:\s+\d+\s*h)?|\d+\s*h(?:\s+\d+\s*m)?|\d+\s*m)/i);
-        if (!match) continue;
+        // Only inspect leaf pills (or icon + text pills) so sibling "Balance: 1,097" never concatenates into the timer.
+        if (el.children.length > 1) continue;
+        if (el.children.length === 1 && !/^(svg|i|img)$/i.test(el.children[0].tagName)) continue;
+        const txt = (el.textContent || "").replace(/[\u00a0\u202f\s]+/g, " ").trim();
+        if (!txt || txt.length > 20 || txt.includes(",")) continue;
+        const parsed = parseStrictBoostCooldownLabel(txt);
+        if (!parsed) continue;
         const parentTxt = (
           el.parentElement?.parentElement?.textContent ||
           el.parentElement?.textContent ||
           ""
         ).toLowerCase();
         if (
+          /\b(?:advent|holiday\s*calendar|gw\s*\d+|cutoff|daily\s*reset|starter\s*pack|bronze\s*pack|wntr\s*shuffle)\b/i.test(
+            parentTxt,
+          )
+        ) {
+          continue;
+        }
+        if (
           !parentTxt.includes("xp") &&
           !parentTxt.includes("level") &&
           !parentTxt.includes("boost") &&
-          !parentTxt.includes("cooldown")
+          !parentTxt.includes("cooldown") &&
+          !parentTxt.includes("balance")
         ) {
           continue;
         }
@@ -583,14 +675,11 @@ import type {
           stampedParent?.getAttribute("data-card-slug")?.trim().toLowerCase() ||
           routeCardSlug;
         if (!resolvedSlug) continue;
-        const ms = parseCooldownMsFromLabel(match[1]);
-        if (ms > 0) {
-          return {
-            cardSlug: resolvedSlug,
-            cooldownLabel: match[1].replace(/\s+/g, " "),
-            expiresAtMs: Date.now() + ms,
-          };
-        }
+        return {
+          cardSlug: resolvedSlug,
+          cooldownLabel: parsed.label,
+          expiresAtMs: Date.now() + parsed.durationMs,
+        };
       }
     }
     return null;
@@ -641,9 +730,102 @@ import type {
     }
   }
 
+  function requestAccountSync(): void {
+    if (!isNbaSorareUrl(window.location.href)) return;
+    lastAccountStateSyncAt = Date.now();
+    try {
+      chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** Looks again shortly after a balance moved, to report it once it stands still. */
+  function scheduleSettleCheck(): void {
+    if (settleTimer !== null) return;
+    settleTimer = window.setTimeout(() => {
+      settleTimer = null;
+      reportEssenceFast();
+    }, 250);
+  }
+
+  function sendEssenceBalancesAndTriggerSync(): void {
+    const essence = detectEssenceBalances();
+    if (!essence) return;
+    const sig = JSON.stringify(essence);
+    const gate = essenceGate.check(sig, Date.now());
+    if (gate === "same") return;
+    // Sorare's own data already holds the final balance while the number on screen still counts up.
+    if (gate === "changed") requestAccountSync();
+    if (gate !== "settled") {
+      scheduleSettleCheck();
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage({
+        type: "DETECTED_ESSENCE_FROM_CONTENT",
+        balances: essence.balances,
+        approximateKeys: essence.approximateKeys,
+      });
+    } catch {
+      // Ignore
+    }
+    requestAccountSync();
+  }
+
+  function reportCollectProgressIfChanged(): void {
+    const collectProgress = detectCollectModalProgress();
+    if (!collectProgress) return;
+    const collectSig = JSON.stringify({
+      r: collectProgress.rarity,
+      u: collectProgress.username ?? "",
+      q: collectProgress.quests,
+    });
+    if (collectSig === lastSentCollectSig) return;
+    lastSentCollectSig = collectSig;
+    try {
+      chrome.runtime.sendMessage({
+        type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
+        progress: collectProgress,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  function checkPurchaseOrClaimFeedback(): void {
+    if (!isNbaSorareUrl(window.location.href)) return;
+    const nodes = document.querySelectorAll<HTMLElement>(
+      '[role="dialog"], dialog[open], [aria-modal="true"], [role="status"], [role="alert"], [data-sonner-toast], [data-radix-toast-root]',
+    );
+    const now = Date.now();
+    for (const node of nodes) {
+      const text = (node.innerText || node.textContent || "").trim();
+      if (!text) continue;
+      const kind = detectPurchaseOrClaimConfirmationText(text);
+      if (!kind) continue;
+      const sig = `${kind}:${text.slice(0, 80)}`;
+      if (sig === lastPurchaseOrClaimSig && now - lastPurchaseOrClaimAt < 4_000) return;
+      if (now - lastPurchaseOrClaimAt < 1_500) return;
+      lastPurchaseOrClaimSig = sig;
+      lastPurchaseOrClaimAt = now;
+      try {
+        chrome.runtime.sendMessage({
+          type: "SORARE_PURCHASE_OR_CLAIM_DETECTED",
+          kind,
+          sourceUrl: window.location.href,
+        });
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+  }
+
   function reportContext(): void {
-    const found = detectUsername();
-    const onCraft = isCraftRoute();
+    const onNba = isNbaSorareUrl(window.location.href);
+    const found = onNba ? detectUsername() : null;
+    const onCraft = onNba && isCraftRoute();
 
     if (found) {
       currentDetected = found;
@@ -677,75 +859,9 @@ import type {
       }
     }
 
-    const essence = detectEssenceBalances();
-    if (essence) {
-      const sig = JSON.stringify(essence);
-      if (sig !== lastSentEssenceSig) {
-        lastSentEssenceSig = sig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_ESSENCE_FROM_CONTENT",
-            balances: essence,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
-
-    const collectProgress = detectCollectModalProgress();
-    if (collectProgress) {
-      const collectSig = JSON.stringify({
-        r: collectProgress.rarity,
-        u: collectProgress.username ?? "",
-        q: collectProgress.quests,
-      });
-      if (collectSig !== lastSentCollectSig) {
-        lastSentCollectSig = collectSig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
-            progress: collectProgress,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
-
-    const wallet = detectWalletBalances();
-    if (wallet) {
-      const wSig = JSON.stringify(wallet);
-      if (wSig !== lastSentWalletSig) {
-        lastSentWalletSig = wSig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_WALLET_FROM_CONTENT",
-            wallet,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
-
-    const cooldown = detectCardBoostCooldownFromDom();
-    if (cooldown) {
-      const cSig = `${cooldown.cardSlug}:${cooldown.cooldownLabel}`;
-      if (cSig !== lastSentCooldownSig) {
-        lastSentCooldownSig = cSig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
-            cardSlug: cooldown.cardSlug,
-            cooldownLabel: cooldown.cooldownLabel,
-            expiresAtMs: cooldown.expiresAtMs,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
+    // Other sports' pages are never read.
+    if (!onNba) return;
+    reportEssenceFast();
 
     const domLineups = detectOpenLineupsFromDom();
     if (domLineups.length > 0) {
@@ -997,6 +1113,7 @@ import type {
   let dailyPanelFilter: "all" | "set" | "pro" = "all";
   let dailyPanelOpen = false;
   let launcherMinimized = false;
+  const DOCK_MINIMIZED_KEY = "jamassist_dock_minimized_v1";
   let dailyPillBtnEl: HTMLButtonElement | null = null;
   let dailyPopoverEl: HTMLDivElement | null = null;
 
@@ -1208,9 +1325,11 @@ import type {
         "set_shop_status_v1",
         "jamassist_advent_status_v1",
         "jamassist_picker_eligible_v1",
+        "jamassist_game_rules_v1",
         DAILY_MANUAL_STORAGE_KEY,
       ],
       (raw) => {
+        setLiveGameRules((raw?.jamassist_game_rules_v1 as { rules?: GameRules } | undefined)?.rules);
         parseFlagsFromStorage(raw?.jamassist_content_flags_v1);
         applyRawOverlayLookup(raw?.jamassist_overlay_lookup_v1);
         if (raw?.picker_missions_v1 && typeof raw.picker_missions_v1 === "object") {
@@ -1325,6 +1444,20 @@ import type {
     clearDecoratedCardOverlays();
   }
 
+  /** Closes the list and gives the keyboard focus back to the button that opened it. */
+  function closeDailiesPanel(): void {
+    if (!dailyPanelOpen) return;
+    dailyPanelOpen = false;
+    renderDailyChecklistOverlay();
+    dailyPillBtnEl?.focus({ preventScroll: true });
+  }
+
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    closeDailiesPanel();
+    document.querySelectorAll(".jamassist-tag-popover").forEach((p) => p.remove());
+  });
+
   function renderDailyChecklistOverlay(): void {
     if (!dailyPillBtnEl || !dailyPopoverEl) return;
     if (
@@ -1363,7 +1496,9 @@ import type {
 
     dailyPillBtnEl.classList.remove("hidden");
     dailyPillBtnEl.textContent = `Dailies • ${pendingItems.length} left`;
-    dailyPillBtnEl.title = `${pendingItems.length} Sorare NBA daily task${pendingItems.length === 1 ? "" : "s"} left before 07:00 UTC reset`;
+    const resetAt = new Date(lastDailyResetMs(Date.now()) + 86_400_000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    dailyPillBtnEl.title = `${pendingItems.length} Sorare NBA daily task${pendingItems.length === 1 ? "" : "s"} left before the reset at ${resetAt}`;
+    dailyPillBtnEl.setAttribute("aria-expanded", String(dailyPanelOpen));
     if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
     dailyPillBtnEl.classList.toggle("active", dailyPanelOpen);
 
@@ -1381,7 +1516,11 @@ import type {
     hdr.className = "daily-hdr";
     const hdrTitle = document.createElement("span");
     hdrTitle.className = "daily-title";
-    hdrTitle.textContent = `Today's Dailies (${pendingItems.length} left)`;
+    const shownPending = pendingItems.filter(
+      (it) => dailyPanelFilter === "all" || it.mode === dailyPanelFilter,
+    ).length;
+    const scopeName = dailyPanelFilter === "all" ? "Dailies" : dailyPanelFilter === "set" ? "Set dailies" : "Pro dailies";
+    hdrTitle.textContent = `${scopeName} • ${shownPending} left`;
 
     const filterRow = document.createElement("div");
     filterRow.className = "daily-filters";
@@ -1395,6 +1534,7 @@ import type {
       fBtn.type = "button";
       fBtn.className = `daily-filter-btn${dailyPanelFilter === fm.id ? " active" : ""}`;
       fBtn.textContent = fm.label;
+      fBtn.setAttribute("aria-pressed", String(dailyPanelFilter === fm.id));
       fBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         dailyPanelFilter = fm.id;
@@ -1403,12 +1543,7 @@ import type {
       filterRow.appendChild(fBtn);
     }
 
-    const syncBtn = document.createElement("button");
-    syncBtn.type = "button";
-    syncBtn.className = "daily-sync-btn";
-    syncBtn.textContent = "↻";
-    syncBtn.title = "Re-sync daily status from open Sorare NBA tabs";
-    syncBtn.addEventListener("click", (e) => {
+    const syncBtn = makeIconButton("↻", "Check today's dailies again", (e) => {
       e.stopPropagation();
       try {
         chrome.runtime.sendMessage({ type: "SYNC_DAILIES_FROM_OPEN_TABS" });
@@ -1417,16 +1552,9 @@ import type {
       }
       schedulePageDailiesSync();
     });
-
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "daily-close";
-    closeBtn.textContent = "×";
-    closeBtn.title = "Close Dailies checklist";
-    closeBtn.addEventListener("click", (e) => {
+    const closeBtn = makeIconButton("×", "Close dailies", (e) => {
       e.stopPropagation();
-      dailyPanelOpen = false;
-      renderDailyChecklistOverlay();
+      closeDailiesPanel();
     });
 
     const hdrRight = document.createElement("div");
@@ -1498,7 +1626,8 @@ import type {
       s.textContent = item.sub;
       textCol.append(t, s);
 
-      left.append(checkBtn, badge, textCol);
+      // The Set / Pro label only helps in the mixed list.
+      left.append(checkBtn, ...(dailyPanelFilter === "all" ? [badge] : []), textCol);
 
       const actions = document.createElement("div");
       actions.className = "daily-row-actions";
@@ -1511,7 +1640,7 @@ import type {
       } else {
         const picksBtn = document.createElement("button");
         picksBtn.type = "button";
-        picksBtn.className = "daily-act-btn picks";
+        picksBtn.className = "act";
         picksBtn.textContent = item.panelBtnLabel;
         picksBtn.title = item.panelBtnTitle;
         picksBtn.addEventListener("click", (e) => {
@@ -1530,7 +1659,7 @@ import type {
 
         const goBtn = document.createElement("button");
         goBtn.type = "button";
-        goBtn.className = "daily-act-btn go";
+        goBtn.className = "act";
         goBtn.textContent = "Go ↗";
         goBtn.title = `Open ${item.title} on Sorare`;
         goBtn.addEventListener("click", (e) => {
@@ -1547,7 +1676,7 @@ import type {
 
     const note = document.createElement("div");
     note.className = "daily-note";
-    note.textContent = "0 extra API calls • Auto-syncs on Play/Missions, or check off if done on mobile.";
+    note.textContent = "Updates by itself on Sorare's Play and Missions pages. Tick a task if you did it on your phone.";
     dailyPopoverEl.append(list, note);
   }
 
@@ -1584,14 +1713,7 @@ import type {
     }
 
     const style = document.createElement("style");
-    style.textContent = `
-      :host {
-        all: initial;
-      }
-      button,
-      input {
-        font-family: inherit;
-      }
+    style.textContent = `${OVERLAY_BASE_CSS}
       .wrap {
         position: fixed;
         z-index: 2147483647;
@@ -1675,7 +1797,7 @@ import type {
       }
       .logo-fallback {
         color: #b91c1c;
-        font-size: 10.5px;
+        font-size: 11px;
         font-weight: 900;
       }
       .text {
@@ -1691,7 +1813,7 @@ import type {
         color: #f8fafc;
       }
       .sub {
-        font-size: 10px;
+        font-size: 11px;
         color: #7dd3fc;
         font-weight: 500;
       }
@@ -1737,7 +1859,7 @@ import type {
         background: linear-gradient(180deg, rgba(251, 191, 36, 0.18) 0%, rgba(245, 158, 11, 0.08) 100%);
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
         color: #fde68a;
-        font-size: 10.5px;
+        font-size: 11px;
         font-weight: 700;
         letter-spacing: -0.01em;
         white-space: nowrap;
@@ -1763,27 +1885,21 @@ import type {
       }
       .daily-popover {
         position: fixed;
-        width: 296px;
+        width: 332px;
+        max-width: calc(100vw - 24px);
+        max-height: calc(100vh - 84px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
         z-index: 2147483647;
-        border-radius: 16px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        background: linear-gradient(180deg, rgba(26, 29, 35, 0.92) 0%, rgba(15, 17, 21, 0.96) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.16),
-          0 20px 44px -10px rgba(0, 0, 0, 0.78);
-        backdrop-filter: blur(16px) saturate(150%);
-        -webkit-backdrop-filter: blur(16px) saturate(150%);
         padding: 11px 12px;
-        color: #f1f5f9;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
       }
       .daily-popover.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 64px; }
       .daily-popover.pos-bottom_right { right: 18px; bottom: 66px; }
       .daily-popover.pos-bottom_left { left: var(--jam-left-offset, 18px); bottom: 66px; }
       .daily-popover.pos-top_center { left: 50%; transform: translateX(-50%); top: 62px; }
       .daily-popover.pos-top_bar { right: var(--jam-topbar-right, 210px); top: calc(var(--jam-topbar-top, 10px) + 46px); }
-      .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 34px); }
-      .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 34px); }
+      .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 34px); max-height: calc(50vh - 46px); }
+      .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 34px); max-height: calc(50vh - 46px); }
       .daily-hdr {
         display: flex;
         align-items: center;
@@ -1792,9 +1908,10 @@ import type {
         margin-bottom: 8px;
       }
       .daily-title {
-        font-size: 11.5px;
+        font-size: 13px;
         font-weight: 700;
-        color: #fbbf24;
+        color: #f8fafc;
+        white-space: nowrap;
       }
       .daily-hdr-right {
         display: flex;
@@ -1814,8 +1931,10 @@ import type {
         background: transparent;
         border: none;
         border-radius: 6px;
-        padding: 2px 6px;
-        font-size: 9.5px;
+        min-height: 24px;
+        min-width: 32px;
+        padding: 2px 7px;
+        font-size: 11px;
         font-weight: 600;
         color: #94a3b8;
         cursor: pointer;
@@ -1827,40 +1946,14 @@ import type {
         background: rgba(56, 189, 248, 0.20);
         color: #e0f2fe;
       }
-      .daily-sync-btn {
-        background: transparent;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 6px;
-        color: #94a3b8;
-        font-size: 11px;
-        line-height: 1;
-        padding: 3px 5px;
-        cursor: pointer;
-      }
-      .daily-sync-btn:hover {
-        color: #e0f2fe;
-        border-color: rgba(56, 189, 248, 0.45);
-      }
-      .daily-close {
-        background: transparent;
-        border: none;
-        color: #94a3b8;
-        font-size: 14px;
-        line-height: 1;
-        padding: 2px 4px;
-        cursor: pointer;
-      }
-      .daily-close:hover {
-        color: #ffffff;
-      }
       .daily-check-btn {
-        width: 16px;
-        height: 16px;
-        border-radius: 5px;
-        border: 1px solid rgba(148, 163, 184, 0.45);
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        border: 1px solid rgba(148, 163, 184, 0.6);
         background: rgba(15, 23, 42, 0.7);
         color: #34d399;
-        font-size: 10px;
+        font-size: 11px;
         font-weight: 800;
         line-height: 1;
         display: inline-flex;
@@ -1895,8 +1988,9 @@ import type {
         background: rgba(17, 23, 38, 0.75);
         border: 1px solid rgba(255, 255, 255, 0.07);
       }
-      .daily-row.done {
-        opacity: 0.56;
+      .daily-row.done .daily-row-title {
+        color: #94a3b8;
+        text-decoration: line-through;
       }
       .daily-row-left {
         display: flex;
@@ -1906,7 +2000,7 @@ import type {
         flex: 1;
       }
       .daily-mode-badge {
-        font-size: 8.5px;
+        font-size: 11px;
         font-weight: 800;
         padding: 2px 5px;
         border-radius: 5px;
@@ -1928,7 +2022,7 @@ import type {
         flex: 1;
       }
       .daily-row-title {
-        font-size: 10.5px;
+        font-size: 11px;
         font-weight: 600;
         color: #f8fafc;
         overflow: hidden;
@@ -1936,7 +2030,7 @@ import type {
         white-space: nowrap;
       }
       .daily-row-sub {
-        font-size: 9.5px;
+        font-size: 11px;
         color: #94a3b8;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1948,31 +2042,11 @@ import type {
         gap: 4px;
         flex-shrink: 0;
       }
-      .daily-act-btn {
-        border-radius: 7px;
-        padding: 3px 6px;
-        font-size: 9.5px;
-        font-weight: 600;
-        cursor: pointer;
-      }
-      .daily-act-btn.picks {
-        background: rgba(52, 211, 153, 0.16);
-        border: 1px solid rgba(52, 211, 153, 0.38);
-        color: #a7f3d0;
-      }
-      .daily-act-btn.picks:hover {
-        background: rgba(52, 211, 153, 0.26);
-      }
-      .daily-act-btn.go {
-        background: rgba(56, 189, 248, 0.16);
-        border: 1px solid rgba(56, 189, 248, 0.38);
-        color: #bae6fd;
-      }
-      .daily-act-btn.go:hover {
-        background: rgba(56, 189, 248, 0.26);
+      .daily-row-actions .act {
+        padding: 3px 8px;
       }
       .daily-done-pill {
-        font-size: 9.5px;
+        font-size: 11px;
         font-weight: 700;
         color: #34d399;
       }
@@ -1980,14 +2054,8 @@ import type {
         margin-top: 7px;
         padding-top: 6px;
         border-top: 1px solid rgba(255, 255, 255, 0.07);
-        font-size: 9px;
+        font-size: 11px;
         color: #94a3b8;
-      }
-      .pill:focus-visible,
-      .daily-pill:focus-visible,
-      .min-btn:focus-visible {
-        outline: 2px solid #38bdf8;
-        outline-offset: 2px;
       }
       .hidden {
         display: none;
@@ -2083,22 +2151,28 @@ import type {
     const minBtn = document.createElement("button");
     minBtn.type = "button";
     minBtn.className = "min-btn";
-    minBtn.title = "Minimize / Expand";
-    minBtn.textContent = "−";
 
-    let minimized = false;
-    minBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      minimized = !minimized;
+    const applyMinimized = (minimized: boolean) => {
       launcherMinimized = minimized;
       text.classList.toggle("hidden", minimized);
       pill.classList.toggle("minimized", minimized);
-      if (minimized) {
-        dailyPanelOpen = false;
-      }
-      renderDailyChecklistOverlay();
+      dashBtn.classList.toggle("hidden", minimized);
+      if (minimized) dailyPanelOpen = false;
       minBtn.textContent = minimized ? "+" : "−";
+      minBtn.title = minimized ? "Expand" : "Minimize";
+      minBtn.setAttribute("aria-label", minimized ? "Expand Sorare NBA Essentials" : "Minimize Sorare NBA Essentials");
+      minBtn.setAttribute("aria-expanded", String(!minimized));
+      renderDailyChecklistOverlay();
       requestAnimationFrame(() => applyLauncherPositionStyles());
+    };
+    minBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyMinimized(!launcherMinimized);
+      try {
+        void chrome.storage.local.set({ [DOCK_MINIMIZED_KEY]: launcherMinimized });
+      } catch {
+        // Ignore if extension context reloaded
+      }
     });
 
     pill.addEventListener("click", () => {
@@ -2137,7 +2211,8 @@ import type {
     const dashBtn = document.createElement("button");
     dashBtn.type = "button";
     dashBtn.className = "min-btn";
-    dashBtn.title = "Open Full Dashboard Website View";
+    dashBtn.title = "Open the full-page dashboard";
+    dashBtn.setAttribute("aria-label", "Open the full-page dashboard");
     dashBtn.textContent = "⤢";
     dashBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2193,7 +2268,9 @@ import type {
     });
 
     const dailyPop = document.createElement("div");
-    dailyPop.className = "daily-popover hidden";
+    dailyPop.className = "surface daily-popover hidden";
+    dailyPop.setAttribute("role", "region");
+    dailyPop.setAttribute("aria-label", "Daily tasks");
     dailyPop.addEventListener("click", (e) => {
       e.stopPropagation();
     });
@@ -2204,7 +2281,15 @@ import type {
     document.body.appendChild(host);
     launcherWrapEl = wrap;
     updateOverlayUI();
-    renderDailyChecklistOverlay();
+    applyMinimized(false);
+    try {
+      // Someone who made the dock small wants it small on the next page too.
+      chrome.storage.local.get(DOCK_MINIMIZED_KEY, (raw) => {
+        if (raw?.[DOCK_MINIMIZED_KEY] === true && host.isConnected) applyMinimized(true);
+      });
+    } catch {
+      // Ignore if extension context reloaded
+    }
     applyLauncherPositionStyles();
     // Re-measure once Sorare finishes hydrating top-bar buttons (cart/wallet/profile) and launcher width settles.
     requestAnimationFrame(() => applyLauncherPositionStyles());
@@ -2508,33 +2593,6 @@ import type {
     }
   }
 
-  async function ensurePublicGalleryTagsForRoute(): Promise<void> {
-    const visitedUser = extractVisitedClubUsername(window.location.href);
-    if (!visitedUser) {
-      publicGalleryTagsUser = "";
-      publicGalleryTagsMap = {};
-      return;
-    }
-    if (visitedUser === publicGalleryTagsUser) return;
-    publicGalleryTagsUser = visitedUser;
-    publicGalleryTagsMap = {};
-    try {
-      const resp = (await chrome.runtime.sendMessage({
-        type: "CLOUD_FETCH_PUBLIC_TAGS",
-        username: visitedUser,
-      })) as { ok?: boolean; data?: { tags?: Record<string, string> } } | undefined;
-      if (resp?.ok && resp.data?.tags && publicGalleryTagsUser === visitedUser) {
-        publicGalleryTagsMap = resp.data.tags;
-      } else if (publicGalleryTagsUser === visitedUser) {
-        publicGalleryTagsUser = "";
-      }
-    } catch {
-      if (publicGalleryTagsUser === visitedUser) {
-        publicGalleryTagsUser = "";
-      }
-    }
-  }
-
   function detectRarityFromHrefOrRoute(cardSlug: string | null, href: string): string | null {
     const slugMatch = (cardSlug ?? href).match(
       /-\d{4}-(common|limited|rare|super_rare|unique)(?:-|$)/i,
@@ -2732,12 +2790,11 @@ import type {
     });
 
     const hdr = document.createElement("div");
-    hdr.textContent = "CARD TAG";
+    hdr.textContent = "Card tag";
     hdr.style.padding = "2px 6px 4px";
-    hdr.style.fontSize = "8.5px";
+    hdr.style.fontSize = "11px";
     hdr.style.fontWeight = "800";
-    hdr.style.letterSpacing = "0.08em";
-    hdr.style.color = "#94a3b8";
+        hdr.style.color = "#94a3b8";
     pop.appendChild(hdr);
 
     const curTag = overlayLookup.ownCardTags[cardSlug] ?? null;
@@ -2938,7 +2995,6 @@ import type {
     try {
       ensureCardOverlayStyles();
       injectCardDetailTagControl();
-      await ensurePublicGalleryTagsForRoute();
       const anchors = Array.from(
         document.querySelectorAll<HTMLAnchorElement>(
           'a[href*="/nba/cards/"], a[href*="/cards/"], a[href*="/nba/players/"], a[href*="card="], a[href*="player="]',
@@ -3024,12 +3080,9 @@ import type {
                   : overlayLookup);
 
               const tags: string[] = [];
-              const publicTag = cardSlug ? publicGalleryTagsMap[cardSlug] : undefined;
               const ownTag =
                 cardSlug && !isCommonCard ? overlayLookup.ownCardTags[cardSlug] : undefined;
-              if (publicTag) {
-                tags.push(`TAG: ${publicTag.toUpperCase()}`);
-              } else if (!canTagProCards && ownTag) {
+              if (!canTagProCards && ownTag) {
                 tags.push(`TAG: ${ownTag.toUpperCase()}`);
               }
               if (cardMeta?.sealed) {
@@ -3046,7 +3099,7 @@ import type {
                   DRAFT_26_SLUGS.has(slug) &&
                   !(cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug))
                 ) {
-                  tags.push("🏆 Draft 26'");
+                  tags.push(`🏆 ${QUEST_LABEL.draft}`);
                 }
               }
               const hotLabel = cardMeta?.hotLabel ?? activeBucket.hotMap[slug];
@@ -3209,9 +3262,9 @@ import type {
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
       autoOpenedThisRoute = false;
-      if (isNbaSorareUrl(window.location.href)) {
-        checkPendingLineupHud();
-      }
+    }
+    if (isNbaSorareUrl(window.location.href)) {
+      checkPendingLineupHud();
     }
     syncBottomLauncherVisibility(true);
     reportContext();
@@ -3227,31 +3280,27 @@ import type {
     syncLiveCraftOverlayOnRoute();
   };
 
+
+  /** Reads balances and progress from the page. Only on Sorare NBA pages. */
   function reportEssenceFast(): void {
-    const essence = detectEssenceBalances();
-    if (essence) {
-      const sig = JSON.stringify(essence);
-      if (sig !== lastSentEssenceSig) {
-        lastSentEssenceSig = sig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_ESSENCE_FROM_CONTENT",
-            balances: essence,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
+    lastPageScanAt = Date.now();
+    if (!isNbaSorareUrl(window.location.href)) return;
+    sendEssenceBalancesAndTriggerSync();
+    reportCollectProgressIfChanged();
+    checkPurchaseOrClaimFeedback();
     const wallet = detectWalletBalances();
     if (wallet) {
       const wSig = JSON.stringify(wallet);
-      if (wSig !== lastSentWalletSig) {
-        lastSentWalletSig = wSig;
+      const gate = walletGate.check(wSig, Date.now());
+      if (gate === "changed") requestAccountSync();
+      if (gate === "changed" || gate === "moving") scheduleSettleCheck();
+      if (gate === "settled") {
+        const { energyApproximate, ...walletPayload } = wallet;
         try {
           chrome.runtime.sendMessage({
             type: "DETECTED_WALLET_FROM_CONTENT",
-            wallet,
+            wallet: walletPayload,
+            ...(energyApproximate ? { energyApproximate: true } : {}),
           });
         } catch {
           // Ignore
@@ -3276,7 +3325,7 @@ import type {
       }
     }
     const now = Date.now();
-    if (now - lastAccountStateSyncAt >= 2000 && isNbaSorareUrl(window.location.href)) {
+    if (now - lastAccountStateSyncAt >= (isCraftRoute() ? 2000 : 5000)) {
       lastAccountStateSyncAt = now;
       try {
         chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
@@ -3293,11 +3342,29 @@ import type {
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) reportEssenceFast();
     });
+    document.addEventListener(
+      "click",
+      () => {
+        if (!isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+        if (craftClickPollTimer !== null) window.clearTimeout(craftClickPollTimer);
+        craftClickPollTimer = window.setTimeout(() => {
+          craftClickPollTimer = null;
+          lastCraftPollAt = 0;
+          pollLiveCraftAnalysis(false);
+        }, 280);
+      },
+      true,
+    );
   }
   if (typeof window.setInterval === "function") {
+    // Keeps the calendar timer right and brings a door back when it opens.
+    window.setInterval(() => {
+      if (!document.hidden) renderDailyChecklistOverlay();
+    }, 30_000);
     window.setInterval(() => {
       if (!document.hidden) {
-        reportEssenceFast();
+        // Page changes already trigger a scan; this only covers quiet pages.
+        if (Date.now() - lastPageScanAt >= PAGE_SCAN_IDLE_MS) reportEssenceFast();
         if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
           pollLiveCraftAnalysis(false);
         }
@@ -3325,11 +3392,13 @@ import type {
 
   const observer = new MutationObserver(() => {
     syncBottomLauncherVisibility(false);
-    if (essenceObserverTimer === null) {
+    if (essenceObserverTimer === null && !document.hidden) {
+      // First change after a quiet moment is read at once; a busy page is read about once per 0.7 s.
+      const wait = Math.max(90, PAGE_SCAN_MIN_GAP_MS - (Date.now() - lastPageScanAt));
       essenceObserverTimer = window.setTimeout(() => {
         essenceObserverTimer = null;
         reportEssenceFast();
-      }, 90);
+      }, wait);
     }
     if (observerTimer !== null) return;
     observerTimer = window.setTimeout(() => {
@@ -4036,6 +4105,26 @@ import type {
       });
   }
 
+  /** The helpers sit in the bottom corner that the dock does not use, so neither covers the other. */
+  function helperSideCss(): string {
+    return /right$/.test(autoOpenFlags.launcherPosition) ? `left: ${computeLeftSidebarOffset()}px;` : "right: 18px;";
+  }
+
+  function promoteHostToTopLayer(host: HTMLElement): void {
+    host.setAttribute("popover", "manual");
+    host.style.cssText =
+      "margin:0;padding:0;border:0;background:transparent;overflow:visible;inset:auto;position:fixed;z-index:2147483647;";
+    const h = host as HTMLElement & { showPopover?: () => void; hidePopover?: () => void };
+    try {
+      if (typeof h.showPopover === "function") {
+        if (host.matches(":popover-open")) h.hidePopover?.();
+        h.showPopover();
+      }
+    } catch {
+      // Fallback to z-index positioning when Top-Layer Popover API is unavailable
+    }
+  }
+
   function showLineupChecklist(
     playerNames: string[],
     formatLabel: string,
@@ -4068,26 +4157,18 @@ import type {
     const shadow = host.attachShadow({ mode: "open" });
 
     const style = document.createElement("style");
-    style.textContent = `
-      :host { all: initial; }
-      button, input { font-family: inherit; }
+    style.textContent = `${OVERLAY_BASE_CSS}
       .hud {
         position: fixed;
-        right: 18px;
+        ${helperSideCss()}
         bottom: 66px;
-        width: 304px;
+        width: 340px;
+        max-width: calc(100vw - 24px);
+        max-height: calc(100vh - 84px);
+        display: flex;
+        flex-direction: column;
         z-index: 2147483647;
-        border-radius: 16px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        background: linear-gradient(180deg, rgba(26, 29, 35, 0.92) 0%, rgba(16, 18, 22, 0.96) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.16),
-          0 20px 44px -10px rgba(0, 0, 0, 0.78);
-        backdrop-filter: blur(16px) saturate(150%);
-        -webkit-backdrop-filter: blur(16px) saturate(150%);
         padding: 11px 12px;
-        color: #f4f4f5;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
       }
       .hdr {
         display: flex;
@@ -4095,46 +4176,35 @@ import type {
         justify-content: space-between;
         margin-bottom: 8px;
       }
-      .title { font-size: 11.5px; font-weight: 700; color: #fbbf24; }
-      .meta { font-size: 10px; color: #a1a1aa; }
-      .close {
-        background: transparent; border: none; color: #a1a1aa;
-        cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px;
-      }
-      .close:hover { color: #ffffff; }
-      .list { display: flex; flex-direction: column; gap: 5px; }
+      .title { font-size: 13px; font-weight: 700; color: #f8fafc; }
+      .meta { font-size: 11px; color: #94a3b8; }
+      .list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; min-height: 0; }
       .row {
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         font-size: 11px; padding: 5px 7px; border-radius: 10px;
         background: rgba(17, 23, 38, 0.78); border: 1px solid rgba(255, 255, 255, 0.07);
         transition: border-color 150ms ease-out, background 150ms ease-out, opacity 150ms ease-out;
       }
-      .row.active { border-color: rgba(16, 185, 129, 0.58); background: rgba(16, 185, 129, 0.12); }
-      .row.done { opacity: 0.52; }
+      .row.active { border-color: rgba(56, 189, 248, 0.6); background: rgba(56, 189, 248, 0.12); }
+
       .row-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; cursor: pointer; }
-      .row-left input { accent-color: #10b981; cursor: pointer; flex-shrink: 0; }
+      .row-left input { accent-color: #38bdf8; width: 16px; height: 16px; margin: 0; cursor: pointer; flex-shrink: 0; }
       .thumb {
         width: 24px; height: 24px; border-radius: 6px; overflow: hidden;
         background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12);
         display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-        font-size: 8.5px; font-weight: 700; color: #94a3b8;
+        font-size: 11px; font-weight: 700; color: #94a3b8;
       }
       .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
       .slot-tag {
-        font-size: 9px; font-weight: 700; color: #cbd5e1;
+        font-size: 11px; font-weight: 700; color: #cbd5e1;
         background: rgba(255,255,255,0.08); border-radius: 5px; padding: 1px 4px; flex-shrink: 0;
       }
-      .cap-tag { color: #fbbf24; font-weight: 800; font-size: 9px; flex-shrink: 0; }
+      .cap-tag { color: #fbbf24; font-weight: 800; font-size: 11px; flex-shrink: 0; }
       .name-wrap { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.15; }
       .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: #f8fafc; }
-      .sub-meta { font-size: 9px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .row.done .name { text-decoration: line-through; color: #71717a; }
-      .find-btn {
-        background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.3);
-        border-radius: 6px; font-size: 9.5px; font-weight: 600; padding: 2px 6px; cursor: pointer; flex-shrink: 0;
-      }
-      .find-btn:hover:not(:disabled) { background: rgba(56,189,248,0.28); }
-      .find-btn:disabled { opacity: 0.45; cursor: default; }
+      .sub-meta { font-size: 11px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .row.done .name { text-decoration: line-through; color: #94a3b8; }
       .footer {
         margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
         display: flex; flex-direction: column; gap: 6px;
@@ -4142,28 +4212,13 @@ import type {
       .footer-actions {
         display: flex; align-items: center; justify-content: flex-end; gap: 6px;
       }
-      .status { font-size: 9.5px; color: #a1a1aa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .fill-btn {
-        background: linear-gradient(180deg, #34d399, #10b981); color: #052e16;
-        border: none; border-radius: 8px; font-size: 10px; font-weight: 700;
-        padding: 5px 8px; cursor: pointer; flex-shrink: 0;
-      }
-      .fill-btn:hover:not(:disabled) { filter: brightness(1.08); }
-      .fill-btn:disabled { opacity: 0.45; cursor: default; filter: none; }
-      .auto-btn {
-        background: linear-gradient(180deg, #38bdf8, #0284c7); color: #f8fafc;
-        border: none; border-radius: 8px; font-size: 10px; font-weight: 700;
-        padding: 5px 8px; cursor: pointer; flex-shrink: 0;
-      }
-      .auto-btn.stop {
-        background: linear-gradient(180deg, #fb7185, #e11d48); color: #fff1f2;
-      }
-      .auto-btn:hover:not(:disabled) { filter: brightness(1.08); }
-      .auto-btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+      .status { font-size: 11px; line-height: 1.35; color: #cbd5e1; }
     `;
 
     const hud = document.createElement("div");
-    hud.className = "hud";
+    hud.className = "surface hud";
+    hud.setAttribute("role", "region");
+    hud.setAttribute("aria-label", host.id === "jamassist-scrap-hud" ? "Set scrap helper" : "Lineup helper");
 
     const hdr = document.createElement("div");
     hdr.className = "hdr";
@@ -4173,7 +4228,7 @@ import type {
     t.textContent = `Lineup Helper • ${formatLabel}`;
     const m = document.createElement("div");
     m.className = "meta";
-    m.textContent = `Proj: ${projectedTotal.toFixed(1)} pts • Auto-Apply & Stepper`;
+    m.textContent = `Expected ${projectedTotal.toFixed(1)} pts • you confirm on Sorare`;
     left.append(t, m);
 
     let stepBusy = false;
@@ -4205,22 +4260,29 @@ import type {
     };
     window.addEventListener("keydown", onKeyDown);
 
+    let hudLayerTimer: number | null = null;
+    let hudLayerObserver: MutationObserver | null = null;
+    let hudDisposed = false;
+
     const teardownHud = () => {
+      hudDisposed = true;
       autoFillActive = false;
       pendingAutoResume = false;
       stepBusy = false;
       clearStepTimers();
       clearActiveTileHighlight();
+      if (hudLayerTimer !== null) {
+        clearTimeout(hudLayerTimer);
+        hudLayerTimer = null;
+      }
+      hudLayerObserver?.disconnect();
+      hudLayerObserver = null;
       window.removeEventListener("keydown", onKeyDown);
       if (activeHudCleanup === teardownHud) activeHudCleanup = null;
     };
     activeHudCleanup = teardownHud;
 
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "close";
-    closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", () => {
+    const closeBtn = makeIconButton("×", "Close lineup helper", () => {
       teardownHud();
       host.remove();
     });
@@ -4230,16 +4292,17 @@ import type {
     list.className = "list";
     const statusEl = document.createElement("div");
     statusEl.className = "status";
-    statusEl.textContent = "Open a Sorare slot drawer, then Fill Next or Auto-Fill All (never submits).";
+    statusEl.setAttribute("role", "status");
+    statusEl.textContent = "Open a lineup slot on Sorare, then press Auto-Fill All. It never submits for you.";
 
     const fillNextBtn = document.createElement("button");
     fillNextBtn.type = "button";
-    fillNextBtn.className = "fill-btn";
+    fillNextBtn.className = "act";
     fillNextBtn.textContent = "Fill Next";
 
     const autoFillBtn = document.createElement("button");
     autoFillBtn.type = "button";
-    autoFillBtn.className = "auto-btn";
+    autoFillBtn.className = "act primary";
     autoFillBtn.textContent = "Auto-Fill All";
 
     const checkboxes: HTMLInputElement[] = [];
@@ -4254,12 +4317,12 @@ import type {
       });
       if (autoFillActive) {
         autoFillBtn.disabled = false;
-        autoFillBtn.classList.add("stop");
+        setActionKind(autoFillBtn, "stop");
         autoFillBtn.textContent = "Stop (Esc)";
         fillNextBtn.disabled = true;
         return;
       }
-      autoFillBtn.classList.remove("stop");
+      setActionKind(autoFillBtn, "primary");
       if (nextIdx === -1) {
         fillNextBtn.disabled = true;
         fillNextBtn.textContent = "All Picked";
@@ -4651,7 +4714,8 @@ import type {
 
       const findBtn = document.createElement("button");
       findBtn.type = "button";
-      findBtn.className = "find-btn";
+      findBtn.className = "act";
+      findBtn.setAttribute("aria-label", `Find ${slot.playerName}`);
       findBtn.textContent = "Find";
       findBtn.addEventListener("click", () => {
         locateSlot(slot, false);
@@ -4738,6 +4802,32 @@ import type {
     hud.append(hdr, list, footer);
     shadow.append(style, hud);
     document.body.appendChild(host);
+    promoteHostToTopLayer(host);
+
+    if (typeof MutationObserver === "function") {
+      let lastDialogCount = document.querySelectorAll("dialog[open]").length;
+      hudLayerObserver = new MutationObserver(() => {
+        if (hudDisposed || hudLayerTimer !== null) return;
+        hudLayerTimer = window.setTimeout(() => {
+          hudLayerTimer = null;
+          if (hudDisposed || !document.body) return;
+          const dialogCount = document.querySelectorAll("dialog[open]").length;
+          if (!host.isConnected) {
+            document.body.appendChild(host);
+            promoteHostToTopLayer(host);
+          } else if (dialogCount > 0 && dialogCount !== lastDialogCount) {
+            promoteHostToTopLayer(host);
+          }
+          lastDialogCount = dialogCount;
+        }, 120);
+      });
+      hudLayerObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["open"],
+      });
+    }
 
     if (autoHighlightFirst && resolvedSlots[0]) {
       const firstSlot = resolvedSlots[0];
@@ -5491,65 +5581,51 @@ import type {
     const shadow = host.attachShadow({ mode: "open" });
 
     const style = document.createElement("style");
-    style.textContent = `
-      :host { all: initial; }
-      button, input { font-family: inherit; }
+    style.textContent = `${OVERLAY_BASE_CSS}
       .hud {
-        position: fixed; right: 18px; bottom: 66px; width: 320px; max-height: 70vh;
+        position: fixed; ${helperSideCss()} bottom: 66px; width: 340px;
+        max-width: calc(100vw - 24px); max-height: calc(100vh - 84px);
         display: flex; flex-direction: column; z-index: 2147483647;
-        border-radius: 16px; border: 1px solid rgba(192, 132, 252, 0.35);
-        background: linear-gradient(180deg, rgba(26, 20, 38, 0.94) 0%, rgba(14, 16, 24, 0.97) 100%);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 20px 44px -10px rgba(0, 0, 0, 0.82);
-        backdrop-filter: blur(16px) saturate(150%);
-        padding: 11px 12px; color: #f4f4f5;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
+        padding: 11px 12px;
       }
       .hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-      .title { font-size: 11.5px; font-weight: 700; color: #d8b4fe; }
-      .meta { font-size: 9.5px; color: #a1a1aa; }
-      .close { background: transparent; border: none; color: #a1a1aa; cursor: pointer; font-size: 15px; padding: 2px 4px; }
-      .close:hover { color: #ffffff; }
+      .title { font-size: 13px; font-weight: 700; color: #f8fafc; }
+      .meta { font-size: 11px; color: #94a3b8; }
       .safety {
-        font-size: 9px; color: #86efac; background: rgba(16, 185, 129, 0.12);
+        font-size: 11px; color: #86efac; background: rgba(16, 185, 129, 0.12);
         border: 1px solid rgba(16, 185, 129, 0.28); border-radius: 8px;
         padding: 4px 7px; margin-bottom: 7px;
       }
       .step-prompt {
-        display: none; font-size: 9.5px; line-height: 1.35; color: #fde68a;
+        display: none; font-size: 11px; line-height: 1.35; color: #fde68a;
         background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(251, 191, 36, 0.45);
         border-radius: 9px; padding: 6px 8px; margin-bottom: 7px; font-weight: 600;
       }
       .step-prompt.show { display: block; }
-      .list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; max-height: 220px; padding-right: 2px; }
+      .list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 60px; max-height: 260px; padding-right: 2px; }
       .row {
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        font-size: 10.5px; padding: 4px 7px; border-radius: 9px;
+        font-size: 11px; padding: 4px 7px; border-radius: 9px;
         background: rgba(17, 23, 38, 0.78); border: 1px solid rgba(255, 255, 255, 0.07);
       }
-      .row.active { border-color: rgba(192, 132, 252, 0.65); background: rgba(168, 85, 247, 0.16); }
-      .row.done { opacity: 0.55; }
+      .row.active { border-color: rgba(56, 189, 248, 0.6); background: rgba(56, 189, 248, 0.12); }
+
       .row.done .name { text-decoration: line-through; color: #94a3b8; }
       .name { font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-      .badge { font-size: 9.5px; color: #e9d5ff; flex-shrink: 0; }
+      .badge { font-size: 11px; color: #cbd5e1; flex-shrink: 0; font-variant-numeric: tabular-nums; }
       .footer {
         margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
         display: flex; flex-direction: column; gap: 6px;
       }
-      .status { font-size: 9.5px; color: #cbd5e1; line-height: 1.3; }
+      .status { font-size: 11px; color: #cbd5e1; line-height: 1.3; }
       .actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-      .btn {
-        border: none; border-radius: 8px; font-size: 10px; font-weight: 700;
-        padding: 5px 8px; cursor: pointer;
-      }
-      .btn-primary { background: linear-gradient(180deg, #c084fc, #9333ea); color: #ffffff; }
-      .btn-stop { background: linear-gradient(180deg, #fb7185, #e11d48); color: #fff1f2; }
-      .btn-sec { background: rgba(255,255,255,0.09); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.14); }
-      .btn:disabled { opacity: 0.45; cursor: default; }
-      .hide-toggle { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: #cbd5e1; cursor: pointer; }
+      .hide-toggle { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #cbd5e1; cursor: pointer; }
     `;
 
     const hud = document.createElement("div");
-    hud.className = "hud";
+    hud.className = "surface hud";
+    hud.setAttribute("role", "region");
+    hud.setAttribute("aria-label", host.id === "jamassist-scrap-hud" ? "Set scrap helper" : "Lineup helper");
 
     const hdr = document.createElement("div");
     hdr.className = "hdr";
@@ -5738,17 +5814,13 @@ import type {
     };
     window.addEventListener("keydown", onEsc);
 
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "close";
-    closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", cleanupAndClose);
+    const closeBtn = makeIconButton("×", "Close scrap helper", cleanupAndClose);
     hdr.append(left, closeBtn);
 
     const safetyBanner = document.createElement("div");
     safetyBanner.className = "safety";
     safetyBanner.textContent =
-      "Safe mode: skips Holo/Legendary, Sealed & In-Lineup cards. Never clicks final Scrap confirmation.";
+      "Skips Holo, Legendary, sealed and in-lineup cards. You press the final Scrap button yourself.";
 
     const stepPromptEl = document.createElement("div");
     stepPromptEl.className = "step-prompt";
@@ -5777,16 +5849,17 @@ import type {
 
     const statusEl = document.createElement("div");
     statusEl.className = "status";
+    statusEl.setAttribute("role", "status");
     statusEl.textContent = "Click Auto-Select All (or Select Next). Press Esc or Stop anytime.";
 
     const autoBtn = document.createElement("button");
     autoBtn.type = "button";
-    autoBtn.className = "btn btn-primary";
+    autoBtn.className = "act primary";
     autoBtn.textContent = "Auto-Select All";
 
     const nextBtn = document.createElement("button");
     nextBtn.type = "button";
-    nextBtn.className = "btn btn-sec";
+    nextBtn.className = "act";
     nextBtn.textContent = "Select Next";
 
     const hideLabel = document.createElement("label");
@@ -5896,13 +5969,13 @@ import type {
         }
       });
       if (running) {
-        autoBtn.className = "btn btn-stop";
+        autoBtn.className = "act stop";
         autoBtn.textContent = "Stop (Esc)";
         autoBtn.disabled = false;
         nextBtn.disabled = true;
       } else {
         const allDone = currentIndex >= targets.length;
-        autoBtn.className = "btn btn-primary";
+        autoBtn.className = "act primary";
         autoBtn.textContent = allDone
           ? "Completed"
           : waitingForFirstCard || currentIndex > 0 || totalPicked > 0
@@ -6217,6 +6290,7 @@ import type {
     hud.append(hdr, safetyBanner, stepPromptEl, list, footer);
     shadow.append(style, hud);
     document.body.appendChild(host);
+    promoteHostToTopLayer(host);
     syncUi();
   }
 
@@ -6317,6 +6391,9 @@ import type {
   function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
     if (!isContextValid() || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
     const now = Date.now();
+    if (craftOverlayPollInFlight && now - lastCraftPollAt > 6000) {
+      craftOverlayPollInFlight = false;
+    }
     if (!forceRefreshPool && (craftOverlayPollInFlight || now - lastCraftPollAt < 900)) return;
     craftOverlayPollInFlight = true;
     lastCraftPollAt = now;
@@ -6359,7 +6436,7 @@ import type {
       ch: payload.snapshot?.chestsByRarity,
       es: payload.snapshot?.essenceBalance,
       pp: payload.analysis?.postPick
-        ? `${payload.analysis.postPick.refundVerdict}:${payload.analysis.postPick.refundPct}:${payload.analysis.postPick.refundEssence}:${payload.analysis.postPick.reshuffleVerdict}:${payload.analysis.postPick.pickedFloorCents}`
+        ? `${payload.analysis.postPick.primaryAction ?? ""}:${payload.analysis.postPick.refundVerdict}:${payload.analysis.postPick.refundPct}:${payload.analysis.postPick.refundEssence}:${payload.analysis.postPick.reshuffleVerdict}:${payload.analysis.postPick.snowglobeUpgradeChancePct ?? ""}:${payload.analysis.postPick.snowglobeAlreadyUsed ? 1 : 0}:${payload.analysis.postPick.snowglobePoolCount ?? 0}:${payload.analysis.postPick.pickedPlayerName}:${payload.analysis.postPick.pickedFloorCents ?? ""}`
         : null,
       err: payload.error,
       slots: payload.analysis?.slots.map(
@@ -6377,7 +6454,7 @@ import type {
     ) {
       craftOverlayFocusedSlot = null;
     }
-    if (sig !== lastCraftPayloadSig || !craftHudHostEl) {
+    if (sig !== lastCraftPayloadSig || !craftHudHostEl || !craftHudHostEl.isConnected) {
       lastCraftPayloadSig = sig;
       if (craftOverlayDragging) {
         craftRenderDeferredDuringDrag = true;
@@ -6403,7 +6480,7 @@ import type {
       craftOverlayPayload = null;
     }
     lastCraftOverlayRarity = routeRarity;
-    if (!craftHudHostEl || craftOverlayPayload === null) {
+    if (!craftHudHostEl || !craftHudHostEl.isConnected || craftOverlayPayload === null) {
       renderLiveCraftOverlay();
     }
     pollLiveCraftAnalysis(false);
@@ -6486,8 +6563,7 @@ import type {
         "position:fixed;inset:0;pointer-events:none;z-index:2147483645;";
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = `
-        :host { all: initial; }
+      style.textContent = `${OVERLAY_BASE_CSS}
         .layer { position: fixed; inset: 0; pointer-events: none; }
         .pill {
           position: fixed;
@@ -6496,7 +6572,7 @@ import type {
           border-radius: 999px;
           padding: 2px 7px;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
-          font-size: 9.5px;
+          font-size: 11px;
           font-weight: 700;
           letter-spacing: 0.01em;
           white-space: nowrap;
@@ -6577,13 +6653,20 @@ import type {
   function renderLiveCraftOverlay(): void {
     if (!document.body || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
 
+    if (craftHudHostEl && !craftHudHostEl.isConnected) {
+      craftHudHostEl = null;
+      craftHudShadowRoot = null;
+    }
+
     if (!craftHudHostEl || !craftHudShadowRoot) {
       const host = document.createElement("div");
       host.id = "jamassist-craft-hud";
+      host.setAttribute("popover", "manual");
+      host.style.cssText =
+        "margin:0;padding:0;border:0;background:transparent;overflow:visible;inset:auto;position:fixed;z-index:2147483647;";
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = `
-        :host { all: initial; }
+      style.textContent = `${OVERLAY_BASE_CSS}
         *, *::before, *::after { box-sizing: border-box; }
         button { font-family: inherit; }
         .sr-only {
@@ -6599,29 +6682,20 @@ import type {
         }
         .craft-hud {
           position: fixed;
-          top: 72px;
-          right: 16px;
-          width: 332px;
-          max-height: calc(100vh - 94px);
-          z-index: 2147483646;
+          top: 68px;
+          right: 14px;
+          width: 324px;
+          max-width: calc(100vw - 24px);
+          max-height: calc(100vh - 88px);
+          z-index: 2147483647;
           display: flex;
           flex-direction: column;
-          border-radius: 16px;
-          border: 1px solid rgba(255, 255, 255, 0.14);
-          background: linear-gradient(180deg, rgba(20, 23, 31, 0.94) 0%, rgba(11, 14, 21, 0.97) 100%);
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.14),
-            0 20px 48px -12px rgba(0, 0, 0, 0.82);
-          backdrop-filter: blur(18px) saturate(145%);
-          -webkit-backdrop-filter: blur(18px) saturate(145%);
-          color: #f1f5f9;
-          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
           font-size: 11px;
           overflow: hidden;
         }
         .craft-hud.collapsed {
           width: auto;
-          max-width: 270px;
+          max-width: 256px;
           border-radius: 999px;
         }
         .hdr {
@@ -6629,7 +6703,7 @@ import type {
           align-items: center;
           justify-content: space-between;
           gap: 6px;
-          padding: 9px 10px;
+          padding: 7px 9px;
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
           background: rgba(255, 255, 255, 0.025);
         }
@@ -6647,8 +6721,8 @@ import type {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          width: 22px;
-          height: 22px;
+          width: 26px;
+          height: 26px;
           border-radius: 6px;
           border: 1px solid rgba(255, 255, 255, 0.1);
           background: rgba(255, 255, 255, 0.04);
@@ -6662,44 +6736,32 @@ import type {
         }
         .drag-handle:hover, .drag-handle:focus-visible {
           color: #f8fafc;
-          border-color: rgba(251, 191, 36, 0.55);
-          outline: none;
+          border-color: rgba(56, 189, 248, 0.55);
         }
-        .drag-handle.dragging { cursor: grabbing; color: #fbbf24; }
+        .drag-handle.dragging { cursor: grabbing; color: #38bdf8; }
         .title-wrap { min-width: 0; }
         .title {
-          font-size: 11.5px;
+          font-size: 13px;
           font-weight: 700;
-          color: #fbbf24;
+          color: #f8fafc;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
         }
         .sub {
-          font-size: 9.5px;
+          font-size: 11px;
           color: #94a3b8;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
         }
         .hdr-btns { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-        .icon-btn {
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          background: rgba(255, 255, 255, 0.05);
-          color: #cbd5e1;
-          border-radius: 6px;
-          font-size: 9.5px;
-          font-weight: 600;
-          padding: 3px 6px;
-          cursor: pointer;
-        }
-        .icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
         .body {
           overflow-y: auto;
-          padding: 9px 10px;
+          padding: 8px 9px;
           display: flex;
           flex-direction: column;
-          gap: 8px;
+          gap: 6px;
         }
         .pill-row { display: flex; flex-wrap: wrap; gap: 4px; }
         .chip {
@@ -6708,7 +6770,7 @@ import type {
           gap: 3px;
           border-radius: 6px;
           padding: 2px 6px;
-          font-size: 9.5px;
+          font-size: 11px;
           font-weight: 600;
           border: 1px solid rgba(255, 255, 255, 0.1);
           background: rgba(15, 23, 42, 0.72);
@@ -6729,7 +6791,7 @@ import type {
           background: rgba(15, 23, 42, 0.65);
           padding: 5px 7px;
         }
-        .kpi-lbl { font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; }
+        .kpi-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; }
         .kpi-val { font-size: 12.5px; font-weight: 700; color: #f8fafc; margin-top: 1px; font-variant-numeric: tabular-nums; }
         .kpi-val.gold { color: #fbbf24; }
         .kpi-val.green { color: #34d399; }
@@ -6747,9 +6809,19 @@ import type {
           border-color: rgba(52, 211, 153, 0.45);
           background: rgba(16, 185, 129, 0.12);
         }
-        .callout-title { font-size: 10.5px; font-weight: 700; color: #fde68a; }
+        .callout.globe {
+          border-color: rgba(167, 139, 250, 0.55);
+          background: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(245, 158, 11, 0.14));
+        }
+        .callout.refund {
+          border-color: rgba(56, 189, 248, 0.5);
+          background: rgba(14, 165, 233, 0.14);
+        }
+        .callout-title { font-size: 11px; font-weight: 700; color: #fde68a; }
         .callout.post .callout-title { color: #a7f3d0; }
-        .callout-sub { font-size: 9.5px; color: #e2e8f0; line-height: 1.3; }
+        .callout.globe .callout-title { color: #ede9fe; }
+        .callout.refund .callout-title { color: #bae6fd; }
+        .callout-sub { font-size: 11px; color: #e2e8f0; line-height: 1.3; }
         .slot-bar {
           display: flex;
           flex-wrap: wrap;
@@ -6760,8 +6832,9 @@ import type {
           background: rgba(15, 23, 42, 0.72);
           color: #cbd5e1;
           border-radius: 6px;
-          padding: 2px 6px;
-          font-size: 9.5px;
+          min-height: 24px;
+          padding: 2px 7px;
+          font-size: 11px;
           font-weight: 600;
           cursor: pointer;
         }
@@ -6779,7 +6852,7 @@ import type {
           align-items: center;
           justify-content: space-between;
           margin-bottom: 5px;
-          font-size: 9.5px;
+          font-size: 11px;
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.04em;
@@ -6798,7 +6871,7 @@ import type {
         .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
         .name-col { min-width: 0; flex: 1; }
         .name {
-          font-size: 10.5px;
+          font-size: 11px;
           font-weight: 600;
           color: #f8fafc;
           white-space: nowrap;
@@ -6806,14 +6879,14 @@ import type {
           text-overflow: ellipsis;
         }
         .meta {
-          font-size: 9px;
+          font-size: 11px;
           color: #94a3b8;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
         }
         .pct {
-          font-size: 10.5px;
+          font-size: 11px;
           font-weight: 700;
           color: #fbbf24;
           font-variant-numeric: tabular-nums;
@@ -6826,7 +6899,7 @@ import type {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          font-size: 9.5px;
+          font-size: 11px;
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.04em;
@@ -6842,7 +6915,7 @@ import type {
         .out-tag {
           border-radius: 5px;
           padding: 1.5px 5px;
-          font-size: 9px;
+          font-size: 11px;
           font-weight: 700;
           border: 1px solid rgba(244, 63, 94, 0.35);
           background: rgba(244, 63, 94, 0.12);
@@ -6857,8 +6930,8 @@ import type {
         }
         .clue-item:first-of-type { border-top: none; padding-top: 0; }
         .clue-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-        .clue-name { font-size: 10px; font-weight: 700; color: #e2e8f0; }
-        .clue-desc { font-size: 9px; color: #94a3b8; line-height: 1.3; }
+        .clue-name { font-size: 11px; font-weight: 700; color: #e2e8f0; }
+        .clue-desc { font-size: 11px; color: #94a3b8; line-height: 1.3; }
         .footer {
           display: flex;
           align-items: center;
@@ -6867,13 +6940,15 @@ import type {
           padding: 7px 10px;
           border-top: 1px solid rgba(255, 255, 255, 0.08);
           background: rgba(0, 0, 0, 0.25);
-          font-size: 9px;
+          font-size: 11px;
           color: #94a3b8;
         }
         .footer-btns { display: flex; align-items: center; gap: 5px; }
       `;
       const container = document.createElement("div");
-      container.className = "craft-hud";
+      container.className = "surface craft-hud";
+      container.setAttribute("role", "region");
+      container.setAttribute("aria-label", "Live craft advisor");
       const liveRegion = document.createElement("div");
       liveRegion.className = "sr-only";
       liveRegion.setAttribute("aria-live", "polite");
@@ -6881,6 +6956,24 @@ import type {
       document.body.appendChild(host);
       craftHudHostEl = host;
       craftHudShadowRoot = shadow;
+    }
+
+    // Re-promote above any newly opened Sorare modal dialog (Top Layer) without losing state
+    if (craftHudHostEl) {
+      const hostWithPopover = craftHudHostEl as HTMLDivElement & {
+        showPopover?: () => void;
+        hidePopover?: () => void;
+      };
+      try {
+        if (typeof hostWithPopover.showPopover === "function") {
+          if (craftHudHostEl.matches(":popover-open")) {
+            hostWithPopover.hidePopover?.();
+          }
+          hostWithPopover.showPopover();
+        }
+      } catch {
+        // Fallback z-index positioning when top-layer Popover API is unavailable
+      }
     }
 
     const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
@@ -7009,7 +7102,7 @@ import type {
     const rarityLabel = (analysis?.rarity ?? detectCraftRarityFromUrl()).replace("_", " ").toUpperCase();
     title.textContent = craftOverlayCollapsed
       ? `Live Craft • ${analysis ? `4★+ ${analysis.boardStarPlusPct.toFixed(1)}%` : rarityLabel}`
-      : `Live Craft Advisor • ${rarityLabel}`;
+      : `Live Craft • ${rarityLabel}`;
 
     const sub = document.createElement("div");
     sub.className = "sub";
@@ -7037,9 +7130,9 @@ import type {
     if (!craftOverlayCollapsed) {
       const dockBtn = document.createElement("button");
       dockBtn.type = "button";
-      dockBtn.className = "icon-btn";
-      dockBtn.textContent = craftOverlayDockedLeft ? "Right" : "Left";
-      dockBtn.title = "Dock overlay to opposite side";
+      dockBtn.className = "act";
+      dockBtn.textContent = craftOverlayDockedLeft ? "Move right" : "Move left";
+      dockBtn.title = "Move to the other side of the page";
       dockBtn.addEventListener("click", () => {
         craftOverlayPos = null;
         craftOverlayDockedLeft = !craftOverlayDockedLeft;
@@ -7055,7 +7148,7 @@ import type {
 
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
-    toggleBtn.className = "icon-btn";
+    toggleBtn.className = "act";
     toggleBtn.textContent = craftOverlayCollapsed ? "Expand" : "Hide";
     toggleBtn.setAttribute("aria-expanded", String(!craftOverlayCollapsed));
     toggleBtn.addEventListener("click", () => {
@@ -7177,71 +7270,179 @@ import type {
     }
 
     if (analysis) {
-      // Post-pick verdict banner & revealed board
+      // Post-pick verdict banner & Snowglobe Decision Matrix
       if (analysis.mode === "post_pick" && analysis.postPick) {
         const pp = analysis.postPick;
         const box = document.createElement("div");
-        box.className = "callout post";
+        box.className =
+          pp.primaryAction === "USE_SNOWGLOBE"
+            ? "callout globe"
+            : pp.primaryAction === "REFUND_ESSENCE"
+              ? "callout refund"
+              : "callout post";
         const ct = document.createElement("div");
         ct.className = "callout-title";
-        ct.textContent = `Picked: ${pp.pickedPlayerName}${pp.pickedTeamName ? ` (${pp.pickedTeamName})` : ""}`;
+        const actionHeadline =
+          pp.primaryActionLabel ??
+          `Picked: ${pp.pickedPlayerName}${pp.pickedTeamName ? ` (${pp.pickedTeamName})` : ""}`;
+        const pickedMetaParts = [
+          pp.pickedStars ? `${pp.pickedStars}★` : null,
+          pp.pickedL10 !== null ? `L10 ${pp.pickedL10}` : null,
+          pp.pickedFloorCents !== null ? formatCraftMoney(pp.pickedFloorCents, currency) : null,
+        ].filter(Boolean);
+        ct.textContent = `${actionHeadline}${pickedMetaParts.length > 0 ? ` · ${pickedMetaParts.join(" · ")}` : ""}`;
         const cs = document.createElement("div");
         cs.className = "callout-sub";
-        cs.textContent = formatHudPostPickVerdictLine(pp, currency, reshuffleEventLabel);
+        cs.textContent = pp.primaryActionReason ?? formatHudPostPickVerdictLine(pp, currency, reshuffleEventLabel);
         box.append(ct, cs);
         body.appendChild(box);
 
-        // Revealed board cards (picked + missed cards eligible for reshuffle)
-        const revealedSlots = analysis.slots
-          .filter((s) => s.revealedCard !== null)
-          .sort((a, b) => {
-            if (a.status === "picked" && b.status !== "picked") return -1;
-            if (b.status === "picked" && a.status !== "picked") return 1;
-            return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
-          });
-        if (revealedSlots.length > 0) {
+        if ((pp.snowglobePoolCount ?? 0) > 0) {
+          const sgKpis = document.createElement("div");
+          sgKpis.className = "kpi-grid";
+          const addSgKpi = (lbl: string, val: string, cls = "") => {
+            const k = document.createElement("div");
+            k.className = "kpi";
+            const l = document.createElement("div");
+            l.className = "kpi-lbl";
+            l.textContent = lbl;
+            const v = document.createElement("div");
+            v.className = `kpi-val${cls ? ` ${cls}` : ""}`;
+            v.textContent = val;
+            k.append(l, v);
+            sgKpis.appendChild(k);
+          };
+          addSgKpi(
+            pp.snowglobeAlreadyUsed ? "Used" : "Upgrade",
+            pp.snowglobeAlreadyUsed
+              ? "Shuffled"
+              : `${(pp.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`,
+            pp.snowglobeAlreadyUsed
+              ? ""
+              : (pp.snowglobeUpgradeChancePct ?? 0) >= 50
+                ? "green"
+                : "gold",
+          );
+          const avgTxt = [
+            pp.snowglobeAvgStars !== null && pp.snowglobeAvgStars !== undefined
+              ? `${pp.snowglobeAvgStars.toFixed(1)}★`
+              : null,
+            pp.snowglobeAvgL10 !== null && pp.snowglobeAvgL10 !== undefined
+              ? `L${Math.round(pp.snowglobeAvgL10)}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" ");
+          addSgKpi("Globe Avg", avgTxt || "--");
+          const bestHit = pp.snowglobeBestTarget;
+          addSgKpi(
+            "Best Hit",
+            bestHit
+              ? `${bestHit.playerName.split(" ").slice(-1)[0]} ${(bestHit.hitChancePct).toFixed(0)}%`
+              : "--",
+            "gold",
+          );
+          body.appendChild(sgKpis);
+        }
+
+        // Remaining snowglobe board targets (sorted best -> worst) + picked status
+        const topTargets = pp.snowglobeTopTargets ?? [];
+        if (topTargets.length > 0) {
           const revSec = document.createElement("div");
           revSec.className = "sec";
           const revHdr = document.createElement("div");
           revHdr.className = "sec-hdr";
           const rLeft = document.createElement("span");
-          rLeft.textContent = "Revealed Board";
+          rLeft.textContent = pp.snowglobeAlreadyUsed
+            ? "Missed Board Cards"
+            : `Snowglobe Targets (${pp.snowglobePoolCount ?? topTargets.length})`;
           const rRight = document.createElement("span");
-          rRight.textContent = `${revealedSlots.length} cards`;
+          rRight.textContent = `${(pp.snowglobePerCardChancePct ?? 0).toFixed(1)}% each`;
           revHdr.append(rLeft, rRight);
           revSec.appendChild(revHdr);
 
-          for (const s of revealedSlots.slice(0, 6)) {
-            const rc = s.revealedCard;
-            if (!rc) continue;
+          for (const t of topTargets.slice(0, 5)) {
             const r = document.createElement("div");
             r.className = "row";
             const rl = document.createElement("div");
             rl.className = "row-left";
+            const dot = document.createElement("span");
+            dot.className = "dot";
+            dot.style.backgroundColor = t.betterThanPicked ? "#34d399" : "#64748b";
             const nc = document.createElement("div");
             nc.className = "name-col";
             const nm = document.createElement("div");
             nm.className = "name";
-            const tierPrefix = s.gameplayTier ? `${CRAFT_TIER_SHORT[s.gameplayTier] ?? ""} ` : "";
-            nm.textContent = `${tierPrefix}${rc.playerName}${s.status === "picked" ? " (Picked)" : ""}`;
+            nm.textContent = `${t.starCost}★ ${t.playerName}`;
             const mt = document.createElement("div");
             mt.className = "meta";
             mt.textContent = [
-              rc.teamName ?? "",
-              rc.averageScore !== null ? `L10 ${rc.averageScore}` : "",
-              s.status === "eliminated_5050" ? "50/50 Cut" : "",
+              t.teamAbbr ?? "",
+              t.l10 !== null ? `L10 ${t.l10}` : "",
+              t.floorCents !== null ? formatCraftMoney(t.floorCents, currency) : "",
             ]
               .filter(Boolean)
               .join(" • ");
             nc.append(nm, mt);
-            rl.appendChild(nc);
+            rl.append(dot, nc);
             const tag = document.createElement("span");
-            tag.className = `pct${s.status === "picked" ? " green" : ""}`;
-            tag.textContent = s.status === "picked" ? "PICKED" : `#${s.index + 1}`;
+            tag.className = `pct${t.betterThanPicked ? " green" : ""}`;
+            tag.textContent = `${t.hitChancePct.toFixed(1)}%`;
             r.append(rl, tag);
             revSec.appendChild(r);
           }
           body.appendChild(revSec);
+        } else {
+          const revealedSlots = analysis.slots
+            .filter((s) => s.revealedCard !== null)
+            .sort((a, b) => {
+              if (a.status === "picked" && b.status !== "picked") return -1;
+              if (b.status === "picked" && a.status !== "picked") return 1;
+              return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
+            });
+          if (revealedSlots.length > 0) {
+            const revSec = document.createElement("div");
+            revSec.className = "sec";
+            const revHdr = document.createElement("div");
+            revHdr.className = "sec-hdr";
+            const rLeft = document.createElement("span");
+            rLeft.textContent = "Revealed Board";
+            const rRight = document.createElement("span");
+            rRight.textContent = `${revealedSlots.length} cards`;
+            revHdr.append(rLeft, rRight);
+            revSec.appendChild(revHdr);
+
+            for (const s of revealedSlots.slice(0, 5)) {
+              const rc = s.revealedCard;
+              if (!rc) continue;
+              const r = document.createElement("div");
+              r.className = "row";
+              const rl = document.createElement("div");
+              rl.className = "row-left";
+              const nc = document.createElement("div");
+              nc.className = "name-col";
+              const nm = document.createElement("div");
+              nm.className = "name";
+              const tierPrefix = s.gameplayTier ? `${CRAFT_TIER_SHORT[s.gameplayTier] ?? ""} ` : "";
+              nm.textContent = `${tierPrefix}${rc.playerName}${s.status === "picked" ? " (Picked)" : ""}`;
+              const mt = document.createElement("div");
+              mt.className = "meta";
+              mt.textContent = [
+                rc.teamName ?? "",
+                rc.averageScore !== null ? `L10 ${rc.averageScore}` : "",
+              ]
+                .filter(Boolean)
+                .join(" • ");
+              nc.append(nm, mt);
+              rl.appendChild(nc);
+              const tag = document.createElement("span");
+              tag.className = `pct${s.status === "picked" ? " green" : ""}`;
+              tag.textContent = s.status === "picked" ? "PICKED" : `#${s.index + 1}`;
+              r.append(rl, tag);
+              revSec.appendChild(r);
+            }
+            body.appendChild(revSec);
+          }
         }
       }
 
@@ -7252,7 +7453,8 @@ import type {
             ? analysis.slots.find((s) => s.index === craftOverlayFocusedSlot && s.status === "selectable") ?? null
             : null;
 
-        // Best Slot Callout when clues differentiate cards
+        // Compact 1-line Recommended Action Callout (Best Card or Next Best Clue)
+        const recClue = analysis.clueAdvice.find((c) => !c.used && c.verdict === "RECOMMENDED");
         if (
           analysis.mode === "active_draw" &&
           analysis.slotsDifferentiated &&
@@ -7265,7 +7467,7 @@ import type {
             const ct = document.createElement("div");
             ct.className = "callout-title";
             const tagParts = [
-              `Best Card: #${bestSlot.index + 1}`,
+              `Pick Card #${bestSlot.index + 1}`,
               bestSlot.divisionLabel ?? bestSlot.division ?? "",
               bestSlot.position ? CRAFT_POS_SHORT[bestSlot.position] ?? "" : "",
             ].filter(Boolean);
@@ -7273,12 +7475,23 @@ import type {
             const cs = document.createElement("div");
             cs.className = "callout-sub";
             const topHit = bestSlot.topPlayers[0]
-              ? `Top hit: ${bestSlot.topPlayers[0].playerName} (${bestSlot.topPlayers[0].probabilityPct.toFixed(1)}%)`
+              ? `Top: ${bestSlot.topPlayers[0].playerName} (${bestSlot.topPlayers[0].probabilityPct.toFixed(1)}%)`
               : "";
-            cs.textContent = `5★ GOAT: ${bestSlot.goatPct.toFixed(1)}% • 4★+: ${bestSlot.starPlusPct.toFixed(1)}%${topHit ? ` • ${topHit}` : ""}`;
+            cs.textContent = `5★ ${bestSlot.goatPct.toFixed(1)}% • 4★+ ${bestSlot.starPlusPct.toFixed(1)}%${topHit ? ` • ${topHit}` : ""}`;
             box.append(ct, cs);
             body.appendChild(box);
           }
+        } else if (recClue) {
+          const box = document.createElement("div");
+          box.className = "callout";
+          const ct = document.createElement("div");
+          ct.className = "callout-title";
+          ct.textContent = `Suggested Clue: ${recClue.label}${recClue.canUseFreeClues ? ` (${recClue.clueBalance}/${recClue.clueCost} free)` : ""}`;
+          const cs = document.createElement("div");
+          cs.className = "callout-sub";
+          cs.textContent = recClue.reason;
+          box.append(ct, cs);
+          body.appendChild(box);
         }
 
         // Card Slot Selector Chips (during active draw)
@@ -7370,7 +7583,7 @@ import type {
               : "No matching teams in pool.";
           teamSec.appendChild(empty);
         } else {
-          for (const t of activeTeams.slice(0, 5)) {
+          for (const t of activeTeams.slice(0, 3)) {
             const r = document.createElement("div");
             r.className = "row";
             const rl = document.createElement("div");
@@ -7420,7 +7633,7 @@ import type {
               : "No matching players.";
           playerSec.appendChild(empty);
         } else {
-          for (const p of activePlayers.slice(0, 5)) {
+          for (const p of activePlayers.slice(0, 3)) {
             const r = document.createElement("div");
             r.className = "row";
             const rl = document.createElement("div");
@@ -7460,16 +7673,16 @@ import type {
         });
         const outSummary = document.createElement("summary");
         const osLeft = document.createElement("span");
-        osLeft.textContent = `Won't Be For Sure (0%): ${activeRuledOut.length} / 30 Teams`;
+        osLeft.textContent = `Ruled out: ${activeRuledOut.length} of 30 teams`;
         const osRight = document.createElement("span");
-        osRight.textContent = activeRuledOut.length > 0 ? "Toggle" : "None yet";
+        osRight.textContent = activeRuledOut.length > 0 ? "Show" : "None yet";
         outSummary.append(osLeft, osRight);
         outDetails.appendChild(outSummary);
 
         if (activeRuledOut.length === 0) {
           const none = document.createElement("div");
           none.className = "meta";
-          none.textContent = "All 30 NBA teams still possible. Use Division / Best Rank / 50/50 to rule teams out.";
+          none.textContent = "All 30 teams are still possible. Division, Best Rank and 50/50 clues rule teams out.";
           outDetails.appendChild(none);
         } else {
           const grid = document.createElement("div");
@@ -7583,13 +7796,13 @@ import type {
     const footer = document.createElement("div");
     footer.className = "footer";
     const note = document.createElement("span");
-    note.textContent = "Read-only advisor • zero auto-clicks";
+    note.textContent = "Never clicks for you";
     const fBtns = document.createElement("div");
     fBtns.className = "footer-btns";
 
     const syncBtn = document.createElement("button");
     syncBtn.type = "button";
-    syncBtn.className = "icon-btn";
+    syncBtn.className = "act";
     syncBtn.textContent = "Sync";
     syncBtn.addEventListener("click", () => {
       lastCraftPollAt = 0;
@@ -7598,7 +7811,7 @@ import type {
 
     const openPanelBtn = document.createElement("button");
     openPanelBtn.type = "button";
-    openPanelBtn.className = "icon-btn";
+    openPanelBtn.className = "act";
     openPanelBtn.textContent = "Full Advisor";
     openPanelBtn.addEventListener("click", () => {
       try {

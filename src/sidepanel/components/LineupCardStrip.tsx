@@ -145,7 +145,7 @@ export function LineupCardStrip({
                 />
               ) : (
                 <div
-                  className="flex h-full w-full flex-col items-center justify-center gap-0.5 text-[10px] font-bold text-slate-300"
+                  className="flex h-full w-full flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-slate-300"
                   style={{
                     background: meta?.color
                       ? `radial-gradient(circle at 50% 35%, ${meta.color}40, #090b10 80%)`
@@ -162,7 +162,7 @@ export function LineupCardStrip({
               {/* Top-left MVP / C / edition badge */}
               {(card.isCaptain || card.badge) && (
                 <span
-                  className={`absolute left-1 top-1 rounded px-1 py-0.5 text-[8px] font-bold leading-none ${badgeColorClass(card.badge)}`}
+                  className={`absolute left-1 top-1 rounded px-1 py-0.5 text-[11px] font-bold leading-none ${badgeColorClass(card.badge)}`}
                 >
                   {card.badge ?? "C"}
                 </span>
@@ -181,18 +181,18 @@ export function LineupCardStrip({
 
               {/* Bottom overlay: name + projected score */}
               <div className="absolute inset-x-0 bottom-0 px-1 pb-1 pt-0.5 text-center leading-tight">
-                <div className="truncate text-[9px] font-semibold text-white">
+                <div className="truncate text-[11px] font-semibold text-white">
                   {shortLastName(card.playerName)}
                 </div>
                 {typeof card.projectedPts === "number" && (
-                  <div className="flex items-center justify-center gap-1 text-[9px] font-bold tabular-nums">
+                  <div className="flex items-center justify-center gap-1 text-[11px] font-bold tabular-nums">
                     <span className="text-emerald-300">{card.projectedPts.toFixed(1)}</span>
                     {typeof card.avgMinutes === "number" && card.avgMinutes > 0 && (
                       <span
                         className={
                           card.avgMinutes < 20
-                            ? "rounded bg-amber-500/30 px-0.5 text-[7.5px] font-semibold text-amber-200"
-                            : "text-[8px] font-medium text-slate-300"
+                            ? "rounded bg-amber-500/30 px-0.5 text-[11px] font-semibold text-amber-200"
+                            : "text-[11px] font-medium text-slate-300"
                         }
                         title={
                           card.avgMinutes < 20

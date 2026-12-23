@@ -8,6 +8,13 @@
   --color-set-500: #8c8c8c;
 }
 
+/* Surfaces follow the chosen theme: bg-card (cards), bg-inset (rows, fields inside a card), bg-raised (hover, active). */
+@theme inline {
+  --color-card: var(--jam-surface);
+  --color-inset: var(--jam-surface-2);
+  --color-raised: var(--jam-chrome-top);
+}
+
 :root,
 [data-theme="obsidian_gray"] {
   color-scheme: dark;
@@ -80,6 +87,20 @@
 }
 
 @layer base {
+  /* The scrollbar keeps its place, so the header does not jump when a tab gets longer. */
+  html {
+    scrollbar-gutter: stable;
+  }
+  /* Only the open dialog scrolls, not the page behind it. */
+  html:has(dialog:modal) {
+    overflow: hidden;
+  }
+
+  /* Easy to hit: no button in the page body is lower than 24px. */
+  main button {
+    min-height: 24px;
+  }
+
   html,
   body {
     margin: 0;
@@ -113,26 +134,12 @@
   margin-right: auto;
 }
 
-[class*="bg-[#111726]"] {
-  background-color: var(--jam-surface) !important;
-}
-
-[class*="bg-[#0b101b]"] {
-  background-color: var(--jam-surface-2) !important;
-}
-
-[class*="bg-[#0e1422]"],
-[class*="bg-[#141c2f]"],
-[class*="bg-[#101829]"] {
-  background-color: var(--jam-chrome-top) !important;
-}
-
-/* Barely-see-through frosted glass top frame & native dialogs */
+/* Top frame and dialogs: practically solid, so text scrolling behind never mixes with the tabs. */
 .glass-chrome {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--jam-chrome-top) 84%, transparent) 0%,
-    color-mix(in srgb, var(--jam-chrome-bot) 88%, transparent) 100%
+    color-mix(in srgb, var(--jam-chrome-top) 97%, transparent) 0%,
+    color-mix(in srgb, var(--jam-chrome-bot) 98%, transparent) 100%
   );
   backdrop-filter: blur(14px) saturate(145%);
   -webkit-backdrop-filter: blur(14px) saturate(145%);
@@ -142,12 +149,22 @@
     0 12px 30px -10px rgba(0, 0, 0, 0.72);
 }
 
-.glass-pill {
-  background: color-mix(in srgb, var(--jam-surface) 72%, rgba(255, 255, 255, 0.06));
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+/* In a layer, so a tone or hover color set on the element still wins. */
+@layer components {
+  .glass-pill {
+    background: color-mix(in srgb, var(--jam-surface) 72%, rgba(255, 255, 255, 0.06));
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  }
+
+  /* Solid: the page must not shine through a menu. */
+  .jam-menu {
+    background: var(--jam-chrome-top);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.85);
+  }
 }
 
 /* Tactile modern button interactions (compositor-only scale + shadow, accessible focus-visible) */
@@ -527,6 +544,60 @@ dialog::backdrop {
   .jam-essence-meniscus[data-pulse="true"] {
     animation: jam-meniscus-pulse 680ms ease-out 1;
   }
+  .jam-essence-fill[data-gaining="true"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.72) 50%,
+      transparent 100%
+    );
+    animation: jam-essence-sweep 950ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+    pointer-events: none;
+  }
+  .jam-essence-track[data-craft-burst="true"] {
+    animation: jam-craft-burst 1200ms ease-out 1;
+  }
+  .jam-essence-gain-chip {
+    animation: jam-gain-float 2400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+.jam-essence-gain-chip {
+  position: relative;
+  margin-left: 4px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  background: rgba(6, 78, 59, 0.9);
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  color: #a7f3d0;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+  pointer-events: none;
+}
+
+@keyframes jam-essence-sweep {
+  0% { transform: translateX(-100%); opacity: 0.95; }
+  100% { transform: translateX(120%); opacity: 0; }
+}
+
+@keyframes jam-craft-burst {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
+  60% { box-shadow: 0 0 14px 3px rgba(52, 211, 153, 0.55); }
+  100% { box-shadow: 0 0 12px -2px rgba(52, 211, 153, 0.45); }
+}
+
+@keyframes jam-gain-float {
+  0% { opacity: 0; transform: translateY(4px) scale(0.9); }
+  14% { opacity: 1; transform: translateY(0) scale(1.06); }
+  80% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-2px) scale(0.96); }
 }
 
 @keyframes jam-meniscus-pulse {
@@ -1032,7 +1103,7 @@ details.cascade-section:not([open])::details-content {
   border-radius: 0.375rem;
   border: 1px solid;
   padding: 0 0.375rem;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -1052,10 +1123,7 @@ details.cascade-section:not([open])::details-content {
 .jam-attn-set { box-shadow: inset 3px 0 0 var(--jam-set); }
 .jam-attn-seal { box-shadow: inset 3px 0 0 var(--jam-seal); }
 
-/* Readability floor: 9-10 px body text reads as 10.5-11 px. */
-main .text-\[9px\],
-main .text-\[9\.5px\] { font-size: 10px; }
-main .text-\[10px\] { font-size: 10.5px; }
+/* Numbers line up in columns. Text is 11px or larger everywhere. */
 main .tabular,
 main td { font-variant-numeric: tabular-nums; }
 
@@ -1069,11 +1137,8 @@ main td { font-variant-numeric: tabular-nums; }
   scroll-margin-top: calc(var(--jam-header-h, 0px) + var(--jam-jump-h, 44px));
 }
 
-/* Contrast: slate-500 on the dark cards is ~3.7:1 (below WCAG AA 4.5:1); lift it to slate-400. */
-main .text-slate-500 { color: #94a3b8; }
-
-/* Pro-only tabs while Set mode is on. */
-[data-pro-only="true"] { opacity: 0.45; }
+/* Pro-only tabs while Set mode is on: quieter, but readable, because they still work. */
+[data-pro-only="true"] { opacity: 0.72; }
 
 /* Supercharged 5-star badge pulse & top-bar Wrapped button shimmer */
 @keyframes jamStarPulse {

@@ -1,9 +1,11 @@
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
+import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
 import { isValidCardTagSlug, sanitizeCardTagsMap, setCardTagInMap } from "../calculators/cardTagsMath";
 import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } from "../calculators/lineupOptimizerMath";
 import { convertCardPriceCents, convertCurrencyCents } from "../calculators/portfolioMath";
 import { selectOpenGameWeek } from "../calculators/countdownMath";
-import { selectDailyPickerWindow } from "../calculators/dailySlateMath";
+import { selectDailySlate } from "../calculators/dailySlateMath";
+import { loadGameData, raritiesToTrack, refreshGameData } from "./gameRulesStore";
 import { mergeProProgressHistory } from "../calculators/proProgressMath";
 import {
   ALERT_TRACKER_ALARM_NAME,
@@ -57,6 +59,7 @@ import type {
   PageLineup,
   PageLineupSnapshot,
   DailyPickerPool,
+  EssenceBalances,
   GalleryCard,
   GalleryResult,
   LiveCollectQuestProgress,
@@ -78,7 +81,7 @@ import type {
   LeaderboardBenchmark,
   WrappedActivityLedger,
 } from "../shared/types";
-import { clearAllCache, getCached, pruneExpiredCache, setCached } from "./cache";
+import { clearAllCache, getCached, invalidateCacheMatching, pruneExpiredCache, setCached } from "./cache";
 import {
   fetchDailySlateGames,
   fetchExternalNbaContext,
@@ -129,8 +132,8 @@ import {
 } from "./portfolioStore";
 import {
   clearCloudSession,
+  deleteCloudAccount,
   extractSyncablePreferences,
-  fetchPublicCloudTags,
   loadSorareOAuthAccessToken,
   loginWithSorareOAuth,
   pullCloudSyncState,
@@ -182,7 +185,6 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
   "DETECTED_WALLET_FROM_CONTENT",
   "DETECTED_LINEUPS_FROM_CONTENT",
-  "CLOUD_FETCH_PUBLIC_TAGS",
   "SET_CARD_TAG_FROM_CONTENT",
   "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
   "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
@@ -190,6 +192,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "STAMP_SCRAP_GALLERY_CELLS",
   "STAMP_DRAWER_CARD_CELLS",
   "SYNC_ACCOUNT_STATE_FROM_TABS",
+  "SORARE_PURCHASE_OR_CLAIM_DETECTED",
   "GET_LIVE_CRAFT_ANALYSIS",
   "SCAN_LIVE_CRAFT_STATE",
 ]);
@@ -243,7 +246,19 @@ function isExtensionPageSender(sender: chrome.runtime.MessageSender): boolean {
 }
 
 const activePorts = new Set<chrome.runtime.Port>();
-let currentScanAbort: AbortController | null = null;
+const activeScanAborts = new Map<string, AbortController>();
+
+function startDomainScan(domain: string): AbortController {
+  const prev = activeScanAborts.get(domain);
+  if (prev) {
+    prev.abort();
+    queue.pruneAborted("Superseded by newer scan");
+  }
+  lastProgress = null;
+  const controller = new AbortController();
+  activeScanAborts.set(domain, controller);
+  return controller;
+}
 
 function broadcastMessage(payload: Record<string, unknown>): void {
   for (const port of activePorts) {
@@ -255,7 +270,10 @@ function broadcastMessage(payload: Record<string, unknown>): void {
   }
 }
 
+let lastProgress: ScanProgress | null = null;
+
 function broadcastProgress(progress: ScanProgress): void {
+  lastProgress = progress;
   broadcastMessage({ type: "SCAN_PROGRESS", progress });
 }
 
@@ -272,8 +290,9 @@ const queue = new RateLimitQueue({
     const sec = Math.max(1, Math.ceil(waitMs / 1000));
     broadcastProgress({
       phase: "collections",
-      completed: 0,
-      total: 1,
+      // A pause is not a step: keep the bar where it is.
+      completed: lastProgress?.completed ?? 0,
+      total: lastProgress?.total ?? 0,
       message:
         reason === "cooldown"
           ? `Sorare cooldown (${sec}s) - protecting your session...`
@@ -292,6 +311,48 @@ watchLineupPages((snap) => {
   broadcastMessage({ type: "PAGE_LINEUPS_UPDATED", snapshot: snap });
   void recordProProgress(pageLineupsForHistory(snap.lineups), []);
 });
+
+const lastOwnedCardSlugsByUser = new Map<string, Set<string>>();
+const lastOwnedCardCountByUser = new Map<string, number>();
+let essenceFollowUpSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function invalidateUserCollectionAndGalleryCache(username?: string): Promise<void> {
+  const cleanUser = username?.trim().toLowerCase() ?? "";
+  await invalidateCacheMatching((cacheKey) => {
+    const kl = cacheKey.toLowerCase();
+    const isTargetDomain =
+      kl.startsWith("scan_") ||
+      kl.startsWith("gallery_") ||
+      kl.startsWith("collections") ||
+      kl.startsWith("quest");
+    if (!isTargetDomain) return false;
+    return cleanUser ? kl.includes(`:${cleanUser}`) || kl.includes(cleanUser) : true;
+  }).catch(() => 0);
+}
+
+function computeEssenceDeltas(
+  prev: EssenceBalances,
+  next: EssenceBalances,
+  prevCommon: number,
+  nextCommon: number,
+): Partial<Record<Rarity | "set", number>> {
+  const deltas: Partial<Record<Rarity | "set", number>> = {};
+  for (const r of ["limited", "rare", "super_rare", "unique"] as const) {
+    const diff = (next[r] ?? 0) - (prev[r] ?? 0);
+    if (diff !== 0) deltas[r] = diff;
+  }
+  const commonDiff = nextCommon - prevCommon;
+  if (commonDiff !== 0) deltas.set = commonDiff;
+  return deltas;
+}
+
+function scheduleEssenceFollowUpSync(delayMs = 950): void {
+  if (essenceFollowUpSyncTimer !== null) return;
+  essenceFollowUpSyncTimer = setTimeout(() => {
+    essenceFollowUpSyncTimer = null;
+    void syncAccountStateFromTabsHelper().catch(() => {});
+  }, delayMs);
+}
 
 async function syncAccountStateFromTabsHelper(): Promise<{
   synced: boolean;
@@ -313,9 +374,15 @@ async function syncAccountStateFromTabsHelper(): Promise<{
       const nextCommon =
         typeof byRarity.common === "number" && Number.isFinite(byRarity.common)
           ? byRarity.common
-          : current.commonEssence;
-      const changedCommon = nextCommon !== current.commonEssence;
+          : (current.commonEssence ?? 0);
+      const changedCommon = nextCommon !== (current.commonEssence ?? 0);
       if (!changedPro && !changedCommon) return;
+      const deltasByRarity = computeEssenceDeltas(
+        current.essenceByRarity,
+        nextEssence,
+        current.commonEssence ?? 0,
+        nextCommon,
+      );
       await saveSettings({
         ...(changedPro ? { essenceByRarity: nextEssence } : {}),
         ...(changedCommon ? { commonEssence: nextCommon } : {}),
@@ -327,22 +394,111 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         type: "ESSENCE_UPDATED",
         essenceByRarity: nextEssence,
         commonEssence: nextCommon,
+        deltasByRarity,
       });
+    },
+    onOwnedCards: async ({ userSlug, ownedCardSlugs, ownedCardCount }) => {
+      const key = userSlug.trim().toLowerCase();
+      if (!key) return;
+      const cacheKey = `${GALLERY_CACHE_PREFIX}:${key}`;
+      const cached = await getCached<GalleryResult>(cacheKey).catch(() => null);
+      const cachedKnownSlugs = new Set<string>();
+      if (cached?.value) {
+        for (const c of cached.value.cards) cachedKnownSlugs.add(c.slug.toLowerCase());
+        for (const c of cached.value.commonCards ?? []) cachedKnownSlugs.add(c.slug.toLowerCase());
+      }
+      const prevSlugs = lastOwnedCardSlugsByUser.get(key);
+      const prevCount = lastOwnedCardCountByUser.get(key);
+
+      // Ignore slugs that are already present in the cached gallery (kills false-positive rescan storms on SW restart or gallery paging).
+      const candidateMissing: string[] = [];
+      for (const s of ownedCardSlugs) {
+        const sl = s.trim().toLowerCase();
+        if (!sl) continue;
+        if (cachedKnownSlugs.size > 0 && cachedKnownSlugs.has(sl)) continue;
+        if (prevSlugs && prevSlugs.has(sl)) continue;
+        if (prevSlugs || cachedKnownSlugs.size > 0) {
+          candidateMissing.push(sl);
+        }
+      }
+
+      if (prevSlugs) {
+        const merged = new Set(prevSlugs);
+        for (const s of ownedCardSlugs) {
+          if (merged.size < 1200) merged.add(s.trim().toLowerCase());
+        }
+        lastOwnedCardSlugsByUser.set(key, merged);
+      } else {
+        const seed = new Set<string>();
+        for (const s of cachedKnownSlugs) {
+          if (seed.size < 1200) seed.add(s);
+        }
+        for (const s of ownedCardSlugs) {
+          if (seed.size < 1200) seed.add(s.trim().toLowerCase());
+        }
+        lastOwnedCardSlugsByUser.set(key, seed);
+      }
+
+      let countIncreased = false;
+      if (typeof ownedCardCount === "number") {
+        if (typeof prevCount === "number" && ownedCardCount > prevCount) {
+          countIncreased = true;
+        }
+        lastOwnedCardCountByUser.set(key, ownedCardCount);
+      }
+
+      if (candidateMissing.length === 0 && !countIncreased) return;
+
+      // Fast path: incrementally hydrate the newly acquired card(s) straight into the cached gallery (<1s, zero full rescan).
+      if (cached?.value && candidateMissing.length > 0) {
+        const hydrated = await hydrateNewCardsIntoCachedGallery(key, candidateMissing, "purchase");
+        if (hydrated) {
+          // Only invalidate Collections cache so Quest counts update; keep the freshly-hydrated gallery intact!
+          await invalidateCacheMatching((k) => {
+            const kl = k.toLowerCase();
+            return kl.startsWith("scan_") && kl.includes(`:${key}:`);
+          });
+          return;
+        }
+      }
+
+      if (countIncreased) {
+        await invalidateUserCollectionAndGalleryCache(key);
+        broadcastMessage({
+          type: "ACCOUNT_ACTIVITY_DETECTED",
+          reason: "purchase",
+          ts: Date.now(),
+        });
+      }
     },
     onWallet: async (patch) => {
       const current = await loadSettings();
       const prev = current.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+      const nextXpByRarity = patch.xpReserveByRarity
+        ? { ...(prev.xpReserveByRarity ?? {}), ...patch.xpReserveByRarity }
+        : prev.xpReserveByRarity;
       const nextWallet = {
         ...prev,
         ...(typeof patch.energyAmount === "number" ? { energyAmount: patch.energyAmount } : {}),
         ...(typeof patch.gemsAmount === "number" ? { gemsAmount: patch.gemsAmount } : {}),
         ...(Array.isArray(patch.marketCredits) ? { marketCredits: patch.marketCredits } : {}),
-        ...(patch.xpReserveByRarity
-          ? { xpReserveByRarity: { ...(prev.xpReserveByRarity ?? {}), ...patch.xpReserveByRarity } }
-          : {}),
+        ...(patch.xpReserveByRarity ? { xpReserveByRarity: nextXpByRarity } : {}),
         updatedAt: Date.now(),
       };
-      await saveSettings({ walletBalance: nextWallet });
+      const xpChanged =
+        nextWallet.energyAmount !== (prev.energyAmount ?? null) ||
+        JSON.stringify(nextWallet.xpReserveByRarity ?? {}) !==
+          JSON.stringify(prev.xpReserveByRarity ?? {});
+      const walletChanged =
+        xpChanged ||
+        nextWallet.gemsAmount !== (prev.gemsAmount ?? null) ||
+        JSON.stringify(nextWallet.marketCredits ?? []) !==
+          JSON.stringify(prev.marketCredits ?? []);
+      if (!walletChanged) return;
+      await saveSettings({
+        walletBalance: nextWallet,
+        ...(xpChanged && current.energyBalance !== null ? { energyBalance: null } : {}),
+      });
       broadcastMessage({ type: "WALLET_UPDATED", walletBalance: nextWallet });
     },
   });
@@ -352,10 +508,10 @@ watchAccountStatePages(() => syncAccountStateFromTabsHelper());
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
   if (tier === "api_key") {
-    // Pipeline up to 2 in-flight queries in Fast Mode while still strictly enforcing 45/min & 220ms spacing.
-    queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 2);
+    // Pipeline up to 3 in-flight queries in Fast Mode while strictly enforcing 60/min & 150ms spacing.
+    queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 3);
   } else if (tier === "oauth") {
-    // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 36/min.
+    // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 45/min.
     queue.setLimits(OAUTH_MODE_REQUESTS_PER_MINUTE, OAUTH_MODE_SPACING_MS, 2);
   } else {
     queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
@@ -422,6 +578,29 @@ ensurePortfolioSnapshotAlarm();
 void pruneExpiredCache().catch(() => {});
 
 const GALLERY_CACHE_PREFIX = "gallery_v8";
+const BENCHMARKS_CACHE_PREFIX = "benchmarks_v1";
+const BENCHMARKS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const SCOPED_PRESERVE_MAX_AGE_MS = 60 * 60 * 1000;
+
+/** Keeps Sorare's rules and the reward line forecast current for the rarities the manager owns. */
+async function refreshGameDataForUser(force = false): Promise<void> {
+  // The history needs 20+ small requests: they must never slow down what the user is waiting for.
+  const waitForTurn = force ? undefined : () => queue.whenQuiet();
+  const settings = await loadSettings();
+  const cached = settings.username
+    ? await getCached<GalleryResult>(`${GALLERY_CACHE_PREFIX}:${settings.username.trim().toLowerCase()}`).catch(() => null)
+    : null;
+  await refreshGameData(
+    sorareClient,
+    raritiesToTrack(cached?.value.cards ?? []),
+    (snapshot) => broadcastMessage({ type: "GAME_DATA_UPDATED", gameData: snapshot }),
+    force,
+    waitForTurn,
+  );
+  broadcastMessage({ type: "GAME_DATA_CHECKED" });
+}
+
+void loadGameData().catch(() => {});
 
 async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
   const settings = await loadSettings();
@@ -867,11 +1046,20 @@ function pickTopCollectionsToAutoPrice(
     .slice(0, limit);
 }
 
-function cancelActiveScan(): void {
-  if (currentScanAbort) {
-    currentScanAbort.abort();
-    currentScanAbort = null;
+function cancelActiveScan(domain?: string): void {
+  if (domain) {
+    const existing = activeScanAborts.get(domain);
+    if (existing) {
+      existing.abort();
+      activeScanAborts.delete(domain);
+      queue.pruneAborted("Superseded or cancelled by user");
+    }
+    return;
   }
+  for (const controller of activeScanAborts.values()) {
+    controller.abort();
+  }
+  activeScanAborts.clear();
   queue.clearPending("Superseded or cancelled by user");
 }
 
@@ -1019,9 +1207,7 @@ async function scanUserCollections(
   const settings = await loadSettings();
   await assertNoCooldown();
 
-  cancelActiveScan();
-  const controller = new AbortController();
-  currentScanAbort = controller;
+  const controller = startDomainScan("collections");
   const signal = controller.signal;
 
   broadcastProgress({
@@ -1191,9 +1377,7 @@ async function priceCollectionsBatch(
 
   if (targets.length === 0) return current;
 
-  cancelActiveScan();
-  const controller = new AbortController();
-  currentScanAbort = controller;
+  const controller = startDomainScan("price");
   const signal = controller.signal;
 
   const newMissingMap = { ...current.missingSlotsByCollection };
@@ -1281,10 +1465,8 @@ async function fetchCraftPoolResult(
   await assertNoCooldown();
 
   const isBg = Boolean(options.background);
-  const controller = new AbortController();
+  const controller = isBg ? new AbortController() : startDomainScan("craft");
   if (!isBg) {
-    cancelActiveScan();
-    currentScanAbort = controller;
     broadcastProgress({
       phase: "market",
       completed: 0,
@@ -1527,6 +1709,24 @@ async function buildLiveCraftOverlayPayload(args: {
       updatedAt: Date.now(),
     };
     broadcastMessage({ type: "LIVE_CRAFT_STATE_UPDATED", payload });
+    if (args.tabId === undefined && chrome.tabs?.query) {
+      const craftTabs = await chrome.tabs
+        .query({
+          url: [
+            "https://sorare.com/nba/essence*",
+            "https://sorare.com/*/nba/essence*",
+          ],
+        })
+        .catch(() => []);
+      for (const t of craftTabs) {
+        if (t.id !== undefined && extractCraftRarityFromTabUrl(t.url) === rarity) {
+          chrome.tabs.sendMessage(t.id, {
+            type: "LIVE_CRAFT_ANALYSIS_UPDATED",
+            payload,
+          }).catch(() => {});
+        }
+      }
+    }
     return payload;
   }
 
@@ -1694,12 +1894,95 @@ async function recordProProgress(lineups: CurrentLineupEntry[], benchmarks: Lead
   scheduleAutoCloudSync();
 }
 
-const inFlightGalleryByKey = new Map<string, Promise<GalleryResult | null>>();
+type GalleryFetchScope = "all" | "pro" | "set";
+const inFlightGalleryByKey = new Map<
+  string,
+  { scope: GalleryFetchScope; promise: Promise<GalleryResult | null> }
+>();
+
+/**
+ * Incrementally fetches newly acquired card slugs via `anyCards(slugs:)` and merges them
+ * directly into the cached gallery so purchases/crafts/pack pulls appear in <1s without
+ * triggering a full paginated gallery rescan.
+ */
+async function hydrateNewCardsIntoCachedGallery(
+  cleanUser: string,
+  candidateSlugs: string[],
+  reason: "purchase" | "claim" | "craft",
+): Promise<boolean> {
+  const cacheKey = `${GALLERY_CACHE_PREFIX}:${cleanUser}`;
+  const cached = await getCached<GalleryResult>(cacheKey).catch(() => null);
+  if (!cached?.value) return false;
+
+  const known = new Set<string>();
+  for (const c of cached.value.cards) known.add(c.slug.toLowerCase());
+  for (const c of cached.value.commonCards ?? []) known.add(c.slug.toLowerCase());
+
+  const missingSlugs = Array.from(
+    new Set(
+      candidateSlugs
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.length > 0 && !known.has(s)),
+    ),
+  ).slice(0, 20);
+  if (missingSlugs.length === 0) return false;
+
+  let fetched: GalleryCard[] = [];
+  try {
+    fetched = await sorareClient.fetchCardsBySlugs(missingSlugs);
+  } catch {
+    return false;
+  }
+  if (fetched.length === 0) return false;
+
+  const seasonStats = await fetchPlayerSeasonStats().catch(() => ({}));
+  const annotated = await applySealedOverrides(
+    annotateSeasonActivity(fetched, seasonStats),
+    Date.now(),
+  );
+
+  const proMap = new Map(cached.value.cards.map((c) => [c.slug.toLowerCase(), c] as const));
+  const commonMap = new Map(
+    (cached.value.commonCards ?? []).map((c) => [c.slug.toLowerCase(), c] as const),
+  );
+  const addedPlayerNames: string[] = [];
+
+  for (const card of annotated) {
+    const slugLower = card.slug.toLowerCase();
+    const isCommon = card.rarity === "common";
+    if (isCommon) {
+      if (!commonMap.has(slugLower)) addedPlayerNames.push(card.playerName);
+      commonMap.set(slugLower, card);
+    } else {
+      if (!proMap.has(slugLower)) addedPlayerNames.push(card.playerName);
+      proMap.set(slugLower, card);
+    }
+  }
+  if (addedPlayerNames.length === 0) return false;
+
+  const updatedGallery: GalleryResult = {
+    ...cached.value,
+    cards: Array.from(proMap.values()),
+    commonCards: Array.from(commonMap.values()),
+    fetchedAt: Date.now(),
+    fromCache: false,
+  };
+  await setCached(cacheKey, updatedGallery);
+  await syncOverlayLookup(updatedGallery.cards, updatedGallery.commonCards ?? [], updatedGallery.username, true);
+  broadcastMessage({
+    type: "GALLERY_UPDATED",
+    gallery: updatedGallery,
+    addedPlayerNames: Array.from(new Set(addedPlayerNames)).slice(0, 6),
+    reason,
+  });
+  return true;
+}
 
 async function fetchGalleryForLineups(
   username: string,
   forceRefresh = false,
   cacheOnly = false,
+  requestedScope: GalleryFetchScope = "all",
 ): Promise<GalleryResult | null> {
   const cleanUser = username.trim().toLowerCase();
   if (!cleanUser) {
@@ -1739,43 +2022,131 @@ async function fetchGalleryForLineups(
     }
   }
 
-  // Coalesce duplicate concurrent live loads for the same manager (e.g. visibility focus + Refresh click)
+  // Decide effective scope: preserve the other side only when it is cached and < 60 min old.
+  const snapVal = staleFloorSnapshot?.value;
+  const snapAgeMs = snapVal ? Date.now() - snapVal.fetchedAt : Infinity;
+  let effectiveScope: GalleryFetchScope = requestedScope;
+  if (
+    requestedScope === "pro" &&
+    (!snapVal || (snapVal.commonCards ?? []).length === 0 || snapAgeMs > SCOPED_PRESERVE_MAX_AGE_MS)
+  ) {
+    effectiveScope = "all";
+  } else if (
+    requestedScope === "set" &&
+    (!snapVal || snapVal.cards.length === 0 || snapAgeMs > SCOPED_PRESERVE_MAX_AGE_MS)
+  ) {
+    effectiveScope = "all";
+  }
+
+  // Coalesce duplicate concurrent live loads when an in-flight scan already covers the requested scope.
   const existingFlight = inFlightGalleryByKey.get(cacheKey);
-  if (existingFlight && !forceRefresh) {
-    return existingFlight;
+  if (
+    existingFlight &&
+    (existingFlight.scope === "all" || existingFlight.scope === effectiveScope)
+  ) {
+    return existingFlight.promise;
   }
 
   const task = (async (): Promise<GalleryResult | null> => {
     await loadSettings();
     await assertNoCooldown();
 
-    cancelActiveScan();
-    const controller = new AbortController();
-    currentScanAbort = controller;
+    const controller = startDomainScan("gallery");
+
+    const scopeLabel =
+      effectiveScope === "pro"
+        ? "Pro cards"
+        : effectiveScope === "set"
+          ? "Set cards"
+          : "NBA gallery (Pro + Common)";
 
     broadcastProgress({
       phase: "collections",
       completed: 0,
-      total: 2,
-      message: `Loading ${cleanUser}'s NBA gallery (Pro + Common), live cutoffs & ESPN injuries...`,
+      total: 0,
+      message: `Loading ${cleanUser}'s ${scopeLabel}, live cutoffs & ESPN injuries...`,
     });
 
+    const cachedClosedFixture =
+      snapVal?.fixtures?.find((f) => f.aasmState === "closed") ?? null;
+    const benchmarkCacheKey = cachedClosedFixture
+      ? `${BENCHMARKS_CACHE_PREFIX}:${cachedClosedFixture.slug}:limited`
+      : null;
+    const cachedBmEntry = benchmarkCacheKey
+      ? await getCached<LeaderboardBenchmark[]>(benchmarkCacheKey, BENCHMARKS_CACHE_TTL_MS).catch(
+          () => null,
+        )
+      : null;
+
+    let loadSteps = 0;
     // Run independent non-Sorare work (ESPN season stats + local tab readers + persisted ledger) in parallel with Sorare GraphQL.
     const [
-      { cards, commonCards, fixtures, currentLineups, leaderboardBenchmarks },
+      {
+        cards: fetchedProCards,
+        commonCards: fetchedCommonCards,
+        fixtures,
+        currentLineups: fetchedCurrentLineups,
+        leaderboardBenchmarks,
+      },
       domLineups,
       pageLineups,
       seasonStats,
       ,
       persistedLedger,
     ] = await Promise.all([
-      sorareClient.fetchUserGalleryAndFixtures(cleanUser, controller.signal),
+      sorareClient.fetchUserGalleryAndFixtures(cleanUser, controller.signal, {
+        scope: effectiveScope,
+        cachedFixtures: snapVal?.fixtures,
+        cachedBenchmarks: cachedBmEntry?.value ?? snapVal?.leaderboardBenchmarks,
+        cachedClosedFixtureSlug: cachedClosedFixture?.slug ?? null,
+        expectedCounts: snapVal
+          ? { pro: snapVal.cards.length, common: (snapVal.commonCards ?? []).length }
+          : null,
+        onProgress: (p) => {
+          loadSteps = p.total;
+          if (!controller.signal.aborted) {
+            broadcastProgress({
+              phase: "collections",
+              completed: p.completed,
+              total: p.total,
+              message: p.message,
+            });
+          }
+        },
+      }),
       readStoredDomLineups(),
       syncLineupsFromOpenTabs(cleanUser),
       fetchPlayerSeasonStats().catch(() => ({})),
       syncSealedStatesFromOpenTabs().catch(() => undefined),
       loadWrappedLedger(cleanUser).catch(() => null),
     ]);
+
+    const cards =
+      effectiveScope === "set" && snapVal ? snapVal.cards : fetchedProCards;
+    const commonCards =
+      effectiveScope === "pro" && snapVal ? (snapVal.commonCards ?? []) : fetchedCommonCards;
+    const currentLineups =
+      effectiveScope === "set" && snapVal
+        ? (snapVal.currentLineups ?? [])
+        : fetchedCurrentLineups;
+
+    const freshClosedFixture = fixtures.find((f) => f.aasmState === "closed") ?? null;
+    if (freshClosedFixture && leaderboardBenchmarks.length > 0) {
+      void setCached(
+        `${BENCHMARKS_CACHE_PREFIX}:${freshClosedFixture.slug}:limited`,
+        leaderboardBenchmarks,
+        BENCHMARKS_CACHE_TTL_MS,
+      ).catch(() => {});
+    }
+
+    if (!controller.signal.aborted) {
+      broadcastProgress({
+        phase: "collections",
+        completed: Math.max(0, loadSteps - 1),
+        total: loadSteps,
+        message: "Syncing ESPN schedule & injuries...",
+      });
+    }
     // Count ESPN games inside the opened Game Week (cutoff -> end), not a rolling window.
     const openGw = selectOpenGameWeek(fixtures, Date.now());
     const external = await fetchExternalNbaContext(
@@ -1839,6 +2210,7 @@ async function fetchGalleryForLineups(
       injuriesByName: external.injuriesByName,
       gamesPerTeam: external.gamesPerTeam,
       scheduleByTeam: external.scheduleByTeam,
+      nbaFeed: external.nbaFeed,
       ...(staleFloorSnapshot?.value.floorsCurrency
         ? { floorsCurrency: staleFloorSnapshot.value.floorsCurrency }
         : {}),
@@ -1880,9 +2252,10 @@ async function fetchGalleryForLineups(
     return result;
   })();
 
-  inFlightGalleryByKey.set(cacheKey, task);
+  inFlightGalleryByKey.set(cacheKey, { scope: effectiveScope, promise: task });
   const cleanup = () => {
-    if (inFlightGalleryByKey.get(cacheKey) === task) {
+    const cur = inFlightGalleryByKey.get(cacheKey);
+    if (cur && cur.promise === task) {
       inFlightGalleryByKey.delete(cacheKey);
     }
   };
@@ -2230,7 +2603,13 @@ function doesListingMatchRule(
   }
 }
 
+let inFlightWatchlistCheck: Promise<WatchlistAlert[]> | null = null;
+
 async function runWatchlistCheck(forceRefresh = false): Promise<WatchlistAlert[]> {
+  if (inFlightWatchlistCheck) {
+    return inFlightWatchlistCheck;
+  }
+  const run = (async (): Promise<WatchlistAlert[]> => {
   try {
     const settings = await loadSettings();
     const rules = settings.watchlist ?? [];
@@ -2310,6 +2689,13 @@ async function runWatchlistCheck(forceRefresh = false): Promise<WatchlistAlert[]
   } catch {
     return [];
   }
+  })();
+  inFlightWatchlistCheck = run;
+  const clear = () => {
+    if (inFlightWatchlistCheck === run) inFlightWatchlistCheck = null;
+  };
+  run.then(clear, clear);
+  return run;
 }
 
 async function fetchBargainsResult(
@@ -2319,7 +2705,7 @@ async function fetchBargainsResult(
   forceRefresh = false,
   cacheOnly = false,
 ): Promise<BargainsResult | null> {
-  const cacheKey = `bargains_v6:${rarity}:${mode}:${currency}`;
+  const cacheKey = `bargains_v7:${rarity}:${mode}:${currency}`;
   if (!forceRefresh) {
     const cached = await getCached<BargainsResult>(cacheKey);
     if (cached) {
@@ -2333,9 +2719,7 @@ async function fetchBargainsResult(
   await loadSettings();
   await assertNoCooldown();
 
-  cancelActiveScan();
-  const controller = new AbortController();
-  currentScanAbort = controller;
+  const controller = startDomainScan("bargains");
 
   broadcastProgress({
     phase: "market",
@@ -2350,11 +2734,20 @@ async function fetchBargainsResult(
     }...`,
   });
 
-  const listings = await sorareClient.fetchNbaBargains(
-    rarity,
-    mode,
-    currency,
-    controller.signal,
+  const [rawListings, seasonStats, extCtx] = await Promise.all([
+    sorareClient.fetchNbaBargains(
+      rarity,
+      mode,
+      currency,
+      controller.signal,
+    ),
+    fetchPlayerSeasonStats().catch(() => ({})),
+    fetchExternalNbaContext().catch(() => null),
+  ]);
+  const listings = enrichBargainListingsWithHealth(
+    rawListings,
+    seasonStats,
+    extCtx?.injuriesByName ?? {},
   );
 
   const result: BargainsResult = {
@@ -2458,6 +2851,29 @@ async function handleMessage(
         const incoming = msg.wallet ?? {};
         const current = await loadSettings();
         const prev = current.walletBalance ?? DEFAULT_SETTINGS.walletBalance!;
+        let resolvedEnergy: number | null = prev.energyAmount ?? null;
+        if (
+          typeof incoming.energyAmount === "number" &&
+          Number.isFinite(incoming.energyAmount) &&
+          incoming.energyAmount >= 0 &&
+          incoming.energyAmount <= 250_000
+        ) {
+          const flooredEnergy = Math.floor(incoming.energyAmount);
+          const existingEnergy = prev.energyAmount ?? null;
+          const skipApproxEnergyClobber =
+            Boolean(msg.energyApproximate) &&
+            existingEnergy !== null &&
+            existingEnergy >= 1000 &&
+            (Math.floor(existingEnergy / 100) * 100 === flooredEnergy ||
+              Math.round(existingEnergy / 100) * 100 === flooredEnergy ||
+              Math.floor(existingEnergy / 1000) * 1000 === flooredEnergy);
+          if (!skipApproxEnergyClobber) {
+            resolvedEnergy = flooredEnergy;
+          }
+        }
+        const nextXpByRarity = incoming.xpReserveByRarity
+          ? { ...(prev.xpReserveByRarity ?? {}), ...incoming.xpReserveByRarity }
+          : prev.xpReserveByRarity;
         const nextWallet = {
           cashAmount:
             typeof incoming.cashAmount === "number" && Number.isFinite(incoming.cashAmount)
@@ -2475,10 +2891,7 @@ async function handleMessage(
             typeof incoming.cluesCount === "number" && Number.isFinite(incoming.cluesCount)
               ? incoming.cluesCount
               : prev.cluesCount,
-          energyAmount:
-            typeof incoming.energyAmount === "number" && Number.isFinite(incoming.energyAmount)
-              ? incoming.energyAmount
-              : prev.energyAmount ?? null,
+          energyAmount: resolvedEnergy,
           gemsAmount:
             typeof incoming.gemsAmount === "number" && Number.isFinite(incoming.gemsAmount)
               ? incoming.gemsAmount
@@ -2486,32 +2899,45 @@ async function handleMessage(
           marketCredits: Array.isArray(incoming.marketCredits)
             ? incoming.marketCredits
             : prev.marketCredits,
-          xpReserveByRarity: incoming.xpReserveByRarity
-            ? { ...(prev.xpReserveByRarity ?? {}), ...incoming.xpReserveByRarity }
-            : prev.xpReserveByRarity,
+          xpReserveByRarity: nextXpByRarity,
           updatedAt: Date.now(),
         };
+        const xpReserveChanged =
+          JSON.stringify(nextWallet.xpReserveByRarity ?? {}) !==
+          JSON.stringify(prev.xpReserveByRarity ?? {});
+        const xpChanged =
+          nextWallet.energyAmount !== (prev.energyAmount ?? null) || xpReserveChanged;
         const changed =
+          xpChanged ||
           nextWallet.cashAmount !== prev.cashAmount ||
           nextWallet.cashSymbol !== prev.cashSymbol ||
           nextWallet.ethAmount !== prev.ethAmount ||
           nextWallet.cluesCount !== prev.cluesCount ||
-          nextWallet.energyAmount !== (prev.energyAmount ?? null) ||
           nextWallet.gemsAmount !== (prev.gemsAmount ?? null) ||
           JSON.stringify(nextWallet.marketCredits ?? []) !==
             JSON.stringify(prev.marketCredits ?? []);
         if (changed) {
-          await saveSettings({ walletBalance: nextWallet });
+          await saveSettings({
+            walletBalance: nextWallet,
+            ...(xpChanged && current.energyBalance !== null ? { energyBalance: null } : {}),
+          });
           broadcastMessage({
             type: "WALLET_UPDATED",
             walletBalance: nextWallet,
           });
+          if (xpChanged) {
+            void syncAccountStateFromTabsHelper().catch(() => {});
+            scheduleEssenceFollowUpSync(950);
+          }
         }
         return { ok: true, data: nextWallet };
       }
       case "DETECTED_ESSENCE_FROM_CONTENT": {
         const current = await loadSettings();
         const incoming = msg.balances ?? {};
+        const approximateKeys = new Set<string>(
+          Array.isArray(msg.approximateKeys) ? msg.approximateKeys.map(String) : [],
+        );
         const nextBalances = { ...current.essenceByRarity };
         let changed = false;
         for (const key of ["limited", "rare", "super_rare", "unique"] as const) {
@@ -2520,22 +2946,44 @@ async function handleMessage(
             typeof val === "number" &&
             Number.isFinite(val) &&
             val >= 0 &&
-            val <= 50000
+            val <= 1_000_000
           ) {
             const floored = Math.floor(val);
-            if (nextBalances[key] !== floored) {
+            const existing = nextBalances[key] ?? 0;
+            const skipApproxClobber =
+              approximateKeys.has(key) &&
+              existing >= 1000 &&
+              (Math.floor(existing / 100) * 100 === floored ||
+                Math.round(existing / 100) * 100 === floored ||
+                Math.floor(existing / 1000) * 1000 === floored);
+            if (!skipApproxClobber && nextBalances[key] !== floored) {
               nextBalances[key] = floored;
               changed = true;
             }
           }
         }
         const common = incoming.common;
-        const nextCommon =
-          typeof common === "number" && Number.isFinite(common) && common >= 0 && common <= 50000
+        const rawCommon =
+          typeof common === "number" && Number.isFinite(common) && common >= 0 && common <= 1_000_000
             ? Math.floor(common)
             : undefined;
+        const prevCommonVal = current.commonEssence ?? 0;
+        const skipCommonApproxClobber =
+          rawCommon !== undefined &&
+          approximateKeys.has("common") &&
+          prevCommonVal >= 1000 &&
+          (Math.floor(prevCommonVal / 100) * 100 === rawCommon ||
+            Math.round(prevCommonVal / 100) * 100 === rawCommon ||
+            Math.floor(prevCommonVal / 1000) * 1000 === rawCommon);
+        const nextCommon = skipCommonApproxClobber ? undefined : rawCommon;
         const commonChanged = nextCommon !== undefined && nextCommon !== current.commonEssence;
         if (changed || commonChanged) {
+          const deltasByRarity = computeEssenceDeltas(
+            current.essenceByRarity,
+            nextBalances,
+            prevCommonVal,
+            nextCommon ?? prevCommonVal,
+          );
           await saveSettings({
             ...(changed ? { essenceByRarity: nextBalances } : {}),
             ...(commonChanged ? { commonEssence: nextCommon } : {}),
@@ -2554,18 +3002,47 @@ async function handleMessage(
             type: "ESSENCE_UPDATED",
             essenceByRarity: nextBalances,
             ...(commonChanged ? { commonEssence: nextCommon } : {}),
+            deltasByRarity,
           });
+          // Pull exact Apollo CardShardsChest counts immediately + after animation settles
+          void syncAccountStateFromTabsHelper().catch(() => {});
+          scheduleEssenceFollowUpSync(950);
         }
         return { ok: true, data: nextBalances };
       }
       case "DETECTED_COLLECT_QUESTS_FROM_CONTENT": {
         const current = await loadSettings();
-        const saved = await upsertLiveCollectQuestProgress(msg.progress, current.username);
+        const incomingProgress = msg.progress as LiveCollectQuestProgress | undefined;
+        let questIncreased = false;
+        if (incomingProgress?.quests && incomingProgress.rarity) {
+          const cleanUser = (incomingProgress.username ?? current.username ?? "").trim().toLowerCase();
+          if (cleanUser) {
+            const prev = await getLiveCollectQuestProgress(cleanUser, incomingProgress.rarity);
+            for (const [qId, entry] of Object.entries(incomingProgress.quests)) {
+              const oldCur = prev?.quests?.[qId]?.current ?? -1;
+              if (entry && typeof entry.current === "number" && oldCur >= 0 && entry.current > oldCur) {
+                questIncreased = true;
+                break;
+              }
+            }
+          }
+        }
+        const saved = await upsertLiveCollectQuestProgress(incomingProgress!, current.username);
         if (saved) {
           broadcastMessage({
             type: "COLLECT_QUESTS_UPDATED",
             progress: saved,
           });
+          if (questIncreased) {
+            await invalidateUserCollectionAndGalleryCache(current.username);
+            void syncAccountStateFromTabsHelper().catch(() => {});
+            scheduleEssenceFollowUpSync(950);
+            broadcastMessage({
+              type: "ACCOUNT_ACTIVITY_DETECTED",
+              reason: "collect_progress",
+              ts: Date.now(),
+            });
+          }
         }
         return { ok: true, data: saved };
       }
@@ -2691,10 +3168,13 @@ async function handleMessage(
         if (!msg.cacheOnly) {
           void syncAccountStateFromTabsHelper().catch(() => {});
         }
+        const scope =
+          msg.scope === "pro" || msg.scope === "set" ? msg.scope : "all";
         const result = await fetchGalleryForLineups(
           msg.username,
           msg.forceRefresh,
           msg.cacheOnly,
+          scope,
         );
         if (result && result.cards.length > 0 && result.username) {
           void recordGalleryXpToLedger(result.username, result.cards).catch(() => {});
@@ -2724,9 +3204,7 @@ async function handleMessage(
         }
         await loadSettings();
         await assertNoCooldown();
-        cancelActiveScan();
-        const controller = new AbortController();
-        currentScanAbort = controller;
+        const controller = startDomainScan("price");
 
         broadcastProgress({
           phase: "market",
@@ -2783,17 +3261,36 @@ async function handleMessage(
               url: targetUrl ?? buildProPlayUrl(),
             });
           } else {
-            await chrome.storage.local.remove(PENDING_LINEUP_HUD_KEY);
-            void chrome.tabs
-              .sendMessage(activeTab.id, {
-                type: "SHOW_LINEUP_CHECKLIST",
-                playerNames: msg.playerNames,
-                slots: msg.slots,
-                formatLabel: msg.formatLabel,
-                projectedTotal: msg.projectedTotal,
-                autoHighlightFirst,
-              })
-              .catch(() => {});
+            const hudPayload = {
+              type: "SHOW_LINEUP_CHECKLIST" as const,
+              playerNames: msg.playerNames,
+              slots: msg.slots,
+              formatLabel: msg.formatLabel,
+              projectedTotal: msg.projectedTotal,
+              autoHighlightFirst,
+            };
+            let delivered = false;
+            try {
+              await chrome.tabs.sendMessage(activeTab.id, hudPayload);
+              delivered = true;
+            } catch {
+              // Content script may be disconnected after extension reload; inject and retry once.
+              try {
+                if (chrome.scripting?.executeScript) {
+                  await chrome.scripting.executeScript({
+                    target: { tabId: activeTab.id },
+                    files: ["content/sorareDetector.js"],
+                  });
+                  await chrome.tabs.sendMessage(activeTab.id, hudPayload);
+                  delivered = true;
+                }
+              } catch {
+                // Leave PENDING_LINEUP_HUD_KEY staged so checkPendingLineupHud() consumes it on load.
+              }
+            }
+            if (delivered) {
+              await chrome.storage.local.remove(PENDING_LINEUP_HUD_KEY);
+            }
           }
         }
         return { ok: true, data: true };
@@ -2880,6 +3377,11 @@ async function handleMessage(
           } satisfies StorageUsageInfo,
         };
       }
+      case "GET_GAME_DATA": {
+        const snapshot = await loadGameData();
+        void refreshGameDataForUser(msg.refresh === true);
+        return { ok: true, data: snapshot };
+      }
       case "RESET_LOCAL_HISTORY": {
         await chrome.storage.local.remove(LOCAL_HISTORY_STORAGE_KEYS);
         return { ok: true, data: true };
@@ -2953,27 +3455,33 @@ async function handleMessage(
         // Load settings first: after a service-worker restart the API key is not applied yet.
         await loadSettings();
         const now = Date.now();
-        const slateGames = await fetchDailySlateGames(now, Boolean(msg.refresh));
-        const window = selectDailyPickerWindow(slateGames, now);
-        const laterWindow = selectDailyPickerWindow(slateGames, Date.parse(window.endIso));
-        const roster = await sorareClient
-          .fetchTeamRosterCards(window.teamSlugs)
-          .catch((err: unknown) => ({
-            cards: [] as GalleryCard[],
-            teamsLoaded: 0,
-            teamsRequested: window.teamSlugs.length,
-            error: err instanceof Error ? err.message : String(err),
-          }));
-        const statsByName = await fetchPlayerSeasonStats().catch(() => ({}));
+        const [slate, statsByName] = await Promise.all([
+          fetchDailySlateGames(now, Boolean(msg.refresh)),
+          fetchPlayerSeasonStats().catch(() => ({})),
+        ]);
+        const slateGames = slate ?? [];
+        const { window, laterTeamSlugs } = selectDailySlate(slateGames, now);
+        const rosterPending = msg.withRosters === false;
+        const roster: { cards: GalleryCard[]; teamsLoaded: number; teamsRequested: number; error?: string } = rosterPending
+          ? { cards: [], teamsLoaded: 0, teamsRequested: window.teamSlugs.length }
+          : await sorareClient.fetchTeamRosterCards(window.teamSlugs).catch((err: unknown) => ({
+              cards: [],
+              teamsLoaded: 0,
+              teamsRequested: window.teamSlugs.length,
+              error: err instanceof Error ? err.message : String(err),
+            }));
         const pool: DailyPickerPool = {
           window,
+          ...(slate === null ? { slateUnavailable: true } : {}),
           rosterCards: roster.cards,
           statsByName,
           fetchedAt: now,
-          laterTeamSlugs: laterWindow.startIso === window.endIso ? laterWindow.teamSlugs : [],
+          laterTeamSlugs,
+          slateGames,
           rosterTeamsLoaded: roster.teamsLoaded,
           rosterTeamsRequested: roster.teamsRequested,
           rosterError: roster.error,
+          ...(rosterPending ? { rosterPending: true } : {}),
         };
         return { ok: true, data: pool };
       }
@@ -3197,17 +3705,17 @@ async function handleMessage(
         const res = await pushCloudCardTags(url, msg.tags);
         return { ok: true, data: res };
       }
-      case "CLOUD_FETCH_PUBLIC_TAGS": {
-        const settings = await loadSettings();
-        // Content scripts must never override the configured worker URL (prevents SSRF).
-        const url =
-          sender && isExtensionPageSender(sender)
-            ? resolveCloudWorkerUrl(msg.workerUrl, settings.cloudSyncWorkerUrl)
-            : resolveCloudWorkerUrl(undefined, settings.cloudSyncWorkerUrl);
-        const res = await fetchPublicCloudTags(url, msg.username);
-        return { ok: true, data: res };
-      }
+      case "CLOUD_DELETE_ACCOUNT":
       case "CLOUD_LOGOUT": {
+        // A sync waiting to run would store the data again.
+        if (cloudAutoSyncTimer !== null) {
+          clearTimeout(cloudAutoSyncTimer);
+          cloudAutoSyncTimer = null;
+        }
+        if (msg.type === "CLOUD_DELETE_ACCOUNT") {
+          const settings = await loadSettings();
+          await deleteCloudAccount(resolveCloudWorkerUrl(undefined, settings.cloudSyncWorkerUrl));
+        }
         await clearCloudSession();
         sorareClient.setOAuthToken(null);
         applyQueueLimitsFromClient();
@@ -3610,6 +4118,27 @@ async function handleMessage(
       case "SYNC_ACCOUNT_STATE_FROM_TABS": {
         const res = await syncAccountStateFromTabsHelper();
         return { ok: true, data: res };
+      }
+      case "SORARE_PURCHASE_OR_CLAIM_DETECTED": {
+        const current = await loadSettings();
+        const reason = msg.kind === "claim" ? "claim" : "purchase";
+        // Sync Apollo first so newly acquired cards hydrate incrementally (<1s) without wiping the gallery cache.
+        await syncAccountStateFromTabsHelper().catch(() => undefined);
+        scheduleEssenceFollowUpSync(1200);
+        // Only invalidate Collections cache and notify Side Panel for a lightweight scoped check.
+        if (current.username) {
+          const clean = current.username.trim().toLowerCase();
+          await invalidateCacheMatching((k) => {
+            const kl = k.toLowerCase();
+            return kl.startsWith("scan_") && (!clean || kl.includes(`:${clean}:`));
+          });
+        }
+        broadcastMessage({
+          type: "ACCOUNT_ACTIVITY_DETECTED",
+          reason,
+          ts: Date.now(),
+        });
+        return { ok: true, data: true };
       }
       case "GET_LIVE_CRAFT_ANALYSIS": {
         const payload = await buildLiveCraftOverlayPayload({

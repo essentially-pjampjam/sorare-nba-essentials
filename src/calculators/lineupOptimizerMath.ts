@@ -1,4 +1,8 @@
-import { COMPETITION_ENTRY_LIMITS, LINEUP_FORMAT_TARGETS } from "../shared/constants";
+import { LINEUP_FORMAT_TARGETS } from "../shared/constants";
+import { allowedRaritiesFor, findCompetitionRule, maxPerTeamDefault, starCapFor } from "../shared/gameRules";
+import { withCutoffUncertainty } from "./cutoffForecastMath";
+import { MODEL, peakSpreadFactor, singleGameCv } from "./modelTuning";
+import { isBargainInactiveOrOut } from "./bargainHunterMath";
 import { estimateSealingPoints } from "./sealingPoints";
 import {
   MIN_VIABLE_CASH_PCT,
@@ -8,7 +12,7 @@ import {
   lineupStdDev,
   probabilityAtLeast,
 } from "./entryEvMath";
-import { computePerGamePeakMultiplier, peakSlateCvFactor } from "./vegasMath";
+import { computePerGamePeakMultiplier, computePeakOrderStatistic } from "./vegasMath";
 import type {
   BargainListing,
   NbaPosition,
@@ -28,21 +32,12 @@ import type {
 /**
  * Returns the Pro / Arena maximum total ★ star cap for capped formats, or null if uncapped / L10-capped.
  *
- * Live-verified 2026-11-19 (docs/SORARE_FACTS.md): Arena Rooms use the same caps as Pro,
- * Champion 16★ and Contender 11★. The legacy ids `arena_champion_15` / `arena_contender_12`
- * are kept as stable identifiers for the Arena Room formats; their caps are 16★ / 11★.
+ * Read live from Sorare (shared/gameRules.ts). The ids `arena_champion_15` / `arena_contender_12`
+ * are only stable names; the number in them is not the cap. U23 and Veterans Arena Rooms have
+ * their own cap, so pass the age filter when one is active.
  */
-export function getFormatStarCap(format: LineupFormat): number | null {
-  switch (format) {
-    case "champion_16":
-    case "arena_champion_15":
-      return 16;
-    case "arena_contender_12":
-    case "contender_11":
-      return 11;
-    default:
-      return null;
-  }
+export function getFormatStarCap(format: LineupFormat, ageFilter: LineupAgeFilter = "all"): number | null {
+  return starCapFor(format, ageFilter);
 }
 
 export function matchesAgeFilter(
@@ -74,6 +69,8 @@ export interface EvaluatedLineupCard {
   p90Ceiling: number;
   /** Coefficient of variation used for the distribution. */
   cv: number;
+  /** Spread of one game, before the best-game effect (for simulations). */
+  singleGameCv?: number;
   /** Points over a freely available replacement-level card (REPLACEMENT_LEVEL_PTS). */
   vorp: number;
   /** Points over what the card's star cost typically scores (value per star). */
@@ -152,41 +149,28 @@ export interface LobbyRarityRule {
  * cards (`0-5` each), while Limited, Rare, and Unique lobbies are strict `5/5` exclusive.
  */
 export function getSorareNbaLobbyRarityRule(lobbyRarity: Rarity): LobbyRarityRule {
-  switch (lobbyRarity) {
-    case "super_rare":
-      return {
-        lobbyRarity: "super_rare",
-        allowedRarities: ["super_rare", "unique"],
-        allowsCrossRarity: true,
-        summaryLabel: "Super Rare lobby: Super Rare + Unique allowed (0-5 each)",
-        shortBadge: "SR + Uniq",
-      };
-    case "rare":
-      return {
-        lobbyRarity: "rare",
-        allowedRarities: ["rare"],
-        allowsCrossRarity: false,
-        summaryLabel: "Rare lobby: 5/5 Rare only",
-        shortBadge: "5/5 Rare",
-      };
-    case "unique":
-      return {
-        lobbyRarity: "unique",
-        allowedRarities: ["unique"],
-        allowsCrossRarity: false,
-        summaryLabel: "Unique lobby: 5/5 Unique only",
-        shortBadge: "5/5 Uniq",
-      };
-    case "limited":
-    default:
-      return {
-        lobbyRarity: "limited",
-        allowedRarities: ["limited"],
-        allowsCrossRarity: false,
-        summaryLabel: "Limited lobby: 5/5 Limited only",
-        shortBadge: "5/5 Lim",
-      };
-  }
+  const name: Record<Rarity, [string, string]> = {
+    limited: ["Limited", "Lim"],
+    rare: ["Rare", "Rare"],
+    super_rare: ["Super Rare", "SR"],
+    unique: ["Unique", "Uniq"],
+  };
+  // Lobby rarity first, then the higher ones Sorare also accepts.
+  const allowedRarities = [
+    lobbyRarity,
+    ...allowedRaritiesFor(lobbyRarity).filter((r) => r !== lobbyRarity),
+  ];
+  const [label, short] = name[lobbyRarity];
+  const allowsCrossRarity = allowedRarities.length > 1;
+  return {
+    lobbyRarity,
+    allowedRarities,
+    allowsCrossRarity,
+    summaryLabel: allowsCrossRarity
+      ? `${label} lobby: ${allowedRarities.map((r) => name[r][0]).join(" + ")} allowed (0-5 each)`
+      : `${label} lobby: 5/5 ${label} only`,
+    shortBadge: allowsCrossRarity ? allowedRarities.map((r) => name[r][1]).join(" + ") : `5/5 ${short}`,
+  };
 }
 
 /** Resolves eligible card rarities for Lineups builders from the lobby + eligibility mode. */
@@ -218,8 +202,10 @@ export function isCardRarityEligible(
   return rarityFilter === "ALL" || cardRarity === rarityFilter;
 }
 
-/** Sorare NBA competition rule: at most 4 players from the same NBA team in a 5-card lineup. */
-export const DEFAULT_MAX_PER_TEAM = 4;
+/** Sorare NBA competition rule: max players from the same NBA team in a 5-card lineup (live). */
+export function defaultMaxPerTeam(): number {
+  return maxPerTeamDefault();
+}
 
 function exceedsMaxPerTeam(
   cards: Array<{ teamSlug: string | null }>,
@@ -376,7 +362,7 @@ export function computeTeamOutUsageBoostMap(
   }
   const out: Record<string, number> = {};
   for (const [team, players] of outStarsByTeam) {
-    out[team] = players.size >= 2 ? 0.08 : 0.05;
+    out[team] = players.size >= 2 ? MODEL.starOutUsageBoost.twoPlus : MODEL.starOutUsageBoost.one;
   }
   return out;
 }
@@ -442,41 +428,28 @@ export function parseCustomProjections(rawText: string): Map<string, number> {
   return map;
 }
 
-function injuryFactor(status: InjuryStatus): number {
-  switch (status) {
-    case "OUT":
-      return 0;
-    case "DOUBTFUL":
-      return 0.25;
-    case "QUESTIONABLE":
-    case "DAY_TO_DAY":
-      return 0.8;
-    case "ACTIVE":
-    default:
-      return 1;
-  }
+export function injuryFactor(status: InjuryStatus): number {
+  return MODEL.playChance[status] ?? 1;
 }
 
-function slatePeakMultiplier(gamesInSlate: number): number {
-  if (gamesInSlate <= 0) return 0.25;
-  if (gamesInSlate === 1) return 1.0;
-  if (gamesInSlate === 2) return 1.12;
-  if (gamesInSlate === 3) return 1.19;
-  return 1.24;
+/** Expected best game of `games` games compared with one game, for a player with this spread. */
+export function bestGameMultiplier(games: number, cv: number): number {
+  const k = Math.floor(games);
+  if (k <= 1) return 1;
+  return Math.min(MODEL.peakMultiplierCap, computePeakOrderStatistic(new Array<number>(k).fill(1), cv));
 }
 
 /** League-average implied team total (2025-26 NBA scoring environment, ~114-115 ppg). */
-export const LEAGUE_AVG_TEAM_TOTAL = 114.5;
+export const LEAGUE_AVG_TEAM_TOTAL = MODEL.vegas.leagueAvgTeamTotal;
 /** Fantasy points move ~half as much as team points (usage share stays flat). */
-const ITT_ELASTICITY = 0.5;
+const ITT_ELASTICITY = MODEL.vegas.elasticity;
 /** Back-to-back: rest/minutes risk on the second night. */
-const B2B_MULTIPLIER = 0.96;
+const B2B_MULTIPLIER = MODEL.vegas.backToBack;
 /** Heavy favourite / underdog: starters can sit the 4th quarter. */
-const BLOWOUT_MULTIPLIER = 0.97;
-export const BLOWOUT_SPREAD = 10;
+const BLOWOUT_MULTIPLIER = MODEL.vegas.blowout;
+export const BLOWOUT_SPREAD = MODEL.vegas.blowoutSpread;
 /** Score of a freely available bench card (about a 1-1.5 star L10). */
 export const REPLACEMENT_LEVEL_PTS = 12;
-const BASE_PLAYER_CV = 0.35;
 const Z90 = 1.2816;
 
 interface SlateContext {
@@ -528,25 +501,21 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-function computeCardCv(args: {
-  l10: number | null;
-  avgMinutes: number | null;
+/** Relative spread of a card: by its projection, plus risk extras, before the best-game effect. */
+function computeSingleGameCv(args: {
+  projected: number;
   staleZeroProjActiveForm?: boolean;
   injuryStatus: InjuryStatus;
   context: SlateContext;
-  gamesInSlate: number;
 }): number {
-  const { l10, avgMinutes, staleZeroProjActiveForm, injuryStatus, context, gamesInSlate } = args;
-  let cv = BASE_PLAYER_CV;
-  if ((l10 ?? 0) < 15) cv += 0.1;
-  if (avgMinutes !== null && avgMinutes >= 32) cv -= 0.04;
-  else if (avgMinutes !== null && avgMinutes > 0 && avgMinutes < 18) cv += 0.07;
-  if (staleZeroProjActiveForm) cv += 0.15;
-  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
-  if (context.backToBack) cv += 0.05;
-  if (context.blowout) cv += 0.05;
-  cv *= peakSlateCvFactor(gamesInSlate);
-  return Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
+  const { projected, staleZeroProjActiveForm, injuryStatus, context } = args;
+  const extra = MODEL.spreadExtra;
+  let cv = singleGameCv(projected);
+  if (staleZeroProjActiveForm) cv += extra.staleProjection;
+  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += extra.questionable;
+  if (context.backToBack) cv += extra.backToBack;
+  if (context.blowout) cv += extra.blowout;
+  return Math.max(MODEL.spread.minCv, Math.min(MODEL.spread.maxCv, cv));
 }
 
 function buildCardAnalytics(args: {
@@ -564,9 +533,10 @@ function buildCardAnalytics(args: {
   minutesHaircutApplied?: boolean;
   dvpDeltaPct?: number;
   floorEdgeMult?: number;
+  oneGameCv: number;
 }): Pick<
   EvaluatedLineupCard,
-  "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
+  "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "singleGameCv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
 > {
   const {
     card,
@@ -583,6 +553,7 @@ function buildCardAnalytics(args: {
     minutesHaircutApplied = false,
     dvpDeltaPct = 0,
     floorEdgeMult = 1,
+    oneGameCv,
   } = args;
   const riskTags: string[] = [];
   const upsideTags: string[] = [];
@@ -625,14 +596,8 @@ function buildCardAnalytics(args: {
   }
   if (l5 !== null && l10 !== null && l10 > 0 && l5 >= l10 * 1.15) upsideTags.push("Hot form (L5 > L10)");
 
-  const cv = computeCardCv({
-    l10,
-    avgMinutes,
-    staleZeroProjActiveForm,
-    injuryStatus,
-    context,
-    gamesInSlate,
-  });
+  const cv =
+    Math.round(Math.max(MODEL.spread.minCv, oneGameCv * peakSpreadFactor(gamesInSlate)) * 100) / 100;
 
   let p10Floor = 0;
   let p50Median = 0;
@@ -650,6 +615,7 @@ function buildCardAnalytics(args: {
     p50Median,
     p90Ceiling,
     cv,
+    singleGameCv: Math.round(oneGameCv * 100) / 100,
     vorp: round1(effectiveScore - REPLACEMENT_LEVEL_PTS),
     starSurplus: round1(effectiveScore - expectedScoreForStars(card.starCost)),
     riskTags,
@@ -658,10 +624,19 @@ function buildCardAnalytics(args: {
 }
 
 
+/** Lineup variance is at most this times the sum of card variances (4 same-game partners at most). */
+const CEIL_MAX_VAR_FACTOR =
+  1 + 4 * Math.max(0, MODEL.correlation.teammates, MODEL.correlation.opponents);
+/** ... and at least this times it. Both limits keep the lineup search exact when MODEL changes. */
+const FLOOR_MIN_VAR_FACTOR = Math.max(
+  0,
+  1 + 4 * Math.min(0, MODEL.correlation.teammates, MODEL.correlation.opponents),
+);
+
 /** Same-team score correlation (NBA teammates compete for fixed shots, usage, and rebounds). */
-const TEAMMATE_RHO = -0.05;
+const TEAMMATE_RHO = MODEL.correlation.teammates;
 /** Opponents in the same game: high-pace / OT shootouts lift both sides slightly. */
-const SAME_GAME_RHO = 0.06;
+const SAME_GAME_RHO = MODEL.correlation.opponents;
 
 function playsAgainst(
   a: TeamSlateSchedule | undefined,
@@ -683,7 +658,7 @@ export function computeLineupVariance(
   slots: Array<{ slotScore: number; evaluated: EvaluatedLineupCard }>,
   scheduleByTeam?: Record<string, TeamSlateSchedule>,
 ): number {
-  const sigmas = slots.map((s) => Math.max(4, s.slotScore * (s.evaluated.cv || 0.35)));
+  const sigmas = slots.map((s) => Math.max(4, s.slotScore * (s.evaluated.cv || singleGameCv(s.slotScore))));
   let variance = 0;
   for (let i = 0; i < slots.length; i += 1) {
     variance += sigmas[i] * sigmas[i];
@@ -732,7 +707,17 @@ export function evaluateCardForLineup(
     typeof card.sorareDailyProjected === "number" && Number.isFinite(card.sorareDailyProjected)
       ? card.sorareDailyProjected
       : null;
-  const sorareProj = rawClassic !== null ? rawClassic : rawDaily;
+  // Sorare's projection is for ONE game, also in 2-game weeks (checked on 226 players 2026-12-23,
+  // docs/SORARE_FACTS.md); the best-game effect is added below.
+  const sorareProj = (() => {
+    if (extra?.singleGameScoring) {
+      if (rawDaily !== null && rawDaily > 0) return rawDaily;
+      if (rawClassic !== null && rawClassic > 0) return rawClassic;
+      return rawDaily !== null ? rawDaily : rawClassic;
+    }
+    if (rawClassic === 0 && rawDaily !== null && rawDaily > 0) return rawDaily;
+    return rawClassic !== null ? rawClassic : rawDaily;
+  })();
   const isExplicitZeroProj = sorareProj === 0 && (!hasSchedule || gamesInSlate > 0);
   const l10 = card.l10 ?? null;
   const l5 = card.l5 ?? null;
@@ -745,6 +730,16 @@ export function evaluateCardForLineup(
     hasSchedule &&
     Array.isArray(sched?.gameContexts) &&
     sched!.gameContexts!.length > 0;
+  const oneGameProjection = sorareProj && sorareProj > 0 ? sorareProj : (l10 ?? l5 ?? 0);
+  const oneGameCv = computeSingleGameCv({
+    projected: oneGameProjection,
+    staleZeroProjActiveForm:
+      isExplicitZeroProj && injuryStatus !== "OUT" && l5 !== null && l5 > 0 && !(hasSchedule && gamesInSlate === 0),
+    injuryStatus,
+    context,
+  });
+  const baseCv = singleGameCv(oneGameProjection);
+  const gamesPeakMult = hasSchedule ? bestGameMultiplier(effectiveGamesForPeak, baseCv) : 1;
   const peakMult = usePerGameOrderStats
     ? computePerGamePeakMultiplier(sched!.gameContexts!, {
         leagueAvgTotal: LEAGUE_AVG_TEAM_TOTAL,
@@ -752,11 +747,11 @@ export function evaluateCardForLineup(
         b2bMultiplier: B2B_MULTIPLIER,
         blowoutMultiplier: BLOWOUT_MULTIPLIER,
         blowoutSpread: BLOWOUT_SPREAD,
-        cv: BASE_PLAYER_CV,
+        cv: baseCv,
       })
-    : hasSchedule
-      ? slatePeakMultiplier(effectiveGamesForPeak)
-      : 1;
+    : gamesPeakMult;
+  // Sorare's projection already knows the matchups, so only the best-game effect is added to it.
+  const sorarePeakProj = sorareProj !== null ? sorareProj * gamesPeakMult : null;
   const avgAdjL10 = l10 !== null ? l10 * peakMult : null;
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
 
@@ -780,16 +775,16 @@ export function evaluateCardForLineup(
         activeRecentW
       : 0;
 
-  const projWeight = sorareProj !== null ? 0.55 : 0;
-  const l5Weight = avgAdjL5 !== null ? 0.25 : 0;
-  const l10Weight = avgAdjL10 !== null ? 0.20 : 0;
+  const projWeight = sorareProj !== null ? MODEL.blend.sorare : 0;
+  const l5Weight = avgAdjL5 !== null ? MODEL.blend.l5 : 0;
+  const l10Weight = avgAdjL10 !== null ? MODEL.blend.l10 : 0;
   const totalW = projWeight + l5Weight + l10Weight;
   const blended = isExplicitZeroProj
     ? isStaleZeroWithActiveForm
       ? recentFormFallback * 0.65
       : 0
     : totalW > 0
-      ? ((sorareProj ?? 0) * projWeight +
+      ? ((sorarePeakProj ?? 0) * projWeight +
           (avgAdjL5 ?? 0) * l5Weight +
           (avgAdjL10 ?? 0) * l10Weight) /
         totalW
@@ -798,13 +793,13 @@ export function evaluateCardForLineup(
   let baseProjection = blended;
   switch (projectionSource) {
     case "sorare_projected":
-      baseProjection = isExplicitZeroProj ? 0 : (sorareProj ?? avgAdjL10 ?? avgAdjL5 ?? 0);
+      baseProjection = isExplicitZeroProj ? 0 : (sorarePeakProj ?? avgAdjL10 ?? avgAdjL5 ?? 0);
       break;
     case "sorare_l10":
-      baseProjection = avgAdjL10 ?? sorareProj ?? avgAdjL5 ?? 0;
+      baseProjection = avgAdjL10 ?? sorarePeakProj ?? avgAdjL5 ?? 0;
       break;
     case "sorare_l5":
-      baseProjection = avgAdjL5 ?? sorareProj ?? avgAdjL10 ?? 0;
+      baseProjection = avgAdjL5 ?? sorarePeakProj ?? avgAdjL10 ?? 0;
       break;
     case "custom_csv":
       baseProjection =
@@ -886,8 +881,21 @@ export function evaluateCardForLineup(
     }
 
     if (projectionSource === "pjampjam_ref") {
-      // 1. Positional DvP matchup adjustment from schedule
+      // 1. Positional DvP matchup adjustment from schedule.
+      // When ESPN supplies a uniform opponent-strength proxy across G/F/C AND Vegas ITT is already active,
+      // halve the step (±1.75%) to avoid double-counting opponent defense/pace.
       if (sched?.dvpByPos) {
+        const isUniformProxy =
+          sched.dvpByPos.G === sched.dvpByPos.F &&
+          sched.dvpByPos.F === sched.dvpByPos.C;
+        const hasVegasItt =
+          context.impliedTeamTotal !== null ||
+          Boolean(
+            sched.gameContexts?.some(
+              (g) => typeof g.impliedTeamTotal === "number" && Number.isFinite(g.impliedTeamTotal),
+            ),
+          );
+        const dvpStep = isUniformProxy && hasVegasItt ? 0.0175 : 0.035;
         const posTags = card.positions
           .map((p) =>
             p === "basketball_guard" ? "G" : p === "basketball_forward" ? "F" : "C",
@@ -899,32 +907,30 @@ export function evaluateCardForLineup(
           const rating = sched.dvpByPos[tag];
           if (!rating) continue;
           cntDvp += 1;
-          if (rating === "EASY") sumDvp += 0.035;
-          else if (rating === "TOUGH") sumDvp -= 0.035;
+          if (rating === "EASY") sumDvp += dvpStep;
+          else if (rating === "TOUGH") sumDvp -= dvpStep;
         }
         if (cntDvp > 0) dvpDeltaPct = sumDvp / cntDvp;
       }
 
-      // 2. Recent momentum (L5 vs L10) when L10 sample is meaningful
+      // 2. Smooth bounded recent momentum ramp (L5 vs L10, deadband ±5%, saturates at ±2.5%)
       let momentumDelta = 0;
       if (l10 !== null && l10 >= 12 && l5 !== null) {
-        if (l5 >= l10 * 1.15) momentumDelta = 0.025;
-        else if (l5 <= l10 * 0.85) momentumDelta = -0.025;
+        const ratio = l5 / l10;
+        if (Math.abs(ratio - 1) > 0.05) {
+          momentumDelta = Math.max(-0.025, Math.min(0.025, (ratio - 1) * 0.14));
+        }
       }
 
-      // 3. Safer-floor certainty-equivalent tilt (rewards steady 3G-4G starters slightly over volatile 1G/GTD)
-      const cardCv = computeCardCv({
-        l10,
-        avgMinutes,
-        staleZeroProjActiveForm: isStaleZeroWithActiveForm && !noGame,
-        injuryStatus,
-        context,
-        gamesInSlate: effectiveGamesForPeak,
-      });
-      floorEdgeMult = Math.max(0.96, Math.min(1.02, 1 - 0.15 * (cardCv - 0.28)));
+      // 3. Safer-floor certainty-equivalent tilt (rewards steady 3G-4G starters slightly over volatile 1G/GTD,
+      // with a gentler floor for non-ACTIVE cards already discounted by injuryFactor).
+      // Compared with a normal single game of the same player, so cheap players are not punished twice.
+      const extraCv = oneGameCv * peakSpreadFactor(effectiveGamesForPeak) - baseCv;
+      const floorMin = injuryStatus === "ACTIVE" ? 0.96 : 0.975;
+      floorEdgeMult = Math.max(floorMin, Math.min(1.02, 1 - 0.15 * extraCv));
 
       const rawCombined = (1 + dvpDeltaPct + momentumDelta) * floorEdgeMult;
-      pjampjamEdgeMult = Math.max(0.88, Math.min(1.12, rawCombined));
+      pjampjamEdgeMult = Math.max(0.90, Math.min(1.10, rawCombined));
     }
   }
 
@@ -951,6 +957,7 @@ export function evaluateCardForLineup(
     minutesHaircutApplied,
     dvpDeltaPct,
     floorEdgeMult,
+    oneGameCv,
   });
 
   return {
@@ -1183,7 +1190,7 @@ export function generateTopLineups(
           ),
         }
       : fallbackTargets;
-  const starCap = getFormatStarCap(options.format);
+  const starCap = getFormatStarCap(options.format, options.ageFilter);
   const capLimit =
     starCap !== null ? starCap : options.format === "daily_120_mvp" ? 120 : null;
 
@@ -1250,12 +1257,12 @@ export function generateTopLineups(
 
   const strategy: LineupBuildStrategy = options.strategy ?? "proj";
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
   const cardSigma = (ev: EvaluatedLineupCard): number =>
-    Math.max(4, ev.effectiveScore * (ev.cv || 0.35));
-  // Exact per-card linear upper bound for 5-card floor (sqrt(0.80 / 5) === 0.4)
+    Math.max(4, ev.effectiveScore * (ev.cv || singleGameCv(ev.effectiveScore)));
+  // Exact per-card linear upper bound for a 5-card floor
   const cardFloorContrib = (ev: EvaluatedLineupCard): number =>
-    ev.effectiveScore - 0.4 * Z90 * cardSigma(ev);
+    ev.effectiveScore - Math.sqrt(FLOOR_MIN_VAR_FACTOR / 5) * Z90 * cardSigma(ev);
   // Per-card heuristic ranking for ceiling (sqrt(1.24 / 5) ≈ 0.498)
   const cardCeilRank = (ev: EvaluatedLineupCard): number =>
     ev.effectiveScore + 0.5 * Z90 * cardSigma(ev);
@@ -1448,6 +1455,16 @@ export function generateTopLineups(
     const topSigmaSqSum = buildSuffixExtremesSum(sigmaSqVals, true);
     const bottomSigmaSqSum = buildSuffixExtremesSum(sigmaSqVals, false);
     const topFloorContribSum = buildSuffixExtremesSum(floorContribVals, true);
+    // Per-card upper bound for the ceiling: sqrt(x) <= s/2 + x / (2s) for every s > 0, so
+    // score + Z90 * sd splits into one number per card. Tightest when s is close to the real sd.
+    const ceilRefSd = Math.sqrt(
+      (CEIL_MAX_VAR_FACTOR * 5 * sigmaSqVals.reduce((a, b) => a + b, 0)) / Math.max(1, n),
+    );
+    const ceilVarWeight = ceilRefSd > 0 ? (Z90 * CEIL_MAX_VAR_FACTOR) / (2 * ceilRefSd) : 0;
+    const topCeilContribSum = buildSuffixExtremesSum(
+      effVals.map((eff, i) => eff + ceilVarWeight * sigmaSqVals[i]),
+      true,
+    );
 
     const dfs = (
       startIdx: number,
@@ -1487,6 +1504,14 @@ export function generateTopLineups(
               (currentScoreSum + chosenMaxEff * (captainBonusPct / 100)) * 10,
             ) / 10;
           if (approxTotal < bestObjective - 0.15) return;
+        } else if (captainBonusPct === 0) {
+          // Same variance limits as the pruning below: skip lineups that cannot win before the
+          // slower labelling step (0.15 tie margin + 0.2 rounding).
+          const best =
+            strategy === "floor"
+              ? currentScoreSum - Z90 * Math.sqrt(FLOOR_MIN_VAR_FACTOR * currentSigmaSqSum)
+              : currentScoreSum + Z90 * Math.sqrt(CEIL_MAX_VAR_FACTOR * currentSigmaSqSum);
+          if (best < bestObjective - 0.35) return;
         }
 
         const sig = chosen
@@ -1534,11 +1559,11 @@ export function generateTopLineups(
           capBonusUpper +
           0.05;
         const minVar =
-          0.8 * (currentSigmaSqSum + bottomSigmaSqSum[suffixBase + remainingNeed]);
+          FLOOR_MIN_VAR_FACTOR * (currentSigmaSqSum + bottomSigmaSqSum[suffixBase + remainingNeed]);
         const directFloorUpper = maxTotalScore - Z90 * Math.sqrt(minVar);
         if (Math.min(linearFloorUpper, directFloorUpper) <= bestObjective) return;
       } else {
-        // strategy === "ceiling": variance <= 1.24 * sum(sigma_i^2) under SAME_GAME_RHO = 0.06
+        // strategy === "ceiling": variance <= CEIL_MAX_VAR_FACTOR * sum(sigma_i^2)
         let capSigmaSqExtra = 0;
         if (capBonusUpper > 0) {
           const maxSigmaPotential = Math.max(
@@ -1549,9 +1574,18 @@ export function generateTopLineups(
             2 * maxSigmaPotential * capBonusUpper + capBonusUpper * capBonusUpper;
         }
         const maxVar =
-          1.24 * (currentSigmaSqSum + topSigmaSqSum[suffixBase + remainingNeed] + capSigmaSqExtra);
+          CEIL_MAX_VAR_FACTOR * (currentSigmaSqSum + topSigmaSqSum[suffixBase + remainingNeed] + capSigmaSqExtra);
         const optimisticCeil = maxTotalScore + Z90 * Math.sqrt(maxVar);
-        if (optimisticCeil <= bestObjective) return;
+        const linearCeil =
+          ceilRefSd > 0
+            ? currentScoreSum +
+              topCeilContribSum[suffixBase + remainingNeed] +
+              ceilVarWeight * (currentSigmaSqSum + capSigmaSqExtra) +
+              (Z90 * ceilRefSd) / 2 +
+              capBonusUpper +
+              0.2
+            : optimisticCeil;
+        if (Math.min(optimisticCeil, linearCeil) <= bestObjective) return;
       }
 
       for (let i = startIdx; i <= n - remainingNeed; i += 1) {
@@ -1627,6 +1661,8 @@ export function generateTopLineups(
     const variance = computeLineupVariance(assigned.slots, options.scheduleByTeam);
     const stdDev = Math.sqrt(variance);
 
+    const oddsSd = withCutoffUncertainty(stdDev, benchmark);
+
     const hasInjuryRisk = assigned.slots.some(
       (s) => s.evaluated.injuryStatus !== "ACTIVE",
     );
@@ -1654,7 +1690,7 @@ export function generateTopLineups(
         essencePct: Math.round(
           estimateWinProbability(
             assigned.totalScore,
-            stdDev,
+            oddsSd,
             targets.essenceTarget,
           ),
         ),
@@ -1662,7 +1698,7 @@ export function generateTopLineups(
         tier1Pct: Math.round(
           estimateWinProbability(
             assigned.totalScore,
-            stdDev,
+            oddsSd,
             targets.tier1Target,
           ),
         ),
@@ -1670,7 +1706,7 @@ export function generateTopLineups(
         podiumPct: Math.round(
           estimateWinProbability(
             assigned.totalScore,
-            stdDev,
+            oddsSd,
             targets.podiumTarget,
           ),
         ),
@@ -1760,21 +1796,32 @@ export interface FormatRecommendation {
   candidates: FormatRecommendationCandidate[];
 }
 
-/** Live Sorare NBA contests evaluated side by side (Daily Pickup 120+MVP was retired in Sorare 26). */
-const RECOMMENDATION_CONTESTS: Array<{
+/** Contests evaluated side by side; caps and In-Season minimums come live from Sorare. */
+function recommendationContests(): Array<{
   format: LineupFormat;
   scope: ContestScope;
   label: string;
   minInSeasonCards: number;
-}> = [
-  { format: "contender_11", scope: "in_season", label: "In-Season Contender 11★", minInSeasonCards: 4 },
-  { format: "champion_16", scope: "in_season", label: "In-Season Champion 16★", minInSeasonCards: 4 },
-  { format: "contender_11", scope: "classic", label: "Classic Contender 11★", minInSeasonCards: 0 },
-  { format: "champion_16", scope: "classic", label: "Classic Champion 16★", minInSeasonCards: 0 },
-  { format: "arena_contender_12", scope: "arena", label: "Arena Room Contender 11★", minInSeasonCards: 0 },
-  { format: "arena_champion_15", scope: "arena", label: "Arena Room Champion 16★", minInSeasonCards: 0 },
-  { format: "uncapped", scope: "arena", label: "Arena Room Uncapped", minInSeasonCards: 0 },
-];
+}> {
+  const base: Array<{ format: LineupFormat; scope: ContestScope; name: string }> = [
+    { format: "contender_11", scope: "in_season", name: "In-Season Contender" },
+    { format: "champion_16", scope: "in_season", name: "In-Season Champion" },
+    { format: "contender_11", scope: "classic", name: "Classic Contender" },
+    { format: "champion_16", scope: "classic", name: "Classic Champion" },
+    { format: "arena_contender_12", scope: "arena", name: "Arena Room Contender" },
+    { format: "arena_champion_15", scope: "arena", name: "Arena Room Champion" },
+    { format: "uncapped", scope: "arena", name: "Arena Room Uncapped" },
+  ];
+  return base.map(({ format, scope, name }) => {
+    const rule = findCompetitionRule({ format, scope });
+    return {
+      format,
+      scope,
+      label: rule?.starCap ? `${name} ${rule.starCap}★` : name,
+      minInSeasonCards: rule?.minInSeason ?? 0,
+    };
+  });
+}
 
 /**
  * Recommends the Sorare NBA contest with the best field-calibrated expected value for the
@@ -1788,7 +1835,7 @@ export function recommendBestFormat(
   let eliteCardCount = 0;
   let activePoolCount = 0;
 
-  const candidates: FormatRecommendationCandidate[] = RECOMMENDATION_CONTESTS.map((contest) => {
+  const candidates: FormatRecommendationCandidate[] = recommendationContests().map((contest) => {
     const res = generateTopLineups(cards, {
       ...options,
       format: contest.format,
@@ -1820,7 +1867,7 @@ export function recommendBestFormat(
     });
     const sd =
       top && typeof top.stdDev === "number" && Number.isFinite(top.stdDev) && top.stdDev > 0
-        ? top.stdDev
+        ? withCutoffUncertainty(top.stdDev, bm)
         : 0;
     const ev = evaluateContestEv(top ? top.totalScore : null, sd, thresholds);
     const tierEv =
@@ -2240,7 +2287,7 @@ function resolveSubmittedLineupEntry(
     : lowerLb.includes("veteran")
       ? "veterans"
       : "all";
-  const starCap = getFormatStarCap(inferredFormat);
+  const starCap = getFormatStarCap(inferredFormat, ageFilter);
   const currentInSeasonCount = currentEvaluated.filter((ev) => ev.card.inSeasonEligible).length;
   const minInSeasonRequired =
     entryScope === "in_season"
@@ -2560,7 +2607,7 @@ export function findMutualCrossLineupSwaps(
   if (currentLineups.length < 2 || cards.length === 0) return [];
   const captainBonusPct = options.captainBonusPct ?? 0;
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
   const { evalBySlug, evalList } = buildEvaluatedCardMap(cards, options);
   const resolved = currentLineups.map((entry) =>
     resolveSubmittedLineupEntry(entry, evalBySlug, evalList, options.minInSeasonCards),
@@ -2665,12 +2712,43 @@ export interface BudgetBuildOptions {
   injuriesByName: Record<string, InjuryReportEntry>;
   gamesPerTeam: Record<string, number>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
+  avgMinutesByName?: Record<string, number>;
+  usageBoostPctByTeam?: Record<string, number>;
+  ageFilter?: LineupAgeFilter;
+  excludeOut?: boolean;
   maxPerTeam?: number | null;
   budgetCents: number;
   includeOwned: boolean;
   inSeasonOnly: boolean;
   minInSeasonCards?: number;
   captainBonusPct?: number;
+}
+
+/** Converts a scanned marketplace listing into a synthetic GalleryCard with full health/age fields. */
+function bargainToSyntheticCard(m: BargainListing): GalleryCard {
+  return {
+    slug: m.cardSlug,
+    rarity: m.rarity,
+    seasonYear: m.seasonYear,
+    inSeasonEligible: m.inSeasonEligible,
+    grade: 1,
+    powerMultiplier: m.inSeasonEligible ? 1.05 : 1.0,
+    pictureUrl: m.pictureUrl ?? null,
+    isFirstOwner: Boolean(m.isFirstOwnerEligible || m.isPrimaryOffer),
+    teamName: m.teamName,
+    teamSlug: m.teamSlug ?? null,
+    playerSlug: m.playerSlug,
+    playerName: m.playerName,
+    positions: m.positions,
+    l10: m.l10,
+    l5: m.l5,
+    sorareClassicProjected: m.projected,
+    sorareDailyProjected: m.dailyProjected ?? null,
+    starCost: m.starCost,
+    seasonGamesPlayed: m.seasonGamesPlayed,
+    avgMinutes: m.avgMinutes,
+    playerAge: m.playerAge ?? null,
+  };
 }
 
 /**
@@ -2686,6 +2764,14 @@ export function buildBudgetLineups(
   const captainBonusPct = options.captainBonusPct ?? 0;
   const targets = LINEUP_FORMAT_TARGETS[options.format];
   const minInSeason = options.minInSeasonCards ?? (options.inSeasonOnly ? 5 : 0);
+  const ageFilter = options.ageFilter ?? "all";
+  const evalExtra =
+    options.avgMinutesByName || options.usageBoostPctByTeam
+      ? {
+          avgMinutesByName: options.avgMinutesByName,
+          usageBoostPctByTeam: options.usageBoostPctByTeam,
+        }
+      : undefined;
 
   const slotCostBySlug: Record<string, BudgetLineupSlotMeta> = {};
   const candidateCards: GalleryCard[] = [];
@@ -2697,6 +2783,7 @@ export function buildBudgetLineups(
         continue;
       }
       if (minInSeason >= 5 && !c.inSeasonEligible) continue;
+      if (!matchesAgeFilter(c.playerAge, ageFilter)) continue;
       if (c.sealed) continue;
       if (seenPlayerCost.has(c.playerSlug)) continue;
       seenPlayerCost.set(c.playerSlug, 0);
@@ -2720,6 +2807,9 @@ export function buildBudgetLineups(
         return false;
       }
       if (minInSeason >= 5 && !m.inSeasonEligible) return false;
+      if (m.seasonGamesPlayed === 0) return false;
+      if (options.excludeOut !== false && isBargainInactiveOrOut(m)) return false;
+      if (!matchesAgeFilter(m.playerAge, ageFilter)) return false;
       return true;
     })
     .sort((a, b) => (a.priceCents ?? 0) - (b.priceCents ?? 0));
@@ -2730,26 +2820,7 @@ export function buildBudgetLineups(
     if (prevCost !== undefined && prevCost <= m.priceCents) continue;
     seenPlayerCost.set(m.playerSlug, m.priceCents);
 
-    const syntheticCard: GalleryCard = {
-      slug: m.cardSlug,
-      rarity: m.rarity,
-      seasonYear: m.seasonYear,
-      inSeasonEligible: m.inSeasonEligible,
-      grade: 1,
-      powerMultiplier: m.inSeasonEligible ? 1.05 : 1.0,
-      pictureUrl: m.pictureUrl ?? null,
-      isFirstOwner: Boolean(m.isFirstOwnerEligible || m.isPrimaryOffer),
-      teamName: m.teamName,
-      teamSlug: m.teamSlug ?? null,
-      playerSlug: m.playerSlug,
-      playerName: m.playerName,
-      positions: m.positions,
-      l10: m.l10,
-      l5: m.l5,
-      sorareClassicProjected: m.projected,
-      sorareDailyProjected: null,
-      starCost: m.starCost,
-    };
+    const syntheticCard = bargainToSyntheticCard(m);
 
     slotCostBySlug[m.cardSlug] = {
       costCents: m.priceCents,
@@ -2770,6 +2841,7 @@ export function buildBudgetLineups(
         options.injuriesByName,
         options.gamesPerTeam,
         options.scheduleByTeam,
+        evalExtra,
       ),
     )
     .filter((ev) => ev.injuryStatus !== "OUT" && ev.effectiveScore > 0)
@@ -2792,7 +2864,7 @@ export function buildBudgetLineups(
   const capLimit =
     starCap !== null ? starCap : options.format === "daily_120_mvp" ? 120 : null;
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
 
   const picks: BudgetLineupPick[] = [];
   const usedSignatures = new Set<string>();
@@ -3171,6 +3243,9 @@ export interface LineupBuyRecommendation {
   advancesCollection: boolean;
   questSynergyLabels: string[];
   synergyScore: number;
+  baseRewardPct?: number;
+  newRewardPct?: number;
+  deltaRewardPct?: number;
 }
 
 export interface DualLineupBuyRecommendations {
@@ -3191,10 +3266,37 @@ export interface RecommendLineupBuysOptions {
   injuriesByName: Record<string, InjuryReportEntry>;
   gamesPerTeam: Record<string, number>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
+  avgMinutesByName?: Record<string, number>;
+  usageBoostPctByTeam?: Record<string, number>;
+  ageFilter?: LineupAgeFilter;
+  benchmarks?: LeaderboardBenchmark[];
+  benchmarkSeasonScope?: ContestScope;
   maxPerTeam?: number | null;
   excludeOut?: boolean;
   excludeQuestionable?: boolean;
   captainBonusPct?: number;
+}
+
+function resolveRewardCutoffForBuyAdvisor(
+  format: LineupFormat,
+  seasonRule: LineupSeasonRule,
+  benchmarks?: LeaderboardBenchmark[],
+  benchmarkSeasonScope?: ContestScope,
+  ageFilter: LineupAgeFilter = "all",
+): number {
+  const scope: ContestScope =
+    benchmarkSeasonScope ??
+    (format === "arena_champion_15" || format === "arena_contender_12" || format === "uncapped"
+      ? "arena"
+      : seasonRule === "any_season"
+        ? "classic"
+        : "in_season");
+  const bm = findBenchmarkForFormat(benchmarks, format, scope, ageFilter);
+  const cut = bm?.paidCutoffScore;
+  if (typeof cut === "number" && Number.isFinite(cut) && cut > 0) {
+    return cut;
+  }
+  return LINEUP_FORMAT_TARGETS[format].essenceTarget;
 }
 
 /**
@@ -3210,6 +3312,14 @@ export function recommendLineupMarketBuys(
 ): DualLineupBuyRecommendations {
   const customMap = parseCustomProjections(options.customProjectionsRaw);
   const captainBonusPct = options.captainBonusPct ?? 0;
+  const ageFilter = options.ageFilter ?? "all";
+  const evalExtra =
+    options.avgMinutesByName || options.usageBoostPctByTeam
+      ? {
+          avgMinutesByName: options.avgMinutesByName,
+          usageBoostPctByTeam: options.usageBoostPctByTeam,
+        }
+      : undefined;
   const minInSeason =
     options.seasonRule === "5_in_season"
       ? 5
@@ -3218,6 +3328,17 @@ export function recommendLineupMarketBuys(
         : 0;
   const lineupPlayerSlugs = new Set(
     baseLineup.slots.map((s) => s.evaluated.card.playerSlug),
+  );
+  const rewardCutoff = resolveRewardCutoffForBuyAdvisor(
+    options.format,
+    options.seasonRule,
+    options.benchmarks,
+    options.benchmarkSeasonScope,
+    ageFilter,
+  );
+  const baseVariance = computeLineupVariance(baseLineup.slots, options.scheduleByTeam);
+  const baseRewardPct = Math.round(
+    estimateWinProbability(baseLineup.totalScore, Math.sqrt(baseVariance), rewardCutoff),
   );
 
   const rawRecs: LineupBuyRecommendation[] = [];
@@ -3237,30 +3358,14 @@ export function recommendLineupMarketBuys(
     if (options.seasonRule === "5_in_season" && !m.inSeasonEligible) {
       continue;
     }
+    if (m.seasonGamesPlayed === 0) continue;
+    if (options.excludeOut !== false && isBargainInactiveOrOut(m)) continue;
+    if (!matchesAgeFilter(m.playerAge, ageFilter)) continue;
     if (lineupPlayerSlugs.has(m.playerSlug) || ownedPlayerSlugs.has(m.playerSlug)) {
       continue;
     }
 
-    const syntheticCard: GalleryCard = {
-      slug: m.cardSlug,
-      rarity: m.rarity,
-      seasonYear: m.seasonYear,
-      inSeasonEligible: m.inSeasonEligible,
-      grade: 1,
-      powerMultiplier: m.inSeasonEligible ? 1.05 : 1.0,
-      pictureUrl: m.pictureUrl ?? null,
-      isFirstOwner: Boolean(m.isFirstOwnerEligible || m.isPrimaryOffer),
-      teamName: m.teamName,
-      teamSlug: m.teamSlug ?? null,
-      playerSlug: m.playerSlug,
-      playerName: m.playerName,
-      positions: m.positions,
-      l10: m.l10,
-      l5: m.l5,
-      sorareClassicProjected: m.projected,
-      sorareDailyProjected: null,
-      starCost: m.starCost,
-    };
+    const syntheticCard = bargainToSyntheticCard(m);
 
     const candEv = evaluateCardForLineup(
       syntheticCard,
@@ -3269,6 +3374,7 @@ export function recommendLineupMarketBuys(
       options.injuriesByName,
       options.gamesPerTeam,
       options.scheduleByTeam,
+      evalExtra,
     );
     if (options.excludeOut !== false && candEv.injuryStatus === "OUT") continue;
     if (
@@ -3282,7 +3388,7 @@ export function recommendLineupMarketBuys(
     if (candEv.effectiveScore <= 0) continue;
 
     const maxPerTeam =
-      options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+      options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
     let bestSlotRec: Omit<
       LineupBuyRecommendation,
       "ptsGainPerEuro" | "advancesCollection" | "questSynergyLabels" | "synergyScore"
@@ -3320,6 +3426,10 @@ export function recommendLineupMarketBuys(
       if (deltaLineupPts < 0.5) continue;
 
       if (!bestSlotRec || deltaLineupPts > bestSlotRec.deltaLineupPts) {
+        const newVariance = computeLineupVariance(built.slots, options.scheduleByTeam);
+        const newRewardPct = Math.round(
+          estimateWinProbability(built.totalScore, Math.sqrt(newVariance), rewardCutoff),
+        );
         bestSlotRec = {
           listing: m,
           slotTarget: m.inSeasonEligible ? "in_season_slot" : "classic_slot",
@@ -3332,6 +3442,9 @@ export function recommendLineupMarketBuys(
           deltaLineupPts,
           newLineupScore: built.totalScore,
           newTotalStars: built.totalStars,
+          baseRewardPct,
+          newRewardPct,
+          deltaRewardPct: newRewardPct - baseRewardPct,
         };
       }
     }
@@ -3419,6 +3532,9 @@ export interface TwoCardComboSwapRecommendation {
   ptsGainPerEuro: number;
   newLineupScore: number;
   newTotalStars: number;
+  baseRewardPct?: number;
+  newRewardPct?: number;
+  deltaRewardPct?: number;
 }
 
 /**
@@ -3435,12 +3551,31 @@ export function recommendTwoCardComboSwaps(
 
   const customMap = parseCustomProjections(options.customProjectionsRaw);
   const captainBonusPct = options.captainBonusPct ?? 0;
+  const ageFilter = options.ageFilter ?? "all";
+  const evalExtra =
+    options.avgMinutesByName || options.usageBoostPctByTeam
+      ? {
+          avgMinutesByName: options.avgMinutesByName,
+          usageBoostPctByTeam: options.usageBoostPctByTeam,
+        }
+      : undefined;
   const minInSeason =
     options.seasonRule === "5_in_season"
       ? 5
       : options.seasonRule === "4_in_1_classic"
         ? 4
         : 0;
+  const rewardCutoff = resolveRewardCutoffForBuyAdvisor(
+    options.format,
+    options.seasonRule,
+    options.benchmarks,
+    options.benchmarkSeasonScope,
+    ageFilter,
+  );
+  const baseVariance = computeLineupVariance(baseLineup.slots, options.scheduleByTeam);
+  const baseRewardPct = Math.round(
+    estimateWinProbability(baseLineup.totalScore, Math.sqrt(baseVariance), rewardCutoff),
+  );
 
   const baseCardSlugs = new Set(baseLineup.slots.map((s) => s.evaluated.card.slug));
   const basePlayerSlugs = new Set(
@@ -3461,6 +3596,7 @@ export function recommendTwoCardComboSwaps(
     if (c.sealed) continue;
     if (!isCardRarityEligible(c.rarity, options.rarityFilter, options.allowedRarities)) continue;
     if (options.seasonRule === "5_in_season" && !c.inSeasonEligible) continue;
+    if (!matchesAgeFilter(c.playerAge, ageFilter)) continue;
     const ev = evaluateCardForLineup(
       c,
       options.projectionSource,
@@ -3468,6 +3604,7 @@ export function recommendTwoCardComboSwaps(
       options.injuriesByName,
       options.gamesPerTeam,
       options.scheduleByTeam,
+      evalExtra,
     );
     if (options.excludeOut !== false && ev.injuryStatus === "OUT") continue;
     if (
@@ -3500,30 +3637,14 @@ export function recommendTwoCardComboSwaps(
     }
     if (!isCardRarityEligible(m.rarity, options.rarityFilter, options.allowedRarities)) continue;
     if (options.seasonRule === "5_in_season" && !m.inSeasonEligible) continue;
+    if (m.seasonGamesPlayed === 0) continue;
+    if (options.excludeOut !== false && isBargainInactiveOrOut(m)) continue;
+    if (!matchesAgeFilter(m.playerAge, ageFilter)) continue;
     if (basePlayerSlugs.has(m.playerSlug)) continue;
     const prev = byPlayerSlug.get(m.playerSlug);
     if (prev && (prev.isOwned || prev.priceCents <= m.priceCents)) continue;
 
-    const synthetic: GalleryCard = {
-      slug: m.cardSlug,
-      rarity: m.rarity,
-      seasonYear: m.seasonYear,
-      inSeasonEligible: m.inSeasonEligible,
-      grade: 1,
-      powerMultiplier: m.inSeasonEligible ? 1.05 : 1.0,
-      pictureUrl: m.pictureUrl ?? null,
-      isFirstOwner: Boolean(m.isFirstOwnerEligible || m.isPrimaryOffer),
-      teamName: m.teamName,
-      teamSlug: m.teamSlug ?? null,
-      playerSlug: m.playerSlug,
-      playerName: m.playerName,
-      positions: m.positions,
-      l10: m.l10,
-      l5: m.l5,
-      sorareClassicProjected: m.projected,
-      sorareDailyProjected: null,
-      starCost: m.starCost,
-    };
+    const synthetic = bargainToSyntheticCard(m);
     const ev = evaluateCardForLineup(
       synthetic,
       options.projectionSource,
@@ -3531,6 +3652,7 @@ export function recommendTwoCardComboSwaps(
       options.injuriesByName,
       options.gamesPerTeam,
       options.scheduleByTeam,
+      evalExtra,
     );
     if (options.excludeOut !== false && ev.injuryStatus === "OUT") continue;
     if (
@@ -3562,7 +3684,7 @@ export function recommendTwoCardComboSwaps(
   if (pool.length < 2) return [];
 
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
   const results: TwoCardComboSwapRecommendation[] = [];
 
   for (let i = 0; i < 4; i += 1) {
@@ -3617,6 +3739,10 @@ export function recommendTwoCardComboSwaps(
             Math.round(
               (deltaLineupPts / Math.max(0.25, totalCostCents / 100)) * 10,
             ) / 10;
+          const newVariance = computeLineupVariance(built.slots, options.scheduleByTeam);
+          const newRewardPct = Math.round(
+            estimateWinProbability(built.totalScore, Math.sqrt(newVariance), rewardCutoff),
+          );
 
           results.push({
             outPlayers: [
@@ -3649,6 +3775,9 @@ export function recommendTwoCardComboSwaps(
             ptsGainPerEuro,
             newLineupScore: built.totalScore,
             newTotalStars: built.totalStars,
+            baseRewardPct,
+            newRewardPct,
+            deltaRewardPct: newRewardPct - baseRewardPct,
           });
         }
       }
@@ -3686,7 +3815,7 @@ const LEADERBOARD_RARITY_KEYS: Array<[string, CardRarity]> = [
   ["rare", "rare"],
 ];
 
-function rarityFromLeaderboardSlug(slug: string): CardRarity | null {
+export function rarityFromLeaderboardSlug(slug: string): CardRarity | null {
   const s = slug.toLowerCase();
   for (const [key, rarity] of LEADERBOARD_RARITY_KEYS) {
     if (s.includes(`_${key}_`) || s.endsWith(`_${key}`)) return rarity;
@@ -3733,6 +3862,170 @@ export function resolveSyncedLineupCardSlugs(
     }
   }
   return Array.from(locked);
+}
+
+export interface ResolvedCurrentLineupTarget {
+  lineup: SuggestedLineup;
+  format: LineupFormat;
+  seasonRule: LineupSeasonRule;
+  seasonScope: ContestScope;
+  label: string;
+}
+
+/**
+ * Resolves a synced/submitted `CurrentLineupEntry` into a `SuggestedLineup` plus inferred
+ * competition format/season rules so the Lineup Buy Advisor can recommend direct upgrades for it.
+ */
+export function buildSuggestedLineupFromCurrentEntry(
+  entry: CurrentLineupEntry,
+  cards: GalleryCard[],
+  options: {
+    projectionSource: ProjectionSource;
+    customProjectionsRaw: string;
+    injuriesByName: Record<string, InjuryReportEntry>;
+    gamesPerTeam: Record<string, number>;
+    scheduleByTeam?: Record<string, TeamSlateSchedule>;
+    avgMinutesByName?: Record<string, number>;
+    usageBoostPctByTeam?: Record<string, number>;
+    benchmarks?: LeaderboardBenchmark[];
+  },
+): ResolvedCurrentLineupTarget | null {
+  if (!cards.length) return null;
+  const rarity = rarityFromLeaderboardSlug(entry.leaderboardSlug);
+  const proCards = cards.filter((c) => c.rarity !== "common" && !c.sealed);
+  const bySlug = new Map(proCards.map((c) => [c.slug, c]));
+
+  const resolvedCards: GalleryCard[] = [];
+  const usedSlugs = new Set<string>();
+
+  for (const slug of entry.cardSlugs ?? []) {
+    const matched = bySlug.get(slug);
+    if (matched && !usedSlugs.has(matched.slug)) {
+      resolvedCards.push(matched);
+      usedSlugs.add(matched.slug);
+    }
+  }
+
+  if (resolvedCards.length < 5 && (entry.playerNames?.length ?? 0) > 0) {
+    const alreadyNames = new Set(resolvedCards.map((c) => normalizePlayerName(c.playerName)));
+    for (const rawName of entry.playerNames ?? []) {
+      if (resolvedCards.length >= 5) break;
+      const key = normalizePlayerName(rawName);
+      if (!key || alreadyNames.has(key)) continue;
+      const matches = proCards
+        .filter((c) => !usedSlugs.has(c.slug) && normalizePlayerName(c.playerName) === key)
+        .sort((a, b) => {
+          const ra = rarity && a.rarity === rarity ? 0 : 1;
+          const rb = rarity && b.rarity === rarity ? 0 : 1;
+          if (ra !== rb) return ra - rb;
+          return (b.seasonYear ?? 0) - (a.seasonYear ?? 0);
+        });
+      if (matches[0]) {
+        resolvedCards.push(matches[0]);
+        usedSlugs.add(matches[0].slug);
+        alreadyNames.add(key);
+      }
+    }
+  }
+
+  if (resolvedCards.length < 5) return null;
+
+  const sigText = `${entry.leaderboardSlug} ${entry.name}`.toLowerCase();
+  const isArena = sigText.includes("arena");
+  const isChampion = sigText.includes("champion");
+  const isUncapped = sigText.includes("uncapped");
+  const isInSeason = /in.?season/.test(sigText);
+
+  let format: LineupFormat = "contender_11";
+  let seasonScope: ContestScope = isInSeason ? "in_season" : "classic";
+  let seasonRule: LineupSeasonRule = isInSeason ? "4_in_1_classic" : "any_season";
+  if (isArena && isChampion) {
+    format = "arena_champion_15";
+    seasonScope = "arena";
+    seasonRule = "any_season";
+  } else if (isArena) {
+    format = "arena_contender_12";
+    seasonScope = "arena";
+    seasonRule = "any_season";
+  } else if (isUncapped) {
+    format = "uncapped";
+    seasonScope = "classic";
+    seasonRule = "any_season";
+  } else if (isChampion) {
+    format = "champion_16";
+  }
+
+  const customMap = parseCustomProjections(options.customProjectionsRaw);
+  const evalExtra =
+    options.avgMinutesByName || options.usageBoostPctByTeam
+      ? {
+          avgMinutesByName: options.avgMinutesByName,
+          usageBoostPctByTeam: options.usageBoostPctByTeam,
+        }
+      : undefined;
+
+  const evaluated = resolvedCards
+    .slice(0, 5)
+    .map((c) =>
+      evaluateCardForLineup(
+        c,
+        options.projectionSource,
+        customMap,
+        options.injuriesByName,
+        options.gamesPerTeam,
+        options.scheduleByTeam,
+        evalExtra,
+      ),
+    );
+  const assigned = assignSlotLabels(evaluated, format, 0);
+  const variance = computeLineupVariance(assigned.slots, options.scheduleByTeam);
+  const stdDev = Math.sqrt(variance);
+
+  const bm = findBenchmarkForFormat(options.benchmarks, format, seasonScope, "all");
+  const targets = LINEUP_FORMAT_TARGETS[format];
+  const essenceTarget =
+    typeof bm?.paidCutoffScore === "number" && Number.isFinite(bm.paidCutoffScore) && bm.paidCutoffScore > 0
+      ? bm.paidCutoffScore
+      : targets.essenceTarget;
+  const tier1Target =
+    typeof bm?.top5Score === "number" && Number.isFinite(bm.top5Score) && bm.top5Score > 0
+      ? bm.top5Score
+      : targets.tier1Target;
+  const podiumTarget =
+    typeof bm?.top1Score === "number" && Number.isFinite(bm.top1Score) && bm.top1Score > 0
+      ? bm.top1Score
+      : targets.podiumTarget;
+
+  const starCap = getFormatStarCap(format);
+  const capLimit = starCap;
+
+  return {
+    lineup: {
+      rank: 1,
+      format,
+      slots: assigned.slots,
+      totalScore: assigned.totalScore,
+      totalStars: assigned.totalStars,
+      capUsed: assigned.capUsed,
+      capLimit,
+      inSeasonCount: assigned.slots.filter((s) => s.evaluated.card.inSeasonEligible).length,
+      hasInjuryRisk: assigned.slots.some((s) => s.evaluated.injuryStatus !== "ACTIVE"),
+      stdDev: Math.round(stdDev * 100) / 100,
+      variance: Math.round(variance * 100) / 100,
+      odds: {
+        essenceTarget,
+        essencePct: Math.round(estimateWinProbability(assigned.totalScore, stdDev, essenceTarget)),
+        tier1Target,
+        tier1Pct: Math.round(estimateWinProbability(assigned.totalScore, stdDev, tier1Target)),
+        podiumTarget,
+        podiumPct: Math.round(estimateWinProbability(assigned.totalScore, stdDev, podiumTarget)),
+      },
+    },
+    format,
+    seasonRule,
+    seasonScope,
+    label: entry.name || `${format} lineup`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -3905,15 +4198,23 @@ export function analyzeFocusStrength(
     }
   }
 
-  // Market targets the manager does not already own, filtered to the focus rules.
+  // Market targets the manager does not already own, filtered to the focus rules and health.
+  const ageFilter = options.ageFilter ?? "all";
   const ownedPlayers = new Set(cards.map((c) => c.playerSlug));
-  const eligibleListings = marketListings.filter(
-    (l) =>
-      !ownedPlayers.has(l.playerSlug) &&
-      isCardRarityEligible(l.rarity, options.rarityFilter, options.allowedRarities) &&
-      (!options.inSeasonOnly || l.inSeasonEligible) &&
-      (starCap === null || l.starCost <= starCap),
-  );
+  const eligibleListings = marketListings.filter((l) => {
+    if (ownedPlayers.has(l.playerSlug)) return false;
+    if (!isCardRarityEligible(l.rarity, options.rarityFilter, options.allowedRarities)) return false;
+    if (options.inSeasonOnly && !l.inSeasonEligible) return false;
+    if (starCap !== null && l.starCost > starCap) return false;
+    if (l.seasonGamesPlayed === 0) return false;
+    if (options.excludeOut !== false) {
+      if (isBargainInactiveOrOut(l)) return false;
+      const inj = options.injuriesByName[normalizePlayerName(l.playerName)];
+      if (inj?.status === "OUT" || inj?.status === "DOUBTFUL") return false;
+    }
+    if (!matchesAgeFilter(l.playerAge, ageFilter)) return false;
+    return true;
+  });
   const listingProjection = (l: BargainListing) => l.projected ?? l.l5 ?? l.l10;
   const bargainTargetsByPosition: Record<FocusPositionKey, FocusBargainTarget[]> = { G: [], F: [], C: [] };
   for (const pos of FOCUS_POSITIONS) {
@@ -3989,14 +4290,8 @@ export function analyzeFocusStrength(
     .slice(0, strong ? 3 : 5);
 
   // Dream lineup: owned + every listing at any price, still within the star cap.
-  const ageFilter = options.ageFilter ?? "all";
   const dreamCards = cards.filter((c) => matchesAgeFilter(c.playerAge, ageFilter));
-  const dreamListings =
-    ageFilter === "all"
-      ? marketListings
-      : marketListings.filter((l) =>
-          matchesAgeFilter((l as BargainListing & { playerAge?: number | null }).playerAge, ageFilter),
-        );
+  const dreamListings = eligibleListings;
   const dream = buildBudgetLineups(dreamCards, dreamListings, {
     format,
     rarityFilter: options.rarityFilter,
@@ -4006,6 +4301,10 @@ export function analyzeFocusStrength(
     injuriesByName: options.injuriesByName,
     gamesPerTeam: options.gamesPerTeam,
     scheduleByTeam: options.scheduleByTeam,
+    avgMinutesByName: options.avgMinutesByName,
+    usageBoostPctByTeam: options.usageBoostPctByTeam,
+    ageFilter,
+    excludeOut: options.excludeOut,
     maxPerTeam: options.maxPerTeam,
     budgetCents: Number.MAX_SAFE_INTEGER,
     includeOwned: true,
@@ -4028,7 +4327,7 @@ export function analyzeFocusStrength(
 
   const summary = best
     ? `${grade}: best lineup ${bestOwnedScore.toFixed(1)} pts vs ~${Math.round(cutScore)} cut (${Math.round(scoreRatioToCut * 100)}%).`
-    : `${grade}: no legal 5-card lineup for ${format} yet.`;
+    : `${grade}: no legal 5-card lineup from your cards yet.`;
 
   return {
     format,
@@ -4215,7 +4514,7 @@ export function buildEditFocusPoints(args: {
     const gamesPerTeam = args.gamesPerTeam ?? {};
     const minInSeason = args.minInSeasonCards ?? 0;
     const maxPerTeam =
-      args.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (args.maxPerTeam ?? 0);
+      args.maxPerTeam === undefined ? defaultMaxPerTeam() : (args.maxPerTeam ?? 0);
     const keptCards = args.evaluated.filter((e) => e.card.slug !== weakest.card.slug);
 
     const pick = args.marketListings
@@ -4303,6 +4602,8 @@ export function buildEditFocusPoints(args: {
 // Competition entry limits (Feature #5)
 // ---------------------------------------------------------------------------
 
+export const ARENA_SUGGESTED_ENTRIES = 5;
+
 export interface CompetitionEntryLimitQuery {
   format: LineupFormat;
   rarity: CardRarity;
@@ -4310,16 +4611,14 @@ export interface CompetitionEntryLimitQuery {
 }
 
 /**
- * Max lineups the manager can enter in one competition, from COMPETITION_ENTRY_LIMITS:
- * Arena Rooms and In-Season 5, Classic by rarity (Limited 3 live-verified), Daily 1.
- * M3 replaces these constants with Sorare's live per-leaderboard caps.
+ * Max lineups the manager can enter in one competition, read live from Sorare (shared/gameRules.ts).
  */
 export function getCompetitionEntryLimit(query: CompetitionEntryLimitQuery): number {
-  if (query.format === "daily_120_mvp") return 1;
-  if (query.seasonScope === "arena") return COMPETITION_ENTRY_LIMITS.arenaCashMaxEntries;
-  if (query.seasonScope === "in_season") return COMPETITION_ENTRY_LIMITS.proInSeasonMaxEntries;
-  const byRarity: Partial<Record<CardRarity, number>> = COMPETITION_ENTRY_LIMITS.proClassicMaxEntriesByRarity;
-  return byRarity[query.rarity] ?? 1;
+  if (query.format === "daily_120_mvp" || query.rarity === "common") return 1;
+  const rule = findCompetitionRule({ format: query.format, scope: query.seasonScope, rarity: query.rarity });
+  if (!rule) return 1;
+  // Arena Rooms have no Sorare limit: suggest at most this many so the plan stays readable.
+  return rule.entryLimit ?? ARENA_SUGGESTED_ENTRIES;
 }
 
 export interface OmittedCardReason {

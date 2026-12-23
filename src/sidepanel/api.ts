@@ -18,6 +18,7 @@ import type {
   PageLineupSnapshot,
   EssenceBalances,
   GalleryResult,
+  GameDataSnapshot,
   LiveCollectQuestProgress,
   LiveCraftOverlayPayload,
   Rarity,
@@ -26,7 +27,6 @@ import type {
   CloudAuthChallenge,
   CloudAuthVerifyResult,
   CloudOAuthLoginResult,
-  CloudPublicTagsResult,
   CloudSyncStatePayload,
   PlayerPricePoint,
   PortfolioPnlResult,
@@ -167,12 +167,14 @@ export function fetchGalleryForLineups(
   username: string,
   forceRefresh = false,
   cacheOnly = false,
+  scope: "all" | "pro" | "set" = "all",
 ): Promise<GalleryResult | null> {
   return sendBackground<GalleryResult | null>({
     type: "FETCH_GALLERY_FOR_LINEUPS",
     username,
     forceRefresh,
     cacheOnly,
+    scope,
   });
 }
 
@@ -281,6 +283,11 @@ export function getStorageUsage(): Promise<StorageUsageInfo> {
   return sendBackground<StorageUsageInfo>({ type: "GET_STORAGE_USAGE" });
 }
 
+/** Live rules and reward line forecast; the background refreshes them and sends updates. */
+export function getGameData(refresh = false): Promise<GameDataSnapshot> {
+  return sendBackground<GameDataSnapshot>({ type: "GET_GAME_DATA", refresh });
+}
+
 export function resetLocalHistory(): Promise<boolean> {
   return sendBackground<boolean>({ type: "RESET_LOCAL_HISTORY" });
 }
@@ -305,7 +312,11 @@ export function connectProgressPort(
     mode?: "pro" | "set",
     subTab?: "daily" | "packs" | "overview" | "upgrades",
   ) => void,
-  onEssenceUpdated?: (balances: EssenceBalances, commonEssence?: number) => void,
+  onEssenceUpdated?: (
+    balances: EssenceBalances,
+    commonEssence?: number,
+    deltasByRarity?: Partial<Record<Rarity | "set", number>>,
+  ) => void,
   onWalletUpdated?: (wallet: WalletBalanceInfo) => void,
   onWatchlistAlerts?: (alerts: WatchlistAlert[]) => void,
   onLineupsUpdated?: (lineups: CurrentLineupEntry[]) => void,
@@ -313,6 +324,16 @@ export function connectProgressPort(
   onCollectQuestsUpdated?: (progress: LiveCollectQuestProgress) => void,
   onOAuthExpired?: () => void,
   onLiveCraftUpdated?: (payload: LiveCraftOverlayPayload) => void,
+  onAccountActivityDetected?: (event: {
+    reason: "purchase" | "collect_progress" | "claim";
+    ts: number;
+  }) => void,
+  onGalleryUpdated?: (payload: {
+    gallery: GalleryResult;
+    addedPlayerNames: string[];
+    reason: "purchase" | "claim" | "craft";
+  }) => void,
+  onGameData?: (data: GameDataSnapshot | null) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -328,10 +349,16 @@ export function connectProgressPort(
     subTab?: "daily" | "packs" | "overview" | "upgrades";
     essenceByRarity?: EssenceBalances;
     commonEssence?: number;
+    deltasByRarity?: Partial<Record<Rarity | "set", number>>;
+    reason?: "purchase" | "collect_progress" | "claim";
+    ts?: number;
     walletBalance?: WalletBalanceInfo;
     alerts?: WatchlistAlert[];
     lineups?: CurrentLineupEntry[];
     snapshot?: PageLineupSnapshot;
+    gallery?: GalleryResult;
+    addedPlayerNames?: string[];
+    gameData?: GameDataSnapshot;
   }) => {
     if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
@@ -355,7 +382,13 @@ export function connectProgressPort(
       msg.essenceByRarity &&
       onEssenceUpdated
     ) {
-      onEssenceUpdated(msg.essenceByRarity, msg.commonEssence);
+      onEssenceUpdated(msg.essenceByRarity, msg.commonEssence, msg.deltasByRarity);
+    } else if (
+      msg.type === "ACCOUNT_ACTIVITY_DETECTED" &&
+      msg.reason &&
+      onAccountActivityDetected
+    ) {
+      onAccountActivityDetected({ reason: msg.reason, ts: msg.ts ?? Date.now() });
     } else if (
       msg.type === "WALLET_UPDATED" &&
       msg.walletBalance &&
@@ -384,6 +417,16 @@ export function connectProgressPort(
       onLiveCraftUpdated
     ) {
       onLiveCraftUpdated(msg.payload);
+    } else if (msg.type === "GAME_DATA_UPDATED" && msg.gameData && onGameData) {
+      onGameData(msg.gameData);
+    } else if (msg.type === "GAME_DATA_CHECKED" && onGameData) {
+      onGameData(null);
+    } else if (msg.type === "GALLERY_UPDATED" && msg.gallery && onGalleryUpdated) {
+      onGalleryUpdated({
+        gallery: msg.gallery,
+        addedPlayerNames: Array.isArray(msg.addedPlayerNames) ? msg.addedPlayerNames : [],
+        reason: msg.reason === "claim" ? "claim" : "purchase",
+      });
     }
   };
 
@@ -474,8 +517,9 @@ export function getSquadSnapshot(): Promise<SquadSnapshot | null> {
   return sendBackground<SquadSnapshot | null>({ type: "GET_SQUAD_SNAPSHOT" });
 }
 
-export function getDailyPickerPool(refresh = false): Promise<DailyPickerPool> {
-  return sendBackground<DailyPickerPool>({ type: "GET_DAILY_PICKER_POOL", refresh });
+/** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */
+export function getDailyPickerPool(refresh = false, withRosters = true): Promise<DailyPickerPool> {
+  return sendBackground<DailyPickerPool>({ type: "GET_DAILY_PICKER_POOL", refresh, withRosters });
 }
 
 export function getUpdateStatus(force = false): Promise<UpdateCheckState> {
@@ -574,15 +618,9 @@ export function pushCloudTags(
   });
 }
 
-export function fetchPublicCloudTags(
-  username: string,
-  workerUrl?: string,
-): Promise<CloudPublicTagsResult> {
-  return sendBackground<CloudPublicTagsResult>({
-    type: "CLOUD_FETCH_PUBLIC_TAGS",
-    username,
-    workerUrl,
-  });
+/** Deletes all data stored on the sync server and signs out. */
+export function cloudDeleteAccount(): Promise<boolean> {
+  return sendBackground<boolean>({ type: "CLOUD_DELETE_ACCOUNT" });
 }
 
 export function cloudLogout(): Promise<boolean> {

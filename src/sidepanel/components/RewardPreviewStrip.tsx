@@ -30,7 +30,7 @@ export function RewardPreviewStrip({
   if (list.length === 0 && !hasEv) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
       {hasEv && (
         <span
           className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/12 px-1.5 py-0.5 font-semibold text-emerald-200 tabular-nums"

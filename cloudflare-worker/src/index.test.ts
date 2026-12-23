@@ -1,151 +1,41 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "./index";
 
-/** Minimal in-memory D1 mock supporting the SQL statements used by the Worker. */
-function createMockD1() {
-  const rateLimits = new Map<string, { count: number; reset_at: number }>();
-  const challenges: Array<{
-    username: string;
-    challenge_code: string;
-    expires_at: number;
-    created_at: number;
-  }> = [];
-  const users = new Map<
-    string,
-    { sorare_user_id?: string | null; nickname?: string | null; verified_at: string; updated_at: string }
-  >();
-  const cardTags = new Map<string, Map<string, { tag: string; updated_at: string }>>();
-  const userState = new Map<
-    string,
-    {
-      user_key: string;
-      username: string;
-      preferences_json: string;
-      saved_rosters_json: string;
-      pro_progress_json: string;
-      updated_at: string;
-    }
-  >();
-
-  function makeStatement(sql: string, params: unknown[] = []) {
-    const execRun = async () => {
-      if (sql.startsWith("INSERT OR REPLACE INTO rate_limits")) {
-        rateLimits.set(String(params[0]), { count: 1, reset_at: Number(params[1]) });
-      } else if (sql.startsWith("UPDATE rate_limits SET count = count + 1")) {
-        const key = String(params[0]);
-        const row = rateLimits.get(key);
-        if (row) row.count += 1;
-      } else if (sql.startsWith("DELETE FROM auth_challenges WHERE expires_at < ?")) {
-        const now = Number(params[0]);
-        for (let i = challenges.length - 1; i >= 0; i--) {
-          if (challenges[i].expires_at < now) challenges.splice(i, 1);
-        }
-      } else if (sql.startsWith("INSERT INTO auth_challenges")) {
-        challenges.push({
-          username: String(params[0]),
-          challenge_code: String(params[1]),
-          expires_at: Number(params[2]),
-          created_at: Number(params[3]),
-        });
-      } else if (sql.startsWith("DELETE FROM auth_challenges WHERE username = ?")) {
-        const u = String(params[0]);
-        for (let i = challenges.length - 1; i >= 0; i--) {
-          if (challenges[i].username === u) challenges.splice(i, 1);
-        }
-      } else if (sql.startsWith("INSERT INTO users (username, sorare_user_id")) {
-        users.set(String(params[0]), {
-          sorare_user_id: String(params[1]),
-          nickname: String(params[2]),
-          verified_at: String(params[3]),
-          updated_at: String(params[4]),
-        });
-      } else if (sql.startsWith("INSERT INTO users")) {
-        users.set(String(params[0]), {
-          verified_at: String(params[1]),
-          updated_at: String(params[2]),
-        });
-      } else if (sql.startsWith("DELETE FROM card_tags WHERE username = ?")) {
-        cardTags.delete(String(params[0]));
-      } else if (sql.startsWith("INSERT OR REPLACE INTO card_tags")) {
-        for (let i = 0; i < params.length; i += 4) {
-          const username = String(params[i]);
-          const slug = String(params[i + 1]);
-          const tag = String(params[i + 2]);
-          const updatedAt = String(params[i + 3]);
-          let map = cardTags.get(username);
-          if (!map) {
-            map = new Map();
-            cardTags.set(username, map);
-          }
-          map.set(slug, { tag, updated_at: updatedAt });
-        }
-      } else if (sql.startsWith("INSERT OR REPLACE INTO user_state")) {
-        userState.set(String(params[0]), {
-          user_key: String(params[0]),
-          username: String(params[1]),
-          preferences_json: String(params[2]),
-          saved_rosters_json: String(params[3]),
-          pro_progress_json: String(params[4]),
-          updated_at: String(params[5]),
-        });
-      }
+/** Real in-memory SQLite with the shipped schema.sql, behind the part of the D1 API the Worker uses. */
+function createTestD1() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
+  type Param = string | number | null;
+  const makeStatement = (sql: string, params: Param[] = []) => ({
+    bind: (...next: Param[]) => makeStatement(sql, next),
+    first: async () => db.prepare(sql).get(...params) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...params) }),
+    run: async () => {
+      db.prepare(sql).run(...params);
       return { success: true };
-    };
-
-    return {
-      bind: (...nextParams: unknown[]) => makeStatement(sql, nextParams),
-      first: async <T,>(): Promise<T | null> => {
-        if (sql.startsWith("SELECT count, reset_at FROM rate_limits")) {
-          return (rateLimits.get(String(params[0])) as T | undefined) ?? null;
-        }
-        if (sql.startsWith("SELECT expires_at FROM auth_challenges")) {
-          const found = challenges.find(
-            (c) => c.username === String(params[0]) && c.challenge_code === String(params[1]),
-          );
-          return (found ? { expires_at: found.expires_at } : null) as T | null;
-        }
-        if (sql.startsWith("SELECT preferences_json")) {
-          const key = String(params[0]);
-          const uname = String(params[1]);
-          const found =
-            userState.get(key) ??
-            Array.from(userState.values()).find((s) => s.username === uname) ??
-            null;
-          return (found as T | null);
-        }
-        return null;
-      },
-      all: async <T,>(): Promise<{ results: T[] }> => {
-        if (sql.startsWith("SELECT card_slug, tag, updated_at FROM card_tags")) {
-          const map = cardTags.get(String(params[0]));
-          if (!map) return { results: [] };
-          const results = Array.from(map.entries()).map(([card_slug, v]) => ({
-            card_slug,
-            tag: v.tag,
-            updated_at: v.updated_at,
-          }));
-          return { results: results as T[] };
-        }
-        return { results: [] };
-      },
-      run: execRun,
-      _execRun: execRun,
-    };
-  }
-
+    },
+  });
   return {
     prepare: (sql: string) => makeStatement(sql),
-    batch: async (stmts: Array<{ _execRun?: () => Promise<unknown>; run: () => Promise<unknown> }>) => {
-      const out = [];
-      for (const s of stmts) out.push(await s.run());
-      return out;
+    batch: async (stmts: Array<{ run: () => Promise<unknown> }>) => {
+      db.exec("BEGIN");
+      try {
+        for (const s of stmts) await s.run();
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
     },
+    count: (table: string) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n),
   };
 }
 
 function makeEnv(): Env {
   return {
-    DB: createMockD1() as unknown as Env["DB"],
+    DB: createTestD1() as unknown as Env["DB"],
     JWT_SECRET: "test-secret-key-for-hmac-sha256-signing",
     SORARE_CLIENT_SECRET: "test-sorare-oauth-secret",
   };
@@ -215,7 +105,7 @@ describe("Cloudflare Worker profile verification & tag sync", () => {
       expect(verifyBody.username).toBe("pjampjam");
       expect(verifyBody.token.split(".")).toHaveLength(3);
 
-      // Use issued JWT to PUT tags and read them publicly via GET /api/tags/:username
+      // Use issued JWT to PUT tags and read them back; nobody else can
       const putRes = await worker.fetch(
         new Request("https://worker.example/api/tags", {
           method: "PUT",
@@ -235,10 +125,17 @@ describe("Cloudflare Worker profile verification & tag sync", () => {
       expect(putRes.status).toBe(200);
 
       const getRes = await worker.fetch(
-        new Request("https://worker.example/api/tags/pjampjam"),
+        new Request("https://worker.example/api/state", {
+          headers: { Authorization: `Bearer ${verifyBody.token}` },
+        }),
         env,
       );
       expect(getRes.status).toBe(200);
+      const publicRes = await worker.fetch(
+        new Request("https://worker.example/api/tags/pjampjam"),
+        env,
+      );
+      expect(publicRes.status).toBe(404);
       const getBody = (await getRes.json()) as { tags: Record<string, string> };
       expect(getBody.tags).toEqual({
         "lebron-james-2026-limited-1": "core",
@@ -438,5 +335,109 @@ describe("Cloudflare Worker profile verification & tag sync", () => {
     });
     expect(pulled.savedRosters).toHaveLength(1);
     expect(pulled.proProgressHistory).toHaveLength(1);
+  });
+
+  describe("username changes and account deletion", () => {
+    async function signIn(env: Env, id: string, slug: string) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: RequestInfo | URL) =>
+          Response.json(
+            String(url).includes("/oauth/token")
+              ? { access_token: "tok" }
+              : { data: { currentUser: { id, slug, nickname: slug } } },
+          ),
+        ),
+      );
+      const res = await worker.fetch(
+        new Request("https://worker.example/api/auth/oauth/exchange", {
+          method: "POST",
+          body: JSON.stringify({
+            code: "c",
+            redirectUri: "https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback",
+          }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { token: string }).token;
+    }
+    const call = (env: Env, token: string, method: string, path: string, body?: unknown) =>
+      worker.fetch(
+        new Request(`https://worker.example${path}`, {
+          method,
+          headers: { Authorization: `Bearer ${token}` },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        }),
+        env,
+      );
+    const readTags = async (env: Env, token: string) =>
+      ((await (await call(env, token, "GET", "/api/state")).json()) as { tags: unknown }).tags;
+    const tags = { "brook-lopez-2025-limited-109": "keep" };
+
+    it("keeps the data of a manager who changed their Sorare username", async () => {
+      const env = makeEnv();
+      const oldToken = await signIn(env, "User:1", "old-name");
+      await call(env, oldToken, "PUT", "/api/state", { tags });
+      const newToken = await signIn(env, "User:1", "new-name");
+      expect(await readTags(env, newToken)).toEqual(tags);
+      // The other device still has the old token: same account, same data.
+      expect(await readTags(env, oldToken)).toEqual(tags);
+    });
+
+    it("never shows old data to a new owner of the same username", async () => {
+      const env = makeEnv();
+      const first = await signIn(env, "User:1", "shared-name");
+      await call(env, first, "PUT", "/api/state", { tags, savedRosters: [{ id: "r1" }] });
+      const second = await signIn(env, "User:2", "shared-name");
+      const body = (await (await call(env, second, "GET", "/api/state")).json()) as {
+        tags: unknown;
+        savedRosters: unknown[];
+      };
+      expect(body.tags).toEqual({});
+      expect(body.savedRosters).toEqual([]);
+      expect((await call(env, first, "GET", "/api/state")).status).toBe(401);
+    });
+
+    it("does not open an account made with Sorare sign-in to a profile-code sign-in", async () => {
+      const env = makeEnv();
+      const verify = async () => {
+        const post = (path: string, body: unknown) =>
+          worker.fetch(
+            new Request(`https://worker.example${path}`, { method: "POST", body: JSON.stringify(body) }),
+            env,
+          );
+        const { challengeCode } = (await (
+          await post("/api/auth/challenge", { username: "shared-name" })
+        ).json()) as { challengeCode: string };
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async () =>
+            Response.json({ data: { user: { slug: "shared-name", profile: { status: challengeCode } } } }),
+          ),
+        );
+        return post("/api/auth/verify", { username: "shared-name", challengeCode });
+      };
+      const early = (await (await verify()).json()) as { token: string };
+      const first = await signIn(env, "User:1", "shared-name");
+      await call(env, first, "PUT", "/api/state", { tags });
+      expect((await verify()).status).toBe(409);
+      expect((await call(env, early.token, "GET", "/api/state")).status).toBe(401);
+      expect(await readTags(env, first)).toEqual(tags);
+    });
+
+    it("deletes everything stored for the account and nothing of others", async () => {
+      const env = makeEnv();
+      const a = await signIn(env, "User:1", "aaa");
+      const b = await signIn(env, "User:2", "bbb");
+      await call(env, a, "PUT", "/api/state", { tags });
+      await call(env, b, "PUT", "/api/state", { tags });
+      expect((await call(env, "bad-token", "DELETE", "/api/account")).status).toBe(401);
+      expect((await call(env, a, "DELETE", "/api/account")).status).toBe(200);
+      expect((await call(env, a, "GET", "/api/state")).status).toBe(401);
+      expect(await readTags(env, b)).toEqual(tags);
+      const db = env.DB as unknown as { count: (t: string) => number };
+      expect([db.count("users"), db.count("card_tags"), db.count("user_state")]).toEqual([1, 1, 1]);
+    });
   });
 });

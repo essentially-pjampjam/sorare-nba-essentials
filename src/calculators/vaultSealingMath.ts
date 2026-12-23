@@ -2,13 +2,13 @@ import type { CurrentLineupEntry, GalleryCard } from "../shared/types";
 import { resolveSyncedLineupCardSlugs } from "./lineupOptimizerMath";
 import {
   SEALABLE_RARITIES,
-  UNSEAL_COOLDOWN_DAYS,
+  unsealCooldownDays,
   estimateSealingPoints,
 } from "./sealingPoints";
 
 export {
   SEALING_POINT_TIERS,
-  UNSEAL_COOLDOWN_DAYS,
+  unsealCooldownDays,
   estimateSealingPoints,
 } from "./sealingPoints";
 export type { SealingPointsEstimate } from "./sealingPoints";
@@ -79,7 +79,7 @@ export function evaluateSealCandidates(
 
     const warnings = [
       "Sealing locks the card: it can't be sold, traded or played while sealed.",
-      `Max 1 unseal per scarcity every ${UNSEAL_COOLDOWN_DAYS} days (${UNSEAL_COOLDOWN_DAYS}-day cooldown); unsealing removes its Sealing Points.`,
+      `Max 1 unseal per scarcity every ${unsealCooldownDays()} days (${unsealCooldownDays()}-day cooldown); unsealing removes its Sealing Points.`,
       "Any live market listing of this card is delisted when you seal it.",
       "Sealing a card that sits in an upcoming or live lineup cancels that lineup.",
     ];

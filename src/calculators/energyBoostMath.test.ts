@@ -15,6 +15,8 @@ import {
   energyCostForNextLevel,
   evaluateLineupEnergyBoosts,
   evaluateSlotEnergyBoost,
+  formatBoostCooldownRemaining,
+  isValidBoostCooldownExpiry,
   lineupContextFromSuggestedLineup,
   lineupContextsFromCurrentLineups,
   liveXpNeededForNextLevel,
@@ -79,7 +81,9 @@ function makeBenchmark(overrides: Partial<LeaderboardBenchmark> = {}): Leaderboa
 }
 
 describe("energyBoostMath", () => {
-  it("models a strictly increasing Energy cost curve across levels 0..20", () => {
+  it("models a strictly increasing Energy cost curve across levels 0..10", () => {
+    expect(MAX_CARD_LEVEL).toBe(10);
+    expect(XP_BONUS_PER_LEVEL).toBe(0.01);
     expect(LEVEL_UP_ENERGY_COST_BY_GRADE).toHaveLength(MAX_CARD_LEVEL);
     for (let i = 1; i < LEVEL_UP_ENERGY_COST_BY_GRADE.length; i += 1) {
       expect(LEVEL_UP_ENERGY_COST_BY_GRADE[i]).toBeGreaterThan(
@@ -88,15 +92,16 @@ describe("energyBoostMath", () => {
     }
     expect(clampCardLevel(-3)).toBe(0);
     expect(clampCardLevel(Number.NaN)).toBe(0);
-    expect(clampCardLevel(25)).toBe(20);
+    expect(clampCardLevel(25)).toBe(10);
     expect(energyCostForNextLevel(0)).toBe(200);
     expect(energyCostForNextLevel(3)).toBe(1000);
-    expect(energyCostForNextLevel(20)).toBe(0);
+    expect(energyCostForNextLevel(10)).toBe(0);
     expect(energyCostBetweenLevels(0, 3)).toBe(200 + 400 + 600);
     expect(energyCostBetweenLevels(5, 2)).toBe(0);
-    expect(nextMilestoneLevel(0)).toBe(5);
+    expect(nextMilestoneLevel(0)).toBe(3);
+    expect(nextMilestoneLevel(3)).toBe(5);
     expect(nextMilestoneLevel(5)).toBe(10);
-    expect(nextMilestoneLevel(19)).toBe(20);
+    expect(nextMilestoneLevel(9)).toBe(10);
 
     // Real Sorare GraphQL partial XP progress (Dillon Brooks: 1304 / 2200 => 896 XP)
     const live = liveXpNeededForNextLevel({
@@ -130,23 +135,34 @@ describe("energyBoostMath", () => {
     expect(liveOverride.energyCost).toBe(896);
     expect(liveOverride.affordable).toBe(true);
 
-    const maxed = resolveTargetLevelForStep(20, "plus_1", 500);
+    const maxed = resolveTargetLevelForStep(10, "plus_1", 500);
     expect(maxed.levelsGained).toBe(0);
     expect(maxed.energyCost).toBe(0);
   });
 
-  it("computes +0.5% per level slot score gain from pre-power base score", () => {
+  it("computes +1% per level slot score gain from pre-power base score", () => {
     // raw pre-power score = 40, current power = 1.05 (Lv 0 in-season), current slot score = 42.0
     const res = computeSlotLevelBoostGain({
       currentSlotScore: 42.0,
       currentPowerMultiplier: 1.05,
       currentGrade: 0,
-      targetGrade: 4, // +4 levels = +2.0% (+0.02)
+      targetGrade: 4, // +4 levels = +4.0% (+0.04)
     });
     expect(res.rawPrePowerSlotScore).toBeCloseTo(40, 2);
     expect(res.targetPowerMultiplier).toBeCloseTo(1.05 + 4 * XP_BONUS_PER_LEVEL, 3);
-    expect(res.deltaPts).toBeCloseTo(40 * 0.02, 2);
-    expect(res.targetSlotScore).toBeCloseTo(42.8, 2);
+    expect(res.deltaPts).toBeCloseTo(40 * 0.04, 2);
+    expect(res.targetSlotScore).toBeCloseTo(43.6, 2);
+  });
+
+  it("validates cooldown expiries against the 35-day ceiling and formats live remaining time", () => {
+    const now = 1_790_000_000_000;
+    expect(isValidBoostCooldownExpiry(now + 24 * 3_600_000, now)).toBe(true);
+    expect(isValidBoostCooldownExpiry(now - 1000, now)).toBe(false);
+    // Corrupted balance+timer concatenations like 09723h 59m (~405 days) are rejected
+    expect(isValidBoostCooldownExpiry(now + 405 * 86_400_000, now)).toBe(false);
+    expect(formatBoostCooldownRemaining(now + 405 * 86_400_000, now)).toBeNull();
+    expect(formatBoostCooldownRemaining(now + (23 * 60 + 59) * 60_000, now)).toBe("23h 59m");
+    expect(formatBoostCooldownRemaining(now + 6 * 86_400_000 + 5 * 3_600_000, now)).toBe("6d 5h");
   });
 
   it("identifies a High Impact boost when a low-level star sits in a lineup near a cutoff", () => {
@@ -157,11 +173,11 @@ describe("energyBoostMath", () => {
       powerMultiplier: 1.05,
     });
     const highLevelCard = makeCard({
-      slug: "vet-lv16",
+      slug: "vet-lv9",
       playerSlug: "vet-player",
       playerName: "High Level Vet",
-      grade: 16,
-      powerMultiplier: 1.13,
+      grade: 9,
+      powerMultiplier: 1.14,
     });
     const benchOutCard = makeCard({
       slug: "injured-out",
@@ -204,7 +220,7 @@ describe("energyBoostMath", () => {
       stepMode: "plus_1",
       availableEnergy: 500,
     });
-    expect(highLevelBoost.energyCost).toBe(13200); // 16 -> 17
+    expect(highLevelBoost.energyCost).toBe(4400); // 9 -> 10
     expect(highLevelBoost.affordable).toBe(false);
     expect(highLevelBoost.verdict).toBe("save_energy");
 
@@ -255,7 +271,7 @@ describe("energyBoostMath", () => {
       slug: "card-max",
       playerSlug: "player-max",
       playerName: "Maxed Legend",
-      grade: 20,
+      grade: 10,
       powerMultiplier: 1.15,
     });
 
@@ -443,6 +459,22 @@ describe("energyBoostMath", () => {
     expect(recLopez.onCooldown).toBe(true);
     expect(recLopez.badgeLabel).toContain("Cooldown");
     expect(recLopez.verdict).toBe("save_energy");
+
+    // Corrupted >35d cooldown expiry must be ignored rather than blocking a card for years
+    const corruptedCard = makeCard({
+      slug: "demar-corrupted",
+      playerName: "DeMar DeRozan",
+      grade: 1,
+      boostCooldownUntilMs: Date.now() + 405 * 86_400_000,
+      boostCooldownLabel: "09723h 59m",
+    });
+    const recCorrupted = evaluateSlotEnergyBoost(
+      ctx,
+      { slotLabel: "G", card: corruptedCard, slotScore: 30, gamesInSlate: 2, injuryStatus: "ACTIVE" },
+      { stepMode: "plus_1", availableEnergy: 1000 },
+    );
+    expect(recCorrupted.onCooldown).toBe(false);
+    expect(recCorrupted.cooldownLabel).toBeNull();
 
     const plan = allocateEnergyBudgetPlan([ctx], 1000);
     expect(plan.allocations.every((a) => a.cardSlug !== cooldownCard.slug)).toBe(true);

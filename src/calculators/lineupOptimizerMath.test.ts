@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzeFocusStrength,
   annotateSeasonActivity,
   buildBudgetLineups,
+  buildSuggestedLineupFromCurrentEntry,
   compareCurrentVsOptimalLineups,
   computeStarCost,
   computeTeamOutUsageBoostMap,
@@ -691,11 +693,11 @@ describe("lineupOptimizerMath", () => {
       makeCard("y3", "Young Three", 20, 28, { playerAge: 22 }),
       makeCard("y4", "Young Four", 20, 24, { playerAge: 23 }),
       makeCard("y5", "Young Five", 10, 14, { playerAge: 19 }),
-      makeCard("v1", "Vet One", 44, 48, { playerAge: 32 }),
-      makeCard("v2", "Vet Two", 34, 36, { playerAge: 31 }),
-      makeCard("v3", "Vet Three", 28, 30, { playerAge: 30 }),
-      makeCard("v4", "Vet Four", 22, 24, { playerAge: 34 }),
-      makeCard("v5", "Vet Five", 14, 18, { playerAge: 33 }),
+      makeCard("v1", "Vet One", 28, 30, { playerAge: 32 }),
+      makeCard("v2", "Vet Two", 18, 20, { playerAge: 31 }),
+      makeCard("v3", "Vet Three", 18, 20, { playerAge: 30 }),
+      makeCard("v4", "Vet Four", 14, 16, { playerAge: 34 }),
+      makeCard("v5", "Vet Five", 12, 14, { playerAge: 33 }),
     ];
 
     const u23Res = generateTopLineups(mixedRoster, {
@@ -733,7 +735,8 @@ describe("lineupOptimizerMath", () => {
       maxLineups: 1,
     });
     expect(vetRes.lineups).toHaveLength(1);
-    expect(vetRes.lineups[0].capLimit).toBe(16);
+    // Live 2026-12-23: U23 and Veterans Arena Rooms are 11★, not the 16★ of the open Champion room.
+    expect(vetRes.lineups[0].capLimit).toBe(11);
     expect(vetRes.lineups[0].slots.every((s) => (s.evaluated.card.playerAge ?? 0) >= 30)).toBe(true);
   });
 
@@ -1320,7 +1323,8 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     );
 
     expect(starterEval.effectiveScore).toBeGreaterThan(benchEval.effectiveScore);
-    expect(starterEval.cv).toBeLessThan(benchEval.cv);
+    // Spread follows the projection (same here), not the minutes.
+    expect(starterEval.cv).toBe(benchEval.cv);
     expect(starterEval.upsideTags.some((t) => t.includes("Usage +5%"))).toBe(true);
     expect(benchEval.riskTags.some((t) => t.includes("Low MPG"))).toBe(true);
 
@@ -1444,5 +1448,339 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     expect(pjEasy.upsideTags).toContain("Floor Edge");
     expect(pjTough.riskTags.some((t) => t.startsWith("DvP -"))).toBe(true);
     expect(pjEasy.effectiveScore).toBeGreaterThan(pjTough.effectiveScore);
+  });
+
+  it("handles Set singleGameScoring daily vs multi-game classic projection and Pro rawClassic=0 recovery", () => {
+    const bothCard = makeCard("sg-1", "Daily Test", 40, 30, {
+      sorareClassicProjected: 40,
+      sorareDailyProjected: 30,
+      teamSlug: "boston-celtics",
+    });
+    const classicOnlyCard = makeCard("sg-2", "Classic Only", 33.6, 30, {
+      sorareClassicProjected: 33.6,
+      sorareDailyProjected: null,
+      teamSlug: "boston-celtics",
+    });
+    const proStaleZero = makeCard("pro-zero", "Pro Recovery", 0, 26, {
+      sorareClassicProjected: 0,
+      sorareDailyProjected: 25,
+      teamSlug: "boston-celtics",
+    });
+
+    // Set single-game prefers sorareDailyProjected over multi-game sorareClassicProjected
+    const sgBoth = evaluateCardForLineup(
+      bothCard,
+      "sorare_projected",
+      new Map(),
+      {},
+      { "boston-celtics": 2 },
+      undefined,
+      { singleGameScoring: true },
+    );
+    expect(sgBoth.baseProjection).toBeCloseTo(30, 1);
+
+    // When sorareDailyProjected is absent on a 2G slate, use classic as is (it is a one-game number)
+    const sgClassic = evaluateCardForLineup(
+      classicOnlyCard,
+      "sorare_projected",
+      new Map(),
+      {},
+      { "boston-celtics": 2 },
+      undefined,
+      { singleGameScoring: true },
+    );
+    expect(sgClassic.baseProjection).toBeCloseTo(33.6, 1);
+
+    // Pro rawClassic === 0 with positive rawDaily recovers instead of zeroing out as DNP
+    const proRec = evaluateCardForLineup(
+      proStaleZero,
+      "sorare_projected",
+      new Map(),
+      {},
+      { "boston-celtics": 2 },
+    );
+    expect(proRec.baseProjection).toBeCloseTo(25 * 1.234, 1);
+  });
+
+  it("halves uniform opponent-strength DvP proxy when Vegas ITT is active and ramps momentum smoothly", () => {
+    const g = makeCard("dvp-g", "Ramp Guard", 30, 30, {
+      l10: 30,
+      l5: 33, // ratio 1.10 -> smooth ramp (+0.10 * 0.14 = +0.014) vs old 0.00 cliff
+      avgMinutes: 30,
+      positions: ["basketball_guard"],
+      teamSlug: "boston-celtics",
+    });
+    const proxyWithVegas: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        teamSlug: "boston-celtics",
+        teamName: "Boston Celtics",
+        abbr: "BOS",
+        games: 1,
+        matchups: ["vs WAS"],
+        hasBackToBack: false,
+        difficultyTag: "EASY",
+        dvpByPos: { G: "EASY", F: "EASY", C: "EASY" },
+        impliedTeamTotal: 118,
+      },
+    };
+    const proxyNoVegas: Record<string, TeamSlateSchedule> = {
+      "boston-celtics": {
+        ...proxyWithVegas["boston-celtics"],
+        impliedTeamTotal: null,
+      },
+    };
+    const withVegas = evaluateCardForLineup(g, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyWithVegas);
+    const noVegas = evaluateCardForLineup(g, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyNoVegas);
+    // Uniform proxy with Vegas ITT adds +1.8% (0.0175), without Vegas adds +3.5% (0.035)
+    expect(withVegas.upsideTags).toContain("DvP +1.8%");
+    expect(noVegas.upsideTags).toContain("DvP +3.5%");
+
+    // Smooth momentum check: L5=33 vs L10=30 scores higher than L5=30 vs L10=30 (no 1.15 cliff)
+    const flatG = makeCard("dvp-flat", "Flat Guard", 30, 30, {
+      l10: 30,
+      l5: 30,
+      avgMinutes: 30,
+      positions: ["basketball_guard"],
+      teamSlug: "boston-celtics",
+    });
+    const flatEv = evaluateCardForLineup(flatG, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyNoVegas);
+    expect(noVegas.effectiveScore).toBeGreaterThan(flatEv.effectiveScore);
+  });
+
+  it("rejects inactive 0G (KP) and age-ineligible listings across buy advisor, combo swaps, budget lineups, and focus strength", () => {
+    const owned = [
+      makeCard("o1", "Owned One", 22, 22, { starCost: 2.0, playerAge: 21, teamSlug: "boston-celtics" }),
+      makeCard("o2", "Owned Two", 20, 20, { starCost: 2.0, playerAge: 21, teamSlug: "denver-nuggets" }),
+      makeCard("o3", "Owned Three", 18, 18, { starCost: 2.0, playerAge: 22, teamSlug: "new-york-knicks" }),
+      makeCard("o4", "Owned Four", 17, 17, { starCost: 2.0, playerAge: 20, teamSlug: "charlotte-hornets" }),
+      makeCard("o5", "Owned Five", 15, 15, { starCost: 2.0, playerAge: 22, teamSlug: "atlanta-hawks" }),
+    ];
+    const baseLineup = generateTopLineups(owned, {
+      format: "contender_11",
+      rarityFilter: "limited",
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      excludeOut: true,
+      excludeQuestionable: false,
+      inSeasonOnly: false,
+      minInSeasonCards: 0,
+      disjointAcrossLineups: false,
+      maxLineups: 1,
+    }).lineups[0];
+    expect(baseLineup).toBeDefined();
+
+    const makeDeal = (slug: string, name: string, overrides: Partial<BargainListing> = {}): BargainListing => ({
+      cardSlug: slug,
+      assetId: `a-${slug}`,
+      playerSlug: slug,
+      playerName: name,
+      teamName: "Boston Celtics",
+      teamSlug: "boston-celtics",
+      positions: ["basketball_guard"],
+      rarity: "limited",
+      seasonYear: 2026,
+      inSeasonEligible: true,
+      l10: 36,
+      l5: 36,
+      projected: 36,
+      starCost: 3.0,
+      saleType: "instant_buy",
+      priceCents: 400,
+      currency: "EUR",
+      endDate: null,
+      bidsCount: null,
+      centsPerL10: 11.1,
+      valueScore: 72,
+      marketUrl: `https://sorare.com/nba/cards/${slug}`,
+      ...overrides,
+    });
+
+    const inactiveKp = makeDeal("kp-hiatus", "Kristaps Porzingis", {
+      l10: 42,
+      l5: null,
+      projected: 42,
+      seasonGamesPlayed: 0,
+      playerAge: 31,
+      starCost: 2.5,
+      priceCents: 150,
+    });
+    const oldStar = makeDeal("vet-star", "Veteran Star", {
+      l10: 38,
+      projected: 38,
+      seasonGamesPlayed: 20,
+      playerAge: 30,
+      starCost: 3.0,
+      priceCents: 500,
+    });
+    const youngUpgrade = makeDeal("young-gem", "Young Gem", {
+      l10: 30,
+      projected: 30,
+      seasonGamesPlayed: 22,
+      avgMinutes: 33,
+      playerAge: 21,
+      starCost: 3.0,
+      priceCents: 500,
+      teamSlug: "cleveland-cavaliers",
+    });
+
+    const benchmarks: LeaderboardBenchmark[] = [
+      {
+        fixtureSlug: "gw-15",
+        fixtureName: "Game Week 15",
+        leaderboardSlug: "nba_contender_limited_in_season",
+        displayName: "Contender",
+        format: "contender_11",
+        rarity: "limited",
+        seasonScope: "in_season",
+        ageScope: "all",
+        totalEntries: 1000,
+        paidPlaces: 200,
+        rewardWinRatePct: 20,
+        paidCutoffScore: 108,
+        top20Score: 125,
+        top5Score: 145,
+        podiumScore: 160,
+        top1Score: 170,
+      },
+    ];
+
+    const buys = recommendLineupMarketBuys(
+      baseLineup,
+      new Set(owned.map((c) => c.playerSlug)),
+      new Set(),
+      [inactiveKp, oldStar, youngUpgrade],
+      {
+        format: "contender_11",
+        rarityFilter: "limited",
+        seasonRule: "any_season",
+        rankMode: "max_upgrade",
+        projectionSource: "pjampjam_ref",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        ageFilter: "u23",
+        benchmarks,
+        benchmarkSeasonScope: "in_season",
+        avgMinutesByName: { "young gem": 33 },
+        usageBoostPctByTeam: { "cleveland-cavaliers": 0.05 },
+      },
+    );
+    expect(buys.topOverallBuys.map((b) => b.listing.cardSlug)).toEqual(["young-gem"]);
+    expect(buys.topOverallBuys[0].deltaRewardPct).toBeGreaterThan(0);
+
+    const combos = recommendTwoCardComboSwaps(
+      baseLineup,
+      owned,
+      [inactiveKp, oldStar, youngUpgrade],
+      {
+        format: "contender_11",
+        rarityFilter: "limited",
+        seasonRule: "any_season",
+        rankMode: "max_upgrade",
+        projectionSource: "pjampjam_ref",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        ageFilter: "u23",
+        benchmarks,
+        benchmarkSeasonScope: "in_season",
+      },
+    );
+    for (const c of combos) {
+      expect(c.inCards.map((x) => x.playerName)).not.toContain("Kristaps Porzingis");
+      expect(c.inCards.map((x) => x.playerName)).not.toContain("Veteran Star");
+    }
+
+    const budgetPicks = buildBudgetLineups(owned, [inactiveKp, oldStar, youngUpgrade], {
+      format: "contender_11",
+      rarityFilter: "limited",
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+      ageFilter: "u23",
+      budgetCents: 1000,
+      includeOwned: true,
+      inSeasonOnly: false,
+    });
+    expect(budgetPicks.length).toBeGreaterThan(0);
+    for (const s of budgetPicks[0].slots) {
+      expect(s.evaluated.card.playerName).not.toBe("Kristaps Porzingis");
+      expect(s.evaluated.card.playerName).not.toBe("Veteran Star");
+    }
+
+    const focus = analyzeFocusStrength(
+      owned,
+      {
+        format: "contender_11",
+        rarityFilter: "limited",
+        projectionSource: "pjampjam_ref",
+        customProjectionsRaw: "",
+        injuriesByName: {},
+        gamesPerTeam: {},
+        excludeOut: true,
+        excludeQuestionable: false,
+        inSeasonOnly: false,
+        minInSeasonCards: 0,
+        disjointAcrossLineups: false,
+        ageFilter: "u23",
+      },
+      [inactiveKp, oldStar, youngUpgrade],
+    );
+    expect(focus.topReplacements.map((r) => r.cardSlug)).not.toContain("kp-hiatus");
+    expect(focus.topReplacements.map((r) => r.cardSlug)).not.toContain("vet-star");
+  });
+
+  it("resolves a submitted CurrentLineupEntry into a Buy Advisor target with inferred format and scope", () => {
+    const cards = [
+      makeCard("s1", "Alpha One", 25, 25, { starCost: 2.5, teamSlug: "boston-celtics" }),
+      makeCard("s2", "Beta Two", 22, 22, { starCost: 2.0, teamSlug: "denver-nuggets" }),
+      makeCard("s3", "Gamma Three", 20, 20, { starCost: 2.0, teamSlug: "new-york-knicks" }),
+      makeCard("s4", "Delta Four", 19, 19, { starCost: 2.0, teamSlug: "charlotte-hornets" }),
+      makeCard("s5", "Epsilon Five", 18, 18, { starCost: 2.0, teamSlug: "atlanta-hawks" }),
+    ];
+    const arenaEntry: CurrentLineupEntry = {
+      id: "entry-arena-1",
+      name: "Arena Contender 11★",
+      leaderboardSlug: "nba_arena_contender_limited",
+      leaderboardName: "Arena Contender 11★",
+      draft: false,
+      captainCardSlug: null,
+      cardSlugs: [],
+      playerNames: cards.map((c) => c.playerName),
+    };
+    const resolved = buildSuggestedLineupFromCurrentEntry(arenaEntry, cards, {
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+    });
+    expect(resolved).not.toBeNull();
+    expect(resolved?.format).toBe("arena_contender_12");
+    expect(resolved?.seasonScope).toBe("arena");
+    expect(resolved?.seasonRule).toBe("any_season");
+    expect(resolved?.lineup.slots).toHaveLength(5);
+
+    const inSeasonChamp: CurrentLineupEntry = {
+      id: "entry-champ-1",
+      name: "In Season Champion",
+      leaderboardSlug: "nba_in_season_champion_limited",
+      leaderboardName: "In Season Champion",
+      draft: false,
+      captainCardSlug: null,
+      cardSlugs: cards.map((c) => c.slug),
+      playerNames: [],
+    };
+    const resolvedChamp = buildSuggestedLineupFromCurrentEntry(inSeasonChamp, cards, {
+      projectionSource: "pjampjam_ref",
+      customProjectionsRaw: "",
+      injuriesByName: {},
+      gamesPerTeam: {},
+    });
+    expect(resolvedChamp?.format).toBe("champion_16");
+    expect(resolvedChamp?.seasonScope).toBe("in_season");
+    expect(resolvedChamp?.seasonRule).toBe("4_in_1_classic");
   });
 });

@@ -144,6 +144,42 @@ export class RateLimitQueue {
     }
   }
 
+  /** Rejects only queued tasks whose AbortSignal is already aborted, leaving other domains untouched. */
+  pruneAborted(reason = "Scan cancelled"): void {
+    if (this.queue.length === 0) return;
+    const keep: QueueItem<unknown>[] = [];
+    while (this.queue.length > 0) {
+      const item = this.queue.shift()!;
+      if (item.signal?.aborted) {
+        item.reject(new ScanCancelledError(reason));
+      } else {
+        keep.push(item);
+      }
+    }
+    this.queue.push(...keep);
+  }
+
+  /**
+   * Resolves when background work may use the queue: nothing waiting, no request in the last
+   * moments (a page-by-page load leaves short gaps), and half of the minute's budget still free.
+   */
+  async whenQuiet(pollMs = 1000): Promise<void> {
+    const gapMs = this.maxPerMinute <= 20 ? 4000 : 1500;
+    for (;;) {
+      const { pending, active, windowCount } = this.getStats();
+      if (
+        pending === 0 &&
+        active === 0 &&
+        this.now() - this.lastDispatchAt >= gapMs &&
+        windowCount <= this.maxPerMinute / 2 &&
+        this.getCooldownRemainingMs() === 0
+      ) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+
   getStats(): { pending: number; active: number; windowCount: number } {
     this.pruneWindow();
     return {

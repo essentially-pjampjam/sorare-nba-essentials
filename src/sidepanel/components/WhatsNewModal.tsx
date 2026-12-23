@@ -20,6 +20,19 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2",
+    title: "v3.1.2: Swap advice, live Sorare rules and a cleaner look",
+    items: [
+      "Swap advice for lineups you already submitted: who to replace and why, only while the lineup can still change.",
+      "Star caps, entry limits and costs now come live from Sorare, and reward lines are forecast per rarity.",
+      "Cleaner look in the panel and on Sorare: blue means on, larger text, full player names.",
+      "Daily pickers load sooner, and players disappear as soon as their game starts.",
+      "Craft: Snowglobe advice and a smaller helper on the page. Advent Calendar: a timer to the next door for Set and Pro.",
+      "Injured and inactive players no longer show up as top deals.",
+      "Your card tags are private, and Settings > Account can delete your cloud data.",
+    ],
+  },
+  {
     version: "3.1.1",
     title: "v3.1.1: Suggested Gameweek Plan, Live Craft Overlay, pjampjam Pro Ref & Set Auto-Fill",
     items: [
@@ -321,10 +334,10 @@ export function WhatsNewModal({ version, onClose }: WhatsNewModalProps) {
         {RELEASE_HIGHLIGHTS.map((rel) => (
           <div
             key={rel.version}
-            className="rounded-xl border border-white/10 bg-[#0b101b] p-3"
+            className="rounded-xl border border-white/10 bg-inset p-3"
           >
             <div className="mb-1.5 flex items-center gap-2">
-              <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+              <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300">
                 v{rel.version}
               </span>
               <span className="text-xs font-semibold text-slate-100">
@@ -359,7 +372,7 @@ export function WhatsNewModal({ version, onClose }: WhatsNewModalProps) {
               void openInActiveTab(SUPPORT_DONATION_INFO.feedbackUrl);
               dialogRef.current?.close();
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-300"
+            className="jam-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
           >
             <MessageSquare className="h-3.5 w-3.5" />
             Send Feedback / Bug
@@ -371,7 +384,7 @@ export function WhatsNewModal({ version, onClose }: WhatsNewModalProps) {
               void openInActiveTab(SUPPORT_DONATION_INFO.githubUrl);
               dialogRef.current?.close();
             }}
-            className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-[#0b101b] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40"
+            className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40"
           >
             View on GitHub
             <ExternalLink className="h-3 w-3" />

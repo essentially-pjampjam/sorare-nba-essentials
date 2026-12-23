@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detectPurchaseOrClaimConfirmationText,
   extractBoostPctFromPillText,
   extractBoostPctFromText,
   extractCardSamplePictureUuid,
@@ -7,9 +8,13 @@ import {
   isOwnCardsOrLineupsRoute,
   isTopLevelSiteHeaderElement,
   normalizeSkinEditionToken,
+  parseCardPageBalanceText,
   parseCollectQuestRowText,
+  parseEssenceDisplayText,
+  parseStrictBoostCooldownLabel,
   parseWalletAmount,
   parseWalletButtonText,
+  parseXpOrEnergyDisplayText,
   pickCardClickTarget,
   rankLineupCardTileCandidates,
   type CardTileCandidateDescriptor,
@@ -339,5 +344,61 @@ describe("extractCardSamplePictureUuid & CardTile Identity Resolver", () => {
         1200,
       ),
     ).toBe(false);
+  });
+
+  it("parses exact and compact Essence displays, purchase/claim toasts", () => {
+    expect(parseEssenceDisplayText("937")).toEqual({ value: 937, isApproximate: false });
+    expect(parseEssenceDisplayText("1,147")).toEqual({ value: 1147, isApproximate: false });
+    expect(parseEssenceDisplayText("1.1K")).toEqual({ value: 1100, isApproximate: true });
+    expect(parseEssenceDisplayText("1.15K")).toEqual({ value: 1150, isApproximate: true });
+    expect(parseEssenceDisplayText("2k")).toEqual({ value: 2000, isApproximate: true });
+    expect(parseEssenceDisplayText("18/20")).toBeNull();
+    expect(parseEssenceDisplayText("€12")).toBeNull();
+    expect(parseEssenceDisplayText("0.05 ETH")).toBeNull();
+
+    expect(parseXpOrEnergyDisplayText("125")).toEqual({ value: 125, isApproximate: false });
+    expect(parseXpOrEnergyDisplayText("1,250 XP")).toEqual({ value: 1250, isApproximate: false });
+    expect(parseXpOrEnergyDisplayText("1.2K")).toEqual({ value: 1200, isApproximate: true });
+    expect(parseXpOrEnergyDisplayText("€0.07")).toBeNull();
+    expect(parseXpOrEnergyDisplayText("0 SOL")).toBeNull();
+    expect(parseXpOrEnergyDisplayText("18h 4m")).toBeNull();
+
+    expect(detectPurchaseOrClaimConfirmationText("Purchase successful! Card added to your gallery.")).toBe("purchase");
+    expect(detectPurchaseOrClaimConfirmationText("Milestone completed - you earned +500 Essence!")).toBe("claim");
+    expect(detectPurchaseOrClaimConfirmationText("Boost applied - level up!")).toBe("claim");
+    expect(detectPurchaseOrClaimConfirmationText("Next Game Week starts in 1d 12h")).toBeNull();
+  });
+
+  it("strictly parses standalone boost cooldown labels and rejects concatenated balance strings", () => {
+    expect(parseStrictBoostCooldownLabel("23h 59m")).toEqual({
+      label: "23h 59m",
+      durationMs: (23 * 60 + 59) * 60_000,
+    });
+    expect(parseStrictBoostCooldownLabel("6d 23h")).toEqual({
+      label: "6d 23h",
+      durationMs: (6 * 24 + 23) * 3_600_000,
+    });
+    expect(parseStrictBoostCooldownLabel("14d")).toEqual({
+      label: "14d",
+      durationMs: 14 * 86_400_000,
+    });
+    expect(parseStrictBoostCooldownLabel("45m")).toEqual({
+      label: "45m",
+      durationMs: 45 * 60_000,
+    });
+
+    // Reject corrupted strings seen on live Sorare card pages
+    expect(parseStrictBoostCooldownLabel("Balance: 1,09723h 59m")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("09723h 59m")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("3826d 23h")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("6432d 20h")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("12523h 59m")).toBeNull();
+    expect(parseStrictBoostCooldownLabel("40d")).toBeNull();
+
+    // Exact card-page XP balance parser
+    expect(parseCardPageBalanceText("Balance: 1,097")).toBe(1097);
+    expect(parseCardPageBalanceText("Balance: 420")).toBe(420);
+    expect(parseCardPageBalanceText("Balance: 1,097 23h 59m")).toBeNull();
+    expect(parseCardPageBalanceText("1.1K")).toBeNull();
   });
 });

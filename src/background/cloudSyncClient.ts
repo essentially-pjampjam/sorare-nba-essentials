@@ -12,12 +12,10 @@ import type {
   CloudAuthChallenge,
   CloudAuthVerifyResult,
   CloudOAuthLoginResult,
-  CloudPublicTagsResult,
   CloudSyncPreferences,
   CloudSyncStatePayload,
   UserSettings,
 } from "../shared/types";
-import { getCached, setCached } from "./cache";
 import { decryptSecret, isEncryptedSecret, sealForStorage } from "./secretStore";
 
 const CLOUD_JWT_STORAGE_KEY = "jamassist_cloud_jwt_v1";
@@ -430,42 +428,27 @@ export async function pushCloudCardTags(
   };
 }
 
-export async function fetchPublicCloudTags(
-  workerUrlRaw: string | undefined,
-  username: string,
-): Promise<CloudPublicTagsResult> {
+/** Deletes everything the sync server stores for this manager, then signs out here. */
+export async function deleteCloudAccount(workerUrlRaw: string | undefined): Promise<boolean> {
   const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
-  const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
-  if (!baseUrl || !cleanUser) {
-    return { username: cleanUser, tags: {}, updatedAtIso: null };
+  const token = await loadCloudJwt();
+  if (!baseUrl || !token) {
+    throw new Error("Sign in with Sorare first to delete your cloud data.");
   }
-
-  const cacheKey = `cloud_public_tags_v1:${baseUrl}:${cleanUser}`;
-  const cached = await getCached<CloudPublicTagsResult>(cacheKey);
-  if (cached) return cached.value;
-
-  try {
-    const res = await fetch(`${baseUrl}/api/tags/${encodeURIComponent(cleanUser)}`, {
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) {
-      return { username: cleanUser, tags: {}, updatedAtIso: null };
-    }
-    const payload = (await res.json()) as {
-      username?: string;
-      tags?: unknown;
-      updatedAtIso?: string | null;
-    };
-  const result: CloudPublicTagsResult = {
-      username: payload.username ?? cleanUser,
-      tags: sanitizeCardTagsMap(payload.tags),
-      updatedAtIso: payload.updatedAtIso ?? null,
-    };
-    await setCached(cacheKey, result);
-    return result;
-  } catch {
-    return { username: cleanUser, tags: {}, updatedAtIso: null };
+  const res = await fetch(`${baseUrl}/api/account`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (res.status === 401) {
+    await clearCloudSession();
+    throw new Error("Cloud session expired. Sign in again, then delete your cloud data.");
   }
+  if (!res.ok) {
+    throw new Error(`The sync server did not delete your data (${res.status}). Nothing was changed.`);
+  }
+  await clearCloudSession();
+  return true;
 }
 
 export async function pushCloudSyncState(

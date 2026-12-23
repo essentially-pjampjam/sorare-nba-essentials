@@ -1,3 +1,5 @@
+import { boardKindFromSlug, findCompetitionRuleByKind } from "../shared/gameRules";
+import { QUEST_LABEL } from "../shared/seasonData";
 import type {
   CraftChestRarity,
   CurrentLineupEntry,
@@ -113,8 +115,8 @@ const RARITY_LABELS: Record<string, string> = {
 };
 
 /**
- * Turns a Sorare leaderboard slug into display info. Caps live-verified 2026-11-19
- * (docs/SORARE_FACTS.md): Champion 16★, Contender / U23 / Veterans 11★, Uncapped none.
+ * Turns a Sorare leaderboard slug into display info. The star cap comes from
+ * the shared rules (shared/gameRules.ts).
  */
 function describeSorareLeaderboardSlug(slug: string): {
   label: string;
@@ -128,7 +130,7 @@ function describeSorareLeaderboardSlug(slug: string): {
     .find((k) => s.includes(`_${k}_`) || s.endsWith(`_${k}`));
   const tier = /uncapped/.test(s)
     ? "Uncapped"
-    : /u23/.test(s)
+    : /u23|under_twenty/.test(s)
       ? "U23"
       : /veteran/.test(s)
         ? "Veterans"
@@ -139,8 +141,7 @@ function describeSorareLeaderboardSlug(slug: string): {
             : "";
   const isRoom = /arena|room|uncapped|u23|veteran/.test(s);
   const seasonScope = /in_season/.test(s) ? "in_season" : isRoom ? undefined : "classic";
-  const starCap =
-    tier === "Champion" ? 16 : tier === "Contender" || tier === "U23" || tier === "Veterans" ? 11 : null;
+  const starCap = findCompetitionRuleByKind(boardKindFromSlug(s))?.starCap ?? null;
   const parts = [
     isRoom ? "Arena Room" : seasonScope === "in_season" ? "In-Season" : "Classic",
     rarityKey ? RARITY_LABELS[rarityKey] : "",
@@ -2514,18 +2515,18 @@ export function parseCollectQuestRowText(rawText: string): ParsedCollectModalRow
 
   let questId: ParsedCollectModalRow["questId"] | null = null;
   let label = "";
-  if (/\bdraft\s*26['’]?\b/i.test(headingWindow)) {
+  if (/\bdraft\s*\d{2}['’]?\b/i.test(headingWindow)) {
     questId = "draft-26";
-    label = "Draft 26'";
-  } else if (/\b(?:26['’]?\s*)?non[\s-]*playoffs(?:\s*teams)?\b/i.test(headingWindow)) {
+    label = QUEST_LABEL.draft;
+  } else if (/\b(?:\d{2}['’]?\s*)?non[\s-]*playoffs(?:\s*teams)?\b/i.test(headingWindow)) {
     questId = "non-playoffs-26";
-    label = "26' Non Playoffs";
-  } else if (/\b(?:26['’]?\s*)?conf(?:erence)?\s*finals\b/i.test(headingWindow)) {
+    label = QUEST_LABEL.nonPlayoffs;
+  } else if (/\b(?:\d{2}['’]?\s*)?conf(?:erence)?\s*finals\b/i.test(headingWindow)) {
     questId = "conf-finals-26";
-    label = "26' Conference Finals";
-  } else if (/\b26['’]?\s*playoffs\b/i.test(headingWindow)) {
+    label = QUEST_LABEL.confFinals;
+  } else if (/\b\d{2}['’]?\s*playoffs\b/i.test(headingWindow)) {
     questId = "playoffs-26";
-    label = "26' Playoffs";
+    label = QUEST_LABEL.playoffs;
   } else if (/\bfull\s*collection\b/i.test(headingWindow)) {
     questId = "full-collection";
     label = "Full Collection";
@@ -2837,6 +2838,9 @@ export function formatHudPostPickVerdictLine(
     return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
   };
   const refundPrefix = `${pp.refundPct}% Refund (+${pp.refundEssence}E)`;
+  if (pp.primaryActionLabel && pp.primaryActionReason) {
+    return `${pp.primaryActionLabel} (${refundPrefix}): ${pp.primaryActionReason}`;
+  }
   const refundTxt =
     pp.refundVerdict === "REFUND"
       ? `${refundPrefix}: REFUND (floor ${fmtMoney(pp.pickedFloorCents)} < ${fmtMoney(pp.refundBreakEvenCents)})`
@@ -3166,4 +3170,170 @@ export function rankLineupCardTileCandidates<T extends CardTileCandidateDescript
   }
 
   return best ? best.cand : null;
+}
+
+/**
+ * Parses an Essence counter display string from Sorare navigation/headers
+ * (e.g. "937", "1,147", "1.1K", "1.15K") while rejecting progress fractions ("18/20")
+ * and currency amounts ("€12", "$5", "0.05 ETH").
+ */
+export function parseEssenceDisplayText(
+  raw: string,
+): { value: number; isApproximate: boolean } | null {
+  if (!raw || /[/\$€£]|\b(?:eth|sol)\b/i.test(raw)) return null;
+  const clean = raw
+    .replace(/\b(?:set\s+)?essence\b/gi, "")
+    .replace(/[\s,\u00a0]+/g, "")
+    .trim();
+  if (!clean || clean.length > 24) return null;
+
+  const exactMatch = clean.match(/^(\d{1,6})e?$/i);
+  if (exactMatch) {
+    const val = Number(exactMatch[1]);
+    if (Number.isFinite(val) && val >= 0 && val <= 1_000_000) {
+      return { value: val, isApproximate: false };
+    }
+    return null;
+  }
+
+  const compactMatch = clean.match(/^(\d{1,3}(?:\.\d{1,2})?)ke?$/i);
+  if (compactMatch) {
+    const val = Math.round(Number(compactMatch[1]) * 1000);
+    if (Number.isFinite(val) && val >= 0 && val <= 1_000_000) {
+      return { value: val, isApproximate: true };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Parses an XP Reserve / Energy counter display string from Sorare sidebars, headers,
+ * or card modals (e.g. "125", "1,250 XP", "4 500 E", "1.2K") while rejecting fiat/crypto
+ * balances, percentages, progress fractions ("18/20"), and countdown timers ("18h 4m").
+ */
+export function parseXpOrEnergyDisplayText(
+  raw: string,
+): { value: number; isApproximate: boolean } | null {
+  if (!raw || /[/\$€£%]|\b(?:eth|sol|usd|eur|gbp)\b/i.test(raw)) return null;
+  if (/\b\d+\s*[dhm]\b|\b\d{1,2}:\d{2}\b/i.test(raw)) return null;
+  const clean = raw
+    .replace(/\b(?:xp\s*reserve|available\s*xp|xp\s*available|energy)\b/gi, "")
+    .replace(/[\s,\u00a0]+/g, "")
+    .trim();
+  if (!clean || clean.length > 24) return null;
+
+  const exactMatch = clean.match(/^(\d{1,6})(?:xp|e)?$/i);
+  if (exactMatch) {
+    const val = Number(exactMatch[1]);
+    if (Number.isFinite(val) && val >= 0 && val <= 250_000) {
+      return { value: val, isApproximate: false };
+    }
+    return null;
+  }
+
+  const compactMatch = clean.match(/^(\d{1,3}(?:\.\d{1,2})?)k(?:xp|e)?$/i);
+  if (compactMatch) {
+    const val = Math.round(Number(compactMatch[1]) * 1000);
+    if (Number.isFinite(val) && val >= 0 && val <= 250_000) {
+      return { value: val, isApproximate: true };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Detects purchase, auction-win, or milestone/reward claim confirmation copy inside
+ * Sorare dialogs or toasts so collection/gallery caches can refresh automatically.
+ */
+export function detectPurchaseOrClaimConfirmationText(
+  raw: string,
+): "purchase" | "claim" | null {
+  const clean = raw.replace(/[\u00a0\s]+/g, " ").trim();
+  if (!clean || clean.length > 600) return null;
+
+  if (
+    /\b(?:you bought|purchase confirmed|purchase successful|card added to your|new card in your gallery|offer accepted|you won the auction|order confirmed|congratulations.*(?:card|purchased|bought|gallery))\b/i.test(
+      clean,
+    )
+  ) {
+    return "purchase";
+  }
+
+  if (
+    /\b(?:milestone completed|milestone reached|reward claimed|essence claimed|xp claimed|energy claimed|xp added|level up|boost applied|claimed your reward|you earned\s+\+?\d[\d,\s]*(?:e|essence|xp|energy))\b/i.test(
+      clean,
+    )
+  ) {
+    return "claim";
+  }
+
+  return null;
+}
+
+export const MAX_BOOST_COOLDOWN_MS = 35 * 24 * 3_600_000;
+
+/**
+ * Strictly parses a standalone Sorare NBA XP boost cooldown label such as "23h 59m",
+ * "6d 23h", "14d", or "45m". Rejects concatenated balance strings like "09723h 59m"
+ * or "Balance: 1,09723h 59m" and out-of-range durations (>35 days).
+ */
+export function parseStrictBoostCooldownLabel(
+  raw: string,
+): { label: string; durationMs: number } | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/[\u00a0\u202f\s]+/g, " ").trim();
+  if (!clean || clean.length > 20 || clean.includes(",")) return null;
+  const m = clean.match(
+    /^(?:(\d{1,2})\s*d(?:\s+(\d{1,2})\s*h)?(?:\s+(\d{1,2})\s*m)?|(\d{1,2})\s*h(?:\s+(\d{1,2})\s*m)?|(\d{1,2})\s*m(?:\s+(\d{1,2})\s*s)?)$/i,
+  );
+  if (!m) return null;
+
+  let days = 0;
+  let hours = 0;
+  let mins = 0;
+  let secs = 0;
+  if (m[1] !== undefined) {
+    days = Number(m[1]);
+    hours = m[2] !== undefined ? Number(m[2]) : 0;
+    mins = m[3] !== undefined ? Number(m[3]) : 0;
+    if (days > 35 || hours > 23 || mins > 59) return null;
+  } else if (m[4] !== undefined) {
+    hours = Number(m[4]);
+    mins = m[5] !== undefined ? Number(m[5]) : 0;
+    if (hours > 72 || mins > 59) return null;
+  } else if (m[6] !== undefined) {
+    mins = Number(m[6]);
+    secs = m[7] !== undefined ? Number(m[7]) : 0;
+    if (mins > 59 || secs > 59) return null;
+  }
+
+  const durationMs =
+    days * 86_400_000 + hours * 3_600_000 + mins * 60_000 + secs * 1000;
+  if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > MAX_BOOST_COOLDOWN_MS) {
+    return null;
+  }
+
+  let label: string;
+  if (days > 0) label = hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  else if (hours > 0) label = mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  else label = `${mins}m`;
+
+  return { label, durationMs };
+}
+
+/**
+ * Extracts an exact XP Reserve integer from a card-page pill like "Balance: 1,097"
+ * (beats rounded sidebar displays like "1.1K").
+ */
+export function parseCardPageBalanceText(raw: string): number | null {
+  if (!raw || typeof raw !== "string") return null;
+  const clean = raw.replace(/[\u00a0\u202f\s]+/g, " ").trim();
+  const match = clean.match(/^balance\s*:\s*([\d,]+)$/i);
+  if (!match) return null;
+  const digits = match[1].replace(/,/g, "");
+  if (!/^\d{1,6}$/.test(digits)) return null;
+  const val = Number(digits);
+  return Number.isFinite(val) && val >= 0 && val <= 250_000 ? Math.round(val) : null;
 }

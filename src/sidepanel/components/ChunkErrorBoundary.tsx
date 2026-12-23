@@ -64,13 +64,13 @@ export class ChunkErrorBoundary extends Component<
 
     if (!this.state.isChunkError) {
       return (
-        <div className="my-3 rounded-2xl border border-rose-400/35 bg-[#111726] p-4 text-center text-xs text-slate-200">
+        <div className="my-3 rounded-2xl border border-rose-400/35 bg-card p-4 text-center text-xs text-slate-200">
           <div className="inline-flex items-center gap-1.5 font-semibold text-rose-200">
             <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
             Something went wrong in this view
           </div>
           {this.state.errorMessage && (
-            <p className="mt-1.5 break-words rounded-lg bg-[#0b101b] px-2.5 py-1.5 font-mono text-[10px] text-slate-400">
+            <p className="mt-1.5 break-words rounded-lg bg-inset px-2.5 py-1.5 font-mono text-[11px] text-slate-400">
               {this.state.errorMessage.slice(0, 220)}
             </p>
           )}
@@ -102,7 +102,7 @@ export class ChunkErrorBoundary extends Component<
     }
 
     return (
-      <div className="my-3 rounded-2xl border border-amber-400/35 bg-[#111726] p-4 text-center text-xs text-slate-200">
+      <div className="my-3 rounded-2xl border border-amber-400/35 bg-card p-4 text-center text-xs text-slate-200">
         <div className="font-semibold text-amber-200">
           Extension build updated
         </div>

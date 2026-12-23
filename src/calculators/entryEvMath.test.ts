@@ -17,7 +17,8 @@ describe("entryEvMath", () => {
       { projectedScore: 30, teamSlug: "a" },
     ]);
     expect(stacked).toBeLessThan(solo);
-    expect(solo).toBeCloseTo(Math.sqrt(2) * 30 * 0.35, 5);
+    // 7.5 + 0.115 x 30 = 10.95 points of spread per player
+    expect(solo).toBeCloseTo(Math.sqrt(2) * 10.95, 5);
   });
 
   it("probabilityAtLeast is 50% at the mean and bounded", () => {

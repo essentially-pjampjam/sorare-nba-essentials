@@ -746,4 +746,111 @@ describe("liveCraftMath", () => {
     const reshuffleAdvice = analysis.clueAdvice.find((c) => c.clueType === "RESHUFFLE");
     expect(reshuffleAdvice?.label).toBe("WNTR SHUFFLE");
   });
+
+  it("computes exact Snowglobe odds, best target, and unpriced Take vs Use Snowglobe verdicts", () => {
+    const mkRevCard = (
+      idx: number,
+      slug: string,
+      name: string,
+      teamSlug: string,
+      teamName: string,
+      l10: number,
+      tier: LiveCraftCard["gameplayTier"],
+      picked = false,
+    ): LiveCraftCard =>
+      makeCard(idx, {
+        picked,
+        gameplayTier: tier,
+        revealedCard: {
+          slug: `${slug}-1`,
+          playerSlug: slug,
+          playerName: name,
+          teamSlug,
+          teamName,
+          positions: ["basketball_guard"],
+          seasonYear: 2026,
+          serialNumber: 100 + idx,
+          supply: 1000,
+          averageScore: l10,
+        },
+      });
+
+    // Case A: Weak 1-star pick + Snowglobe available + Donovan Mitchell 4.5* + Mikal Bridges 3* on board (10 cards total -> 9 left = 11.1% each)
+    const cardsWeakPick: LiveCraftCard[] = [
+      mkRevCard(0, "maliq-brown", "Maliq Brown", "san-antonio-spurs", "San Antonio Spurs", 1, "DNP", true),
+      mkRevCard(1, "donovan-mitchell", "Donovan Mitchell", "cleveland-cavaliers", "Cleveland Cavaliers", 43, "STAR_PLUS"),
+      mkRevCard(2, "mikal-bridges", "Mikal Bridges", "new-york-knicks", "New York Knicks", 31, "IMPACT"),
+      mkRevCard(3, "sidy-cissoko", "Sidy Cissoko", "portland-trail-blazers", "Portland Trail Blazers", 21, "ROSTER"),
+      mkRevCard(4, "goga-bitadze", "Goga Bitadze", "orlando-magic", "Orlando Magic", 17, "ROSTER"),
+      mkRevCard(5, "christian-anderson", "Christian Anderson Jr.", "charlotte-hornets", "Charlotte Hornets", 19, "ROSTER"),
+      mkRevCard(6, "egor-demin", "Egor Demin", "brooklyn-nets", "Brooklyn Nets", 16, "ROSTER"),
+      mkRevCard(7, "rayan-rupert", "Rayan Rupert", "philadelphia-76ers", "Philadelphia 76ers", 23, "ROSTER_PLUS"),
+      mkRevCard(8, "jaylin-williams", "Jaylin Williams", "oklahoma-city-thunder", "Oklahoma City Thunder", 20, "ROSTER"),
+      mkRevCard(9, "jaron-pierre", "Jaron Pierre Jr.", "new-orleans-pelicans", "New Orleans Pelicans", 9, "DNP_PLUS"),
+    ];
+
+    const unpricedSnap: LiveCraftSnapshot = {
+      rarity: "limited",
+      pageUrl: "https://sorare.com/nba/essence/limited",
+      userSlug: "pjampjam",
+      essenceBalance: 0,
+      activePull: {
+        id: "pull-sg-1",
+        rarity: "limited",
+        drawType: "standard",
+        drawName: "Standard",
+        drawDescription: null,
+        expiresAt: null,
+        refundAmountInShards: 200,
+        bestQuality: null,
+        bestGameplayTier: null,
+        reshuffled: false,
+        canReshuffle: true,
+        revealCosts: {},
+        cards: cardsWeakPick,
+      },
+      clueBalances: [],
+      promoEvent: {
+        slug: "wntr-shuffle-nba",
+        name: "WNTR SHUFFLE",
+        endDate: new Date(Date.now() + 86_400_000).toISOString(),
+        rarities: "all",
+      },
+      scannedAt: Date.now(),
+    };
+
+    const resWeak = evaluateLiveCraftBoard([], unpricedSnap);
+    expect(resWeak.mode).toBe("post_pick");
+    expect(resWeak.postPick?.snowglobeDetected).toBe(true);
+    expect(resWeak.postPick?.snowglobePoolCount).toBe(9);
+    expect(resWeak.postPick?.snowglobePerCardChancePct).toBe(11.1);
+    expect(resWeak.postPick?.snowglobeUpgradeChancePct).toBe(100);
+    expect(resWeak.postPick?.snowglobeBestTarget?.playerName).toBe("Donovan Mitchell");
+    expect(resWeak.postPick?.snowglobeAvgL10).toBe(22.1);
+    expect(resWeak.postPick?.reshuffleVerdict).toBe("SHUFFLE");
+    expect(resWeak.postPick?.primaryAction).toBe("USE_SNOWGLOBE");
+
+    // Case B: Picked strong Mikal Bridges (3* IMPACT) -> only Donovan Mitchell beats him (1/9 = 11.1%) -> Claim Mikal Bridges!
+    const cardsStrongPick = cardsWeakPick.map((c, idx) => ({
+      ...c,
+      picked: idx === 2,
+    }));
+    const resStrong = evaluateLiveCraftBoard([], {
+      ...unpricedSnap,
+      activePull: { ...unpricedSnap.activePull!, cards: cardsStrongPick },
+    });
+    expect(resStrong.postPick?.pickedPlayerName).toBe("Mikal Bridges");
+    expect(resStrong.postPick?.snowglobeUpgradeChancePct).toBe(11.1);
+    expect(resStrong.postPick?.reshuffleVerdict).toBe("KEEP");
+    expect(resStrong.postPick?.primaryAction).toBe("CLAIM_PLAYER");
+
+    // Case C: Already reshuffled -> Snowglobe marked used & weak 1* pull advises Return & Get +200E
+    const resAfterGlobe = evaluateLiveCraftBoard([], {
+      ...unpricedSnap,
+      activePull: { ...unpricedSnap.activePull!, reshuffled: true, canReshuffle: false },
+    });
+    expect(resAfterGlobe.postPick?.snowglobeAlreadyUsed).toBe(true);
+    expect(resAfterGlobe.postPick?.canReshuffle).toBe(false);
+    expect(resAfterGlobe.postPick?.primaryAction).toBe("REFUND_ESSENCE");
+  });
 });

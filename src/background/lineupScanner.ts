@@ -1,3 +1,4 @@
+import { pageLineupAsEntry } from "../shared/domLineupMerge";
 import type { CurrentLineupEntry, PageLineup, PageLineupSnapshot } from "../shared/types";
 
 const PAGE_LINEUPS_KEY = "page_lineups_v1";
@@ -193,21 +194,5 @@ export function openPageLineupsAsEntries(snap: PageLineupSnapshot | null): Curre
   if (!snap) return [];
   return snap.lineups
     .filter((l) => l.fixtureState === "opened")
-    .map((l) => ({
-      id: `page:${l.id}`,
-      name: l.name,
-      leaderboardSlug: l.leaderboardSlug,
-      leaderboardName: l.leaderboardName,
-      draft: false,
-      cardSlugs: l.cardSlugs,
-      playerNames: l.playerNames,
-      ...(l.teamSlugs ? { teamSlugs: l.teamSlugs } : {}),
-      captainCardSlug: null,
-      source: "page" as const,
-      fixtureSlug: l.fixtureSlug,
-      sorareLineupId: l.id.replace(/^So5Lineup:/, ""),
-      detectedAt: snap.scannedAt,
-      rank: l.rank,
-      score: l.score,
-    }));
+    .map((l) => pageLineupAsEntry(l, snap.scannedAt));
 }

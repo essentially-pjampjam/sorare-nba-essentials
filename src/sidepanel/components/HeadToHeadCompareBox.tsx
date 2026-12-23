@@ -111,7 +111,7 @@ export function HeadToHeadCompareBox({
     : [];
 
   return (
-    <div className="rounded-2xl border border-white/8 bg-[#111726] p-3 text-xs">
+    <div className="rounded-2xl border border-white/8 bg-card p-3 text-xs">
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 font-semibold text-sky-200">
           <ArrowLeftRight className="h-3.5 w-3.5 text-sky-400" />
@@ -120,7 +120,7 @@ export function HeadToHeadCompareBox({
         <button
           type="button"
           onClick={onClear}
-          className="rounded-lg border border-white/10 bg-[#0b101b] px-2 py-0.5 text-[10px] text-slate-300 hover:border-white/25"
+          className="rounded-lg border border-white/10 bg-inset px-2 py-0.5 text-[11px] text-slate-300 hover:border-white/25"
         >
           Clear
         </button>
@@ -130,7 +130,7 @@ export function HeadToHeadCompareBox({
         {[left, right].map((card, i) => (
           <div
             key={card?.slug ?? `empty-${i}`}
-            className="flex items-center justify-between gap-1 rounded-xl border border-white/8 bg-[#0b101b] px-2.5 py-1.5"
+            className="flex items-center justify-between gap-1 rounded-xl border border-white/8 bg-inset px-2.5 py-1.5"
           >
             {card ? (
               <>
@@ -138,7 +138,7 @@ export function HeadToHeadCompareBox({
                   <div className="truncate font-semibold text-slate-100">
                     {card.playerName}
                   </div>
-                  <div className="truncate text-[10px] text-slate-400">
+                  <div className="truncate text-[11px] text-slate-400">
                     {card.inSeasonEligible ? "26-27" : card.seasonYear} •{" "}
                     {card.teamName ?? "NBA"}
                   </div>
@@ -153,7 +153,7 @@ export function HeadToHeadCompareBox({
                 </button>
               </>
             ) : (
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[11px] text-slate-400">
                 Pin a 2nd card to compare...
               </span>
             )}
@@ -162,11 +162,11 @@ export function HeadToHeadCompareBox({
       </div>
 
       {right && (
-        <div className="mt-2 divide-y divide-white/6 rounded-xl border border-white/8 bg-[#0b101b]">
+        <div className="mt-2 divide-y divide-white/6 rounded-xl border border-white/8 bg-inset">
           {rows.map((r) => (
             <div
               key={r.label}
-              className="grid grid-cols-3 items-center px-2.5 py-1 text-[10.5px] tabular-nums"
+              className="grid grid-cols-3 items-center px-2.5 py-1 text-[11px] tabular-nums"
             >
               <span
                 className={
@@ -177,7 +177,7 @@ export function HeadToHeadCompareBox({
               >
                 {r.leftVal}
               </span>
-              <span className="text-center text-[10px] text-slate-500">
+              <span className="text-center text-[11px] text-slate-400">
                 {r.label}
               </span>
               <span

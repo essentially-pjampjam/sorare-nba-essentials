@@ -71,7 +71,7 @@ export function PlayerCardRow({
 
   return (
     <div
-      className="jam-card-container relative rounded-xl border border-white/8 bg-[#0b101b]"
+      className="jam-card-container relative rounded-xl border border-white/8 bg-inset"
       style={{ borderLeftWidth: "3px", borderLeftColor: accentColor }}
     >
       <div className="jam-card-inner text-xs">
@@ -96,7 +96,7 @@ export function PlayerCardRow({
                   className="h-full w-full object-cover object-top"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-300">
+                <div className="flex h-full w-full items-center justify-center text-[11px] font-bold text-slate-300">
                   {teamMeta?.abbr ?? teamInitials(playerName)}
                 </div>
               )}
@@ -111,13 +111,12 @@ export function PlayerCardRow({
 
           {/* 2-Line Typography */}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate font-semibold text-slate-100">
-                {playerName}
-              </span>
+            {/* The full name comes first; badges move to the next line when there is no room. */}
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span className="min-w-0 font-semibold text-slate-100 [overflow-wrap:anywhere]">{playerName}</span>
               {statusBadge}
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] tabular-nums text-slate-400">
+            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] tabular-nums text-slate-400">
               {subline}
             </div>
           </div>
@@ -128,7 +127,7 @@ export function PlayerCardRow({
           <div className="text-right tabular-nums">
             <div className="font-semibold">{heroRight}</div>
             {subRight && (
-              <div className="text-[10px] text-slate-400">{subRight}</div>
+              <div className="text-[11px] text-slate-400">{subRight}</div>
             )}
           </div>
           {actionRight}
@@ -137,7 +136,7 @@ export function PlayerCardRow({
       </div>
 
       {expandedContent && (
-        <div className="border-t border-white/6 bg-black/25 px-2.5 py-1.5 text-[10px] text-slate-300">
+        <div className="border-t border-white/6 bg-black/25 px-2.5 py-1.5 text-[11px] text-slate-300">
           {expandedContent}
         </div>
       )}

@@ -5,7 +5,7 @@
 <h1 align="center">pjampjam's Sorare NBA Essentials</h1>
 
 <p align="center">
-  <strong>v3.1.1</strong> - Unofficial Chrome Side Panel &amp; Dashboard for Sorare NBA
+  <strong>v3.1.2</strong> - Unofficial Chrome Side Panel &amp; Dashboard for Sorare NBA
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Hey - welcome! I originally put this Chrome extension together for myself becaus
 
 ## Install in 1 Minute (no coding)
 
-1. Download `pjampjams-sorare-nba-essentials-v3.1.1.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
+1. Download `pjampjams-sorare-nba-essentials-v3.1.2.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
 3. Click **Load unpacked** and pick the unzipped folder.
 4. Open `sorare.com/nba`, click the extension icon, type your Sorare username and press **Scan**.
@@ -40,7 +40,7 @@ Tip: the **Set | Limited | Rare | Super Rare | Unique** bar at the top switches 
 - **Built for convenience, not an unfair advantage:** Everything here just pulls public Sorare NBA / ESPN data you can already check yourself and organizes it in one place to save clicks (collection math, Essence per currency, Craft pool odds, lineup cap combos, ending-soon `< 1h` auctions, and gallery filters). It never auto-buys, auto-bids, or auto-submits anything for you.
 - **Take what's useful:** Some features or numbers might make a lot of sense for how you play, while other parts might not fit your style at all - feel free to ignore whatever you don't need.
 - **Early release - feedback appreciated:** This is still an early version and Sorare tweaks rules and pricing regularly. If you spot a bug, weird math, or have an idea that would save you time, please [open an issue on GitHub](https://github.com/essentially-pjampjam/sorare-nba-essentials/issues/new).
-- **Rate limits in Public Mode:** Without a personal Sorare API key, Sorare caps unauthenticated GraphQL calls, so big actions like pricing every historical collection (`Load All`) can take 2-4 minutes. Smaller batches (`Top 3` in ~4s or `26-27` sets in ~45s) stay much quicker, and if you ever want 60x speed you can paste your own local-only API key in Settings.
+- **Rate limits in Public Mode:** Without a personal Sorare API key, Sorare caps unauthenticated GraphQL calls, so big actions like pricing every historical collection (`Load All`) can take 2-4 minutes. Smaller batches (`Top 3` in ~4s or `26-27` sets in ~45s) stay much quicker, and signing in with Sorare (about 4x) or your own local-only API key in Settings (about 5x) speeds it up.
 - **How it was built:** I used AI coding tools to help write and iterate on parts of this project, and 100% of the source code is right here in the repo so anyone can inspect, audit, or customize it.
 
 ## Screenshots
@@ -64,6 +64,7 @@ Tip: the **Set | Limited | Rare | Super Rare | Unique** bar at the top switches 
   - Models all 9 live Sorare NBA gameplay tiers and 4 Draw Types (`Standard`, `Full Roster`, `Full Key`, `Special Star`), ranks unused clues (Division, Position, 50/50, Star Rank, Nationality) by Expected Value of Information (EVOI), estimates Keep Best 5 EV, 20% Essence Refund break-even, and Reshuffle EV, and displays a draggable read-only Live Craft Advisor overlay + floating card badges right on `sorare.com/nba/essence/{rarity}` (with Best Team Odds, Top Players, Teams Ruled Out 0%, and promo event countdowns).
 - **Pro Lineup Optimizer (`Lineups`):**
   - Opens directly on **Suggested -> Gameweek Plan** (`Gameweek Plan | Custom Builder`) using a 2-phase full-roster allocator that surfaces Solid-chance entries (`Strong / Solid`) immediately while packing leftover active cards into collapsed 0-Energy free XP fills with a segmented roster bar, honest bench reasons, and 1-click `Skip Locked` support.
+  - **Replacement advisor:** compares lineups you already submitted with the plan and says who to swap and why, only while they can still change. Star caps, entry limits and costs are read live from Sorare, with reward lines forecast per rarity.
   - Covers **Champion (`16★` Cap)**, **Contender (`11★` Cap)**, Arena rooms and **Uncapped**, with `Lobby Rules` cross-rarity support (**Super Rare** allows mixing `Super Rare + Unique` `0-5` each, while **Limited / Rare / Unique** stay strict `5/5`, plus `Exclusive Only` & `All Pro Mix` filters) and `4 In-Season + 1 Classic`, `5/5 In-Season`, and `Any Season` rules (max 4 players per NBA team).
   - **Real rewards** read live from Sorare: Reward, Cash $ and Podium odds per contest, live Dollar ($) & Essence EV, visual Reward Preview chips, plus a recommended entry.
   - Defaults to **`pjampjam Pro (Floor + Matchups)`** (configurable in Settings -> Gameplay) combining positional DvP matchups, L5/L10 momentum, **NBA Minutes Played reliability** (`32+ MPG` tighter variance vs `< 18 MPG` risk), and conservative **OUT-star teammate usage bumps** (`+5% / +8%`), alongside Floor (`p10`) / Ceiling (`p90`) modes, a 2,000-sample Peak-Game Monte Carlo simulator (`p10/p50/p90/p95` + Reward/Cash odds), 5-card Sorare artwork preview strips, micro-SVG `p10-mean-p90` range bars, "Why weren't other players picked?" omission breakdowns, and manual **Lock (Must-Start)** / **Skip Card** controls.

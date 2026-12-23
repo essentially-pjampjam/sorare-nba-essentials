@@ -2,6 +2,34 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2 (2026-12-23)
+
+Added:
+- **Replacement advisor:** compares your submitted lineups with the Gameweek Plan and says who to swap and why. Only lineups that can still change get advice.
+- **Live competition rules:** star caps, entry limits, entry costs and the market fee are read from Sorare every 6 hours, with a notice when something changes.
+- **Reward line forecast** per rarity from up to 8 closed Game Weeks and the number of NBA games.
+- **Snowglobe advisor and compact craft helper** on Sorare's Essence pages.
+- **Buy Advisor targets:** find market upgrades for the plan, a submitted lineup or your own build.
+- **Advent Calendar timer** for Set and Pro.
+- **Delete cloud data** in Settings > Account.
+- Automatic check of the whole extension in a real browser (`npm run test:browser`).
+
+Changed:
+- **One design** for the panel and the helpers on Sorare's pages: blue is on, green good, amber attention, red stop. Larger text, full player names, buttons named for screen readers.
+- **Private card tags:** the public tag lookup is gone. Accounts are matched by Sorare user id, so a new username keeps its data.
+- **Faster:** lineups load first on the first start, new cards are added without a full rescan, and the page script does less work on Sorare.
+- **Better odds:** player spread fitted on 890 real games, and 2-game players are no longer valued too low.
+- **Essence and XP** update from open Sorare tabs and show one total per gain.
+- **Skip Locked** leaves out cards entered for the open Game Week. Cards in a live Game Week stay available for the next one.
+
+Fixed:
+- Daily pickers that need stats started empty; started games and locked Game Weeks now drop out by the clock, and days without games say so.
+- Injured, inactive and age-ineligible players ranked as top deals.
+- XP boost math (+1% per level up to level 10) and wrong cooldown timers.
+- The on-page lineup helper could be hidden behind Sorare's lineup window.
+- "Matches Submitted" could appear on a lineup that was not submitted.
+- If the NBA injury report cannot be loaded, the panel says so instead of showing 0 injuries.
+
 ## 3.1.1 (2026-12-13)
 
 Added:

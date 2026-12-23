@@ -509,9 +509,36 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
       }
     }
 
-    const rawCards = Array.isArray(rawPull.activePulledCards)
-      ? rawPull.activePulledCards
-      : [];
+    const cardArrayCandidates = [
+      rawPull.activePulledCards,
+      rawPull.reshuffledPulledCards,
+      rawPull.pulledCards,
+      rawPull.cards,
+    ].filter((arr): arr is unknown[] => Array.isArray(arr) && arr.length > 0);
+    const scoreCardArray = (arr: unknown[]): number => {
+      let score = arr.length;
+      for (const item of arr) {
+        const rec = deref(item) ?? (item && typeof item === "object" ? (item as Entity) : null);
+        if (!rec) continue;
+        if (rec.revealedCard || rec.card || rec.mintedCard || rec.nbaCard) score += 20;
+        if (rec.picked === true || rec.selected === true || rec.isPicked === true || rec.claimed === true) {
+          score += 50;
+        }
+      }
+      return score;
+    };
+    const rawCards: unknown[] =
+      cardArrayCandidates.length > 0
+        ? [...cardArrayCandidates].sort((a, b) => scoreCardArray(b) - scoreCardArray(a))[0]
+        : [];
+    const topPickedRef =
+      deref(rawPull.pickedCard) ??
+      deref(rawPull.selectedCard) ??
+      deref(rawPull.claimedCard) ??
+      (rawPull.pickedCard && typeof rawPull.pickedCard === "object" ? (rawPull.pickedCard as Entity) : null);
+    const topPickedId = str(topPickedRef?.id);
+    const topPickedSlug = str(topPickedRef?.slug);
+
     const cards: LiveCraftCard[] = [];
     rawCards.forEach((entry, idx) => {
       const c = deref(entry) ?? (entry && typeof entry === "object" ? (entry as Entity) : null);
@@ -530,7 +557,15 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
       const gameplayTier = str(c.gameplayTier) ? normGameplayTier(str(c.gameplayTier)) : null;
 
       let revealedCard: LiveCraftRevealedCard | null = null;
-      const revRaw = deref(c.revealedCard) ?? (c.revealedCard && typeof c.revealedCard === "object" ? (c.revealedCard as Entity) : null);
+      const revRaw =
+        deref(c.revealedCard) ??
+        deref(c.card) ??
+        deref(c.mintedCard) ??
+        deref(c.nbaCard) ??
+        deref(c.selectedCard) ??
+        (c.revealedCard && typeof c.revealedCard === "object" ? (c.revealedCard as Entity) : null) ??
+        (c.card && typeof c.card === "object" ? (c.card as Entity) : null) ??
+        (c.mintedCard && typeof c.mintedCard === "object" ? (c.mintedCard as Entity) : null);
       if (revRaw) {
         const teamObj =
           deref(revRaw.anyTeam) ??
@@ -580,10 +615,25 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
         }
       }
 
+      const cardStatus = str(c.status).toUpperCase();
+      const isPickedCard =
+        c.picked === true ||
+        c.selected === true ||
+        c.isPicked === true ||
+        c.chosen === true ||
+        c.claimed === true ||
+        cardStatus === "PICKED" ||
+        cardStatus === "SELECTED" ||
+        cardStatus === "CHOSEN" ||
+        (Boolean(topPickedId) && str(c.id) === topPickedId) ||
+        (Boolean(topPickedSlug) &&
+          Boolean(revealedCard) &&
+          (revealedCard!.slug === topPickedSlug || revealedCard!.playerSlug === topPickedSlug));
+
       cards.push({
         index: idx,
         id: str(c.id) || `card-${idx}`,
-        picked: c.picked === true,
+        picked: isPickedCard,
         fiftyFiftySelected:
           typeof c.fiftyFiftySelected === "boolean" ? c.fiftyFiftySelected : null,
         division,
@@ -601,6 +651,20 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
     const bestGameplayTier = str(rawPull.bestGameplayTier)
       ? normGameplayTier(str(rawPull.bestGameplayTier))
       : null;
+    const isReshuffledPull =
+      rawPull.reshuffled === true ||
+      rawPull.snowglobeUsed === true ||
+      rawPull.hasReshuffled === true ||
+      rawPull.shuffled === true ||
+      (typeof rawPull.reshuffleCount === "number" && rawPull.reshuffleCount > 0);
+    const explicitCanReshuffle =
+      typeof rawPull.canReshuffle === "boolean"
+        ? rawPull.canReshuffle
+        : typeof rawPull.reshuffleAvailable === "boolean"
+          ? rawPull.reshuffleAvailable
+          : typeof rawPull.snowglobeAvailable === "boolean"
+            ? rawPull.snowglobeAvailable
+            : null;
 
     activePull = {
       id: pullId,
@@ -612,10 +676,172 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
       refundAmountInShards: num(rawPull.refundAmountInShards),
       bestQuality,
       bestGameplayTier,
-      reshuffled: rawPull.reshuffled === true,
+      reshuffled: isReshuffledPull,
+      canReshuffle: isReshuffledPull ? false : explicitCanReshuffle,
       revealCosts,
       cards,
     };
+  }
+
+  // 1b. DOM fallback for Post-Pick / Snowglobe revealed screen when Apollo lacks picked/revealedCard fields
+  if (typeof document !== "undefined") {
+    const rootEl = document.querySelector("main") ?? document.body;
+    const bodyText = (rootEl?.textContent || "").replace(/[\u00a0\s]+/g, " ");
+    const refundMatch = bodyText.match(/Return\s*&\s*Get\s*(\d[\d,]{0,5})/i);
+    const hasClaimBtn = Array.from(document.querySelectorAll("button, a")).some((el) =>
+      /^\s*Claim\b/i.test((el.textContent || "").trim()),
+    );
+    const domPostPickVisible = Boolean(refundMatch && hasClaimBtn);
+    const domReshuffled =
+      /Fresh from the snowglobe|Cards have been shuffled/i.test(bodyText);
+    const domRefundShards = refundMatch?.[1]
+      ? Number(refundMatch[1].replace(/,/g, ""))
+      : null;
+    const globeBtn = Array.from(document.querySelectorAll<HTMLElement>("button")).find((btn) => {
+      const lbl = `${btn.textContent || ""} ${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`.toLowerCase();
+      if (!/snowglobe|reshuffle|\bshuffle\b/.test(lbl)) return false;
+      if ((btn as HTMLButtonElement).disabled || btn.getAttribute("aria-disabled") === "true") {
+        return false;
+      }
+      return true;
+    });
+    const domSnowglobeAvailable = Boolean(globeBtn) && !domReshuffled;
+
+    if (domPostPickVisible) {
+      const existingHasRev = Boolean(
+        activePull && activePull.cards.some((c) => c.revealedCard !== null),
+      );
+      if (!existingHasRev) {
+        const candidates = Array.from(
+          (rootEl ?? document).querySelectorAll<HTMLElement>(
+            'button, [role="button"], a[href*="/cards/"], div[class*="card" i]',
+          ),
+        );
+        const seenNames = new Set<string>();
+        const parsedCards: LiveCraftCard[] = [];
+        for (const el of candidates) {
+          if (parsedCards.length >= 10) break;
+          const txt = (el.innerText || el.textContent || "").replace(/\u00a0/g, " ").trim();
+          if (!txt || txt.length > 260) continue;
+          if (/Return\s*&\s*Get|My Essence|Rules\s*&\s*Eligibility/i.test(txt)) continue;
+          const serialMatch = txt.match(/(\d{1,5})\s*\/\s*(\d{1,5})/);
+          if (!serialMatch) continue;
+          const lines = txt
+            .split(/\r?\n+/)
+            .map((l) => l.trim())
+            .filter(
+              (l) =>
+                l.length >= 3 &&
+                !/^\d+$/.test(l) &&
+                !/^(ROOKIE|NEW|PICKED|G|F|C|L10)$/i.test(l) &&
+                !/^\d+\s*\/\s*\d+$/.test(l) &&
+                !/^\d{4}$/.test(l),
+            );
+          const nameLine = lines.find((l) => /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(l));
+          if (!nameLine) continue;
+          const normKey = nameLine.toLowerCase();
+          if (seenNames.has(normKey)) continue;
+          seenNames.add(normKey);
+
+          const cleanName = nameLine
+            .split(/\s+/)
+            .map((w) =>
+              /^(JR\.?|SR\.?|II|III|IV)$/i.test(w)
+                ? w.toUpperCase()
+                : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(),
+            )
+            .join(" ");
+          const l10Match = txt.match(/\bL10\s*[:\s]*(\d{1,3})\b/i);
+          const avgScore = l10Match?.[1] ? Number(l10Match[1]) : null;
+          const styleAttr = (el.getAttribute("style") || "").toLowerCase();
+          const clsAttr = (el.className && typeof el.className === "string" ? el.className : "").toLowerCase();
+          const isDimmed =
+            styleAttr.includes("grayscale") ||
+            clsAttr.includes("grayscale") ||
+            styleAttr.includes("opacity: 0.") ||
+            clsAttr.includes("opacity-");
+          const isGold =
+            !isDimmed &&
+            (clsAttr.includes("gold") ||
+              clsAttr.includes("amber") ||
+              clsAttr.includes("selected") ||
+              clsAttr.includes("picked") ||
+              el.getAttribute("data-picked") === "true");
+
+          const slugGuess = cleanName
+            .toLowerCase()
+            .replace(/[^a-z0-9\s-]/g, "")
+            .trim()
+            .replace(/\s+/g, "-");
+
+          parsedCards.push({
+            index: parsedCards.length,
+            id: `dom-card-${parsedCards.length}`,
+            picked: isGold,
+            fiftyFiftySelected: null,
+            division: null,
+            divisionLabel: null,
+            position: null,
+            countryCode: null,
+            countryName: null,
+            quality: null,
+            gameplayTier: null,
+            revealedCard: {
+              slug: slugGuess,
+              playerSlug: slugGuess,
+              playerName: cleanName,
+              teamSlug: null,
+              teamName: null,
+              positions: [],
+              seasonYear: null,
+              serialNumber: Number(serialMatch[1]),
+              supply: Number(serialMatch[2]),
+              averageScore: avgScore,
+            },
+          });
+        }
+        if (parsedCards.length >= 2) {
+          if (!parsedCards.some((pc) => pc.picked)) {
+            parsedCards[0].picked = true;
+          }
+          if (activePull) {
+            activePull = {
+              ...activePull,
+              cards: parsedCards,
+              reshuffled: activePull.reshuffled || domReshuffled,
+              canReshuffle: activePull.reshuffled || domReshuffled ? false : domSnowglobeAvailable,
+              refundAmountInShards: activePull.refundAmountInShards ?? domRefundShards,
+            };
+          } else {
+            activePull = {
+              id: "dom-post-pick",
+              rarity: urlRarity,
+              drawType: "standard",
+              drawName: "Standard",
+              drawDescription: null,
+              expiresAt: null,
+              refundAmountInShards: domRefundShards,
+              bestQuality: null,
+              bestGameplayTier: null,
+              reshuffled: domReshuffled,
+              canReshuffle: domReshuffled ? false : domSnowglobeAvailable,
+              revealCosts: {},
+              cards: parsedCards,
+            };
+          }
+        }
+      } else if (activePull) {
+        if (activePull.refundAmountInShards === null && domRefundShards !== null) {
+          activePull.refundAmountInShards = domRefundShards;
+        }
+        if (domReshuffled && !activePull.reshuffled) {
+          activePull.reshuffled = true;
+          activePull.canReshuffle = false;
+        } else if (activePull.canReshuffle == null && domSnowglobeAvailable) {
+          activePull.canReshuffle = true;
+        }
+      }
+    }
   }
 
   // 2. Extract live Clue Balances from CurrentUser.inGameCurrencyBalances({"sport":"NBA"})

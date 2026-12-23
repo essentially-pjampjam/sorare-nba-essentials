@@ -36,6 +36,11 @@ export function selectOpenGameWeek(
   return best;
 }
 
+/** True when Sorare's opened Game Week in this list has locked, so lineups made for it are outdated. */
+export function isGameWeekLocked(fixtures: So5FixtureSummary[], nowMs: number): boolean {
+  return fixtures.some((f) => f.aasmState === "opened") && selectOpenGameWeek(fixtures, nowMs) === null;
+}
+
 /** Live GW cutoff + daily reset countdowns; pure, so the UI can tick it every second. */
 export function computeCountdownSnapshot(
   fixtures: So5FixtureSummary[] | string | null,

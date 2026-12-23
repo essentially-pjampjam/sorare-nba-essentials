@@ -1,6 +1,8 @@
-import type { GalleryCard, InjuryReportEntry, PlayerSeasonStats } from "../shared/types";
+import type { GalleryCard, InjuryReportEntry, PlayerSeasonStats, DailyPickerPool } from "../shared/types";
+import { dailySlateState } from "./dailySlateMath";
 import { rankDailyPickerCandidates } from "./commonSetMath";
 import { evaluateCardForLineup, normalCdf, normalizePlayerName } from "./lineupOptimizerMath";
+import { singleGameCv } from "./modelTuning";
 import { buildTeamOutStarMap } from "./questOptimizerMath";
 
 /** Preset mission ids (used until the live missions are scanned from Sorare). */
@@ -549,6 +551,34 @@ export function probabilityMultiDouble(stats: PlayerSeasonStats, kind: "double_d
   return Math.max(0, Math.min(99, Math.round((w * seasonRate + (1 - w) * model) * 100)));
 }
 
+/** Block, rebound, double-double... pickers are ranked from season stats; the score pickers are not. */
+export function missionNeedsStats(mission: PickerMissionSpec): boolean {
+  return mission.kind === "stat" || mission.kind === "double_double" || mission.kind === "triple_double";
+}
+
+export type DailyPicksState = "loading" | "loading_rosters" | "failed" | "stats_failed" | "no_games" | "ready";
+
+/** Tells "nothing fits" apart from "not loaded yet", "could not be loaded" and "no games left". */
+export function dailyPicksState(args: {
+  mission: PickerMissionSpec;
+  ownership: OwnershipFilter;
+  pool: DailyPickerPool | null;
+  poolLoading: boolean;
+  poolFailed: boolean;
+  ideaCount: number;
+}): DailyPicksState {
+  const { pool } = args;
+  const slate = dailySlateState(pool, args.poolLoading, args.poolFailed);
+  if (!pool || slate === "loading" || slate === "failed" || slate === "no_games") {
+    return slate === "no_games" || slate === "failed" ? slate : "loading";
+  }
+  if (missionNeedsStats(args.mission) && Object.keys(pool.statsByName ?? {}).length === 0) {
+    return args.poolLoading && !pool.rosterPending ? "loading" : "stats_failed";
+  }
+  if (args.ownership !== "owned" && pool.rosterPending && args.ideaCount === 0) return "loading_rosters";
+  return "ready";
+}
+
 export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
   const info = resolveMission(args.mission);
   const limit = args.limit ?? 8;
@@ -621,7 +651,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
       const expected = round1(daily ?? ev.injuryAdjustedBase);
       if (expected <= 0) continue;
       const target = info.kind === "fantasy_threshold" && info.target ? info.target : 30;
-      const sigma = Math.max(5.5, expected * 0.35);
+      const sigma = expected * singleGameCv(expected);
       const z = (expected - target) / sigma;
       const hitPct = Math.round(Math.max(1, Math.min(95, (1 - normalCdf(-z)) * 100)));
       const usageTag = card.teamSlug ? usageByTeam[card.teamSlug] : undefined;

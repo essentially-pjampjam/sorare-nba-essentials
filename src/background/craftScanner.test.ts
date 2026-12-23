@@ -491,4 +491,63 @@ describe("readLiveCraftStateFromPage", () => {
     expect(rareNat?.rarity).toBe("rare");
     expect(rareNat?.amount).toBe(4);
   });
+
+  it("extracts pulledCards/card aliases, top-level pickedCard refs, and snowglobeUsed/canReshuffle flags", () => {
+    const apolloCache = {
+      "CurrentUser:me": {
+        slug: "pjampjam",
+        cardPull: { __ref: "CardPull:sg" },
+      },
+      "CardPull:sg": {
+        __typename: "CardPull",
+        id: "pull-sg-alias",
+        sport: "NBA",
+        rarity: "LIMITED",
+        canReshuffle: true,
+        pickedCard: { __ref: "CardPullSlot:slot1" },
+        pulledCards: [
+          { __ref: "CardPullSlot:slot0" },
+          { __ref: "CardPullSlot:slot1" },
+        ],
+      },
+      "CardPullSlot:slot0": {
+        id: "slot0",
+        status: "REVEALED",
+        card: { __ref: "NBACard:c0" },
+      },
+      "CardPullSlot:slot1": {
+        id: "slot1",
+        status: "PICKED",
+        card: { __ref: "NBACard:c1" },
+      },
+      "NBACard:c0": {
+        slug: "mikal-bridges-1",
+        anyPlayer: { slug: "mikal-bridges", displayName: "Mikal Bridges" },
+      },
+      "NBACard:c1": {
+        slug: "donovan-mitchell-1",
+        anyPlayer: { slug: "donovan-mitchell", displayName: "Donovan Mitchell" },
+      },
+    };
+
+    vi.stubGlobal("window", {
+      __APOLLO_CLIENT__: { cache: { extract: () => apolloCache } },
+    });
+    vi.stubGlobal("location", {
+      href: "https://sorare.com/nba/essence/limited",
+      pathname: "/nba/essence/limited",
+    });
+
+    const snap = readLiveCraftStateFromPage();
+    expect("error" in snap).toBe(false);
+    if ("error" in snap) return;
+
+    expect(snap.activePull?.canReshuffle).toBe(true);
+    expect(snap.activePull?.reshuffled).toBe(false);
+    expect(snap.activePull?.cards).toHaveLength(2);
+    expect(snap.activePull?.cards[0].picked).toBe(false);
+    expect(snap.activePull?.cards[0].revealedCard?.playerName).toBe("Mikal Bridges");
+    expect(snap.activePull?.cards[1].picked).toBe(true);
+    expect(snap.activePull?.cards[1].revealedCard?.playerName).toBe("Donovan Mitchell");
+  });
 });

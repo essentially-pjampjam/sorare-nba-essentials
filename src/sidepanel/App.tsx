@@ -28,12 +28,19 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { analyzeCollections } from "../calculators/collectionEssenceMath";
 import { normalizeSavedRosters, setCardTagInMap } from "../calculators/cardTagsMath";
 import {
+  formatBoostCooldownRemaining,
+  isValidBoostCooldownExpiry,
+} from "../calculators/energyBoostMath";
+import {
+  API_KEY_SPEEDUP,
   DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
   RARITIES,
   RARITY_META,
   RESERVED_USER_SLUGS,
+  SIGN_IN_SPEEDUP,
 } from "../shared/constants";
+import { setLiveGameRules } from "../shared/gameRules";
 import type {
   BargainListing,
   BargainMode,
@@ -43,6 +50,7 @@ import type {
   Currency,
   EssenceMilestoneRule,
   GalleryResult,
+  GameDataSnapshot,
   LiveCraftOverlayPayload,
   ProjectionSource,
   Rarity,
@@ -62,6 +70,7 @@ import {
   fetchBargains,
   fetchCraftPool,
   fetchGalleryForLineups,
+  getGameData,
   getDetectedUsername,
   getSavedLiveCraftState,
   getSetPackAdvisor,
@@ -148,6 +157,20 @@ export function App() {
   const [craftPool, setCraftPool] = useState<CraftPoolResult | null>(null);
   const [liveCraft, setLiveCraft] = useState<LiveCraftOverlayPayload | null>(null);
   const [isLiveCraftSyncing, setIsLiveCraftSyncing] = useState(false);
+  const [gameData, setGameData] = useState<GameDataSnapshot | null>(null);
+  const [isCheckingRules, setIsCheckingRules] = useState(false);
+  const applyGameData = useCallback((data: GameDataSnapshot) => {
+    // Rules first: every calculator reads them while the new state renders.
+    setLiveGameRules(data.rules);
+    setGameData(data);
+  }, []);
+  const refreshGameRules = useCallback(() => {
+    setIsCheckingRules(true);
+    getGameData(true).then(applyGameData, () => setIsCheckingRules(false));
+  }, [applyGameData]);
+  useEffect(() => {
+    getGameData().then(applyGameData, () => undefined);
+  }, [applyGameData]);
   const [galleryResult, setGalleryResult] = useState<GalleryResult | null>(
     null,
   );
@@ -181,6 +204,25 @@ export function App() {
   const [showWhatsNew, setShowWhatsNew] = useState<boolean>(false);
   const [showGuides, setShowGuides] = useState<boolean>(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState<boolean>(false);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
+  // The menu closes with a click anywhere else and with Escape (focus goes back to its button).
+  useEffect(() => {
+    if (!showHeaderMenu) return;
+    const onPointer = (e: PointerEvent) => {
+      if (e.target instanceof Node && !headerMenuRef.current?.contains(e.target)) setShowHeaderMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setShowHeaderMenu(false);
+      headerMenuRef.current?.querySelector("button")?.focus();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showHeaderMenu]);
   const [setPackTarget, setSetPackTarget] = useState<{ label: string; price: number }>({
     label: "Bronze Pack",
     price: 1000,
@@ -267,6 +309,44 @@ export function App() {
   >(undefined);
   const scanResultRef = useRef<ScanResult | null>(null);
   scanResultRef.current = scanResult;
+  const [essenceGainByRarity, setEssenceGainByRarity] = useState<
+    Partial<Record<Rarity | "set", { delta: number; key: number }>>
+  >({});
+  const [autoActivityNotice, setAutoActivityNotice] = useState<string | null>(null);
+  const [galleryUpdateNote, setGalleryUpdateNote] = useState<string | null>(null);
+  const galleryNoteTimerRef = useRef<number | null>(null);
+  const lastGalleryHydratedAtRef = useRef<number>(0);
+  const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
+  const gainSeqRef = useRef(0);
+  const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
+  const xpDeltaSeqRef = useRef(0);
+  const xpDeltaClearTimerRef = useRef<number | null>(null);
+  const [xpDelta, setXpDelta] = useState<{ delta: number; key: number } | null>(null);
+  const latestXpRef = useRef<number | null>(null);
+  const autoRefreshTimerRef = useRef<number | null>(null);
+  const lastAutoRefreshAtRef = useRef<number>(0);
+  const autoNoticeTimerRef = useRef<number | null>(null);
+  const appLiveRef = useRef<{
+    username: string;
+    activeRarity: Rarity;
+    currency: Currency;
+    inSeasonOnly: boolean;
+    activeTab: ActiveTab;
+    playMode: "pro" | "set";
+    isLoading: boolean;
+    isGalleryLoading: boolean;
+    hasGallery: boolean;
+  }>({
+    username: "",
+    activeRarity: "limited",
+    currency: "EUR",
+    inSeasonOnly: true,
+    activeTab: "lineups",
+    playMode: "pro",
+    isLoading: false,
+    isGalleryLoading: false,
+    hasGallery: false,
+  });
 
   const isDashboardMode = useMemo(() => {
     try {
@@ -369,7 +449,12 @@ export function App() {
   );
 
   const loadGallery = useCallback(
-    async (username: string, forceRefresh = false, cacheOnly = false) => {
+    async (
+      username: string,
+      forceRefresh = false,
+      cacheOnly = false,
+      scope: "all" | "pro" | "set" = "all",
+    ) => {
       const clean = username.trim().toLowerCase();
       if (!clean) return;
       if (!cacheOnly) {
@@ -382,6 +467,7 @@ export function App() {
           clean,
           forceRefresh,
           cacheOnly,
+          scope,
         );
         if (res) {
           setGalleryResult(res);
@@ -552,7 +638,58 @@ export function App() {
       (tab, mode, subTab) => {
         navigateTab(tab, mode, subTab);
       },
-      (essenceByRarity, commonEssence) => {
+      (essenceByRarity, commonEssence, deltasByRarity) => {
+        const prevMap = latestEssenceRef.current;
+        const prevCommon = latestCommonEssenceRef.current ?? 0;
+        const computedDeltas: Array<[Rarity | "set", number]> = [];
+        for (const r of ["limited", "rare", "super_rare", "unique"] as const) {
+          const explicit = deltasByRarity?.[r];
+          const fallback = (essenceByRarity[r] ?? 0) - (prevMap[r] ?? 0);
+          const pos = typeof explicit === "number" && explicit > 0 ? explicit : fallback > 0 ? fallback : 0;
+          if (pos > 0) computedDeltas.push([r, pos]);
+        }
+        const explicitSet = deltasByRarity?.set;
+        const fallbackSet =
+          typeof commonEssence === "number" ? commonEssence - prevCommon : 0;
+        const posSet =
+          typeof explicitSet === "number" && explicitSet > 0
+            ? explicitSet
+            : fallbackSet > 0
+              ? fallbackSet
+              : 0;
+        if (posSet > 0) computedDeltas.push(["set", posSet]);
+
+        latestEssenceRef.current = essenceByRarity;
+        if (typeof commonEssence === "number") {
+          latestCommonEssenceRef.current = commonEssence;
+        }
+
+        if (computedDeltas.length > 0) {
+          setEssenceGainByRarity((prevGains) => {
+            const nextGains = { ...prevGains };
+            for (const [keyRarity, pos] of computedDeltas) {
+              gainSeqRef.current += 1;
+              // Gains that follow each other quickly add up to one total.
+              nextGains[keyRarity] = {
+                delta: (prevGains[keyRarity]?.delta ?? 0) + pos,
+                key: gainSeqRef.current,
+              };
+              const prevTimer = gainClearTimersRef.current[keyRarity];
+              if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+              gainClearTimersRef.current[keyRarity] = window.setTimeout(() => {
+                delete gainClearTimersRef.current[keyRarity];
+                setEssenceGainByRarity((cur) => {
+                  if (!cur[keyRarity]) return cur;
+                  const copy = { ...cur };
+                  delete copy[keyRarity];
+                  return copy;
+                });
+              }, 4000);
+            }
+            return nextGains;
+          });
+        }
+
         setSettings((prev) => ({
           ...prev,
           essenceByRarity,
@@ -560,9 +697,32 @@ export function App() {
         }));
       },
       (walletBalance) => {
+        const curRarity = appLiveRef.current.activeRarity ?? "limited";
+        const nextXp =
+          walletBalance.xpReserveByRarity?.[curRarity] ?? walletBalance.energyAmount ?? null;
+        const prevXp = latestXpRef.current;
+        const liveXpChanged =
+          typeof nextXp === "number" && typeof prevXp === "number" && nextXp !== prevXp;
+        if (typeof nextXp === "number") {
+          if (typeof prevXp === "number" && nextXp !== prevXp) {
+            xpDeltaSeqRef.current += 1;
+            const key = xpDeltaSeqRef.current;
+            // Changes that follow each other quickly add up to one total.
+            setXpDelta((prev) => ({ delta: (prev?.delta ?? 0) + nextXp - prevXp, key }));
+            if (xpDeltaClearTimerRef.current !== null) {
+              window.clearTimeout(xpDeltaClearTimerRef.current);
+            }
+            xpDeltaClearTimerRef.current = window.setTimeout(() => {
+              xpDeltaClearTimerRef.current = null;
+              setXpDelta(null);
+            }, 3500);
+          }
+          latestXpRef.current = nextXp;
+        }
         setSettings((prev) => ({
           ...prev,
           walletBalance,
+          ...(liveXpChanged && prev.energyBalance !== null ? { energyBalance: null } : {}),
         }));
       },
       (watchlistAlerts) => {
@@ -574,16 +734,24 @@ export function App() {
       (domLineups) => {
         setGalleryResult((prev) => {
           if (!prev) return prev;
+          const nextLineups = mergeApiAndDomLineups(prev.currentLineups ?? [], domLineups, "live");
+          if (JSON.stringify(prev.currentLineups ?? []) === JSON.stringify(nextLineups)) {
+            return prev;
+          }
           return {
             ...prev,
-            currentLineups: mergeApiAndDomLineups(prev.currentLineups ?? [], domLineups, "live"),
+            currentLineups: nextLineups,
           };
         });
       },
       (pageLineups) => {
-        setGalleryResult((prev) =>
-          prev && (!prev.username || prev.username === pageLineups.userSlug) ? { ...prev, pageLineups } : prev,
-        );
+        setGalleryResult((prev) => {
+          if (!prev || (prev.username && prev.username !== pageLineups.userSlug)) return prev;
+          if (JSON.stringify(prev.pageLineups?.lineups ?? []) === JSON.stringify(pageLineups.lineups)) {
+            return prev;
+          }
+          return { ...prev, pageLineups };
+        });
       },
       (collectProgress) => {
         setScanResult((prev) =>
@@ -598,6 +766,65 @@ export function App() {
       (payload) => {
         setLiveCraft(payload);
       },
+      (event) => {
+        const live = appLiveRef.current;
+        if (!live.username) return;
+        const label =
+          event.reason === "collect_progress"
+            ? "Collect synced"
+            : event.reason === "claim"
+              ? "Reward synced"
+              : "New card synced";
+        setAutoActivityNotice(label);
+        if (autoNoticeTimerRef.current !== null) window.clearTimeout(autoNoticeTimerRef.current);
+        autoNoticeTimerRef.current = window.setTimeout(() => {
+          autoNoticeTimerRef.current = null;
+          setAutoActivityNotice(null);
+        }, 3200);
+
+        if (autoRefreshTimerRef.current !== null) return;
+        autoRefreshTimerRef.current = window.setTimeout(() => {
+          autoRefreshTimerRef.current = null;
+          const cur = appLiveRef.current;
+          if (!cur.username) return;
+          const now = Date.now();
+          if (now - lastAutoRefreshAtRef.current < 15_000) return;
+          lastAutoRefreshAtRef.current = now;
+          if (event.reason === "collect_progress") {
+            if (cur.activeTab === "collections" && !cur.isLoading) {
+              void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
+            }
+            return;
+          }
+          if (Date.now() - lastGalleryHydratedAtRef.current < 8_000 && cur.activeTab !== "collections") {
+            return;
+          }
+          if (cur.activeTab === "collections" && !cur.isLoading) {
+            void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
+          } else if (cur.hasGallery && !cur.isGalleryLoading) {
+            const scoped = cur.playMode === "set" ? "set" : "pro";
+            void loadGallery(cur.username, true, false, scoped);
+          }
+        }, 1600);
+      },
+      ({ gallery: updatedGallery, addedPlayerNames }) => {
+        lastGalleryHydratedAtRef.current = Date.now();
+        setGalleryResult(updatedGallery);
+        const note =
+          addedPlayerNames.length > 0
+            ? `Added ${addedPlayerNames.slice(0, 2).join(", ")}${addedPlayerNames.length > 2 ? ` +${addedPlayerNames.length - 2}` : ""} - lineups updated`
+            : "New card added - lineups updated";
+        setGalleryUpdateNote(note);
+        if (galleryNoteTimerRef.current !== null) window.clearTimeout(galleryNoteTimerRef.current);
+        galleryNoteTimerRef.current = window.setTimeout(() => {
+          galleryNoteTimerRef.current = null;
+          setGalleryUpdateNote(null);
+        }, 6000);
+      },
+      (data) => {
+        setIsCheckingRules(false);
+        if (data) applyGameData(data);
+      },
     );
 
     void (async () => {
@@ -608,6 +835,12 @@ export function App() {
         // Ignore
       }
     })();
+
+    void scanLiveCraftState()
+      .then((fresh) => {
+        if (fresh?.snapshot || fresh?.analysis) setLiveCraft(fresh);
+      })
+      .catch(() => {});
 
     void getUpdateStatus()
       .then(setUpdateState)
@@ -708,12 +941,24 @@ export function App() {
           let changed = false;
           const nextCards = prev.cards.map((c) => {
             const cd = updatedCooldowns[c.slug.toLowerCase()];
-            if (cd && cd.expiresAtMs > now && c.boostCooldownUntilMs !== cd.expiresAtMs) {
+            if (cd && isValidBoostCooldownExpiry(cd.expiresAtMs, now)) {
+              const liveLabel = formatBoostCooldownRemaining(cd.expiresAtMs, now) ?? cd.label;
+              if (c.boostCooldownUntilMs !== cd.expiresAtMs || c.boostCooldownLabel !== liveLabel) {
+                changed = true;
+                return {
+                  ...c,
+                  boostCooldownUntilMs: cd.expiresAtMs,
+                  boostCooldownLabel: liveLabel,
+                };
+              }
+              return c;
+            }
+            if (c.boostCooldownUntilMs !== undefined || c.boostCooldownLabel !== undefined) {
               changed = true;
               return {
                 ...c,
-                boostCooldownUntilMs: cd.expiresAtMs,
-                boostCooldownLabel: cd.label,
+                boostCooldownUntilMs: undefined,
+                boostCooldownLabel: undefined,
               };
             }
             return c;
@@ -763,6 +1008,34 @@ export function App() {
     };
   }, [playMode]);
 
+  // Keep Craft tab live-synced with open sorare.com/nba/essence tabs (clues, picks, Snowglobe)
+  useEffect(() => {
+    if (activeTab !== "craft" || playMode !== "pro") return undefined;
+    let cancelled = false;
+    let inFlight = false;
+    const syncOnce = () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      inFlight = true;
+      void scanLiveCraftState()
+        .then((fresh) => {
+          if (!cancelled && (fresh?.snapshot || fresh?.analysis)) {
+            setLiveCraft(fresh);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    syncOnce();
+    const id = window.setInterval(syncOnce, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [activeTab, playMode]);
+
   // Longevity auto-sync: quietly refresh stale live data (>15m old) when returning to the side panel
   useEffect(() => {
     const STALE_MS = 15 * 60_000;
@@ -796,6 +1069,19 @@ export function App() {
     return saved;
   }, []);
 
+  /** Loads what the open tab shows. Every other tab except Collections works from the gallery. */
+  const loadForManager = async (username: string, cacheOnly = false) => {
+    if (galleryResult && galleryResult.username.toLowerCase() !== username.toLowerCase()) {
+      setGalleryResult(null);
+      setScanResult(null);
+    }
+    if (activeTab === "collections") {
+      await runScan(username, activeRarity, settings.currency, settings.inSeasonOnly, false, cacheOnly);
+    } else {
+      await loadGallery(username, false, cacheOnly);
+    }
+  };
+
   const handleSubmitUsername = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = usernameDraft.trim().toLowerCase();
@@ -804,14 +1090,7 @@ export function App() {
       return;
     }
     await updateSettings({ username: clean, usernameLockedByUser: true });
-    await runScan(
-      clean,
-      activeRarity,
-      settings.currency,
-      settings.inSeasonOnly,
-      false,
-      false,
-    );
+    await loadForManager(clean);
   };
 
   const handleUseDetected = async () => {
@@ -821,14 +1100,7 @@ export function App() {
       username: detectedUsername,
       usernameLockedByUser: true,
     });
-    await runScan(
-      detectedUsername,
-      activeRarity,
-      settings.currency,
-      settings.inSeasonOnly,
-      false,
-      true,
-    );
+    await loadForManager(detectedUsername);
   };
 
   const handleSelectRarity = async (rarity: Rarity) => {
@@ -991,7 +1263,10 @@ export function App() {
     }
     const targetUser = (settings.username || usernameDraft).trim();
     if (activeTab === "lineups" || activeTab === "gallery") {
-      if (targetUser) void loadGallery(targetUser, true, false);
+      if (targetUser) {
+        const scope = galleryResult ? (playMode === "set" ? "set" : "pro") : "all";
+        void loadGallery(targetUser, true, false, scope);
+      }
       return;
     }
     if (targetUser) {
@@ -1032,16 +1307,35 @@ export function App() {
   const commonEssenceTimerRef = useRef<number | null>(null);
   const latestEssenceRef = useRef(settings.essenceByRarity);
   latestEssenceRef.current = settings.essenceByRarity;
+  const latestCommonEssenceRef = useRef(settings.commonEssence);
+  latestCommonEssenceRef.current = settings.commonEssence;
+
+  appLiveRef.current = {
+    username: (settings.username || usernameDraft || detectedUsername || "").trim().toLowerCase(),
+    activeRarity,
+    currency: settings.currency,
+    inSeasonOnly: settings.inSeasonOnly,
+    activeTab,
+    playMode,
+    isLoading,
+    isGalleryLoading,
+    hasGallery: Boolean(galleryResult),
+  };
 
   useEffect(() => {
     return () => {
       if (essenceTimerRef.current !== null) window.clearTimeout(essenceTimerRef.current);
       if (commonEssenceTimerRef.current !== null) window.clearTimeout(commonEssenceTimerRef.current);
+      if (autoRefreshTimerRef.current !== null) window.clearTimeout(autoRefreshTimerRef.current);
+      if (autoNoticeTimerRef.current !== null) window.clearTimeout(autoNoticeTimerRef.current);
+      for (const id of Object.values(gainClearTimersRef.current)) {
+        if (id !== undefined) window.clearTimeout(id);
+      }
     };
   }, []);
 
   const handleEssenceChange = (val: string) => {
-    const parsed = Math.max(0, Math.min(50000, Math.floor(Number(val) || 0)));
+    const parsed = Math.max(0, Math.min(1_000_000, Math.floor(Number(val) || 0)));
     const targetRarity = activeRarity;
     setSettings((prev) => {
       const nextMap = {
@@ -1070,7 +1364,7 @@ export function App() {
 
   const handleCommonEssenceChange = (val: string) => {
     const trimmed = val.trim();
-    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(50000, Math.floor(Number(trimmed) || 0)));
+    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(1_000_000, Math.floor(Number(trimmed) || 0)));
     setSettings((prev) => ({
       ...prev,
       commonEssence: parsed,
@@ -1154,10 +1448,109 @@ export function App() {
   const setPackReadyCount =
     setPackTarget.price > 0 ? Math.floor(commonEssenceVal / setPackTarget.price) : 0;
   const isSetBar = playMode === "set";
+  // Before anything was read or typed, 0 would be a guess: show "--" instead.
+  const essenceKnown =
+    typeof settings.commonEssence === "number" ||
+    Boolean(settings.walletBalance?.updatedAt) ||
+    Object.values(settings.essenceByRarity).some((v) => v > 0);
   const barAmount = isSetBar ? commonEssenceVal : activeEssence;
   const barPct = isSetBar ? setEssencePct : essencePct;
   const barRarity: Rarity | "set" = isSetBar ? "set" : activeRarity;
   const barReady = isSetBar ? setEssenceGap === 0 : essenceGap === 0;
+  const activeGain = essenceGainByRarity[barRarity] ?? null;
+  const [animatedEssence, setAnimatedEssence] = useState<number>(barAmount);
+  const animatedEssenceRef = useRef<number>(barAmount);
+  const prevBarRarityRef = useRef<Rarity | "set">(barRarity);
+
+  useEffect(() => {
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    if (
+      prevBarRarityRef.current !== barRarity ||
+      essenceInputFocused ||
+      reducedMotion ||
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      prevBarRarityRef.current = barRarity;
+      animatedEssenceRef.current = barAmount;
+      setAnimatedEssence(barAmount);
+      return undefined;
+    }
+
+    const startVal = animatedEssenceRef.current;
+    if (startVal === barAmount) return undefined;
+    const diff = barAmount - startVal;
+    const startTs = performance.now();
+    const durationMs = 650;
+    let rafId = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTs) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(startVal + diff * eased);
+      animatedEssenceRef.current = val;
+      setAnimatedEssence(val);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        animatedEssenceRef.current = barAmount;
+        setAnimatedEssence(barAmount);
+      }
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [barAmount, barRarity, essenceInputFocused]);
+  const activeLiveXp =
+    settings.walletBalance?.xpReserveByRarity?.[activeRarity] ??
+    settings.walletBalance?.energyAmount ??
+    null;
+  latestXpRef.current = activeLiveXp;
+  const [animatedLiveXp, setAnimatedLiveXp] = useState<number | null>(activeLiveXp);
+  const animatedLiveXpRef = useRef<number | null>(activeLiveXp);
+
+  useEffect(() => {
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    if (
+      activeLiveXp === null ||
+      reducedMotion ||
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      animatedLiveXpRef.current = activeLiveXp;
+      setAnimatedLiveXp(activeLiveXp);
+      return undefined;
+    }
+
+    const startVal = animatedLiveXpRef.current;
+    if (startVal === null || startVal === activeLiveXp) {
+      animatedLiveXpRef.current = activeLiveXp;
+      setAnimatedLiveXp(activeLiveXp);
+      return undefined;
+    }
+    const diff = activeLiveXp - startVal;
+    const startTs = performance.now();
+    const durationMs = 650;
+    let rafId = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTs) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(startVal + diff * eased);
+      animatedLiveXpRef.current = val;
+      setAnimatedLiveXp(val);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        animatedLiveXpRef.current = activeLiveXp;
+        setAnimatedLiveXp(activeLiveXp);
+      }
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeLiveXp]);
+
   const anyLoading =
     isLoading ||
     isCraftLoading ||
@@ -1275,7 +1668,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setEditingUsername(true)}
-                    className="glass-pill inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-semibold text-slate-100 hover:border-sky-400/50"
+                    className="glass-pill inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold text-slate-100 hover:border-sky-400/50"
                     title="Change the Sorare manager"
                   >
                     <span className="truncate">@{settings.username}</span>
@@ -1288,7 +1681,7 @@ export function App() {
                         setSettingsInitialTab("account");
                         setShowSettings(true);
                       }}
-                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10.5px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
                       title={`Signed in via Sorare OAuth (@${settings.cloudSyncUsername}) - click for Cloud Sync settings`}
                       aria-label="Cloud Sync connected, open Account settings"
                     >
@@ -1311,7 +1704,8 @@ export function App() {
                             setSettings(refreshed);
                             if (!refreshed.username && res.username) {
                               setUsernameDraft(res.username);
-                              void updateSettings({ username: res.username });
+                              await updateSettings({ username: res.username });
+                              void loadForManager(res.username);
                             }
                           })
                           .catch((err) => {
@@ -1323,7 +1717,7 @@ export function App() {
                             setIsHeaderOAuthBusy(false);
                           });
                       }}
-                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/18 px-2 text-[10.5px] font-semibold text-sky-200 transition hover:bg-sky-500/28 disabled:opacity-50"
+                      className="jam-btn-secondary inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition disabled:opacity-50"
                       title="1-click Sign in with Sorare OAuth for cross-device Cloud Sync"
                       aria-label="Sign in with Sorare"
                     >
@@ -1332,7 +1726,7 @@ export function App() {
                       ) : (
                         <LogIn className="h-3 w-3 shrink-0" />
                       )}
-                      <span>{isHeaderOAuthBusy ? "..." : "Sign in"}</span>
+                      <span className="hidden min-[400px]:inline">{isHeaderOAuthBusy ? "..." : "Sign in"}</span>
                     </button>
                   )}
                 </>
@@ -1351,7 +1745,7 @@ export function App() {
                     placeholder="Sorare username..."
                     aria-label="Sorare username or slug"
                     autoFocus={editingUsername}
-                    className="glass-pill h-7 w-full min-w-0 rounded-lg px-2.5 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-400/70 focus:outline-none"
+                    className="glass-pill h-7 w-full min-w-0 rounded-lg px-2.5 text-[11px] text-slate-100 placeholder-slate-400 focus:border-sky-400"
                   />
                   <button
                     type="submit"
@@ -1379,10 +1773,10 @@ export function App() {
               }`}
               title={
                 settings.sorareApiKey
-                  ? "Fast Mode: your Sorare API key is active (60x limit, click for Settings)"
+                  ? `Fast Mode: your Sorare API key is active (${API_KEY_SPEEDUP}x more requests, each much bigger). Click for Settings.`
                   : settings.cloudSyncUsername
-                    ? "OAuth Mode active (3x speed / 5,000 complexity via Sorare Sign-In; add optional API key in Settings for 60x Fast Mode)"
-                    : "Public mode (500 complexity): sign in with Sorare for 3x OAuth Mode or add an API key for 60x Fast Mode"
+                    ? `Signed in with Sorare: ${SIGN_IN_SPEEDUP}x more requests than without. Click for Settings.`
+                    : `Slowest mode. Sign in with Sorare for ${SIGN_IN_SPEEDUP}x more requests, or add an API key for ${API_KEY_SPEEDUP}x.`
               }
               aria-label={
                 settings.sorareApiKey
@@ -1407,10 +1801,11 @@ export function App() {
               }
               onClick={handleRefreshActiveTab}
               className="jam-btn-primary inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label="Refresh"
               title="Fetch fresh live data"
             >
               <RefreshCw className={`h-3 w-3 ${anyLoading ? "animate-spin" : ""}`} />
-              Refresh
+              <span className="hidden min-[340px]:inline">Refresh</span>
             </button>
 
             <button
@@ -1423,9 +1818,10 @@ export function App() {
               <BookOpen className="h-3.5 w-3.5" />
             </button>
 
-            <div className="relative shrink-0">
+            <div ref={headerMenuRef} className="relative shrink-0">
               <button
                 type="button"
+                aria-controls="header-menu"
                 onClick={() => setShowHeaderMenu((v) => !v)}
                 className="glass-pill relative flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:border-sky-400/50 hover:text-slate-100"
                 title="Search, currency, support, pop-out, settings, What's New"
@@ -1439,26 +1835,39 @@ export function App() {
               </button>
               {showHeaderMenu && (
                 <>
-                  <div className="fixed inset-0 z-40" onClick={() => setShowHeaderMenu(false)} />
                   <div
-                    className="glass-chrome absolute right-0 top-full z-50 mt-1 w-48 rounded-xl p-1 text-[11px] text-slate-200"
+                    id="header-menu"
+                    className="jam-menu absolute right-0 top-full z-50 mt-1 w-56 rounded-xl p-1 text-[11px] text-slate-200"
                     onClick={() => setShowHeaderMenu(false)}
                   >
-                    <button type="button" onClick={() => setShowCmdPalette(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
-                      <Search className="h-3.5 w-3.5 text-slate-400" /> Search <span className="ml-auto text-[10px] text-slate-500">Ctrl+K</span>
+                    <button type="button" onClick={() => setShowCmdPalette(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
+                      <Search className="h-3.5 w-3.5 text-slate-400" /> Search <span className="ml-auto text-[11px] text-slate-400">Ctrl+K</span>
                     </button>
-                    <button type="button" onClick={() => void handleToggleCurrency()} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                    <button type="button" onClick={() => void handleToggleCurrency()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Wallet className="h-3.5 w-3.5 text-slate-400" /> Currency <span className="ml-auto font-semibold">{settings.currency}</span>
                     </button>
+                    {(settings.username || usernameDraft).trim() && (
+                      <button
+                        type="button"
+                        disabled={anyLoading}
+                        onClick={() => {
+                          const targetUser = (settings.username || usernameDraft).trim();
+                          if (targetUser) void loadGallery(targetUser, true, false, "all");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8 disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 text-sky-400" /> Full sync (Pro + Set)
+                      </button>
+                    )}
                     {!isDashboardMode && (
-                      <button type="button" onClick={() => void openDashboardTab(activeTab)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                      <button type="button" onClick={() => void openDashboardTab(activeTab)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                         <Maximize2 className="h-3.5 w-3.5 text-slate-400" /> Pop out dashboard
                       </button>
                     )}
-                    <button type="button" onClick={() => setShowSupport(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                    <button type="button" onClick={() => setShowSupport(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Heart className="h-3.5 w-3.5 text-amber-400" /> Support
                     </button>
-                    <button type="button" onClick={() => setShowSettings(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                    <button type="button" onClick={() => setShowSettings(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Settings className="h-3.5 w-3.5 text-slate-400" /> Settings &amp; themes
                     </button>
                     <div className="my-1 border-t border-white/8" />
@@ -1473,12 +1882,12 @@ export function App() {
                           // Ignore
                         }
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8"
                     >
                       <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                      <span>What&apos;s New</span>
+                      <span className="whitespace-nowrap">What&apos;s New</span>
                       <span
-                        className={`ml-auto inline-flex items-center gap-1 rounded px-1 py-px font-mono text-[9.5px] font-medium ${
+                        className={`ml-auto inline-flex items-center gap-1 rounded px-1 py-px font-mono text-[11px] font-medium ${
                           isExperimentalBuild
                             ? "border border-rose-400/50 bg-rose-500/15 text-rose-300"
                             : "bg-white/8 text-amber-300"
@@ -1506,7 +1915,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void handleUseDetected()}
-                  className="rounded-lg bg-sky-400/25 px-2 py-0.5 text-[10px] font-semibold text-sky-50 hover:bg-sky-400/40"
+                  className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                 >
                   Use
                 </button>
@@ -1515,35 +1924,43 @@ export function App() {
 
           {/* Mode bar on every tab: Set (Common) | Limited | Rare | Super Rare | Unique | Essence */}
           <div className="mt-1.5 space-y-1">
-            <div className="grid grid-cols-6 gap-1">
+            <div className="flex gap-1">
               <button
                 type="button"
                 onClick={() => selectPlayMode("set")}
                 data-active={playMode === "set" ? "true" : undefined}
                 data-rarity="set"
                 title="Set (Common cards): Set lineups, packs, Squad, Set gallery and duplicates"
-                className={`jam-mode-pill h-7 truncate rounded-lg border px-1 text-[10.5px] font-medium transition ${
+                aria-pressed={playMode === "set"}
+                className={`jam-mode-pill h-7 flex-auto whitespace-nowrap rounded-lg border px-1 text-[11px] font-medium transition ${
                   playMode === "set"
                     ? "border-set-400/60 bg-set-500/25 font-semibold text-set-200"
                     : "border-white/8 bg-white/[0.03] text-slate-400 hover:text-slate-200"
                 }`}
               >
                 Set
+                {playMode !== "set" && essenceGainByRarity.set && (
+                  <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[11px] font-bold text-emerald-300">
+                    +{essenceGainByRarity.set.delta}
+                  </span>
+                )}
               </button>
               {RARITIES.map((rarity) => {
                 const meta = RARITY_META[rarity];
                 const active = playMode === "pro" && rarity === activeRarity;
+                const pillGain = !active ? essenceGainByRarity[rarity] : undefined;
                 return (
                   <button
                     key={rarity}
                     type="button"
                     data-active={active ? "true" : undefined}
+                    aria-pressed={active}
                     data-rarity={rarity}
                     onClick={() => {
                       selectPlayMode("pro");
                       void handleSelectRarity(rarity);
                     }}
-                    className={`jam-mode-pill h-7 truncate rounded-lg border px-1 text-[10.5px] font-medium transition ${
+                    className={`jam-mode-pill h-7 flex-auto whitespace-nowrap rounded-lg border px-1 text-[11px] font-medium transition ${
                       active ? `${meta.badgeClass} font-semibold` : "border-white/8 bg-white/[0.03] text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -1555,22 +1972,33 @@ export function App() {
                     ) : (
                       meta.label
                     )}
+                    {pillGain && (
+                      <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[11px] font-bold text-emerald-300">
+                        +{pillGain.delta}
+                      </span>
+                    )}
                   </button>
                 );
               })}
               {playMode === "set" ? (
                 <div
-                  className="glass-pill flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5"
+                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
                   <input
                     type="number"
                     min={0}
-                    max={50000}
+                    max={1000000}
                     step={1}
                     placeholder="--"
-                    value={typeof settings.commonEssence === "number" ? settings.commonEssence : ""}
+                    value={
+                      essenceInputFocused
+                        ? (typeof settings.commonEssence === "number" ? settings.commonEssence : "")
+                        : essenceKnown ? animatedEssence : ""
+                    }
+                    onFocus={() => setEssenceInputFocused(true)}
+                    onBlur={() => setEssenceInputFocused(false)}
                     onChange={(e) => handleCommonEssenceChange(e.target.value)}
                     className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 placeholder-slate-400 focus:outline-none"
                     aria-label="Current Set Essence balance"
@@ -1578,15 +2006,19 @@ export function App() {
                 </div>
               ) : (
                 <div
-                  className="glass-pill flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5"
+                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title={`${RARITY_META[activeRarity].label} Essence (auto-syncs from sorare.com sidebar, or click to type)`}
                 >
                   <Sparkles className={`h-3 w-3 shrink-0 ${RARITY_META[activeRarity].accentClass}`} />
                   <input
                     type="number"
                     min={0}
+                    max={1000000}
                     step={1}
-                    value={activeEssence}
+                    placeholder="--"
+                    value={!essenceKnown ? "" : essenceInputFocused ? activeEssence : animatedEssence}
+                    onFocus={() => setEssenceInputFocused(true)}
+                    onBlur={() => setEssenceInputFocused(false)}
                     onChange={(e) => handleEssenceChange(e.target.value)}
                     className="w-full min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-slate-100 focus:outline-none"
                     aria-label={`Current ${RARITY_META[activeRarity].label} Essence balance`}
@@ -1594,12 +2026,14 @@ export function App() {
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[10px]">
+            <div className="flex items-center gap-2 text-[11px]">
               <EssenceTubeBar
                 rarity={barRarity}
                 pct={barPct}
                 amount={barAmount}
                 ready={barReady}
+                gainDelta={activeGain?.delta ?? null}
+                gainEventKey={activeGain?.key}
                 showMilestones={settings.showEssenceMilestones ?? false}
                 ariaLabel={
                   isSetBar
@@ -1624,11 +2058,11 @@ export function App() {
                     </button>
                   ) : (
                     <span className="shrink-0 tabular-nums text-slate-400">
-                      {setEssenceGap.toLocaleString()} Essence to {setPackTarget.label}
+                      {essenceKnown ? `${setEssenceGap.toLocaleString()} Essence to ${setPackTarget.label}` : "Essence not read yet"}
                     </span>
                   )}
                   <div
-                    className="flex h-5 shrink-0 items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5"
+                    className="flex h-5 shrink-0 items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 focus-within:border-sky-400"
                     title="Set Gems (auto-syncs from sorare.com Set header/Apollo cache, or click to type)"
                   >
                     <Gem className="h-3 w-3 shrink-0 text-emerald-400" />
@@ -1655,7 +2089,7 @@ export function App() {
                           },
                         });
                       }}
-                      className="w-12 min-w-0 bg-transparent text-[10px] font-semibold tabular-nums text-emerald-100 placeholder-emerald-200/50 focus:outline-none"
+                      className="w-12 min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-emerald-100 placeholder-emerald-200/50 focus:outline-none"
                       aria-label="Current Set Gems balance"
                     />
                   </div>
@@ -1673,9 +2107,34 @@ export function App() {
                     </button>
                   ) : (
                     <span className="shrink-0 tabular-nums text-slate-400">
-                      {essenceGap.toLocaleString()} Essence to craft
+                      {essenceKnown ? `${essenceGap.toLocaleString()} Essence to craft` : "Essence not read yet"}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => navigateTab("lineups", "pro", "upgrades")}
+                    className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[11px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
+                    title="Live Pro XP Reserve synced from sorare.com (click to open XP Boost & ROI)"
+                  >
+                    <Zap className="h-2.5 w-2.5 shrink-0 text-amber-400" />
+                    <span>
+                      {typeof animatedLiveXp === "number"
+                        ? `${animatedLiveXp.toLocaleString()} XP`
+                        : "-- XP"}
+                    </span>
+                    {xpDelta && xpDelta.delta !== 0 && (
+                      <span
+                        key={xpDelta.key}
+                        className={`rounded px-1 py-0 text-[11px] font-bold ${
+                          xpDelta.delta > 0
+                            ? "bg-emerald-500/25 text-emerald-200"
+                            : "bg-rose-500/25 text-rose-200"
+                        }`}
+                      >
+                        {xpDelta.delta > 0 ? `+${xpDelta.delta}` : xpDelta.delta}
+                      </span>
+                    )}
+                  </button>
                   {settings.walletBalance?.cashAmount !== null &&
                     settings.walletBalance?.cashAmount !== undefined && (
                       <span
@@ -1691,7 +2150,7 @@ export function App() {
           </div>
 
           {/* Accessible Tablist + Scan Age */}
-          <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-white/8 pt-1 text-[11px]">
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-white/8 pt-1 text-[11px]">
             <div
               role="tablist"
               aria-label="Workspace views"
@@ -1716,7 +2175,7 @@ export function App() {
                   document.getElementById(`tab-${prev}`)?.focus();
                 }
               }}
-              className="flex min-w-0 flex-wrap items-center gap-1"
+              className="flex min-w-0 flex-1 items-center gap-0.5 min-[440px]:gap-1"
             >
               <button
                 type="button"
@@ -1728,7 +2187,7 @@ export function App() {
                 onClick={() => navigateTab("lineups")}
                 className="jam-nav-tab"
               >
-                <Wand2 className="h-3 w-3" />
+                <Wand2 className="hidden h-3 w-3 min-[480px]:block" />
                 Lineups
               </button>
               <button
@@ -1743,7 +2202,7 @@ export function App() {
                 title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
                 className="jam-nav-tab"
               >
-                <Trophy className="h-3 w-3" />
+                <Trophy className="hidden h-3 w-3 min-[480px]:block" />
                 Collections
               </button>
               <button
@@ -1758,7 +2217,7 @@ export function App() {
                 title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
                 className="jam-nav-tab"
               >
-                <Sparkles className="h-3 w-3" />
+                <Sparkles className="hidden h-3 w-3 min-[480px]:block" />
                 Craft
               </button>
               <button
@@ -1773,10 +2232,10 @@ export function App() {
                 title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
                 className="jam-nav-tab"
               >
-                <TrendingDown className="h-3 w-3" />
+                <TrendingDown className="hidden h-3 w-3 min-[480px]:block" />
                 Deals
                 {(settings.watchlistAlerts?.length ?? 0) > 0 && (
-                  <span className="rounded-full bg-amber-400 px-1 text-[9px] font-bold leading-tight text-slate-950">
+                  <span className="rounded-full bg-amber-400 px-1 text-[11px] font-bold leading-tight text-slate-950">
                     {settings.watchlistAlerts!.length}
                   </span>
                 )}
@@ -1791,18 +2250,28 @@ export function App() {
                 onClick={() => navigateTab("gallery")}
                 className="jam-nav-tab"
               >
-                <Layers className="h-3 w-3" />
+                <Layers className="hidden h-3 w-3 min-[480px]:block" />
                 Gallery
               </button>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 pr-1">
-              {liveLineupBadge && (
+              {autoActivityNotice && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
+                  role="status"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  {autoActivityNotice}
+                </span>
+              )}
+              {/* The Lineups tab already shows the live rank in its status row. */}
+              {liveLineupBadge && !(activeTab === "lineups" && playMode === "pro") && (
                 <button
                   type="button"
                   onClick={() => navigateTab("lineups", "pro", "overview")}
                   title={`Live Game Week (${liveLineupBadge.count} lineup${liveLineupBadge.count === 1 ? "" : "s"}): open Current Pro Progress`}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
                 >
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
                   {liveLineupBadge.rank ? `#${liveLineupBadge.rank.toLocaleString()}` : "LIVE"}
@@ -1810,7 +2279,7 @@ export function App() {
                 </button>
               )}
               {scanResult && activeTab === "collections" && (
-                <span className="text-[10px] text-slate-400">
+                <span className="hidden text-[11px] text-slate-400 min-[400px]:inline">
                   {formatRelativeAge(scanResult.fetchedAt)}
                 </span>
               )}
@@ -1833,7 +2302,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void openInActiveTab(updateState.releaseUrl!)}
-                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 hover:bg-emerald-500/30"
+                  className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                 >
                   Download
                 </button>
@@ -1873,7 +2342,7 @@ export function App() {
                   setSettingsInitialTab("account");
                   setShowSettings(true);
                 }}
-                className="rounded-lg border border-amber-400/50 bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/30"
+                className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
               >
                 Reconnect Sorare
               </button>
@@ -1890,100 +2359,115 @@ export function App() {
         )}
         {/* Optional local API key onboarding card */}
         {!isActiveTabInitialLoading &&
+          // First things first: the prompt only makes sense once there is something to speed up.
+          settings.username &&
+          activeTab === "lineups" &&
+          !settings.cloudSyncUsername &&
           !settings.sorareApiKey &&
           !settings.apiKeyPromptDismissed && (
-            <div className="mb-3 rounded-xl border border-amber-400/25 bg-[#111726] p-2.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <div>
-                    <div className="font-semibold text-slate-100">
-                      Unlock Near-Instant Scans (Optional)
-                    </div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
-                      Add your own Sorare API Key (stored{" "}
-                      <strong>locally on your device only</strong>) to boost
-                      query limits 60× and avoid rate limits.
-                    </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFocusApiKeyInSettings(true);
-                          setShowSettings(true);
-                        }}
-                        className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-300"
-                      >
-                        Add API Key
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateSettings({ apiKeyPromptDismissed: true })
-                        }
-                        className="text-[11px] text-slate-400 hover:text-slate-200"
-                      >
-                        Use Safe Mode
-                      </button>
-                    </div>
-                  </div>
-                </div>
+            <div className="mb-3 flex items-start gap-2 rounded-xl border border-white/10 bg-card p-2.5 text-xs">
+              <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-slate-100">Loading feels slow?</div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
+                  Sign in with Sorare above for {SIGN_IN_SPEEDUP}x more requests, or add your own API key for{" "}
+                  {API_KEY_SPEEDUP}x. The key stays on this device.
+                </p>
                 <button
                   type="button"
-                  onClick={() =>
-                    void updateSettings({ apiKeyPromptDismissed: true })
-                  }
-                  className="rounded p-0.5 text-slate-500 hover:text-slate-200"
-                  aria-label="Dismiss API key prompt"
+                  onClick={() => {
+                    setFocusApiKeyInSettings(true);
+                    setShowSettings(true);
+                  }}
+                  className="jam-btn-secondary mt-2 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  Add API key
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => void updateSettings({ apiKeyPromptDismissed: true })}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-white/10 hover:text-slate-100"
+                aria-label="Dismiss API key tip"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
-        {anyLoading && !isActiveTabInitialLoading && (
-          <div className="glass-pill mb-3 space-y-1.5 rounded-xl border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
-            <div className="flex items-center justify-between gap-2">
-              <div role="status" aria-live="polite" className="flex min-w-0 items-center gap-2">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-300" />
-                <span className="truncate">
-                  {progress?.message ?? "Loading Sorare NBA data..."}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {progress && progress.total > 0 && (
-                  <span className="tabular-nums text-[10.5px] font-semibold text-sky-200">
-                    {Math.min(100, Math.round((progress.completed / progress.total) * 100))}%
+        {anyLoading && !isActiveTabInitialLoading && (() => {
+          const isThrottled = Boolean(
+            progress?.message && /pacing|cooldown|rate limit/i.test(progress.message),
+          );
+          return (
+            <div
+              className={`glass-pill mb-3 space-y-1.5 rounded-xl px-3 py-2 text-xs ${
+                isThrottled
+                  ? "border-amber-400/35 bg-amber-500/12 text-amber-100"
+                  : "border-sky-400/30 bg-sky-500/10 text-sky-100"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div role="status" aria-live="polite" className="flex min-w-0 items-center gap-2">
+                  <Loader2
+                    className={`h-3.5 w-3.5 shrink-0 animate-spin ${
+                      isThrottled ? "text-amber-300" : "text-sky-300"
+                    }`}
+                  />
+                  <span className="truncate">
+                    {progress?.message ?? "Loading Sorare NBA data..."}
                   </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleCancelScan()}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
-                >
-                  <X className="h-3 w-3" />
-                  Cancel
-                </button>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {isThrottled && !settings.sorareApiKey && !settings.cloudSyncUsername && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsInitialTab("account");
+                        setShowSettings(true);
+                      }}
+                      className="jam-btn-secondary shrink-0 cursor-pointer rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                    >
+                      Sign in for {SIGN_IN_SPEEDUP}x speed
+                    </button>
+                  )}
+                  {progress && progress.total > 0 && (
+                    <span
+                      className={`tabular-nums text-[11px] font-semibold ${
+                        isThrottled ? "text-amber-200" : "text-sky-200"
+                      }`}
+                    >
+                      {Math.min(100, Math.round((progress.completed / progress.total) * 100))}%
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelScan()}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
+                  >
+                    <X className="h-3 w-3" />
+                    Cancel
+                  </button>
+                </div>
               </div>
+              {progress && progress.total > 0 ? (
+                <progress
+                  className="jam-progress"
+                  data-rarity={progressAccentRarity}
+                  value={Math.min(progress.completed, progress.total)}
+                  max={progress.total}
+                  aria-label="Scan progress"
+                />
+              ) : (
+                <progress
+                  className="jam-progress"
+                  data-rarity={progressAccentRarity}
+                  aria-label="Scan in progress"
+                />
+              )}
             </div>
-            {progress && progress.total > 0 ? (
-              <progress
-                className="jam-progress"
-                data-rarity={progressAccentRarity}
-                value={Math.min(progress.completed, progress.total)}
-                max={progress.total}
-                aria-label="Scan progress"
-              />
-            ) : (
-              <progress
-                className="jam-progress"
-                data-rarity={progressAccentRarity}
-                aria-label="Scan in progress"
-              />
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {error && (
           <div className="mb-3 flex items-start gap-2 rounded-xl border border-rose-400/35 bg-rose-500/10 p-2.5 text-xs text-rose-200">
@@ -2161,6 +2645,9 @@ export function App() {
               requestedSetSubTab={setSubTabNav}
               onConsumeRequestedSetSubTab={() => setSetSubTabNav(null)}
               commonEssence={settings.commonEssence}
+              gameData={gameData}
+              onRefreshRules={refreshGameRules}
+              isCheckingRules={isCheckingRules}
               gallery={galleryResult}
               bargains={bargainsResult}
               allScannedBargains={allScannedBargains}
@@ -2172,6 +2659,9 @@ export function App() {
               customProjectionsRaw={settings.customProjectionsRaw}
               hasUsername={Boolean((settings.username || usernameDraft).trim())}
               isLoading={isGalleryLoading}
+              isSyncing={isGalleryLoading}
+              syncProgressMessage={progress?.message ?? null}
+              galleryUpdateNote={galleryUpdateNote}
               isMarketLoading={isBargainsLoading}
               cutoffReminderEnabled={settings.cutoffReminderEnabled === true}
               onToggleCutoffReminder={(enabled) =>
@@ -2192,13 +2682,16 @@ export function App() {
               onSaveCustomProjections={(raw: string) =>
                 void updateSettings({ customProjectionsRaw: raw })
               }
-              onLoadGallery={(force) =>
+              onLoadGallery={(force) => {
+                const scope =
+                  force && galleryResult ? (playMode === "set" ? "set" : "pro") : "all";
                 void loadGallery(
                   settings.username || usernameDraft,
                   Boolean(force),
                   false,
-                )
-              }
+                  scope,
+                );
+              }}
               onTryDemo={() => {
                 setUsernameDraft("pjampjam");
                 void updateSettings({ username: "pjampjam", usernameLockedByUser: false });
@@ -2392,7 +2885,7 @@ export function App() {
       </Suspense>
       </ChunkErrorBoundary>
 
-      <footer className="px-3 pb-4 pt-1 text-center text-[10px] text-slate-500">
+      <footer className="px-3 pb-4 pt-1 text-center text-[11px] text-slate-400">
         <button
           type="button"
           onClick={() => {
@@ -2404,7 +2897,7 @@ export function App() {
               // Ignore
             }
           }}
-          className={`mr-1.5 inline-flex items-center rounded px-1 py-px font-mono text-[9.5px] font-medium transition ${
+          className={`mr-1.5 inline-flex items-center rounded px-1 py-px font-mono text-[11px] font-medium transition ${
             isExperimentalBuild
               ? "border border-rose-400/40 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20"
               : "bg-white/8 text-amber-300 hover:bg-amber-400/20"
@@ -2414,8 +2907,8 @@ export function App() {
           {versionBadgeLabel}
         </button>
         Use at own risk • Estimates only (not financial advice) • Unofficial
-        companion by pjampjam (not affiliated with Sorare or NBA) • Local-only
-        storage • MIT License
+        companion by pjampjam (not affiliated with Sorare or NBA) • Your data stays
+        on this device unless you sign in to sync • MIT License
       </footer>
       </div>
     </div>

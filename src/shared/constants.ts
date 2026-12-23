@@ -1,10 +1,9 @@
 import {
-  buildArenaOngoingUrl,
-  buildProPlayUrl,
   buildSetPlayUrl,
   SORARE_NBA_CARD_URL,
   SORARE_NBA_MARKET_URL,
 } from "./routes";
+import { activeSeasonLabel, getActiveNbaSeasonYear, QUEST_LABEL } from "./seasonData";
 import type {
   AppTheme,
   CardQualityTier,
@@ -24,17 +23,15 @@ export const GITHUB_REPO_SLUG = "essentially-pjampjam/sorare-nba-essentials";
 export const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/latest`;
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases`;
 export { SORARE_NBA_CARD_URL, SORARE_NBA_MARKET_URL };
+export { activeSeasonLabel, getActiveNbaSeasonYear };
+export {
+  LEAGUE_ESSENCE_MISSIONS,
+  type LeagueEssenceMissionDef,
+  NBA_26_CONF_FINALS_TEAMS,
+  NBA_26_DRAFT_TOP_30_SLUGS,
+  NBA_26_PLAYOFF_TEAMS,
+} from "./seasonData";
 
-/**
- * Dynamically resolves the active Sorare NBA season start year (e.g. 2026 for 2026-27,
- * advancing each October when the new NBA season tips off, with 2026 as floor).
- */
-export function getActiveNbaSeasonYear(now: Date = new Date()): number {
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth() + 1;
-  const computed = month >= 10 ? year : year - 1;
-  return Math.max(2026, computed);
-}
 
 export function formatCardSeasonLabel(
   seasonYear: number,
@@ -112,10 +109,13 @@ export const RESERVED_USER_SLUGS: ReadonlySet<string> = new Set([
 export const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const MAX_REQUESTS_PER_MINUTE = 12; // Safe public cap while sorare.com shares your IP
 export const MIN_REQUEST_SPACING_MS = 950;
-export const OAUTH_MODE_REQUESTS_PER_MINUTE = 36; // Authenticated OAuth Bearer cap (under Sorare's 60/min limit)
-export const OAUTH_MODE_SPACING_MS = 350;
-export const FAST_MODE_REQUESTS_PER_MINUTE = 45; // Unlocked when user supplies their own Sorare APIKEY
-export const FAST_MODE_SPACING_MS = 220;
+export const OAUTH_MODE_REQUESTS_PER_MINUTE = 45; // Authenticated OAuth Bearer cap (under Sorare's 60/min limit)
+export const OAUTH_MODE_SPACING_MS = 220;
+export const FAST_MODE_REQUESTS_PER_MINUTE = 60; // Unlocked when user supplies their own Sorare APIKEY
+export const FAST_MODE_SPACING_MS = 150;
+/** How much faster each way to connect is, from the real request limits above. */
+export const SIGN_IN_SPEEDUP = Math.round(OAUTH_MODE_REQUESTS_PER_MINUTE / MAX_REQUESTS_PER_MINUTE);
+export const API_KEY_SPEEDUP = Math.round(FAST_MODE_REQUESTS_PER_MINUTE / MAX_REQUESTS_PER_MINUTE);
 export const COOLDOWN_429_MS = 65_000;
 export const CRAFT_THRESHOLD_DEFAULT = 1000;
 export const AUTO_PRICE_TOP_N = 0;
@@ -297,63 +297,6 @@ export const NBA_TEAM_META: Record<string, { abbr: string; color: string }> = {
   "washington-wizards": { abbr: "WAS", color: "#002B5C" },
 };
 
-export const NBA_26_CONF_FINALS_TEAMS = new Set<string>([
-  "oklahoma-city-thunder",
-  "san-antonio-spurs",
-  "cleveland-cavaliers",
-  "new-york-knicks",
-]);
-
-/** 2025-26 Playoff teams (excluding the 4 Conference Finals teams above) */
-export const NBA_26_PLAYOFF_TEAMS = new Set<string>([
-  "detroit-pistons",
-  "boston-celtics",
-  "orlando-magic",
-  "philadelphia-76ers",
-  "atlanta-hawks",
-  "toronto-raptors",
-  "denver-nuggets",
-  "phoenix-suns",
-  "minnesota-timberwolves",
-  "los-angeles-lakers",
-  "houston-rockets",
-  "portland-trail-blazers",
-]);
-
-/** Exact 30 prospects eligible for Sorare's Draft 26' League Quest */
-export const NBA_26_DRAFT_TOP_30_SLUGS: ReadonlySet<string> = new Set<string>([
-  "ebuka-okorie-20070410",
-  "karim-lopez-20070412",
-  "zuby-ejiofor-20040420",
-  "allen-graves-20060728",
-  "christian-anderson-jr-20060402",
-  "hannes-steinbach-20060501",
-  "labaron-philon-jr-20051124",
-  "chris-cenac-jr-20070201",
-  "alex-karaban-20021111",
-  "joshua-jefferson-20031121",
-  "aday-mara-20050407",
-  "aj-dybantsa-20070129",
-  "bennett-stirtz-20031003",
-  "brayden-burries-20050918",
-  "caleb-wilson-20060718",
-  "cameron-boozer-20070718",
-  "cameron-carr-20041121",
-  "dailyn-swain-20050715",
-  "darius-acuff-20061116",
-  "darryn-peterson-20070117",
-  "jayden-quaintance-20070711",
-  "keaton-wagler-20070203",
-  "kingston-flemings-20070103",
-  "koa-peat-20070120",
-  "mikel-brown-20060403",
-  "morez-johnson-20060125",
-  "nate-ament-20061210",
-  "sergio-de-larrea-20051104",
-  "tarris-reed-jr-20030805",
-  "yaxel-lendeborg-20020930",
-]);
-
 export const RARITIES: Rarity[] = ["limited", "rare", "super_rare", "unique"];
 
 export const RARITY_META: Record<
@@ -518,71 +461,12 @@ export const SORARE_OAUTH_CALLBACK_PATH = "sorare-callback";
 export const DEFAULT_CLOUD_SYNC_WORKER_URL =
   "https://sorare-nba-essentials-tags.pps-essentials.workers.dev";
 
-export interface LeagueEssenceMissionDef {
-  id: string;
-  name: string;
-  description: string;
-  nextStepTarget: number;
-  essenceReward: number;
-  firstOwnerOnly: boolean;
-  /** Optional team slugs restricting eligibility (e.g. Conference Finals teams) */
-  eligibleTeamSlugs?: string[];
-}
-
-export const LEAGUE_ESSENCE_MISSIONS: LeagueEssenceMissionDef[] = [
-  {
-    id: "draft-26",
-    name: "Draft 26'",
-    description: "Collect first-owner cards from the top 30 of this season's draft.",
-    nextStepTarget: 5,
-    essenceReward: 500,
-    firstOwnerOnly: true,
-  },
-  {
-    id: "non-playoffs-26",
-    name: "26' Non Playoffs",
-    description: "First-owner players from teams outside the 26' NBA Playoffs.",
-    nextStepTarget: 10,
-    essenceReward: 1000,
-    firstOwnerOnly: true,
-  },
-  {
-    id: "conf-finals-26",
-    name: "26' Conference Finals",
-    description: "First-owner players from OKC, SAS, CLE & NYK.",
-    nextStepTarget: 10,
-    essenceReward: 500,
-    firstOwnerOnly: true,
-    eligibleTeamSlugs: [
-      "oklahoma-city-thunder",
-      "san-antonio-spurs",
-      "cleveland-cavaliers",
-      "new-york-knicks",
-    ],
-  },
-  {
-    id: "playoffs-26",
-    name: "26' Playoffs",
-    description: "First-owner players from 26' Playoff teams (Conf Finals excl.).",
-    nextStepTarget: 12,
-    essenceReward: 500,
-    firstOwnerOnly: true,
-  },
-  {
-    id: "full-collection",
-    name: "Full Collection",
-    description: "Collect all available players in a single NBA team.",
-    nextStepTarget: 1,
-    essenceReward: 2000,
-    firstOwnerOnly: false,
-  },
-];
 
 export const ESSENCE_EARNING_SOURCES = [
   {
     id: "league-missions",
     label: "League Collect Missions",
-    detail: "Draft 26', Playoffs, Non-Playoffs, Conf Finals, Full Team (First-Owner)",
+    detail: `${QUEST_LABEL.draft}, Playoffs, Non-Playoffs, Conf Finals, Full Team (First-Owner)`,
   },
   {
     id: "team-collections",
@@ -620,7 +504,7 @@ export const LINEUP_FORMAT_TARGETS: Record<
 
 export interface CompetitionRoomInfo {
   id: string;
-  group: "Pro Bi-Weekly" | "Pro Arena" | "Set / Arcade";
+  group: "Set / Arcade";
   name: string;
   capLabel: string;
   eligibility: string;
@@ -634,13 +518,12 @@ export interface CompetitionRoomInfo {
 export const COMPETITION_ENTRY_LIMITS = {
   proInSeasonMaxEntries: 5,
   arenaCashMaxEntries: 5,
-  // Live 2026-11-19: Classic Limited boards show "0 SET / 3" (docs/SORARE_FACTS.md).
-  // Rare / Super Rare / Unique values are from the handoff spec, not yet live-verified.
+  // Fallback copy only; the live numbers come from shared/gameRules.ts (all 3 on 2026-12-23).
   proClassicMaxEntriesByRarity: {
     limited: 3,
-    rare: 4,
-    super_rare: 2,
-    unique: 2,
+    rare: 3,
+    super_rare: 3,
+    unique: 3,
   },
   hotStreakMaxEntries: 3,
   squadBestLineupsCounted: 3,
@@ -668,66 +551,10 @@ export const SET_ARCADE_RULES = {
 } as const;
 
 /**
- * Live Sorare NBA competitions (checked 2026-11-19 with the user's screenshots and the live site,
- * docs/SORARE_FACTS.md). M3+ reads rules live where the API allows; this is the display copy.
+ * Set mode rules shown as text (checked 2026-11-19, docs/SORARE_FACTS.md). Pro and Arena rules are
+ * read live from Sorare: see shared/gameRules.ts.
  */
 export const NBA_COMPETITION_DIRECTORY: CompetitionRoomInfo[] = [
-  {
-    id: "pro-in-season-champ",
-    group: "Pro Bi-Weekly",
-    name: "In-Season Champion",
-    capLabel: "16★ Cap • Up to 5",
-    eligibility:
-      "Min 4 In-Season (2026-27) cards, max 4 per NBA team, Rare cards +10% • Up to 5 entries (0 SET / 5) • Hot Streak: Limited 240+ pts -> $5",
-    rulesSummary: "16★ Cap • Min 4 In-Season • Up to 5 entries",
-    url: buildProPlayUrl(),
-    maxEntries: COMPETITION_ENTRY_LIMITS.proInSeasonMaxEntries,
-  },
-  {
-    id: "pro-in-season-cont",
-    group: "Pro Bi-Weekly",
-    name: "In-Season Contender",
-    capLabel: "11★ Cap • Up to 5",
-    eligibility:
-      "Min 4 In-Season cards, max 4 per NBA team • Limited / Rare / Super Rare • Up to 5 entries • Hot Streak: Limited 190+ pts -> 150 energy",
-    rulesSummary: "11★ Cap • Min 4 In-Season • Up to 5 entries",
-    url: buildProPlayUrl(),
-    maxEntries: COMPETITION_ENTRY_LIMITS.proInSeasonMaxEntries,
-  },
-  {
-    id: "pro-classic",
-    group: "Pro Bi-Weekly",
-    name: "Classic Champion & Contender",
-    capLabel: "16★ / 11★ • 3 Entries",
-    eligibility:
-      "Any season, all rarities, max 4 per NBA team • Up to 3 entries per competition (Limited, live)",
-    rulesSummary: "16★ / 11★ • Any season • 3 entries",
-    url: buildProPlayUrl(),
-    maxEntries: COMPETITION_ENTRY_LIMITS.proClassicMaxEntriesByRarity.limited,
-  },
-  {
-    id: "arena-main",
-    group: "Pro Arena",
-    name: "Arena Rooms: Contender, Champion & Uncapped",
-    capLabel: "11★ / 16★ / ∞ • Energy",
-    eligibility:
-      "10-manager rooms in Limited / Rare / Super Rare • Contender 11★ (75 energy), Champion 16★ (150 energy), Uncapped (200 energy)",
-    rulesSummary: "11★ / 16★ / Uncapped • 10-manager rooms",
-    url: buildArenaOngoingUrl(),
-    lineupsUrl: buildArenaOngoingUrl(),
-    maxEntries: COMPETITION_ENTRY_LIMITS.arenaCashMaxEntries,
-  },
-  {
-    id: "arena-sub",
-    group: "Pro Arena",
-    name: "Arena Rooms: U23 & Veterans",
-    capLabel: "U23 11★ / Vet 11★",
-    eligibility: "Age-restricted 10-manager rooms (U23: 23 and under, Veterans: 30+), both 11★",
-    rulesSummary: "U23 11★ • Veterans 11★",
-    url: buildProPlayUrl(),
-    lineupsUrl: buildArenaOngoingUrl(),
-    maxEntries: COMPETITION_ENTRY_LIMITS.arenaCashMaxEntries,
-  },
   {
     id: "set-arcade",
     group: "Set / Arcade",
@@ -755,7 +582,7 @@ export const NBA_COMPETITION_DIRECTORY: CompetitionRoomInfo[] = [
 export const BOOSTING_GUIDE_RULES = [
   {
     id: "star-cap-pro",
-    title: "2026-27 Star-Cap Scoring (No Captain in Pro)",
+    title: `${activeSeasonLabel()} Star-Cap Scoring (No Captain in Pro)`,
     tag: "Pro Rules",
     detail:
       "Bi-weekly Pro (Champion 16★, Contender 11★) and Arena Rooms (Champion 16★, Contender 11★, Uncapped, U23 11★, Veterans 11★) count each player's single best game per Game Week with no Captain multiplier. Set/Common Squad uses its own board rules.",
@@ -765,7 +592,7 @@ export const BOOSTING_GUIDE_RULES = [
     title: "In-Season Card Bonus (+5%) + Team Collection (+1% to +5%)",
     tag: "Stackable",
     detail:
-      "Current 2026-27 Pro cards carry a flat +5% In-Season score boost. Team Collections permanently add +1% to +5% to every matching team/season card you field (and Set Collection boosts up to +5% in Set mode).",
+      `Current ${activeSeasonLabel()} Pro cards carry a flat +5% In-Season score boost. Team Collections permanently add +1% to +5% to every matching team/season card you field (and Set Collection boosts up to +5% in Set mode).`,
   },
   {
     id: "xp-scarcity-vault",

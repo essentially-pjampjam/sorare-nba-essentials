@@ -42,7 +42,7 @@ export function LineupRangeBar({
   const titleText = `${label}: Floor p10 ${safeP10.toFixed(0)} | Mean ${safeMean.toFixed(0)} | Ceiling p90 ${safeP90.toFixed(0)}${validCut ? ` | Cut ${validCut.toFixed(0)}` : ""}${validCash ? ` | Cash ${validCash.toFixed(0)}` : ""}`;
 
   return (
-    <div className="flex items-center gap-2 text-[10px] tabular-nums">
+    <div className="flex items-center gap-2 text-[11px] tabular-nums">
       <span className="shrink-0 text-slate-400">
         {safeP10.toFixed(0)}
       </span>
@@ -97,7 +97,7 @@ export function LineupRangeBar({
         {safeP90.toFixed(0)}
       </span>
       {validCut !== null && (
-        <span className="shrink-0 text-[9.5px] text-amber-300/90" title="Leaderboard reward cut-line">
+        <span className="shrink-0 text-[11px] text-amber-300/90" title="Leaderboard reward cut-line">
           Cut {validCut.toFixed(0)}
         </span>
       )}

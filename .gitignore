@@ -41,3 +41,6 @@ logo-concepts/
 /logo4-oauth-512.png
 /tweet-drafts.txt
 /release-highlights-since-2.7.3.txt
+
+# Browser test screenshots
+.browser-test/

@@ -327,6 +327,7 @@ export interface LiveCraftPull {
   bestQuality: CardQualityTier | null;
   bestGameplayTier: NbaGameplayTier | null;
   reshuffled: boolean;
+  canReshuffle?: boolean | null;
   revealCosts: Partial<Record<LiveCraftClueType, LiveCraftRevealCost>>;
   cards: LiveCraftCard[];
 }
@@ -450,6 +451,18 @@ export interface LiveCraftClueAdvice {
   reason: string;
 }
 
+export interface LiveCraftSnowglobeTarget {
+  playerName: string;
+  playerSlug: string;
+  teamAbbr: string | null;
+  starCost: number;
+  gameplayTier: NbaGameplayTier | null;
+  l10: number | null;
+  floorCents: number | null;
+  hitChancePct: number;
+  betterThanPicked: boolean;
+}
+
 export interface LiveCraftPostPickSummary {
   pickedSlotIndex: number;
   pickedPlayerName: string;
@@ -457,6 +470,8 @@ export interface LiveCraftPostPickSummary {
   pickedTeamName: string | null;
   pickedFloorCents: number | null;
   pickedL10: number | null;
+  pickedStars?: number | null;
+  pickedGameplayTier?: NbaGameplayTier | null;
   pickedQuestLabels: string[];
   boardCount: number;
   boardAvgFloorCents: number | null;
@@ -471,6 +486,21 @@ export interface LiveCraftPostPickSummary {
   reshuffleNetGainCents: number | null;
   reshuffleBetterChancePct: number | null;
   reshuffleVerdict: "SHUFFLE" | "KEEP" | "UNAVAILABLE" | "NEED_PRICES";
+  snowglobeDetected?: boolean;
+  snowglobeAlreadyUsed?: boolean;
+  snowglobePoolCount?: number;
+  snowglobePerCardChancePct?: number;
+  snowglobeUpgradeChancePct?: number;
+  snowglobeDowngradeChancePct?: number;
+  snowglobeStarPlusChancePct?: number;
+  snowglobeKeyPlusChancePct?: number;
+  snowglobeAvgL10?: number | null;
+  snowglobeAvgStars?: number | null;
+  snowglobeBestTarget?: LiveCraftSnowglobeTarget | null;
+  snowglobeTopTargets?: LiveCraftSnowglobeTarget[];
+  primaryAction?: "USE_SNOWGLOBE" | "CLAIM_PLAYER" | "REFUND_ESSENCE";
+  primaryActionLabel?: string;
+  primaryActionReason?: string;
 }
 
 export interface LiveCraftAnalysis {
@@ -760,6 +790,29 @@ export interface LeaderboardBenchmark {
   topCashLabel?: string | null;
   /** Live reward tiers (cumulative ranks) for display. */
   rewardTiers?: LeaderboardRewardTier[];
+  /** Set when the scores are a forecast from several closed Game Weeks (see cutoffForecastMath). */
+  forecast?: CutoffForecastInfo;
+}
+
+/** Live rules, what changed, and the reward line forecast shown in the panel. */
+export interface GameDataSnapshot {
+  rules: import("./gameRules").GameRules;
+  log: Array<{ at: number; fixtureSlug: string | null; changes: import("./gameRules").GameRuleChange[] }>;
+  benchmarks: LeaderboardBenchmark[];
+  /** NBA games in the coming Game Week. */
+  upcomingGames: number | null;
+  gameWeeksKnown: number;
+}
+
+export interface CutoffForecastInfo {
+  /** Closed Game Weeks averaged. */
+  gameWeeks: number;
+  /** NBA games in the coming Game Week, when known. */
+  games: number | null;
+  /** Typical miss of the reward line, as a share (0.05 = 5%). */
+  errorPct: number;
+  low: number | null;
+  high: number | null;
 }
 
 export type RewardTierKind = "cash" | "essence" | "xp" | "other";
@@ -822,6 +875,10 @@ export interface PlayerSeasonStats {
 }
 
 export interface DailyPickerPool {
+  /** ESPN did not answer: the empty window does not mean "no games". */
+  slateUnavailable?: boolean;
+  /** Every known game around now, so the panel can drop games by the clock without a new request. */
+  slateGames?: DailySlateGame[];
   window: DailyPickerWindow;
   /** Active players of the teams in the window (Common stand-ins). */
   rosterCards: GalleryCard[];
@@ -833,6 +890,8 @@ export interface DailyPickerPool {
   /** Teams whose roster loaded / were requested (not-owned scan). */
   rosterTeamsLoaded?: number;
   rosterTeamsRequested?: number;
+  /** Games and stats are here; the slower team rosters are still loading. */
+  rosterPending?: boolean;
   /** Why the not-owned roster scan failed, if it did. */
   rosterError?: string;
 }
@@ -996,6 +1055,12 @@ export interface SquadSnapshot {
   scannedAt: number;
 }
 
+/** When ESPN's injury report and schedule were read; null = not available, so do not show zeros. */
+export interface NbaFeedStatus {
+  injuriesAt: number | null;
+  scheduleAt: number | null;
+}
+
 export interface GalleryResult {
   username: string;
   cards: GalleryCard[];
@@ -1006,6 +1071,8 @@ export interface GalleryResult {
   /** The manager's own lineups read from open sorare.com Lineups tabs (live + upcoming Game Weeks). */
   pageLineups?: PageLineupSnapshot | null;
   injuriesByName: Record<string, InjuryReportEntry>;
+  /** Missing on galleries saved before 3.1.2-exp10. */
+  nbaFeed?: NbaFeedStatus;
   gamesPerTeam: Record<string, number>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
   floorsCurrency?: Currency;
@@ -1056,6 +1123,18 @@ export interface BargainListing {
   marketUrl: string;
   /** Live Sealing Points Sorare gives for sealing this card (`Card.sealableFor`, public). */
   sealingPoints?: number | null;
+  /** Live NBA games played this season (ESPN feed). `0` marks hiatus/retired/inactive players with stale L10. */
+  seasonGamesPlayed?: number | null;
+  /** Season-average minutes per game from ESPN stats. */
+  avgMinutes?: number | null;
+  /** Live ESPN injury status for the player. */
+  injuryStatus?: InjuryStatus;
+  /** Short injury detail / note from ESPN feed. */
+  injuryDetail?: string | null;
+  /** Player age from Sorare GraphQL (used for U23 / Veterans Arena eligibility). */
+  playerAge?: number | null;
+  /** Sorare next daily fixture projected score (optional). */
+  dailyProjected?: number | null;
 }
 
 export interface BargainsResult {
@@ -1089,13 +1168,20 @@ export interface MarketCreditEntry {
   lockDays: number;
 }
 
+/** One December calendar (Set or Pro) as Sorare stores it (`calendarTasksTrack`). */
+export interface AdventTrack {
+  id: string;
+  total: number;
+  /** First door not opened yet, starting at 1; null when none is left. */
+  nextDoor: number | null;
+  /** When that door opens; null = it is open now. */
+  nextOpenAtMs: number | null;
+  seenAtMs: number;
+}
+
 export interface AdventCalendarStatus {
-  setClaimedToday: boolean | null;
-  proClaimedToday: boolean | null;
-  setDayLabel?: string | null;
-  proDayLabel?: string | null;
-  activeInDecember: boolean;
-  scannedAt: number;
+  set?: AdventTrack | null;
+  pro?: AdventTrack | null;
 }
 
 export interface WalletBalanceInfo {
@@ -1251,6 +1337,7 @@ export type BackgroundRequest =
       username: string;
       forceRefresh?: boolean;
       cacheOnly?: boolean;
+      scope?: "all" | "pro" | "set";
     }
   | {
       type: "FETCH_BARGAINS";
@@ -1306,6 +1393,7 @@ export type BackgroundRequest =
   | {
       type: "DETECTED_WALLET_FROM_CONTENT";
       wallet: Partial<WalletBalanceInfo>;
+      energyApproximate?: boolean;
     }
   | { type: "SYNC_DAILIES_FROM_OPEN_TABS" }
   | {
@@ -1322,7 +1410,7 @@ export type BackgroundRequest =
   | { type: "RUN_ALERT_CHECK" }
   | { type: "SEND_TEST_ALERT_NOTIFICATION" }
   | { type: "GET_ALERT_FEED" }
-  | { type: "GET_DAILY_PICKER_POOL"; refresh?: boolean }
+  | { type: "GET_DAILY_PICKER_POOL"; refresh?: boolean; withRosters?: boolean }
   | { type: "SCAN_SQUAD_ACTIVITY" }
   | { type: "SYNC_PAGE_LINEUPS"; username?: string }
   | { type: "GET_PICKER_MISSIONS" }
@@ -1339,6 +1427,7 @@ export type BackgroundRequest =
       type: "DETECTED_ESSENCE_FROM_CONTENT";
       /** `common` = Set Essence (read on /series/ pages), never stored as Limited. */
       balances: Partial<EssenceBalances> & { common?: number };
+      approximateKeys?: string[];
     }
   | {
       type: "DETECTED_COLLECT_QUESTS_FROM_CONTENT";
@@ -1393,11 +1482,7 @@ export type BackgroundRequest =
       tags: Record<string, CardTag>;
       workerUrl: string;
     }
-  | {
-      type: "CLOUD_FETCH_PUBLIC_TAGS";
-      username: string;
-      workerUrl?: string;
-    }
+  | { type: "CLOUD_DELETE_ACCOUNT" }
   | { type: "CLOUD_LOGOUT" }
   | {
       type: "CLOUD_OAUTH_LOGIN";
@@ -1451,6 +1536,11 @@ export type BackgroundRequest =
   | { type: "STAMP_DRAWER_CARD_CELLS" }
   | { type: "SYNC_ACCOUNT_STATE_FROM_TABS" }
   | {
+      type: "SORARE_PURCHASE_OR_CLAIM_DETECTED";
+      kind: "purchase" | "claim";
+      sourceUrl?: string;
+    }
+  | {
       type: "GET_LIVE_CRAFT_ANALYSIS";
       rarity?: Rarity;
       loadPoolIfMissing?: boolean;
@@ -1460,7 +1550,8 @@ export type BackgroundRequest =
   | { type: "GET_SAVED_LIVE_CRAFT_STATE" }
   | { type: "GET_ADVENT_STATUS" }
   | { type: "GET_STORAGE_USAGE" }
-  | { type: "RESET_LOCAL_HISTORY" };
+  | { type: "RESET_LOCAL_HISTORY" }
+  | { type: "GET_GAME_DATA"; refresh?: boolean };
 
 export interface StorageUsageInfo {
   bytesInUse: number;
@@ -1794,12 +1885,6 @@ export interface CloudAuthChallenge {
 export interface CloudAuthVerifyResult {
   username: string;
   verified: boolean;
-}
-
-export interface CloudPublicTagsResult {
-  username: string;
-  tags: Record<string, CardTag>;
-  updatedAtIso: string | null;
 }
 
 export interface CloudSyncPreferences {

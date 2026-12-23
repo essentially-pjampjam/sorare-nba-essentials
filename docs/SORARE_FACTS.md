@@ -28,11 +28,11 @@ Status legend: `LIVE-VERIFIED` (seen on sorare.com) · `OFFICIAL DOC` (Sorare he
 |---|---|---|
 | In-Season Champion entry limit | **5** per Game Week ("0 SET / 5" on the board) | LIVE-VERIFIED 2026-11-19 |
 | Contender star cap | **11★** (editor star meter "4/11" on a Limited Contender lineup listed under `/nba/lineups/arena/...`) | LIVE-VERIFIED 2026-11-19 |
-| Champion star cap | 16★ | THIRD-PARTY (soraregoat NBA 27 guide); matches code |
-| Arena rooms use the same caps as Pro (Champion 16★ / Contender 11★) | Code currently models Arena Champion **15★** / Arena Contender **12★** | `OUTDATED IN CODE?` - THIRD-PARTY sources + live 11★ meter disagree with code. Fix in M2 after user confirms |
+| Champion star cap | 16★ | LIVE-VERIFIED 2026-12-23 (public API, see "Live competition rules") |
+| Arena rooms use the same caps as Pro (Champion 16★ / Contender 11★) | Code currently models Arena Champion **15★** / Arena Contender **12★** | FIXED: caps come from Sorare since 3.1.2-exp8 |
 | "Arena" lineups on `/nba/lineups/arena/<gw>` | Includes Pro **Classic** (All Seasons) Limited Contender lineups (container id `...~competition_with_arena~contender`) | LIVE-VERIFIED - parser labels them "Arena Classic Contender" |
 | Arena cash boards | Board URL `/nba/play/boards/arena/cash/...`, showed `$5` entry, 833 entrants, `$5,125` prize | LIVE-VERIFIED (factual display only) |
-| Classic entry limit | **3** per competition (Classic Limited Champion board "0 SET / 3"; Classic Limited Contender "1 SET / 3"). Code says 4 Limited/Rare, 2 SR/Unique | LIVE-VERIFIED 2026-11-19 (Limited); `OUTDATED IN CODE` - fix in M2 |
+| Classic entry limit | **3** per competition (Classic Limited Champion board "0 SET / 3"; Classic Limited Contender "1 SET / 3"). Code says 4 Limited/Rare, 2 SR/Unique | LIVE-VERIFIED 2026-12-23 for every rarity; read live since 3.1.2-exp8 |
 | Board URLs | Classic boards: `/nba/play/boards/arena/essence/<gw>/<gw>-nba_limited_contender`; In-Season: `/boards/arena/cash/...`; your lineups: append `/lineups` (Edit/Clear buttons, no lineup ids in markup) | LIVE-VERIFIED |
 | Same card in two lineups in one Game Week | Editor has a **"Used in another lineup"** player filter → cards are tracked as committed | Strong LIVE evidence of no reuse; NEEDS CONFIRMATION (user) |
 | Same player, two different cards, two lineups | Unknown | NEEDS CONFIRMATION |
@@ -90,6 +90,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 | Fact | Value | Status |
 |---|---|---|
 | Same card, two lineups, same GW | **Not allowed** (maybe in rare special events) | USER |
+| Same card in a live Game Week and in the next open one | **Allowed** | USER (2026-12-23) |
 | Two cards of the same player in one lineup | **Not allowed** | USER |
 | Two different cards of the same player in separate lineups (same GW) | **Allowed** | USER |
 | Classic board note | "One of the card was listed on the marketplace" warning on a submitted lineup | LIVE (Top Lineups screenshot) |
@@ -207,7 +208,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 
 ## Market Credits & December Advent Calendars (verified 2026-12-05)
 - **Market Credits:** Discount credits (`50%` standard promo or `100%` special promo) apply ONLY to **Primary Market** purchases (Auctions and Sorare Primary Instant Buy offers). They cannot be used on manager-to-manager Secondary market listings or private trades, cannot be withdrawn as cash, and attach a **14-day resale lock** (`45 days` for Welcome/onboarding credits).
-- **December Advent Calendars:** Separate **Set (Arcade)** and **Pro** daily Advent calendars run Dec 1-24, resetting at midnight UTC. Unopened future doors are locked server-side by Sorare and cannot be queried or previewed early; missed doors cannot be claimed retroactively.
+- **December Advent Calendars:** Separate **Set (Arcade)** and **Pro** daily Advent calendars run Dec 1-24. Data: `CurrentUser.calendarTasksTrack(sport: NBA)` = Set, with `gameMode: PRO` = Pro: 24 steps, `CLAIMED` = opened, the next step has `claimableAt` (22:00 UTC on 2026-12-23, so not midnight UTC). Unopened future doors are locked server-side by Sorare and cannot be queried or previewed early; missed doors cannot be claimed retroactively.
 - **Set edition power bonuses:** Standard `+0%`, Shiny `+5%`, Holo `+10%`, Shiny Four Suits `+15%`, Holo Eclipse `+20%`, Legendary `+30%`.
 - **Injured star DNP-tier & scrap payout drop (observed 2026-12-05):** When an NBA star is injured/out over several games, Sorare can temporarily drop their live `gameplayTier` (e.g. down to `DNP` `1★` and `5E` Set scrap value) even while their `L10` remains star-level (`>= 2.5★`–`5★`); healthy star rating & Set scrap value recover once they return to action.
 
@@ -227,3 +228,35 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
   - `RESHUFFLE` (`LIMITED_SPECIAL_EVENT_CRAFT_CLUE`, e.g. `wntr-shuffle-nba` until `2026-12-31T22:59:00Z`): reshuffle & pick a 2nd time; disables clues once activated (10 clues, or 1,000E). Future/new `*CRAFT_CLUE*` currencies & `revealCosts` are auto-detected dynamically.
 - **Live Apollo Cache & DOM Selectors:** `CurrentUser.cardPull({"sport":"NBA"})` exposes `id`, `rarity`, `expiresAt`, `refundAmountInShards`, `bestQuality`, `bestGameplayTier`, `reshuffled`, `pullConfig`, and `activePulledCards` (10 `CardPullCard` items); `CardShardsChest` stores live Essence balance in `cardShardsCount` (and Common/Set chests include `cardSet.name` / `cardSet.endDate`); `CardShardThresholdsPromotionalEvent` exposes live promo events with `slug`, `title`/`name`, `startDate`, `endDate`, and `eligibilityRules`; mystery/revealed card buttons use `button[data-revealing-card="true"]`.
 - **20% Essence Refund (dynamic via `refundAmountInShards`):** Live 1,000E Standard draws report `refundAmountInShards: 200` (20% = +200E per 1,000E craft; dynamically displayed from `CardPull.refundAmountInShards`). All crafted cards are minted First-Owner (`1ST`), making matching picks eligible for League Collect Quests.
+
+## Card XP Levels & Boost Cooldowns (verified 2026-12-20, live Chrome card page + Sorare docs)
+- **Level Cap & Bonus:** Sorare NBA Pro cards progress from **Level 0 to Level 10**, granting **+1% per level** (+10% max XP bonus at Lv 10; plus separate +5% In-Season bonus when eligible).
+- **Cooldowns:** Applying reserve XP triggers a card-level cooldown (1d at Lv 1, 1w at Lv 2-3, 2-4w at Lv 4+, capped well under 35d). On card detail pages the exact XP reserve balance renders as `Balance: N` alongside a separate cooldown pill (e.g. `23h 59m`).
+
+## Live competition rules (public API, no key, checked 2026-12-23)
+- The extension reads these every 6 hours (`gameRulesStore.ts`). Built-in copy: `src/shared/gameRules.ts`. Compare with `npm run rules:check`. Full schema: `https://api.sorare.com/graphql/schema`.
+- `So5Leaderboard.teamsCap` = entry limit: In-Season 5, Classic **3 for every rarity**, Arena none. Unique has only Classic Champion.
+- `displayedTypedRules`: `So5AverageScoresRule` (averageType STARS, max), `So5SameActiveClubRule.boundaries.max` 4, `So5SeasonBonusRule.boundaries.min` 4, `So5AgeRule.age`, `So5ScarcityRule.rarities` (Super Rare lobbies also take Unique), `So5EntryItemRule.entryItem.quantity` (Arena: 75 / 150 / 200 Essence).
+- U23 and Veterans Arena rooms are **11★**, not 16★. Age is counted as of February 1, 2027.
+- Closed Arena rooms have UUID suffixes (`nba_limited_arena_75-<uuid>`): cut the slug at the first `-`.
+- `config.marketFeeRateBasisPoints` 500; `sealingConfig`: 1 unseal per 14 days.
+- `so5Fixture.anyGames` = NBA games in a Game Week; `featuredSo5Fixtures(first: N)` lists closed ones; `playerGameScores(last: 15)` has score and past `projectedScore`.
+- `nextClassicFixtureProjectedScore` is a **one-game** number, also in 2-game weeks (226 players: ratio to L10 0.94 with 1 game, 0.96 with 2).
+- L5 leaves out games not played. The Clippers slug is `la-clippers`. Craft odds need a signed-in user.
+
+## Model calibration (890 player games and 14 closed Game Weeks, 2026-12-23)
+Numbers live in `src/calculators/modelTuning.ts`.
+- Spread of one game: sd = 7.5 + 0.115 x projection. 82-83% of real scores fall in the 80% band.
+- Average miss: our blend 8.31, Sorare's projection 8.29.
+- Best of 2 games is really 1.17x-1.42x one game. Teammate correlation -0.006.
+- Reward line forecast: last Game Week alone misses 9.0%; mean of 8 weeks, adjusted 1% per NBA game, misses 5.2%.
+- Not measured yet: injury play chance, back-to-back, blowout, star-out boost, best of 3 or 4.
+
+## Balances and card counts (live, 2026-12-23)
+- `CurrentUser.inGameCurrencyBalances`: exact XP per rarity (`LIMITED_XP`...), `COMMON_GEM`, clues. A query for one currency has no name in the answer, only in the cache key.
+- `user.cardCounts(sport: NBA)` is public: cards per rarity.
+- `openedSo5Lineups` is empty without a login (98 cards of 7 active managers) but costs 31 of 70 complexity per card.
+- `/nba/series/play/arcade` is a 404; Arcade is `/nba/series/play`.
+- ESPN answers 403 to headless browsers.
+
+- **Game Week in competition names** (checked live 2026-12-23): every leaderboard slug starts with its Game Week's slug, e.g. `nba-25-28-dec-2026-nba_limited_in_season_champion` (GW 20: 26 of 26, GW 19: 203 of 203). One NBA Game Week is `opened` at a time, while the one before it can be `started`. `so5Leaderboards` can only be selected on one `so5Fixture(slug)`, not in the `so5Fixtures` list.

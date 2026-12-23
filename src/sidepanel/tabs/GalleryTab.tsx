@@ -45,6 +45,7 @@ import {
   RARITY_META,
   SORARE_NBA_CARD_URL,
 } from "../../shared/constants";
+import { QUEST_LABEL } from "../../shared/seasonData";
 import type {
   CardTag,
   Currency,
@@ -494,10 +495,10 @@ export function GalleryTab({
 
   if (!gallery && !isLoading) {
     return (
-      <div className="rounded-2xl border border-white/8 bg-[#111726] p-6 text-center">
+      <div className="rounded-2xl border border-white/8 bg-card p-6 text-center">
         <Layers className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
         <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
-          My Gallery &amp; Sell Advisor ({rarityMeta.label})
+          My Gallery &amp; Sell Advisor ({pool === "common" ? "Set" : rarityMeta.label})
         </h2>
         <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
           Inspect your owned cards by Star tier, L10, L5, lowest live floor ask,
@@ -529,22 +530,22 @@ export function GalleryTab({
       />
       {/* Portfolio & Wallet Liquidity Overview */}
       <div id="sec-g-value" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             {poolMode === "pro" ? `${rarityMeta.label} Cards` : "Common / Set"}
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-base font-semibold text-slate-100">
               {portfolioStats.totalCards}
             </span>
-            <span className="text-[10px] text-emerald-300">
+            <span className="text-[11px] text-emerald-300">
               {portfolioStats.firstOwnerCount} 1ST
             </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Floor Value ({portfolioStats.pricedCount}/{portfolioStats.totalCards})
           </div>
           <div className="mt-1 text-base font-semibold text-amber-300">
@@ -554,8 +555,8 @@ export function GalleryTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
             <Wallet className="h-3 w-3 text-emerald-400" />
             Live Wallet
           </div>
@@ -572,21 +573,21 @@ export function GalleryTab({
                   `${walletBalance.ethAmount} ETH`}
               </>
             ) : (
-              <span className="text-[10px] text-slate-400">
+              <span className="text-[11px] text-slate-400">
                 Open sorare.com to sync
               </span>
             )}
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Safe to Sell (Unlocked)
           </div>
           <div className="mt-1 text-xs font-semibold text-sky-300">
             {Math.max(0, portfolioStats.totalCards - portfolioStats.lockedCount)}{" "}
             available{" "}
-            <span className="text-[10px] text-slate-400">
+            <span className="text-[11px] text-slate-400">
               ({portfolioStats.lockedCount} locked)
             </span>
           </div>
@@ -595,12 +596,12 @@ export function GalleryTab({
 
       {/* Best Liquidity Candidates Banner */}
       {poolMode === "pro" && portfolioStats.bestToSell.length > 0 && (
-        <div className="rounded-2xl border border-white/8 bg-[#111726] p-2.5 text-[11px]">
+        <div className="rounded-2xl border border-white/8 bg-card p-2.5 text-[11px]">
           <div className="mb-1 flex items-center justify-between">
             <span className="font-semibold text-emerald-300">
               Fastest Liquidity (Sell Unlocked Cards for Cash / Quests)
             </span>
-            <span className="text-[10px] text-slate-400">
+            <span className="text-[11px] text-slate-400">
               Sorted by floor ask -3% undercut
             </span>
           </div>
@@ -614,9 +615,9 @@ export function GalleryTab({
                   onClick={() =>
                     void openInActiveTab(`${SORARE_NBA_CARD_URL}/${c.slug}`)
                   }
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-[#0b101b] px-2 py-1 text-left hover:border-emerald-400/40"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-inset px-2 py-1 text-left hover:border-emerald-400/40"
                 >
-                  <span className="truncate font-medium text-slate-200">
+                  <span className="truncate font-medium text-slate-200" title={c.playerName}>
                     {c.playerName}
                   </span>
                   <span className="shrink-0 font-semibold text-emerald-300">
@@ -650,16 +651,17 @@ export function GalleryTab({
       </div>
 
       {/* Pool, Actions, Filters & Sorting */}
-      <div id="sec-g-filters" className="space-y-2 rounded-2xl border border-white/8 bg-[#111726] p-3">
+      <div id="sec-g-filters" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           {pool === undefined ? (
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-[#0b101b] p-0.5 text-[11px]">
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-inset p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setPoolMode("pro")}
+              aria-pressed={poolMode === "pro"}
               className={`rounded-lg px-2.5 py-1 font-medium transition ${
                 poolMode === "pro"
-                  ? "bg-amber-400/20 text-amber-200"
+                  ? "bg-sky-500/20 text-sky-100"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -668,9 +670,10 @@ export function GalleryTab({
             <button
               type="button"
               onClick={() => setPoolMode("common")}
+              aria-pressed={poolMode === "common"}
               className={`rounded-lg px-2.5 py-1 font-medium transition ${
                 poolMode === "common"
-                  ? "bg-emerald-400/20 text-emerald-200"
+                  ? "bg-sky-500/20 text-sky-100"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -703,7 +706,7 @@ export function GalleryTab({
               type="button"
               onClick={handleExportCsv}
               disabled={filteredAndSorted.length === 0}
-              className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b101b] px-2 py-1 text-[11px] text-slate-300 hover:border-white/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-inset px-2 py-1 text-[11px] text-slate-300 hover:border-white/25 disabled:opacity-50"
               title="Export gallery to CSV"
             >
               <Download className="h-3 w-3" />
@@ -713,7 +716,7 @@ export function GalleryTab({
               type="button"
               disabled={isLoading}
               onClick={onRefreshGallery}
-              className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b101b] p-1.5 text-slate-300 hover:border-amber-400/40 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-inset p-1.5 text-slate-300 hover:border-amber-400/40 disabled:opacity-50"
               title="Refresh gallery from Sorare"
               aria-label="Refresh gallery"
             >
@@ -729,13 +732,13 @@ export function GalleryTab({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter player, team, edition..."
             aria-label="Filter gallery cards"
-            className="min-w-[120px] flex-1 rounded-xl border border-white/8 bg-[#0b101b] px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
+            className="min-w-[120px] flex-1 rounded-xl border border-white/8 bg-inset px-2.5 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-400"
           />
           <select
             value={sortBy}
             aria-label="Sort gallery by"
             onChange={(e) => setSortBy(e.target.value as GallerySortBy)}
-            className="rounded-xl border border-white/8 bg-[#0b101b] px-2 py-1 text-[10px] font-medium text-amber-200 focus:border-amber-400/60 focus:outline-none"
+            className="rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] font-medium text-amber-200 focus:border-sky-400"
           >
             <option value="stars_desc">Sort: Stars (★ High → Low)</option>
             <option value="l10_desc">Sort: L10 Avg (High → Low)</option>
@@ -749,14 +752,15 @@ export function GalleryTab({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <button
             type="button"
             onClick={() => setFormFilter((v) => (v === "hot" ? "all" : "hot"))}
+            aria-pressed={formFilter === "hot"}
             className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
               formFilter === "hot"
-                ? "border-amber-400/50 bg-amber-400/20 text-amber-200"
-                : "border-white/8 bg-[#0b101b] text-slate-300"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-300"
             }`}
           >
             <Flame className="h-2.5 w-2.5 text-amber-400" />
@@ -765,10 +769,11 @@ export function GalleryTab({
           <button
             type="button"
             onClick={() => setFormFilter((v) => (v === "cold" ? "all" : "cold"))}
+            aria-pressed={formFilter === "cold"}
             className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
               formFilter === "cold"
-                ? "border-rose-400/50 bg-rose-500/20 text-rose-200"
-                : "border-white/8 bg-[#0b101b] text-slate-300"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-300"
             }`}
           >
             <Snowflake className="h-2.5 w-2.5 text-sky-300" />
@@ -777,10 +782,11 @@ export function GalleryTab({
           <button
             type="button"
             onClick={() => setFormFilter((v) => (v === "proj" ? "all" : "proj"))}
+            aria-pressed={formFilter === "proj"}
             className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
               formFilter === "proj"
-                ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                : "border-white/8 bg-[#0b101b] text-slate-300"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-300"
             }`}
           >
             <Target className="h-2.5 w-2.5 text-emerald-300" />
@@ -789,10 +795,11 @@ export function GalleryTab({
           <button
             type="button"
             onClick={() => setFormFilter((v) => (v === "shift" ? "all" : "shift"))}
+            aria-pressed={formFilter === "shift"}
             className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
               formFilter === "shift"
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
-                : "border-white/8 bg-[#0b101b] text-slate-300"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-300"
             }`}
           >
             <TrendingUp className="h-2.5 w-2.5 text-sky-300" />
@@ -802,10 +809,11 @@ export function GalleryTab({
           <button
             type="button"
             onClick={() => setFormFilter((v) => (v === "seal" ? "all" : "seal"))}
+            aria-pressed={formFilter === "seal"}
             className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
               formFilter === "seal"
-                ? "border-violet-400/50 bg-violet-500/20 text-violet-200"
-                : "border-white/8 bg-[#0b101b] text-slate-300"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-300"
             }`}
           >
             <ShieldCheck className="h-2.5 w-2.5 text-violet-300" />
@@ -815,10 +823,11 @@ export function GalleryTab({
           <button
             type="button"
             onClick={() => setInSeasonOnly((v) => !v)}
+            aria-pressed={inSeasonOnly}
             className={`rounded-lg border px-2 py-0.5 font-medium transition ${
               inSeasonOnly
-                ? "border-sky-400/50 bg-sky-500/15 text-sky-200"
-                : "border-white/8 bg-[#0b101b] text-slate-400"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-400"
             }`}
           >
             26-27 Only
@@ -826,10 +835,11 @@ export function GalleryTab({
           <button
             type="button"
             onClick={() => setFirstOwnerOnly((v) => !v)}
+            aria-pressed={firstOwnerOnly}
             className={`rounded-lg border px-2 py-0.5 font-medium transition ${
               firstOwnerOnly
-                ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
-                : "border-white/8 bg-[#0b101b] text-slate-400"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-400"
             }`}
           >
             1ST-Owner Only
@@ -843,7 +853,7 @@ export function GalleryTab({
                 className={`rounded-lg border px-2 py-0.5 font-medium transition ${
                   tagFilter === t
                     ? CARD_TAG_META[t].activeClass
-                    : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                    : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
                 }`}
               >
                 {CARD_TAG_META[t].label} ({tagCounts[t]})
@@ -852,20 +862,21 @@ export function GalleryTab({
           <button
             type="button"
             onClick={() => setUnlockedOnly((v) => !v)}
+            aria-pressed={unlockedOnly}
             className={`rounded-lg border px-2 py-0.5 font-medium transition ${
               unlockedOnly
-                ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                : "border-white/8 bg-[#0b101b] text-slate-400"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-400"
             }`}
           >
             Unlocked Only
           </button>
-          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/8 bg-[#0b101b] px-2 py-0.5 font-medium text-slate-300">
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/8 bg-inset px-2 py-0.5 font-medium text-slate-300">
             <input
               type="checkbox"
               checked={hideSealed}
               onChange={(e) => toggleHideSealed(e.target.checked)}
-              className="h-3 w-3 accent-violet-400"
+              className="h-3 w-3 accent-sky-400"
             />
             Hide sealed ({sealedCount})
           </label>
@@ -883,7 +894,7 @@ export function GalleryTab({
           candidates={gallery.cards.filter((c) => !c.sealed && isSealCandidate(c, vaultContext(c)))}
         />
         {unsealResealOpps.length > 0 && (
-          <div className="rounded-2xl border border-violet-400/25 bg-[#111726] p-2.5 text-[11px]">
+          <div className="rounded-2xl border border-violet-400/25 bg-card p-2.5 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-violet-200">
                 Vault Unseal &amp; Reseal Profit Detector
@@ -892,37 +903,37 @@ export function GalleryTab({
                 {unsealResealOpps.filter((o) => o.netSpGain > 0).length} SP gain
               </span>
             </div>
-            <p className="mt-0.5 text-[10px] text-slate-400">
+            <p className="mt-0.5 text-[11px] text-slate-400">
               Tracks local baseline SP snapshots against live sealableFor SP while respecting Sorare&apos;s 14-day cooldown (max 1 unseal / 14d per scarcity).
             </p>
             <div className="mt-1.5 space-y-1">
               {unsealResealOpps.slice(0, 5).map((opp) => (
                 <div
                   key={opp.cardSlug}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1 text-[10.5px]"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-inset px-2 py-1 text-[11px]"
                 >
                   <div className="min-w-0">
                     <div className="truncate font-semibold text-slate-100">
                       {opp.playerName}{" "}
-                      <span className="text-[9.5px] font-normal text-slate-400">
+                      <span className="text-[11px] font-normal text-slate-400">
                         ({opp.rarity.replace("_", " ")})
                       </span>
                     </div>
-                    <div className="truncate text-[9.5px] text-slate-400">
+                    <div className="truncate text-[11px] text-slate-400">
                       {opp.baselineSp} SP -&gt; {opp.liveSp} SP
                     </div>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
                     {opp.status === "PROFIT_READY" ? (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
                         +{opp.netSpGain} SP · Ready
                       </span>
                     ) : opp.status === "PROFIT_COOLDOWN" ? (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-bold text-amber-200">
                         +{opp.netSpGain} SP · {opp.cooldownDaysLeft}d CD
                       </span>
                     ) : (
-                      <span className="text-[10px] text-slate-400">
+                      <span className="text-[11px] text-slate-400">
                         {opp.netSpGain >= 0 ? `+${opp.netSpGain}` : opp.netSpGain} SP
                       </span>
                     )}
@@ -938,12 +949,12 @@ export function GalleryTab({
 
       {/* Vault vs. Sell ROI Summary Banner */}
       {formFilter === "seal" && poolMode === "pro" && (
-        <div className="rounded-2xl border border-white/8 jam-attn-seal bg-[#111726] px-3 py-2 text-[11px]">
+        <div className="rounded-2xl border border-white/8 jam-attn-seal bg-card px-3 py-2 text-[11px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-violet-200">
               Vault vs. Sell ROI Advisor
             </span>
-            <span className="tabular-nums text-[10px] text-slate-300">
+            <span className="tabular-nums text-[11px] text-slate-300">
               <strong className="text-violet-300">
                 +{vaultSummary.totalVaultPoints} VP
               </strong>{" "}
@@ -1027,7 +1038,7 @@ export function GalleryTab({
               portraitBadge={
                 poolMode === "pro" && cardTags[c.slug] ? (
                   <span
-                    className={`pointer-events-none absolute -bottom-1.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-[1px] text-[7.5px] font-extrabold uppercase leading-none tracking-wider shadow-md ring-2 ring-[#0b101b] ${CARD_TAG_META[cardTags[c.slug]].portraitClass}`}
+                    className={`pointer-events-none absolute -bottom-1.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-[1px] text-[11px] font-extrabold uppercase leading-none tracking-wider shadow-md ring-2 ring-inset ${CARD_TAG_META[cardTags[c.slug]].portraitClass}`}
                   >
                     {CARD_TAG_META[cardTags[c.slug]].label}
                   </span>
@@ -1037,7 +1048,7 @@ export function GalleryTab({
                 <div className="flex flex-wrap items-center gap-1">
                   {isInactiveThisSeason(c) && (
                     <span
-                      className="rounded border border-slate-500/50 bg-slate-600/30 px-1 text-[9px] font-bold text-slate-300"
+                      className="rounded border border-slate-500/50 bg-slate-600/30 px-1 text-[11px] font-bold text-slate-300"
                       title="No NBA games this season: L10 / L5 are from last season, so he is left out of lineup suggestions."
                     >
                       No games this season
@@ -1045,32 +1056,32 @@ export function GalleryTab({
                   )}
                   {depressedTier && (
                     <span
-                      className="rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[9px] font-bold text-amber-200"
+                      className="rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[11px] font-bold text-amber-200"
                       title="Sorare temporarily drops injured players' live tier and Set scrap payout (e.g. 1★ / 5E) until they return. Hold duplicates until healthy."
                     >
                       Temp {depressedTier.liveStars}★ (norm ~{depressedTier.healthyStars}★)
                     </span>
                   )}
                   {isOnFire && (
-                    <span className="inline-flex items-center gap-0.5 rounded border border-amber-400/45 bg-amber-400/20 px-1 text-[9px] font-bold text-amber-200">
+                    <span className="inline-flex items-center gap-0.5 rounded border border-amber-400/45 bg-amber-400/20 px-1 text-[11px] font-bold text-amber-200">
                       <Flame className="h-2.5 w-2.5" />
                       +{formDelta}
                     </span>
                   )}
                   {isCold && (
-                    <span className="inline-flex items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/15 px-1 text-[9px] font-bold text-rose-200">
+                    <span className="inline-flex items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/15 px-1 text-[11px] font-bold text-rose-200">
                       <Snowflake className="h-2.5 w-2.5" />
                       {formDelta}
                     </span>
                   )}
                   {projEdge !== null && projEdge >= 3.0 && (
-                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[9px] font-semibold text-emerald-200">
+                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-semibold text-emerald-200">
                       Proj +{projEdge}
                     </span>
                   )}
                   {tierShift.label && (
                     <span
-                      className={`rounded border px-1 text-[9px] font-semibold ${
+                      className={`rounded border px-1 text-[11px] font-semibold ${
                         tierShift.direction === "value_lock"
                           ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                           : "border-sky-400/40 bg-sky-500/15 text-sky-200"
@@ -1081,7 +1092,7 @@ export function GalleryTab({
                   )}
                   {showVaultBadge && (
                     <span
-                      className={`inline-flex items-center gap-0.5 rounded border px-1 text-[9px] font-semibold ${
+                      className={`inline-flex items-center gap-0.5 rounded border px-1 text-[11px] font-semibold ${
                         vaultAdvice.action === "SELL_CASH"
                           ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                           : "border-violet-400/40 bg-violet-500/15 text-violet-200"
@@ -1099,18 +1110,18 @@ export function GalleryTab({
                     </span>
                   )}
                   {c.isFirstOwner && (
-                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[9px] font-bold text-emerald-300">
+                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-300">
                       1ST
                     </span>
                   )}
                   {isRookie && (
-                    <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[9px] font-semibold text-violet-200">
-                      Draft 26&apos;
+                    <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[11px] font-semibold text-violet-200">
+                      {QUEST_LABEL.draft}
                     </span>
                   )}
                   {isLocked && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[9px] font-semibold text-sky-200"
+                      className="inline-flex items-center gap-0.5 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-200"
                       title="Currently placed in an open Sorare Pro lineup"
                     >
                       <Lock className="h-2.5 w-2.5" />
@@ -1172,10 +1183,10 @@ export function GalleryTab({
                         onClick={() =>
                           setOpenTagPickerSlug((prev) => (prev === c.slug ? null : c.slug))
                         }
-                        className={`rounded-lg border px-1.5 py-1 text-[9.5px] font-bold transition ${
+                        className={`rounded-lg border px-1.5 py-1 text-[11px] font-bold transition ${
                           cardTags[c.slug]
                             ? CARD_TAG_META[cardTags[c.slug]].activeClass
-                            : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
+                            : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
                         }`}
                         title="Choose card tag (Keep / Sell / Core / Trade)"
                         aria-label={`Tag ${c.playerName}`}
@@ -1186,9 +1197,9 @@ export function GalleryTab({
                       {openTagPickerSlug === c.slug && (
                         <div
                           role="menu"
-                          className="absolute right-0 top-full z-30 mt-1 flex min-w-[108px] flex-col gap-0.5 rounded-xl border border-white/15 bg-[#0b101b]/95 p-1.5 shadow-xl backdrop-blur-md"
+                          className="absolute right-0 top-full z-30 mt-1 flex min-w-[108px] flex-col gap-0.5 rounded-xl border border-white/15 bg-inset/95 p-1.5 shadow-xl backdrop-blur-md"
                         >
-                          <div className="px-2 pb-1 pt-0.5 text-[8.5px] font-extrabold uppercase tracking-wider text-slate-400">
+                          <div className="px-2 pb-1 pt-0.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                             Card Tag
                           </div>
                           {CARD_TAG_VALUES.map((tagVal) => {
@@ -1210,7 +1221,7 @@ export function GalleryTab({
                                   onSetCardTag(c.slug, activeTag ? null : tagVal);
                                   setOpenTagPickerSlug(null);
                                 }}
-                                className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition ${
+                                className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[11px] font-semibold transition ${
                                   activeTag
                                     ? CARD_TAG_META[tagVal].activeClass
                                     : "border-transparent text-slate-200 hover:bg-white/10 hover:text-white"
@@ -1220,7 +1231,7 @@ export function GalleryTab({
                                   <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
                                   <span>{CARD_TAG_META[tagVal].label}</span>
                                 </span>
-                                {activeTag && <span className="text-[9px]">✓</span>}
+                                {activeTag && <span className="text-[11px]">✓</span>}
                               </button>
                             );
                           })}
@@ -1232,7 +1243,7 @@ export function GalleryTab({
                                 onSetCardTag(c.slug, null);
                                 setOpenTagPickerSlug(null);
                               }}
-                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[9.5px] font-semibold text-rose-300 hover:bg-rose-500/15"
+                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[11px] font-semibold text-rose-300 hover:bg-rose-500/15"
                             >
                               Clear Tag
                             </button>
@@ -1250,7 +1261,7 @@ export function GalleryTab({
                           playerName: c.playerName,
                         })
                       }
-                      className="rounded-lg border border-white/10 bg-[#111726] p-1 text-slate-400 hover:border-sky-400/40 hover:text-sky-200"
+                      className="rounded-lg border border-white/10 bg-card p-1 text-slate-400 hover:border-sky-400/40 hover:text-sky-200"
                       title="View recent Sorare sale price history chart"
                       aria-label={`Price history for ${c.playerName}`}
                     >
@@ -1260,10 +1271,11 @@ export function GalleryTab({
                   <button
                     type="button"
                     onClick={() => toggleCompareCard(c.slug)}
+                    aria-pressed={compareSlugs.includes(c.slug)}
                     className={`rounded-lg border p-1 transition ${
                       compareSlugs.includes(c.slug)
-                        ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
-                        : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
+                        ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                        : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
                     }`}
                     title="Pin card to Head-to-Head Compare"
                     aria-label={`Compare ${c.playerName}`}
@@ -1275,7 +1287,7 @@ export function GalleryTab({
                     onClick={() =>
                       void openInActiveTab(`${SORARE_NBA_CARD_URL}/${c.slug}`)
                     }
-                    className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-amber-400/20 hover:text-amber-200"
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-amber-400/20 hover:text-amber-200"
                     title="Open this card on sorare.com to list/sell"
                   >
                     Sell

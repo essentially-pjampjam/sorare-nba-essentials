@@ -168,14 +168,14 @@ export function DuplicateAdvisorSection({
   }
 
   return (
-    <details className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
+    <details className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
       <summary className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
         <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
           <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-300" />
           <Copy className="h-3.5 w-3.5 text-amber-300" />
           {pool === "common" ? "Set Duplicate Scrap Advisor" : "Duplicate Sell Advisor"}
         </span>
-        <span className="text-[10px] text-slate-400">
+        <span className="text-[11px] text-slate-400">
           {flagged} to {pool === "pro" ? "sell" : "scrap"} • {held} hold
           {pool === "pro" && sellValue > 0
             ? ` • ~${formatMoney(sellValue, currency)} at floor`
@@ -185,7 +185,7 @@ export function DuplicateAdvisorSection({
             : ""}
         </span>
       </summary>
-      <div className="space-y-2 border-t border-white/8 bg-[#0b101b] p-3 text-[10.5px]">
+      <div className="space-y-2 border-t border-white/8 bg-inset p-3 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
           {forcedPool === undefined &&
             (["pro", "common"] as const).map((p) => (
@@ -193,11 +193,10 @@ export function DuplicateAdvisorSection({
                 key={p}
                 type="button"
                 onClick={() => setPool(p)}
-                className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+                aria-pressed={pool === p}
+                className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${
                   pool === p
-                    ? p === "pro"
-                      ? "border-sky-300/60 bg-sky-500/20 text-sky-100"
-                      : "border-set-300/60 bg-set-500/25 text-set-200"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                     : "border-white/10 text-slate-400"
                 }`}
               >
@@ -206,17 +205,16 @@ export function DuplicateAdvisorSection({
             ))}
           {(pool === "pro" || keepStrategy === "smart_default") && (
             <>
-              <span className="text-[10px] text-slate-400">Keep per player:</span>
+              <span className="text-[11px] text-slate-400">Keep per player:</span>
               {[1, 2, 3].map((n) => (
                 <button
                   key={n}
                   type="button"
                   onClick={() => setKeepN((k) => ({ ...k, [pool]: n }))}
-                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                  aria-pressed={keepN[pool] === n}
+                  className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${
                     keepN[pool] === n
-                      ? pool === "pro"
-                        ? "border-sky-300/60 bg-sky-500/20 text-sky-100"
-                        : "border-set-300/60 bg-set-500/25 text-set-200"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                       : "border-white/10 text-slate-400"
                   }`}
                 >
@@ -229,7 +227,7 @@ export function DuplicateAdvisorSection({
 
         {pool === "common" && (
           <div className="space-y-2 rounded-xl border border-set-400/20 bg-set-500/5 p-2.5">
-            <div className="flex flex-wrap items-center gap-1 text-[10px]">
+            <div className="flex flex-wrap items-center gap-1 text-[11px]">
               <span className="text-slate-400">Strategy:</span>
               {(
                 [
@@ -247,10 +245,11 @@ export function DuplicateAdvisorSection({
                   type="button"
                   title={hint}
                   onClick={() => setKeepStrategy(id)}
+                  aria-pressed={keepStrategy === id}
                   className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
                     keepStrategy === id
-                      ? "border-set-400/60 bg-set-500/25 text-set-100"
-                      : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                      : "border-white/10 bg-inset text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   {label}
@@ -258,13 +257,13 @@ export function DuplicateAdvisorSection({
               ))}
             </div>
             {keepStrategy === "smart_default" && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300">
                 <label className="inline-flex cursor-pointer items-center gap-1.5">
                   <input
                     type="checkbox"
                     checked={smartStarterKeep}
                     onChange={(e) => setSmartStarterKeep(e.target.checked)}
-                    className="accent-purple-400"
+                    className="accent-sky-400"
                   />
                   <span>Cap bench to 1 / stars to 2</span>
                 </label>
@@ -273,7 +272,7 @@ export function DuplicateAdvisorSection({
                     type="checkbox"
                     checked={countSpecialTowardKeep}
                     onChange={(e) => setCountSpecialTowardKeep(e.target.checked)}
-                    className="accent-purple-400"
+                    className="accent-sky-400"
                   />
                   <span>Count Shiny/Holo toward keep</span>
                 </label>
@@ -282,7 +281,7 @@ export function DuplicateAdvisorSection({
                     type="checkbox"
                     checked={scrapExcessShiny}
                     onChange={(e) => setScrapExcessShiny(e.target.checked)}
-                    className="accent-purple-400"
+                    className="accent-sky-400"
                   />
                   <span>Scrap 3rd+ Shiny</span>
                 </label>
@@ -290,20 +289,20 @@ export function DuplicateAdvisorSection({
             )}
 
             <label
-              className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] text-amber-200"
+              className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-amber-200"
               title="Prevents scrapping injured superstars whose live Sorare tier temporarily dropped to DNP (5E) while L10 remains star-level"
             >
               <input
                 type="checkbox"
                 checked={protectInjuredAndDepressed}
                 onChange={(e) => setProtectInjuredAndDepressed(e.target.checked)}
-                className="accent-amber-400"
+                className="accent-sky-400"
               />
               <span>Hold injured / DNP-drop stars (5E trap)</span>
             </label>
 
             {depressedGroups.length > 0 && (
-              <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-100">
+              <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-100">
                 Protected <span className="font-bold">{depressedHeldCount}</span> injured/DNP star duplicate
                 {depressedHeldCount === 1 ? "" : "s"} from 5E scrap traps (worth ~
                 <span className="font-bold">{totalHealthyRecoverableE.toLocaleString()}E</span> once Sorare
@@ -313,7 +312,7 @@ export function DuplicateAdvisorSection({
 
             {scrapPlan && scrapPlan.totalCards > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-1.5 text-[10.5px]">
+                <div className="flex items-center gap-1.5 text-[11px]">
                   <Sparkles className="h-3.5 w-3.5 text-set-300" />
                   <span className="font-semibold text-set-200">
                     {scrapHasEstimates ? "~" : ""}
@@ -333,7 +332,7 @@ export function DuplicateAdvisorSection({
                   type="button"
                   disabled={helperBusy}
                   onClick={() => void handleLaunchScrapHelper()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-set-300/50 bg-gradient-to-r from-set-500/30 to-sky-500/25 px-2.5 py-1 text-[10.5px] font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-set-300/50 bg-gradient-to-r from-set-500/30 to-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-white transition hover:brightness-110 disabled:opacity-50"
                 >
                   <Wand2 className="h-3 w-3" />
                   Auto-Select to Scrap ({scrapPlan.totalCards}, {scrapHasEstimates ? "~" : ""}
@@ -342,7 +341,7 @@ export function DuplicateAdvisorSection({
               </div>
             )}
 
-            <div className="flex items-center gap-1 text-[9.5px] text-slate-400">
+            <div className="flex items-center gap-1 text-[11px] text-slate-400">
               <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-400" />
               <span>
                 Never selects Holo/Legendary, Sealed, or In-Lineup cards, and never clicks Sorare's
@@ -351,14 +350,14 @@ export function DuplicateAdvisorSection({
             </div>
 
             {helperStatus && (
-              <div className="rounded-lg border border-set-400/30 bg-[#111726] px-2 py-1 text-[10px] text-set-200">
+              <div className="rounded-lg border border-set-400/30 bg-card px-2 py-1 text-[11px] text-set-200">
                 {helperStatus}
               </div>
             )}
           </div>
         )}
 
-        <div className="text-[10px] text-slate-400">
+        <div className="text-[11px] text-slate-400">
           {pool === "common" && keepStrategy === "keep_one_best" ? (
             <>
               Keeps only the single best copy (plus Holo / Legendary, sealed and in-lineup cards) per
@@ -392,7 +391,7 @@ export function DuplicateAdvisorSection({
             {groups.map((g) => (
               <li
                 key={`${g.rarity}:${g.playerSlug}`}
-                className={`rounded-lg border border-white/6 bg-[#111726] px-2 py-1.5 ${
+                className={`rounded-lg border border-white/6 bg-card px-2 py-1.5 ${
                   g.rarity === "common" ? "jam-attn-set" : "jam-attn-info"
                 }`}
               >
@@ -424,7 +423,7 @@ export function DuplicateAdvisorSection({
                   )}
                 </div>
                 {g.depressedTier && (
-                  <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-[1px] text-[9.5px] font-semibold text-amber-200">
+                  <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-[1px] text-[11px] font-semibold text-amber-200">
                     <span>
                       Temp {g.depressedTier.liveStars}★ ({g.depressedTier.liveEssence}E now) -&gt; norm ~
                       {g.depressedTier.healthyStars}★ (~
@@ -432,7 +431,7 @@ export function DuplicateAdvisorSection({
                     </span>
                   </div>
                 )}
-                <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px]">
+                <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px]">
                   {g.cards.map((a) => {
                     const edRank = editionRank(a.card);
                     const edColorClass =

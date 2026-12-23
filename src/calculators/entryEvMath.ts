@@ -1,20 +1,18 @@
 import type { LeaderboardRewardTier } from "../shared/types";
+import { MODEL, singleGameCv } from "./modelTuning";
 
 /**
  * Pure, field-calibrated contest EV math for Recommended Entry.
  *
- * Model: a lineup's Game Week score ~ Normal(mean, sd). Each player's score has a
- * coefficient of variation (CV) of ~0.35 (NBA fantasy box scores are noisy; best-game-of-week
- * scoring trims the downside a little). Teammates in the same lineup have a slight negative
- * correlation (-0.05) because they compete for a fixed pool of shots, usage, and rebounds.
+ * Model: a lineup's Game Week score ~ Normal(mean, sd). Player spread and teammate correlation
+ * come from modelTuning.ts.
  *
  * Probabilities of clearing the field's reward cutoff, top-20% line and podium line come
  * from the latest closed Game Week benchmarks. EV weights follow Sorare's top-heavy payout
  * curves (podium pays far more than a min-cash), so EV is not just "cash odds".
  */
 
-export const PLAYER_SCORE_CV = 0.35;
-export const SAME_TEAM_CORRELATION = -0.05;
+export const SAME_TEAM_CORRELATION = MODEL.correlation.teammates;
 /** Below this cash probability (%) a contest is not worth recommending. */
 export const MIN_VIABLE_CASH_PCT = 5;
 
@@ -39,10 +37,13 @@ export interface LineupSpreadInput {
 /** Lineup standard deviation from per-player CV plus same-team correlation. */
 export function lineupStdDev(
   players: LineupSpreadInput[],
-  cv: number = PLAYER_SCORE_CV,
+  cv?: number,
   sameTeamRho: number = SAME_TEAM_CORRELATION,
 ): number {
-  const sds = players.map((p) => Math.max(0, p.projectedScore) * cv);
+  const sds = players.map((p) => {
+    const mean = Math.max(0, p.projectedScore);
+    return mean * (cv ?? singleGameCv(mean));
+  });
   let variance = 0;
   for (let i = 0; i < players.length; i += 1) {
     variance += sds[i] * sds[i];
