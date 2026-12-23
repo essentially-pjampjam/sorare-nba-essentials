@@ -1,6 +1,7 @@
 import type {
   CardQualityTier,
   CraftChestRarity,
+  CraftDrawOdds,
   LiveCraftCard,
   LiveCraftClueBalance,
   LiveCraftClueType,
@@ -1215,6 +1216,35 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
     recordEssenceChest(entity, k, false);
   }
 
+  // 5. Odds per star tier, in the cache after "Draw and odds" was opened once.
+  let drawOdds: CraftDrawOdds | null = null;
+  for (const [k, entity] of Object.entries(ex)) {
+    if (!k.startsWith("CardShardsChest:") || normRarity(str(entity?.rarity)) !== targetRarity || !Array.isArray(entity.thresholds)) continue;
+    const table: Partial<CraftDrawOdds> = {};
+    for (const raw of entity.thresholds as unknown[]) {
+      const t = deref(raw);
+      const name = str(t?.name).toLowerCase();
+      if (name !== "standard" && name !== "full_roster" && name !== "full_key" && name !== "special_star") continue;
+      const read = (draw: Entity | null): Partial<Record<NbaGameplayTier, number>> => {
+        const odds: Partial<Record<NbaGameplayTier, number>> = {};
+        for (const p of Array.isArray(draw?.drawProbabilities) ? (draw.drawProbabilities as unknown[]) : []) {
+          const rec = deref(p);
+          const tier = normGameplayTier(str(rec?.quality));
+          if (tier) odds[tier] = (num(rec?.basisPoints) ?? 0) / 100;
+        }
+        return odds;
+      };
+      const draws = (Array.isArray(t?.draws) ? (t.draws as unknown[]) : []).map(deref);
+      const sure = draws.length > 1 ? draws.find((d) => num(d?.nbCards) === 1) ?? null : null;
+      const rest = draws.find((d) => d !== sure) ?? null;
+      const tierOddsPct = read(rest);
+      const total = Object.values(tierOddsPct).reduce((s, v) => s + v, 0);
+      if (Math.abs(total - 100) > 1) continue;
+      table[name] = { tierOddsPct, ...(sure ? { guaranteedSlotOddsPct: read(sure) } : {}) };
+    }
+    if (table.standard && table.full_roster && table.full_key && table.special_star) drawOdds = table as CraftDrawOdds;
+  }
+
   let essenceBalance: number | null = chestsByRarity[targetRarity]?.balance ?? null;
   if (essenceBalance === null && me) {
     for (const [k, val] of Object.entries(me)) {
@@ -1248,6 +1278,7 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
     promoEvent,
     promoEvents,
     chestsByRarity,
+    drawOdds,
     scannedAt: now,
   };
 }
@@ -1275,6 +1306,11 @@ export async function scanLiveCraftFromTab(
     });
     const data = res?.result as LiveCraftSnapshot | { error: string } | undefined;
     if (!data || "error" in data) return null;
+    // The odds table is only on the page after its tab was opened: keep the last one read for this rarity.
+    if (!data.drawOdds) {
+      const last = await getSavedLiveCraftSnapshot();
+      if (last?.rarity === data.rarity) data.drawOdds = last.drawOdds ?? null;
+    }
     await saveLiveCraftSnapshot(data);
     return data;
   } catch {

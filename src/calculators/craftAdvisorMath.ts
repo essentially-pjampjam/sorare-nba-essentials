@@ -5,6 +5,7 @@ import {
 } from "../shared/constants";
 import type {
   CraftClueFilter,
+  CraftDrawOdds,
   CraftDrawType,
   CraftPoolPlayer,
   LiveCraftDrawType,
@@ -242,12 +243,13 @@ export function evaluateCraftPool(
   players: CraftPoolPlayer[],
   clues: CraftClueFilter,
   collectionNeedSlugs: Set<string> = new Set(),
+  drawOdds?: CraftDrawOdds | null,
 ): CraftPoolEvaluation {
   const excludedSet = new Set(clues.excludedPlayerSlugs);
   const drawType: CraftDrawType = clues.drawType ?? "standard";
   const drawBaselinePool = players.filter((p) => drawTypeAllowsPlayer(p, drawType));
   // Sorare's published tier odds, then supply inside the tier: the same odds as the live craft board.
-  const shares = playerPullShares(drawBaselinePool, oddsDraw(drawType));
+  const shares = playerPullShares(drawBaselinePool, oddsDraw(drawType), drawOdds ?? undefined);
   const weightOf: WeightOf = (p) => shares.get(p.playerSlug) ?? 0;
   const priceOf = buildPriceEstimator(players);
 
@@ -477,6 +479,7 @@ export function evaluateCraftDrawDecisions(
     craftCostEssence?: number;
     keep5CostEssence?: number;
     refundPct?: number;
+    drawOdds?: CraftDrawOdds | null;
   } = {},
 ): CraftDrawDecisionSummary {
   const drawType = options.drawType ?? evaluation.drawType;
@@ -528,7 +531,7 @@ export function evaluateCraftDrawDecisions(
   const evLiftCents =
     baseEvCents !== null && keep5EvCents !== null ? keep5EvCents - baseEvCents : null;
   // One craft over all draw types, with bad cards returned: not just the draw on screen.
-  const craftValue = craftValueCents(evaluation.allPlayers, refundPct / 100);
+  const craftValue = craftValueCents(evaluation.allPlayers, refundPct / 100, undefined, options.drawOdds ?? undefined);
   const essenceValuePer1000Cents = craftValue === null ? null : Math.round(craftValue * (1000 / craftCostEssence));
   const clueCostCents =
     essenceValuePer1000Cents !== null

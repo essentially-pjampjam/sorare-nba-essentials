@@ -2238,6 +2238,7 @@ async function fetchGalleryForLineups(
         username: result.username,
         commonCards: result.commonCards ?? [],
         injuriesByName: result.injuriesByName,
+        scheduleByTeam: result.scheduleByTeam,
       });
       await saveAlertSnapshot({
         cards: result.cards,

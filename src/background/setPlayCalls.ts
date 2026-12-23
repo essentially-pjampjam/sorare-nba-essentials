@@ -5,10 +5,11 @@ import {
   evaluateSoloPlay,
   evaluateSquadPlay,
   gameDayStarted,
+  readToday,
   selectPlayDays,
   type PlayDay,
 } from "../calculators/playOrSkipMath";
-import type { GalleryCard, InjuryReportEntry, ProjectionSource, SetPlayCalls } from "../shared/types";
+import type { GalleryCard, InjuryReportEntry, ProjectionSource, SetPlayCalls, TeamSlateSchedule } from "../shared/types";
 import { fetchDailySlateGames, fetchExternalNbaContext, fetchPlayerSeasonStats } from "./externalDataClient";
 import { readSetBoards } from "./squadScanner";
 
@@ -18,6 +19,7 @@ interface SetCardPool {
   username: string;
   commonCards: GalleryCard[];
   injuriesByName: Record<string, InjuryReportEntry>;
+  scheduleByTeam?: Record<string, TeamSlateSchedule>;
 }
 
 /** Called after every gallery load, so the advice on Sorare's pages needs no Sorare requests of its own. */
@@ -39,13 +41,16 @@ export async function getSetPlayCalls(
   const pool = raw[SET_POOL_KEY] as SetCardPool | undefined;
   if (!pool || pool.commonCards.length === 0 || pool.username !== username.trim().toLowerCase()) return null;
 
-  const [{ board, squad }, games, stats, context] = await Promise.all([
+  const [boards, games, stats, context] = await Promise.all([
     readSetBoards(tabId),
     fetchDailySlateGames(nowMs),
     fetchPlayerSeasonStats().catch(() => ({}) as Awaited<ReturnType<typeof fetchPlayerSeasonStats>>),
     fetchExternalNbaContext().catch(() => null),
   ]);
   if (!games) return null;
+  // Yesterday's step, lives or stage say nothing about today.
+  const board = boards.board && readToday(boards.board.scannedAt, nowMs) ? boards.board : null;
+  const squad = boards.squad && readToday(boards.squad.scannedAt, nowMs) ? boards.squad : null;
 
   const { today, next } = selectPlayDays(games, nowMs);
   const setEndMs = board?.setEndDate ? Date.parse(board.setEndDate) : NaN;
@@ -65,6 +70,7 @@ export async function getSetPlayCalls(
       injuriesByName,
       gamesPerTeam: Object.fromEntries(day.teamSlugs.map((t) => [t, 1])),
       avgMinutesByName,
+      scheduleByTeam: pool.scheduleByTeam,
       excludeOut: true,
       disjointAcrossTeams: true,
       todayTeamSlugs: day.teamSlugs,
@@ -86,19 +92,24 @@ export async function getSetPlayCalls(
           todayChances: chances(today),
           nextChances: chances(usableNext),
           nextLabel,
+          gamesToday: today?.games ?? 0,
         })
       : null,
-    squad: evaluateSquadPlay({
-      squad,
-      nowMs,
-      dayStarted: gameDayStarted(games, nowMs),
-      myToday: teamsOn(today, "squad")[0] ?? null,
-      myNext: teamsOn(usableNext, "squad")[0] ?? null,
-      nextLabel,
-    }),
+    squad: squad
+      ? evaluateSquadPlay({
+          squad,
+          nowMs,
+          dayStarted: gameDayStarted(games, nowMs),
+          myToday: teamsOn(today, "squad")[0] ?? null,
+          myNext: teamsOn(usableNext, "squad")[0] ?? null,
+          nextLabel,
+          gamesToday: today?.games ?? 0,
+        })
+      : null,
+    readAt: Math.min(...[board?.scannedAt, squad?.scannedAt].filter((t): t is number => t !== undefined), nowMs),
     todayGames: today?.games ?? 0,
     nextLabel,
-    soloTargets: board ? board.soloSteps.map((s) => s.target) : [...SET_SOLO_STEP_TARGETS],
+    soloTargets: boards.board ? boards.board.soloSteps.map((s) => s.target) : [...SET_SOLO_STEP_TARGETS],
     computedAt: nowMs,
   };
 }

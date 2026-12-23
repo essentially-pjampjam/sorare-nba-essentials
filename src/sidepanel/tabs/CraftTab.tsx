@@ -249,8 +249,8 @@ export function CraftTab({
 
   const evaluation = useMemo(() => {
     if (!craftPool) return null;
-    return evaluateCraftPool(craftPool.players, clues, collectionNeedSlugs);
-  }, [clues, collectionNeedSlugs, craftPool]);
+    return evaluateCraftPool(craftPool.players, clues, collectionNeedSlugs, liveSnapshot?.drawOdds);
+  }, [clues, collectionNeedSlugs, craftPool, liveSnapshot?.drawOdds]);
 
   // By stars, like everything else on this page and on Sorare.
   const starOdds = useMemo(() => {
@@ -258,13 +258,13 @@ export function CraftTab({
       (evaluation?.candidates ?? [])
         .filter((c) => NBA_GAMEPLAY_TIER_META[resolvePlayerGameplayTier(c.player)].stars >= minStars)
         .reduce((t, c) => t + c.pullChancePct, 0);
-    const base = craftPool ? evaluateCraftPool(craftPool.players, { ...DEFAULT_CRAFT_CLUES, drawType: clues.drawType }) : null;
+    const base = craftPool ? evaluateCraftPool(craftPool.players, { ...DEFAULT_CRAFT_CLUES, drawType: clues.drawType }, undefined, liveSnapshot?.drawOdds) : null;
     const baseFour = (base?.candidates ?? [])
       .filter((c) => NBA_GAMEPLAY_TIER_META[resolvePlayerGameplayTier(c.player)].stars >= 4)
       .reduce((t, c) => t + c.pullChancePct, 0);
     const four = sum(4);
     return { five: sum(5), four, fourDelta: Math.round((four - baseFour) * 10) / 10 };
-  }, [clues.drawType, craftPool, evaluation]);
+  }, [clues.drawType, craftPool, evaluation, liveSnapshot?.drawOdds]);
 
   const drawDecisions = useMemo(() => {
     if (!evaluation) return null;
@@ -283,6 +283,7 @@ export function CraftTab({
           : undefined;
     return evaluateCraftDrawDecisions(evaluation, {
       drawType: activeDrawType,
+      drawOdds: liveSnapshot?.drawOdds,
       craftCostEssence: craftThreshold,
       refundPct: liveRefundPct,
     });

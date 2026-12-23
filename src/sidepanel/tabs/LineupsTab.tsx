@@ -36,6 +36,7 @@ import { editableLineups } from "../../calculators/editableLineups";
 import { dailySlateState, keepKnownSlate, liveDailyPool } from "../../calculators/dailySlateMath";
 import { DailyPlayHub } from "../components/DailyPlayHub";
 import { DailySlateNotice } from "../components/DailySlateNotice";
+import { probabilityAtLeast } from "../../calculators/entryEvMath";
 import { PlayCallNote, useSetPlayCalls } from "../components/PlayCallNote";
 import { SquadActivityCard } from "../components/SquadActivityCard";
 import { PackAdvisorCard } from "../components/PackAdvisorCard";
@@ -3557,7 +3558,9 @@ export function LineupsTab({
                   const team = squadTeam.lineup;
                   const names = team.slots.map((s) => s.evaluated.card.playerName);
                   const squadLabel = `Set Squad #${team.rank}`;
-                  const bench195 = squadTeam.contributionOdds.find((o) => o.target === 195);
+                  // Your stage's share per counting team; 195 (stage 2) until the Squad page was read today.
+                  const perTeam = playCalls?.squad?.perTeam ?? 195;
+                  const perTeamPct = Math.round(probabilityAtLeast(squadTeam.projectedTotal, squadTeam.stdDev, perTeam));
                   return (
                     <div
                       key={team.rank}
@@ -3727,8 +3730,8 @@ export function LineupsTab({
                           <div className="font-bold text-slate-100">{squadTeam.p10Floor.toFixed(0)} pts</div>
                         </div>
                         <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
-                          <div className="truncate text-slate-400">195+ Pace</div>
-                          <div className="font-bold text-emerald-300">{bench195?.hitPct ?? 0}%</div>
+                          <div className="truncate text-slate-400">{perTeam}+ Pace</div>
+                          <div className="font-bold text-emerald-300">{perTeamPct}%</div>
                         </div>
                         <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">Ceiling (p90)</div>

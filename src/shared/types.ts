@@ -364,6 +364,8 @@ export interface LiveCraftSnapshot {
   clueBalances: LiveCraftClueBalance[];
   /** Newly released or unrecognized crafting clues discovered dynamically from Apollo. */
   extraClues?: LiveCraftExtraClue[];
+  /** Live odds table; Sorare loads it when "Draw and odds" is opened in its Rules window, then it is kept. */
+  drawOdds?: CraftDrawOdds | null;
   promoEvent: LiveCraftPromoEvent | null;
   /** All active or upcoming NBA crafting promotional events auto-detected from Apollo. */
   promoEvents?: LiveCraftPromoEvent[];
@@ -566,6 +568,12 @@ export interface CraftPoolPlayer {
   floorCardSlug: string | null;
   marketUrl: string;
 }
+
+/** Sorare's odds (%) per star tier for each draw; `guaranteedSlotOddsPct` = the one sure star card. */
+export type CraftDrawOdds = Record<
+  LiveCraftDrawType,
+  { tierOddsPct: Partial<Record<NbaGameplayTier, number>>; guaranteedSlotOddsPct?: Partial<Record<NbaGameplayTier, number>> }
+>;
 
 /** Clue costs and refund share per draw, from Sorare's public `cardPullConfigs`. */
 export interface CraftRules {
@@ -1101,6 +1109,8 @@ export interface SetPlayCalls {
   todayGames: number;
   nextLabel: string | null;
   soloTargets: number[] | null;
+  /** When the older of the two boards was read from Sorare. */
+  readAt: number;
   computedAt: number;
 }
 

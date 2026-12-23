@@ -1,5 +1,5 @@
 import { LIVE_CRAFT_DRAW_CONFIGS, NBA_GAMEPLAY_TIER_META, NBA_GAMEPLAY_TIERS } from "../shared/constants";
-import type { CardQualityTier, CraftPoolPlayer, LiveCraftDrawType, NbaGameplayTier } from "../shared/types";
+import type { CardQualityTier, CraftDrawOdds, CraftPoolPlayer, LiveCraftDrawType, NbaGameplayTier } from "../shared/types";
 
 /** Sorare picks a star tier first (published odds), then a card of that tier; every crafting number starts here. */
 
@@ -50,8 +50,8 @@ export function playerSupplyWeight(player: CraftPoolPlayer): number {
 }
 
 /** Chance per tier of one random card of a draw (a guaranteed star counts for 1 of the 10 cards). */
-export function cardTierOdds(drawType: LiveCraftDrawType): Record<NbaGameplayTier, number> {
-  const cfg = LIVE_CRAFT_DRAW_CONFIGS[drawType] ?? LIVE_CRAFT_DRAW_CONFIGS.standard;
+export function cardTierOdds(drawType: LiveCraftDrawType, table: CraftDrawOdds = LIVE_CRAFT_DRAW_CONFIGS): Record<NbaGameplayTier, number> {
+  const cfg = table[drawType] ?? table.standard;
   const share = (odds: Partial<Record<NbaGameplayTier, number>>, t: NbaGameplayTier) => {
     const total = NBA_GAMEPLAY_TIERS.reduce((s, x) => s + (odds[x] ?? 0), 0);
     return total > 0 ? (odds[t] ?? 0) / total : 0;
@@ -66,8 +66,12 @@ export function cardTierOdds(drawType: LiveCraftDrawType): Record<NbaGameplayTie
 }
 
 /** Chance of each player for one random card. Tiers without players in the pool are spread over the others. */
-export function playerPullShares(players: CraftPoolPlayer[], drawType: LiveCraftDrawType): Map<string, number> {
-  const odds = cardTierOdds(drawType);
+export function playerPullShares(
+  players: CraftPoolPlayer[],
+  drawType: LiveCraftDrawType,
+  table?: CraftDrawOdds,
+): Map<string, number> {
+  const odds = cardTierOdds(drawType, table);
   const supply = new Map<NbaGameplayTier, number>();
   const rows = players.map((p) => ({ slug: p.playerSlug, tier: resolvePlayerGameplayTier(p), w: playerSupplyWeight(p) }));
   for (const r of rows) supply.set(r.tier, (supply.get(r.tier) ?? 0) + r.w);
@@ -129,11 +133,12 @@ export function craftValueCents(
   players: CraftPoolPlayer[],
   refundRatio: number,
   mix: Record<LiveCraftDrawType, number> = DEFAULT_DRAW_MIX,
+  table?: CraftDrawOdds,
 ): number | null {
   const priceOf = buildPriceEstimator(players);
   const rows: Array<{ p: number; cents: number }> = [];
   for (const draw of Object.keys(mix) as LiveCraftDrawType[]) {
-    const shares = playerPullShares(players, draw);
+    const shares = playerPullShares(players, draw, table);
     for (const pl of players) {
       const cents = priceOf(pl);
       const p = mix[draw] * (shares.get(pl.playerSlug) ?? 0);

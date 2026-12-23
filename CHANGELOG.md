@@ -11,6 +11,8 @@ Added:
 Changed:
 - One odds engine for all of Craft. The pool list used card supply only and ignored Sorare's odds per star tier.
 - Clue costs, the refund share and the draw chances come live from Sorare.
+- The odds per star tier are read from Sorare after you open "Draw and odds" in its Rules window once. Until then the built-in table is used.
+- Set Squad teams show the chance to reach your own stage's share per team instead of a fixed 195.
 - The worth of 1,000 Essence counts all four draw types and returned cards. Cards without a price use their own star tier, and "Get prices" loads one player of every tier first.
 - Solo step targets come from your board (now 150, 180, 210, 230, 260, 290).
 

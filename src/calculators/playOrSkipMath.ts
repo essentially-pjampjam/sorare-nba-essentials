@@ -50,7 +50,7 @@ export function gameDayStarted(games: DailySlateGame[], nowMs: number): boolean 
   });
 }
 
-export type PlayCallTone = "play" | "split" | "wait" | "sit_out" | "locked";
+export type PlayCallTone = "play" | "split" | "wait" | "ask" | "sit_out" | "locked";
 
 export interface PlayCall {
   tone: PlayCallTone;
@@ -60,6 +60,8 @@ export interface PlayCall {
   level: number | null;
   todayPct: number | null;
   nextPct: number | null;
+  /** Squad: points needed from each counting team. */
+  perTeam?: number;
   /** Solo: teams to enter today; the other lives are kept. */
   enterToday?: number;
 }
@@ -70,6 +72,14 @@ const chanceOfAny = (chances: number[]): number => 1 - chances.reduce((miss, p) 
 const best = (chances: number[], n: number): number[] => [...chances].sort((a, b) => b - a).slice(0, n);
 const teams = (n: number): string => `${n} team${n === 1 ? "" : "s"}`;
 const lives = (n: number): string => `${n} ${n === 1 ? "life" : "lives"}`;
+
+const noTeamReason = (gamesToday: number | undefined): string =>
+  gamesToday === 0 ? "No NBA games left today." : "No full team from your cards plays today.";
+
+/** True for a reading taken since the current game day began (07:00 UTC). Older ones say nothing about today. */
+export function readToday(scannedAt: number, nowMs: number): boolean {
+  return scannedAt >= nextDailyResetMs(nowMs) - DAY_MS;
+}
 
 /** The Solo step being played: the first one that is not finished. */
 export function currentSoloStep(board: SetBoardSnapshot | null): SetBoardStep | null {
@@ -90,6 +100,8 @@ export function evaluateSoloPlay(args: {
   todayChances: number[];
   nextChances: number[];
   nextLabel: string | null;
+  /** NBA games left today; 0 = a day without games, not a weak gallery. */
+  gamesToday?: number;
 }): PlayCall {
   const livesLeft = Math.max(0, Math.floor(args.livesLeft));
   const today = best(args.todayChances, livesLeft);
@@ -108,7 +120,7 @@ export function evaluateSoloPlay(args: {
       ...base,
       tone: "wait",
       title: args.nextLabel ? `Nothing to enter today, next: ${args.nextLabel}` : "Nothing to enter today",
-      reasons: ["No full team from your cards plays today."],
+      reasons: [noTeamReason(args.gamesToday)],
     };
   }
 
@@ -145,7 +157,7 @@ export function evaluateSoloPlay(args: {
   const nextLabel = args.nextLabel ?? "the next game day";
   const nextLine = `${nextLabel}: ${pct(next[0])}% for your best team (today ${pct(today[0])}%).`;
   if (enter === 0) {
-    return { ...base, tone: "wait", enterToday: 0, title: `Skip today, play ${nextLabel}`, reasons: [nextLine, `Keep all ${lives(livesLeft)}: a step has no deadline of its own.`] };
+    return { ...base, tone: "wait", enterToday: 0, title: `Skip today, play ${nextLabel}`, reasons: [nextLine, `Keep all ${lives(livesLeft)} for then.`] };
   }
   if (enter < today.length) {
     return {
@@ -210,14 +222,15 @@ export function captainCall(squad: SquadSnapshot | null, nowMs: number): "play" 
 
 /** Squad: the captain's call first, then a rough chance from past stages and your own team. */
 export function evaluateSquadPlay(args: {
-  squad: SquadSnapshot | null;
+  squad: SquadSnapshot;
   nowMs: number;
   dayStarted: boolean;
   myToday: { projected: number; stdDev: number } | null;
   myNext: { projected: number; stdDev: number } | null;
   nextLabel: string | null;
+  gamesToday?: number;
 }): PlayCall {
-  const steps = [...(args.squad?.steps ?? [])].sort((a, b) => a.target - b.target);
+  const steps = [...args.squad.steps].sort((a, b) => a.target - b.target);
   const step = pickCurrentSquadStep(steps);
   const level = step ? steps.indexOf(step) + 1 : null;
   const call = captainCall(args.squad, args.nowMs);
@@ -249,7 +262,8 @@ export function evaluateSquadPlay(args: {
     todayP = at(args.myToday);
     nextP = args.myNext ? at(args.myNext) : null;
   }
-  const base = { target, level, todayPct: todayP === null ? null : pct(todayP), nextPct: nextP === null ? null : pct(nextP) };
+  const perTeam = step ? Math.round(step.target / step.minimumLineups) : undefined;
+  const base = { target, level, perTeam, todayPct: todayP === null ? null : pct(todayP), nextPct: nextP === null ? null : pct(nextP) };
   const nextLabel = args.nextLabel ?? "the next game day";
   const numbers =
     todayP === null
@@ -266,7 +280,7 @@ export function evaluateSquadPlay(args: {
         ...(numbers ? [numbers] : []),
         ...(todayP !== null && todayP >= MODEL.playOrSkip.goodSquadChance
           ? ["The numbers look good today, so it may be worth asking your captain."]
-          : ["Do not set a team, so the squad does not start the stage by accident."]),
+          : ["Leave your team out, as your captain asks."]),
       ],
     };
   }
@@ -274,10 +288,10 @@ export function evaluateSquadPlay(args: {
     return { ...base, tone: "locked", title: "Game day is running", reasons: [callLine, "Teams with a started game cannot change anymore."] };
   }
   if (!args.myToday) {
-    return { ...base, tone: "wait", title: "No Squad team today", reasons: [callLine, "No full team from your cards plays today."] };
+    return { ...base, tone: "wait", title: "No Squad team today", reasons: [callLine, noTeamReason(args.gamesToday)] };
   }
   const myLine = step
-    ? `Your best team: ${Math.round(args.myToday.projected)} points. The stage needs about ${Math.round(step.target / step.minimumLineups)} from each of the best ${step.minimumLineups}.`
+    ? `Your best team: ${Math.round(args.myToday.projected)} points. The stage needs about ${perTeam} from each of the best ${step.minimumLineups}.`
     : `Your best team: ${Math.round(args.myToday.projected)} points.`;
   if (call === "play") {
     const better = todayP !== null && nextP !== null && level !== 1 && nextP > todayP + MODEL.playOrSkip.clearGap;
@@ -296,5 +310,5 @@ export function evaluateSquadPlay(args: {
       reasons: [callLine, ...(numbers ? [numbers] : []), "A failed stage sends the squad back to level 1. Ask your captain before you set a team."],
     };
   }
-  return { ...base, tone: "play", title: "Good day to set your Squad team", reasons: [callLine, ...(numbers ? [numbers] : []), myLine] };
+  return { ...base, tone: "ask", title: "Check your captain's call first", reasons: [callLine, ...(numbers ? [numbers] : []), myLine] };
 }

@@ -5,6 +5,7 @@ const PILL_LABEL: Record<PlayCallTone, string> = {
   play: "Play today",
   split: "Play some",
   wait: "Better wait",
+  ask: "Captain?",
   sit_out: "Sit out",
   locked: "Running",
 };
@@ -13,6 +14,7 @@ const PILL_LABEL: Record<PlayCallTone, string> = {
 const TONE_CLASS: Record<PlayCallTone, string> = {
   play: "go",
   split: "go",
+  ask: "",
   wait: "hold",
   sit_out: "hold",
   locked: "",

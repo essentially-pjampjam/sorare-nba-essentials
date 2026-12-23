@@ -267,10 +267,10 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `Squad.playsCurrentMatchday` = the captain's call to play the running game day (schema text: "Only visible to the squad members"). `SquadBoard.nextMatchdayAt` tells which game day it belongs to. A game day runs 07:00 to 07:00 UTC.
 - `SquadLeaderboardEntry.points` are ranking points (1st 10, 2nd 9, ... per game day), not lineup scores. They do not affect the squad's streak.
 - `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` editable teams, `lockedLineupsCount` started teams, `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
-- Rule from Sorare's Set post (WNTR Set): 4 lives per level, all lost = back to level 1. A step has no deadline of its own.
-- Not confirmed by Sorare: what exactly happens to a stage with fewer than 3 teams (`minimumLineupsToStartStep`).
+- Rule from Sorare's Set post (WNTR Set): 4 lives per level, all lost = back to level 1. UNCONFIRMED: that unused lives stay for the next game day (the "keep N lives" advice relies on it).
+- UNCONFIRMED: what a captain's sit-out changes, and what happens to a stage with fewer than 3 teams (`minimumLineupsToStartStep`).
 - The Collection Bonus is removed for the Divination Set (Sorare blog, 2026-10-30). Edition bonuses stay.
-- `cardPullConfigs(rarity, sport)` is public: clue costs per draw and `ratioRefundedShardsBasisPoints` (2000 = 20%). `CardShardsChest.thresholds` has the draw chances (80 / 10 / 5 / 5). The odds per star tier are not in the page data; Sorare's Rules window matches the built-in table.
-- A picked card is hidden and shuffled again with the others ("Hide the cards again, shuffle and try your luck a 2nd time").
+- `cardPullConfigs(rarity, sport)` is public: clue costs per draw and `ratioRefundedShardsBasisPoints` (2000 = 20%). `CardShardsChest.thresholds` has the draw chances (80 / 10 / 5 / 5). The odds per star tier (`thresholds[].draws[].drawProbabilities`) load when "Draw and odds" is opened in the Rules window; they match the built-in table.
+- Reading of the Rules text, UNCONFIRMED: the picked card is shuffled back in with the others ("Hide the cards again, shuffle and try your luck a 2nd time").
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.

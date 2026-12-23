@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DailySlateGame, SquadSnapshot, SquadStepSnapshot } from "../shared/types";
-import { captainCall, evaluateSoloPlay, evaluateSquadPlay, gameDayStarted, selectPlayDays, squadStageChance } from "./playOrSkipMath";
+import { captainCall, evaluateSoloPlay, evaluateSquadPlay, gameDayStarted, readToday, selectPlayDays, squadStageChance } from "./playOrSkipMath";
 
 const NOW = Date.parse("2026-12-23T17:00:00Z");
 const game = (tipOffIso: string, state: DailySlateGame["state"] = "pre", home = "miami-heat"): DailySlateGame => ({
@@ -51,6 +51,9 @@ describe("evaluateSoloPlay", () => {
     expect(evaluateSoloPlay({ ...base, teamsLocked: 2, todayChances: [0.5], nextChances: [0.5] }).tone).toBe("locked");
     expect(evaluateSoloPlay({ ...base, livesLeft: 0, todayChances: [0.5], nextChances: [] }).tone).toBe("locked");
     expect(evaluateSoloPlay({ ...base, todayChances: [], nextChances: [0.5] }).tone).toBe("wait");
+    expect(evaluateSoloPlay({ ...base, todayChances: [], nextChances: [0.5], gamesToday: 0 }).reasons[0]).toBe("No NBA games left today.");
+    expect(readToday(NOW - 9 * 3_600_000, NOW)).toBe(true);
+    expect(readToday(NOW - 11 * 3_600_000, NOW)).toBe(false);
   });
 });
 
@@ -103,9 +106,10 @@ describe("evaluateSquadPlay", () => {
     expect(call.tone).toBe("wait");
   });
 
-  it("stays quiet while the stage is live and works without any Squad reading", () => {
+  it("stays quiet while the stage is live and gives no green light without a captain's call", () => {
     expect(evaluateSquadPlay({ ...base, squad: squad({ steps: [step(650, "LIVE", 200, 5)] }) }).tone).toBe("locked");
-    expect(evaluateSquadPlay({ ...base, squad: null })).toMatchObject({ tone: "play", todayPct: null });
+    // No call and no past stages: neutral, never a green light.
+    expect(evaluateSquadPlay({ ...base, squad: squad({ playsCurrentMatchday: null, steps: [] }) })).toMatchObject({ tone: "ask", todayPct: null });
   });
 });
 

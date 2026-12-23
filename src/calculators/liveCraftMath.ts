@@ -11,6 +11,7 @@ import {
   NBA_TEAM_META,
 } from "../shared/constants";
 import type {
+  CraftDrawOdds,
   CraftPoolPlayer,
   CraftRules,
   LiveCraftAnalysis,
@@ -226,9 +227,12 @@ export function computeEffectiveTierDistribution(
     selectableSlots?: number;
     /** When true, only zeroes tiers strictly above bestGameplayTier without forcing >=1 more hit. */
     capOnly?: boolean;
+    /** Live odds; the built-in table without them. */
+    table?: CraftDrawOdds;
   } = {},
 ): Record<NbaGameplayTier, number> {
-  const cfg = LIVE_CRAFT_DRAW_CONFIGS[drawType] ?? LIVE_CRAFT_DRAW_CONFIGS.standard;
+  const table: CraftDrawOdds = options.table ?? LIVE_CRAFT_DRAW_CONFIGS;
+  const cfg = table[drawType] ?? table.standard;
   const fiftyFifty = Boolean(options.fiftyFiftyActive);
   const stdProbs = {} as Record<NbaGameplayTier, number>;
   let stdSum = 0;
@@ -560,7 +564,9 @@ export function evaluateLiveCraftBoard(
   };
 
   // Board-level effective tier distribution (for display & pre_craft)
+  const table = snapshot?.drawOdds ?? undefined;
   const rawTierDist = computeEffectiveTierDistribution(drawType, {
+    table,
     fiftyFiftyActive,
     bestGameplayTier,
     selectableSlots: Math.max(1, selectableSlotCount),
@@ -574,6 +580,7 @@ export function evaluateLiveCraftBoard(
     mode === "active_draw" && bestGameplayTier && !bestTierAlreadyRevealed
       ? normalizeOverPopulated(
           computeEffectiveTierDistribution(drawType, {
+            table,
             fiftyFiftyActive,
             bestGameplayTier,
             selectableSlots: Math.max(1, selectableSlotCount),
@@ -623,6 +630,7 @@ export function evaluateLiveCraftBoard(
     poolPlayers,
     refundRatio,
     snapshot?.chestsByRarity?.[rarity]?.drawMix ?? DEFAULT_DRAW_MIX,
+    table,
   );
   const baselineEssenceValuePer1000Cents =
     craftValue === null ? null : Math.round(craftValue * (1000 / craftCostEssence));

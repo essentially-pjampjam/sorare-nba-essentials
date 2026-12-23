@@ -32,7 +32,7 @@ export function PlayCallNote({ calls, mode }: { calls: SetPlayCalls | null; mode
   if (!call) {
     return (
       <p className="text-[11px] text-slate-400">
-        Play or skip: open your Set board on Sorare once, so your step and lives can be read.
+        Play or skip: open your {mode === "squad" ? "Squad" : "Arcade"} page on Sorare today, so your {mode === "squad" ? "captain's call" : "step and lives"} can be read.
       </p>
     );
   }
@@ -70,6 +70,9 @@ export function PlayCallNote({ calls, mode }: { calls: SetPlayCalls | null; mode
         {call.reasons.map((r) => (
           <li key={r}>{r}</li>
         ))}
+        <li className="text-slate-400">
+          Read from Sorare at {new Date(calls.readAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.
+        </li>
       </ul>
     </div>
   );

@@ -1124,6 +1124,7 @@ import type {
   let callPanelOpen = false;
   let setPlayCalls: SetPlayCalls | null = null;
   let lastPlayCallAt = 0;
+  let lastPlayCallPage: string | null = null;
 
   const DRAFT_26_SLUGS = new Set<string>([
     "ebuka-okorie-20070410",
@@ -1497,8 +1498,11 @@ import type {
 
   /** Asks the background for the advice; Sorare fills its page data a moment after the route opens. */
   function requestPlayCalls(): void {
-    if (!playCallPage(window.location.pathname) || !isContextValid()) return;
-    if (Date.now() - lastPlayCallAt < 60_000) return;
+    const page = playCallPage(window.location.pathname);
+    // Sorare changes pages without a reload: each Set page brings its own data.
+    if (page !== lastPlayCallPage) lastPlayCallAt = 0;
+    lastPlayCallPage = page;
+    if (!page || !isContextValid() || Date.now() - lastPlayCallAt < 60_000) return;
     lastPlayCallAt = Date.now();
     window.setTimeout(() => {
       try {
