@@ -236,9 +236,9 @@ export function evaluateSquadPlay(args: {
   const call = captainCall(args.squad, args.nowMs);
   const callLine =
     call === "play"
-      ? "Captain's call: play today."
+      ? "Your captain asks the squad to play today."
       : call === "sit_out"
-        ? "Captain's call: sit out today."
+        ? "Your captain asks the squad to skip today."
         : "Captain's call not read yet today: open your Squad page once.";
 
   const past = steps.filter((s) => s !== step && s.totalScore > 0 && s.totalLineups >= s.minimumLineups);
@@ -274,13 +274,13 @@ export function evaluateSquadPlay(args: {
     return {
       ...base,
       tone: "sit_out",
-      title: "Sit out: your captain's call",
+      title: "Skip today: your captain asks",
       reasons: [
         callLine,
         ...(numbers ? [numbers] : []),
         ...(todayP !== null && todayP >= MODEL.playOrSkip.goodSquadChance
           ? ["The numbers look good today, so it may be worth asking your captain."]
-          : ["Leave your team out, as your captain asks."]),
+          : ["It is a request, not a lock, but the squad plays as one: leave your team out."]),
       ],
     };
   }

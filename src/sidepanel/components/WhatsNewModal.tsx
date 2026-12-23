@@ -20,7 +20,7 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.4-exp1",
+    version: "3.1.4-exp2",
     title: "v3.1.4: Play or skip, and clues that show what they add",
     items: [
       "Set Solo and Squad: should you play today or wait? Shows how many teams to enter, how many lives to keep and your captain's call.",

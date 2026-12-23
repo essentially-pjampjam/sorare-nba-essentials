@@ -865,15 +865,15 @@ describe("liveCraftMath", () => {
     const resWeak = evaluateLiveCraftBoard([], unpricedSnap);
     expect(resWeak.mode).toBe("post_pick");
     expect(resWeak.postPick?.snowglobeDetected).toBe(true);
-    expect(resWeak.postPick?.snowglobePoolCount).toBe(9);
-    expect(resWeak.postPick?.snowglobePerCardChancePct).toBe(11.1);
-    expect(resWeak.postPick?.snowglobeUpgradeChancePct).toBe(100);
+    expect(resWeak.postPick?.snowglobePoolCount).toBe(10);
+    expect(resWeak.postPick?.snowglobePerCardChancePct).toBe(10);
+    expect(resWeak.postPick?.snowglobeUpgradeChancePct).toBe(90);
     expect(resWeak.postPick?.snowglobeBestTarget?.playerName).toBe("Donovan Mitchell");
-    expect(resWeak.postPick?.snowglobeAvgL10).toBe(22.1);
+    expect(resWeak.postPick?.snowglobeAvgL10).toBe(20);
     expect(resWeak.postPick?.reshuffleVerdict).toBe("SHUFFLE");
     expect(resWeak.postPick?.primaryAction).toBe("USE_SNOWGLOBE");
 
-    // Case B: Picked strong Mikal Bridges (3* IMPACT) -> only Donovan Mitchell beats him (1/9 = 11.1%) -> Claim Mikal Bridges!
+    // Case B: Picked strong Mikal Bridges (3* IMPACT) -> only Donovan Mitchell beats him (1 of 10, his own card is back in the globe) -> Claim Mikal Bridges!
     const cardsStrongPick = cardsWeakPick.map((c, idx) => ({
       ...c,
       picked: idx === 2,
@@ -883,7 +883,7 @@ describe("liveCraftMath", () => {
       activePull: { ...unpricedSnap.activePull!, cards: cardsStrongPick },
     });
     expect(resStrong.postPick?.pickedPlayerName).toBe("Mikal Bridges");
-    expect(resStrong.postPick?.snowglobeUpgradeChancePct).toBe(11.1);
+    expect(resStrong.postPick?.snowglobeUpgradeChancePct).toBe(10);
     expect(resStrong.postPick?.reshuffleVerdict).toBe("KEEP");
     expect(resStrong.postPick?.primaryAction).toBe("CLAIM_PLAYER");
 

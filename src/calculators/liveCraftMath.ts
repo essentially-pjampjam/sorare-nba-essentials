@@ -1286,7 +1286,8 @@ export function evaluateLiveCraftBoard(
       // Collect missed cards on the eligible reshuffle board (respects 50/50 if active)
       const boardCards = cards.filter((c) => !fiftyFiftyActive || c.fiftyFiftySelected === true);
       const remainingBoardCards = boardCards.filter((c) => c.index !== pickedCard.index);
-      const poolCount = remainingBoardCards.length;
+      // Sorare: "Your card goes back into the globe, you may not get it back." So your pick is one of the cards.
+      const poolCount = remainingBoardCards.length > 0 ? boardCards.length : 0;
       const perCardChancePct = poolCount > 0 ? round1(100 / poolCount) : 0;
 
       interface ResolvedBoardTarget {
@@ -1387,8 +1388,9 @@ export function evaluateLiveCraftBoard(
 
       const upgradeCount = resolvedRemaining.filter((r) => r.betterThanPicked).length;
       const downgradeCount = resolvedRemaining.filter((r) => r.worseThanPicked).length;
-      const starPlusCount = resolvedRemaining.filter((r) => r.starCost >= 4.0).length;
-      const keyPlusCount = resolvedRemaining.filter((r) => r.starCost >= 3.0).length;
+      const globeStars = [...resolvedRemaining.map((r) => r.starCost), ...(pickedStars !== null ? [pickedStars] : [])];
+      const starPlusCount = globeStars.filter((s) => s >= 4.0).length;
+      const keyPlusCount = globeStars.filter((s) => s >= 3.0).length;
       const snowglobeUpgradeChancePct =
         poolCount > 0 ? round1((upgradeCount / poolCount) * 100) : 0;
       const snowglobeDowngradeChancePct =
@@ -1398,8 +1400,7 @@ export function evaluateLiveCraftBoard(
       const snowglobeKeyPlusChancePct =
         poolCount > 0 ? round1((keyPlusCount / poolCount) * 100) : 0;
 
-      const knownL10s = resolvedRemaining
-        .map((r) => r.l10)
+      const knownL10s = [...resolvedRemaining.map((r) => r.l10), pickedL10]
         .filter((v): v is number => v !== null && Number.isFinite(v));
       const snowglobeAvgL10 =
         knownL10s.length > 0
@@ -1407,9 +1408,7 @@ export function evaluateLiveCraftBoard(
           : null;
       const snowglobeAvgStars =
         resolvedRemaining.length > 0
-          ? round1(
-              resolvedRemaining.reduce((s, r) => s + r.starCost, 0) / resolvedRemaining.length,
-            )
+          ? round1(globeStars.reduce((s, v) => s + v, 0) / globeStars.length)
           : null;
 
       const refundEssence =
@@ -1543,7 +1542,7 @@ export function evaluateLiveCraftBoard(
         if (reshuffled) {
           primaryActionReason = `Snowglobe used (${pickedStars ?? ""}★${pickedL10 !== null ? ` · L10 ${pickedL10}` : ""}). Claim your card above the +${refundEssence}E refund floor.`;
         } else if (canReshuffle && snowglobeDetected) {
-          primaryActionReason = `Only ${Math.round(snowglobeUpgradeChancePct)}% of remaining cards beat ${pickedName}${bestTargetSummary ? ` (best ${bestTargetSummary})` : ""}. Keep the stronger pull!`;
+          primaryActionReason = `Only ${Math.round(snowglobeUpgradeChancePct)}% chance of a better card than ${pickedName}${bestTargetSummary ? ` (best ${bestTargetSummary})` : ""}. Keep the stronger pull!`;
         } else {
           primaryActionReason = `${pickedName} clears your +${refundEssence}E refund floor - claim to roster.`;
         }

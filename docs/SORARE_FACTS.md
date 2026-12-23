@@ -267,10 +267,10 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `Squad.playsCurrentMatchday` = the captain's call to play the running game day (schema text: "Only visible to the squad members"). `SquadBoard.nextMatchdayAt` tells which game day it belongs to. A game day runs 07:00 to 07:00 UTC.
 - `SquadLeaderboardEntry.points` are ranking points (1st 10, 2nd 9, ... per game day), not lineup scores. They do not affect the squad's streak.
 - `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` editable teams, `lockedLineupsCount` started teams, `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
-- Rule from Sorare's Set post (WNTR Set): 4 lives per level, all lost = back to level 1. UNCONFIRMED: that unused lives stay for the next game day (the "keep N lives" advice relies on it).
-- UNCONFIRMED: what a captain's sit-out changes, and what happens to a stage with fewer than 3 teams (`minimumLineupsToStartStep`).
+- Lives belong to the level, not to a day (Sorare's Set post, 2026-01-20: "In Set, Game Weeks are gone", 4 attempts per level, lineups "all at once, or one after the other"; lives refill on completing a level, all lost = back to level 1). So unused lives stay for a later game day. Not seen across a real night yet.
+- The captain's call is a request: Sorare's texts are "Your captain (name) requests you to Play / Skip today" (read in the page code 2026-12-24). UNCONFIRMED: whether a stage with fewer than 3 teams (`minimumLineupsToStartStep`) simply waits.
 - The Collection Bonus is removed for the Divination Set (Sorare blog, 2026-10-30). Edition bonuses stay.
 - `cardPullConfigs(rarity, sport)` is public: clue costs per draw and `ratioRefundedShardsBasisPoints` (2000 = 20%). `CardShardsChest.thresholds` has the draw chances (80 / 10 / 5 / 5). The odds per star tier (`thresholds[].draws[].drawProbabilities`) load when "Draw and odds" is opened in the Rules window; they match the built-in table.
-- Reading of the Rules text, UNCONFIRMED: the picked card is shuffled back in with the others ("Hide the cards again, shuffle and try your luck a 2nd time").
+- The picked card goes back in with the others (Sorare's own text, 2026-12-24: "Your card goes back into the globe - you may not get it back. Revealed clues are cleared (best 5 stays)."). So each card has 1 in 10, or 1 in 5 after a 50/50.
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.

@@ -23,7 +23,7 @@ describe("playCallView", () => {
   });
 
   it("labels the pill by mode and advice", () => {
-    expect(playCallPill(call({ tone: "sit_out" }), "squad")).toEqual({ text: "Squad: Sit out", tone: "hold" });
+    expect(playCallPill(call({ tone: "sit_out" }), "squad")).toEqual({ text: "Squad: Skip today", tone: "hold" });
     expect(playCallPill(call({ tone: "split" }), "solo")).toEqual({ text: "Solo: Play some", tone: "go" });
   });
 });

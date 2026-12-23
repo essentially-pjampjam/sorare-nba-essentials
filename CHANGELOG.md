@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.4-exp2
+
+Fixed:
+- Shuffle odds count your own card too: Sorare puts it back in with the others, so each card has 1 in 10 (1 in 5 after a 50/50), not 1 in 9.
+- The captain's call is shown as what it is: a request to play or skip today.
+
 ## 3.1.4-exp1
 
 Added:

@@ -608,7 +608,7 @@ export function CraftTab({
                       : `${(postPick.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`}
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    {postPick.snowglobePoolCount} left ({(postPick.snowglobePerCardChancePct ?? 0).toFixed(1)}% ea)
+                    {postPick.snowglobePoolCount} cards ({(postPick.snowglobePerCardChancePct ?? 0).toFixed(1)}% ea)
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-inset/80 px-1.5 py-1">
