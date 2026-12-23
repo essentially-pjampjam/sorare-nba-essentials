@@ -421,13 +421,13 @@ export function SettingsModal({
               aria-controls={`settings-panel-${id}`}
               aria-selected={isActive}
               onClick={() => setActiveTab(id)}
-              className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 font-semibold transition ${
+              className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-1 py-1.5 font-semibold transition ${
                 isActive
                   ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/40"
                   : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
               }`}
             >
-              <Icon className="h-3 w-3 shrink-0" />
+              <Icon className="hidden h-3 w-3 shrink-0 min-[440px]:block" />
               <span className="truncate">{label}</span>
             </button>
           );

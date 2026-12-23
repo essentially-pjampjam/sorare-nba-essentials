@@ -6,6 +6,7 @@
  * Imports only ./sorareDomParser (inlined by Rollup into a classic zero-import/zero-export IIFE).
  */
 import { setLiveGameRules, type GameRules } from "../shared/gameRules";
+import { QUEST_LABEL } from "../shared/seasonData";
 import {
   buildLiveCraftHudMetaView,
   CARD_OVERLAY_STYLES_CSS,
@@ -845,8 +846,9 @@ import type {
   }
 
   function reportContext(): void {
-    const found = detectUsername();
-    const onCraft = isCraftRoute();
+    const onNba = isNbaSorareUrl(window.location.href);
+    const found = onNba ? detectUsername() : null;
+    const onCraft = onNba && isCraftRoute();
 
     if (found) {
       currentDetected = found;
@@ -880,6 +882,8 @@ import type {
       }
     }
 
+    // Other sports' pages are never read.
+    if (!onNba) return;
     sendEssenceBalancesAndTriggerSync();
     reportCollectProgressIfChanged();
     checkPurchaseOrClaimFeedback();
@@ -3191,7 +3195,7 @@ import type {
                   DRAFT_26_SLUGS.has(slug) &&
                   !(cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug))
                 ) {
-                  tags.push("🏆 Draft 26'");
+                  tags.push(`🏆 ${QUEST_LABEL.draft}`);
                 }
               }
               const hotLabel = cardMeta?.hotLabel ?? activeBucket.hotMap[slug];

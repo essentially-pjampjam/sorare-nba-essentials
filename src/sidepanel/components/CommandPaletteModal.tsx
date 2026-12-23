@@ -21,6 +21,7 @@ import type {
   GalleryCard,
 } from "../../shared/types";
 import { openInActiveTab } from "../api";
+import { QUEST_LABEL } from "../../shared/seasonData";
 import { formatMoney } from "../utils/format";
 
 type PaletteTab = "collections" | "craft" | "lineups" | "bargains" | "gallery";
@@ -112,7 +113,7 @@ export function CommandPaletteModal({
         id: "nav-collections",
         group: "Tab",
         title: "Collections & League Quests",
-        subtitle: "Track Draft 26', Playoffs, Non-Playoffs & Team Floors",
+        subtitle: `Track ${QUEST_LABEL.draft}, Playoffs, Non-Playoffs & Team Floors`,
         onSelect: () => {
           onSwitchTab("collections");
           onClose();

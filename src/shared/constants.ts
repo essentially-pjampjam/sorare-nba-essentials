@@ -3,7 +3,7 @@ import {
   SORARE_NBA_CARD_URL,
   SORARE_NBA_MARKET_URL,
 } from "./routes";
-import { activeSeasonLabel, getActiveNbaSeasonYear } from "./seasonData";
+import { activeSeasonLabel, getActiveNbaSeasonYear, QUEST_LABEL } from "./seasonData";
 import type {
   AppTheme,
   CardQualityTier,
@@ -463,7 +463,7 @@ export const ESSENCE_EARNING_SOURCES = [
   {
     id: "league-missions",
     label: "League Collect Missions",
-    detail: "Draft 26', Playoffs, Non-Playoffs, Conf Finals, Full Team (First-Owner)",
+    detail: `${QUEST_LABEL.draft}, Playoffs, Non-Playoffs, Conf Finals, Full Team (First-Owner)`,
   },
   {
     id: "team-collections",

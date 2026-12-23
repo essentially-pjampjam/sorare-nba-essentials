@@ -39,6 +39,7 @@ import type {
 } from "../../shared/types";
 import { openInActiveTab } from "../api";
 import { PlayerCardRow } from "../components/PlayerCardRow";
+import { QUEST_LABEL } from "../../shared/seasonData";
 import { formatMoney, formatTimeLeft } from "../utils/format";
 
 interface BargainsTabProps {
@@ -336,15 +337,15 @@ export function BargainsTab({
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
-            onClick={() => addPresetRule("quest_draft_26", "Draft 26' 1ST", 200)}
+            onClick={() => addPresetRule("quest_draft_26", `${QUEST_LABEL.draft} 1ST`, 200)}
             className="rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-1 font-semibold text-amber-200 hover:bg-amber-400/25"
           >
-            + Draft 26&apos; ≤ {formatMoney(200, currency)}
+            + {QUEST_LABEL.draft} ≤ {formatMoney(200, currency)}
           </button>
           <button
             type="button"
             onClick={() =>
-              addPresetRule("quest_non_playoffs", "26' Non-Playoffs 1ST", 150)
+              addPresetRule("quest_non_playoffs", `${QUEST_LABEL.nonPlayoffsDashed} 1ST`, 150)
             }
             className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/25"
           >
@@ -353,7 +354,7 @@ export function BargainsTab({
           <button
             type="button"
             onClick={() =>
-              addPresetRule("quest_conf_finals", "26' Conf Finals 1ST", 150)
+              addPresetRule("quest_conf_finals", `${QUEST_LABEL.confFinalsShort} 1ST`, 150)
             }
             className="rounded-lg border border-violet-400/35 bg-violet-500/15 px-2 py-1 font-semibold text-violet-200 hover:bg-violet-500/25"
           >

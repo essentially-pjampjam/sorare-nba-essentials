@@ -399,6 +399,33 @@ describe("Cloudflare Worker profile verification & tag sync", () => {
       expect((await call(env, first, "GET", "/api/state")).status).toBe(401);
     });
 
+    it("does not open an account made with Sorare sign-in to a profile-code sign-in", async () => {
+      const env = makeEnv();
+      const verify = async () => {
+        const post = (path: string, body: unknown) =>
+          worker.fetch(
+            new Request(`https://worker.example${path}`, { method: "POST", body: JSON.stringify(body) }),
+            env,
+          );
+        const { challengeCode } = (await (
+          await post("/api/auth/challenge", { username: "shared-name" })
+        ).json()) as { challengeCode: string };
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async () =>
+            Response.json({ data: { user: { slug: "shared-name", profile: { status: challengeCode } } } }),
+          ),
+        );
+        return post("/api/auth/verify", { username: "shared-name", challengeCode });
+      };
+      const early = (await (await verify()).json()) as { token: string };
+      const first = await signIn(env, "User:1", "shared-name");
+      await call(env, first, "PUT", "/api/state", { tags });
+      expect((await verify()).status).toBe(409);
+      expect((await call(env, early.token, "GET", "/api/state")).status).toBe(401);
+      expect(await readTags(env, first)).toEqual(tags);
+    });
+
     it("deletes everything stored for the account and nothing of others", async () => {
       const env = makeEnv();
       const a = await signIn(env, "User:1", "aaa");

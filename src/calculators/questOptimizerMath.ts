@@ -6,7 +6,7 @@ import {
   NBA_26_PLAYOFF_TEAMS,
   SORARE_NBA_MARKET_URL,
 } from "../shared/constants";
-import { QUEST_LADDERS, type QuestStep } from "../shared/seasonData";
+import { QUEST_LABEL, QUEST_LADDERS, type QuestStep } from "../shared/seasonData";
 import type {
   BargainListing,
   CollectionAnalysis,
@@ -64,18 +64,18 @@ function classifyPlayerQuests(
 
   if (NBA_26_DRAFT_TOP_30_SLUGS.has(playerSlug)) {
     ids.push("draft-26");
-    labels.push("Draft 26'");
+    labels.push(QUEST_LABEL.draft);
   }
   if (teamSlug) {
     if (NBA_26_CONF_FINALS_TEAMS.has(teamSlug)) {
       ids.push("conf-finals-26");
-      labels.push("26' Conf Finals");
+      labels.push(QUEST_LABEL.confFinalsShort);
     } else if (NBA_26_PLAYOFF_TEAMS.has(teamSlug)) {
       ids.push("playoffs-26");
-      labels.push("26' Playoffs");
+      labels.push(QUEST_LABEL.playoffs);
     } else {
       ids.push("non-playoffs-26");
-      labels.push("26' Non Playoffs");
+      labels.push(QUEST_LABEL.nonPlayoffs);
     }
   }
   if (closestFullTeamSlots.has(playerSlug)) {
@@ -99,15 +99,15 @@ export function classifyListingQuestLabels(
   if (!inSeasonEligible && seasonYear < activeSeason) return [];
   const labels: string[] = [];
   if (NBA_26_DRAFT_TOP_30_SLUGS.has(playerSlug)) {
-    labels.push("Draft 26'");
+    labels.push(QUEST_LABEL.draft);
   }
   if (teamSlug) {
     if (NBA_26_CONF_FINALS_TEAMS.has(teamSlug)) {
-      labels.push("26' Conf Finals");
+      labels.push(QUEST_LABEL.confFinalsShort);
     } else if (NBA_26_PLAYOFF_TEAMS.has(teamSlug)) {
-      labels.push("26' Playoffs");
+      labels.push(QUEST_LABEL.playoffs);
     } else {
-      labels.push("26' Non-Playoffs");
+      labels.push(QUEST_LABEL.nonPlayoffsDashed);
     }
   }
   return labels;

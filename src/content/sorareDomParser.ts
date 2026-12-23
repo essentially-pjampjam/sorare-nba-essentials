@@ -1,4 +1,5 @@
 import { boardKindFromSlug, findCompetitionRuleByKind } from "../shared/gameRules";
+import { QUEST_LABEL } from "../shared/seasonData";
 import type {
   CraftChestRarity,
   CurrentLineupEntry,
@@ -2514,18 +2515,18 @@ export function parseCollectQuestRowText(rawText: string): ParsedCollectModalRow
 
   let questId: ParsedCollectModalRow["questId"] | null = null;
   let label = "";
-  if (/\bdraft\s*26['’]?\b/i.test(headingWindow)) {
+  if (/\bdraft\s*\d{2}['’]?\b/i.test(headingWindow)) {
     questId = "draft-26";
-    label = "Draft 26'";
-  } else if (/\b(?:26['’]?\s*)?non[\s-]*playoffs(?:\s*teams)?\b/i.test(headingWindow)) {
+    label = QUEST_LABEL.draft;
+  } else if (/\b(?:\d{2}['’]?\s*)?non[\s-]*playoffs(?:\s*teams)?\b/i.test(headingWindow)) {
     questId = "non-playoffs-26";
-    label = "26' Non Playoffs";
-  } else if (/\b(?:26['’]?\s*)?conf(?:erence)?\s*finals\b/i.test(headingWindow)) {
+    label = QUEST_LABEL.nonPlayoffs;
+  } else if (/\b(?:\d{2}['’]?\s*)?conf(?:erence)?\s*finals\b/i.test(headingWindow)) {
     questId = "conf-finals-26";
-    label = "26' Conference Finals";
-  } else if (/\b26['’]?\s*playoffs\b/i.test(headingWindow)) {
+    label = QUEST_LABEL.confFinals;
+  } else if (/\b\d{2}['’]?\s*playoffs\b/i.test(headingWindow)) {
     questId = "playoffs-26";
-    label = "26' Playoffs";
+    label = QUEST_LABEL.playoffs;
   } else if (/\bfull\s*collection\b/i.test(headingWindow)) {
     questId = "full-collection";
     label = "Full Collection";

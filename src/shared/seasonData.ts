@@ -5,8 +5,23 @@
  *  1. Conference Finals teams, Playoff teams and draft list below (last season's results).
  *  2. League Collect missions: names, targets and Essence (Sorare > Collect).
  *  3. Run `npm run rules:check` for the competition rules, which live in gameRules.ts.
+ *  4. QUEST_SEASON below: the year Sorare prints on the League Collect quests.
  * Season labels such as "2026-27" are calculated, so they need no edit.
+ * Quest ids like "draft-26" are only internal keys (saved in users' settings): keep them.
+ * The all-time list of past champions is in wrappedMath.ts: add last season's finals there.
  */
+
+/** Year as Sorare prints it on League Collect quests, e.g. "Draft 26'". */
+export const QUEST_SEASON = "26'";
+
+export const QUEST_LABEL = {
+  draft: `Draft ${QUEST_SEASON}`,
+  nonPlayoffs: `${QUEST_SEASON} Non Playoffs`,
+  nonPlayoffsDashed: `${QUEST_SEASON} Non-Playoffs`,
+  playoffs: `${QUEST_SEASON} Playoffs`,
+  confFinals: `${QUEST_SEASON} Conference Finals`,
+  confFinalsShort: `${QUEST_SEASON} Conf Finals`,
+} as const;
 
 /**
  * Dynamically resolves the active Sorare NBA season start year (e.g. 2026 for 2026-27,
@@ -96,7 +111,7 @@ export interface LeagueEssenceMissionDef {
 export const LEAGUE_ESSENCE_MISSIONS: LeagueEssenceMissionDef[] = [
   {
     id: "draft-26",
-    name: "Draft 26'",
+    name: QUEST_LABEL.draft,
     description: "Collect first-owner cards from the top 30 of this season's draft.",
     nextStepTarget: 5,
     essenceReward: 500,
@@ -104,15 +119,15 @@ export const LEAGUE_ESSENCE_MISSIONS: LeagueEssenceMissionDef[] = [
   },
   {
     id: "non-playoffs-26",
-    name: "26' Non Playoffs",
-    description: "First-owner players from teams outside the 26' NBA Playoffs.",
+    name: QUEST_LABEL.nonPlayoffs,
+    description: `First-owner players from teams outside the ${QUEST_SEASON} NBA Playoffs.`,
     nextStepTarget: 10,
     essenceReward: 1000,
     firstOwnerOnly: true,
   },
   {
     id: "conf-finals-26",
-    name: "26' Conference Finals",
+    name: QUEST_LABEL.confFinals,
     description: "First-owner players from OKC, SAS, CLE & NYK.",
     nextStepTarget: 10,
     essenceReward: 500,
@@ -121,8 +136,8 @@ export const LEAGUE_ESSENCE_MISSIONS: LeagueEssenceMissionDef[] = [
   },
   {
     id: "playoffs-26",
-    name: "26' Playoffs",
-    description: "First-owner players from 26' Playoff teams (Conf Finals excl.).",
+    name: QUEST_LABEL.playoffs,
+    description: `First-owner players from ${QUEST_SEASON} Playoff teams (Conf Finals excl.).`,
     nextStepTarget: 12,
     essenceReward: 500,
     firstOwnerOnly: true,

@@ -625,7 +625,13 @@ function buildCardAnalytics(args: {
 
 
 /** Lineup variance is at most this times the sum of card variances (4 same-game partners at most). */
-const CEIL_MAX_VAR_FACTOR = 1 + 4 * Math.max(0, MODEL.correlation.opponents);
+const CEIL_MAX_VAR_FACTOR =
+  1 + 4 * Math.max(0, MODEL.correlation.teammates, MODEL.correlation.opponents);
+/** ... and at least this times it. Both limits keep the lineup search exact when MODEL changes. */
+const FLOOR_MIN_VAR_FACTOR = Math.max(
+  0,
+  1 + 4 * Math.min(0, MODEL.correlation.teammates, MODEL.correlation.opponents),
+);
 
 /** Same-team score correlation (NBA teammates compete for fixed shots, usage, and rebounds). */
 const TEAMMATE_RHO = MODEL.correlation.teammates;
@@ -1254,9 +1260,9 @@ export function generateTopLineups(
     options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
   const cardSigma = (ev: EvaluatedLineupCard): number =>
     Math.max(4, ev.effectiveScore * (ev.cv || singleGameCv(ev.effectiveScore)));
-  // Exact per-card linear upper bound for 5-card floor (sqrt(0.80 / 5) === 0.4)
+  // Exact per-card linear upper bound for a 5-card floor
   const cardFloorContrib = (ev: EvaluatedLineupCard): number =>
-    ev.effectiveScore - 0.4 * Z90 * cardSigma(ev);
+    ev.effectiveScore - Math.sqrt(FLOOR_MIN_VAR_FACTOR / 5) * Z90 * cardSigma(ev);
   // Per-card heuristic ranking for ceiling (sqrt(1.24 / 5) ≈ 0.498)
   const cardCeilRank = (ev: EvaluatedLineupCard): number =>
     ev.effectiveScore + 0.5 * Z90 * cardSigma(ev);
@@ -1503,7 +1509,7 @@ export function generateTopLineups(
           // slower labelling step (0.15 tie margin + 0.2 rounding).
           const best =
             strategy === "floor"
-              ? currentScoreSum - Z90 * Math.sqrt(0.8 * currentSigmaSqSum)
+              ? currentScoreSum - Z90 * Math.sqrt(FLOOR_MIN_VAR_FACTOR * currentSigmaSqSum)
               : currentScoreSum + Z90 * Math.sqrt(CEIL_MAX_VAR_FACTOR * currentSigmaSqSum);
           if (best < bestObjective - 0.35) return;
         }
@@ -1553,11 +1559,11 @@ export function generateTopLineups(
           capBonusUpper +
           0.05;
         const minVar =
-          0.8 * (currentSigmaSqSum + bottomSigmaSqSum[suffixBase + remainingNeed]);
+          FLOOR_MIN_VAR_FACTOR * (currentSigmaSqSum + bottomSigmaSqSum[suffixBase + remainingNeed]);
         const directFloorUpper = maxTotalScore - Z90 * Math.sqrt(minVar);
         if (Math.min(linearFloorUpper, directFloorUpper) <= bestObjective) return;
       } else {
-        // strategy === "ceiling": variance <= 1.24 * sum(sigma_i^2) under SAME_GAME_RHO = 0.06
+        // strategy === "ceiling": variance <= CEIL_MAX_VAR_FACTOR * sum(sigma_i^2)
         let capSigmaSqExtra = 0;
         if (capBonusUpper > 0) {
           const maxSigmaPotential = Math.max(

@@ -23,9 +23,9 @@ const RELEASE_HIGHLIGHTS: Array<{
     version: "3.1.2-exp9",
     title: "v3.1.2-exp9: Private tags, lighter on Sorare pages, tidier panel",
     items: [
-      "Your card tags are private now. Before, anyone could look up the tags of a manager who used Cloud Sync.",
-      "New in Settings > Account: Delete cloud data. It removes everything the sync server has about you.",
-      "Changing your Sorare username no longer breaks Cloud Sync sign-in.",
+      "Card tags become private with the matching server update. Until then, anyone can look up the tags of a manager who uses Cloud Sync.",
+      "New in Settings > Account: Delete cloud data (also needs the server update). It removes everything the sync server has about you.",
+      "After the server update, changing your Sorare username no longer breaks Cloud Sync sign-in.",
       "Sorare pages have less work to do: the extension reads only NBA pages, and less often on busy ones.",
       "The panel's tabs fit on one row, small text is larger, and amber is kept for warnings on the plan screen.",
     ],

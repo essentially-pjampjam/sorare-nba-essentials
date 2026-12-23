@@ -228,7 +228,9 @@ async function authenticate(
   if (!claims.uid) {
     // Signed in by profile code: the token is only good for the account it was issued to, so it
     // stops working when the account is deleted or the name moves to another Sorare account.
-    const row = await env.DB.prepare("SELECT verified_at FROM users WHERE username = ?")
+    const row = await env.DB.prepare(
+      "SELECT verified_at FROM users WHERE username = ? AND sorare_user_id IS NULL",
+    )
       .bind(claims.sub)
       .first<{ verified_at: string }>();
     return row && (claims.iat + 1) * 1000 >= Date.parse(row.verified_at) ? { sub: claims.sub } : null;
@@ -490,6 +492,14 @@ export default {
           },
           403,
         );
+      }
+
+      // A profile code proves the name, not the Sorare account behind it (names can change hands).
+      const owner = await env.DB.prepare("SELECT sorare_user_id FROM users WHERE username = ?")
+        .bind(username)
+        .first<{ sorare_user_id: string | null }>();
+      if (owner?.sorare_user_id) {
+        return json({ error: "This name uses Sign in with Sorare. Please sign in that way." }, 409);
       }
 
       const nowIso = new Date().toISOString();
