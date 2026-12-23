@@ -411,7 +411,7 @@ export function BargainsTab({
 
         {combinedAlerts.length > 0 && (
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wider text-emerald-300">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
               <span>Sniper Hits ({combinedAlerts.length})</span>
               {watchlistAlerts.length > 0 && onClearWatchlistAlerts && (
                 <button
@@ -431,11 +431,11 @@ export function BargainsTab({
                 <div className="min-w-0">
                   <div className="truncate font-semibold text-slate-100">
                     {hit.playerName}{" "}
-                    <span className="text-[9px] text-emerald-300">
+                    <span className="text-[10px] text-emerald-300">
                       ({hit.ruleLabel})
                     </span>
                   </div>
-                  <div className="text-[9px] text-slate-400">
+                  <div className="text-[10px] text-slate-400">
                     {hit.isPrimaryOffer
                       ? "1ST Instant"
                       : hit.saleType === "auction"
@@ -446,7 +446,7 @@ export function BargainsTab({
                 <button
                   type="button"
                   onClick={() => void openInActiveTab(hit.marketUrl)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[9.5px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
                 >
                   Snipe {formatMoney(hit.priceCents, currency)}
                   <ExternalLink className="h-2.5 w-2.5" />
@@ -529,7 +529,7 @@ export function BargainsTab({
           <div className="flex flex-wrap items-center gap-1.5">
             <Zap className="h-3.5 w-3.5 text-amber-300" />
             <span className="font-semibold text-amber-100">Market Credits Helper</span>
-            <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[9px] font-semibold text-emerald-200">
+            <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[10px] font-semibold text-emerald-200">
               Primary Only (1ST &amp; Auctions)
             </span>
           </div>
@@ -554,7 +554,7 @@ export function BargainsTab({
         </div>
 
         {detectedCredits.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[9.5px] text-emerald-200">
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-emerald-200">
             <span>Synced from Sorare:</span>
             {detectedCredits.slice(0, 3).map((c) => (
               <button
@@ -633,7 +633,7 @@ export function BargainsTab({
           ))}
         </div>
 
-        <div className="text-[9.5px] text-slate-400">
+        <div className="text-[10px] text-slate-400">
           Credits only discount Sorare Primary Market purchases (Auctions &amp; 1ST Instant; cannot be used on manager-to-manager Secondary sales). Bought cards carry a 14-day resale lock (45d for Welcome credits); resale profit models Sorare&apos;s 5% selling fee.
         </div>
       </div>
@@ -832,71 +832,71 @@ export function BargainsTab({
                   <div className="flex flex-wrap items-center gap-1">
                     {item.seasonGamesPlayed === 0 ? (
                       <span
-                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[9px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[10px] font-bold text-rose-200"
                         title="0 NBA games played this season (hiatus, retired, or out all year); L10 is from a prior season"
                       >
                         INACTIVE 0G
                       </span>
                     ) : item.injuryStatus === "OUT" ? (
                       <span
-                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[9px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[10px] font-bold text-rose-200"
                         title={item.injuryDetail ?? "Listed OUT on ESPN injury report"}
                       >
                         OUT
                       </span>
                     ) : item.injuryStatus === "DOUBTFUL" ? (
                       <span
-                        className="rounded border border-orange-400/45 bg-orange-500/20 px-1 text-[9px] font-bold text-orange-200"
+                        className="rounded border border-orange-400/45 bg-orange-500/20 px-1 text-[10px] font-bold text-orange-200"
                         title={item.injuryDetail ?? "Listed DOUBTFUL on ESPN injury report"}
                       >
                         DOUBTFUL
                       </span>
                     ) : item.injuryStatus === "QUESTIONABLE" || item.injuryStatus === "DAY_TO_DAY" ? (
                       <span
-                        className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[9px] font-bold text-amber-200"
+                        className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200"
                         title={item.injuryDetail ?? "Questionable / Day-to-day on ESPN injury report"}
                       >
                         GTD
                       </span>
                     ) : item.projected === 0 && (item.l5 === null || item.l5 <= 0) ? (
                       <span
-                        className="rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[9px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[10px] font-bold text-rose-200"
                         title="Projected 0 pts with no recent L5 score (likely DNP)"
                       >
                         DNP (Proj 0)
                       </span>
                     ) : null}
                     {item.isPrimaryOffer ? (
-                      <span className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1 text-[9px] font-bold text-emerald-200">
+                      <span className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-200">
                         1ST INSTANT (+20)
                       </span>
                     ) : item.isFirstOwnerEligible ? (
-                      <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[9px] font-bold text-emerald-300">
+                      <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-300">
                         1ST AUCTION (+20)
                       </span>
                     ) : null}
                     {tierShift.direction === "value_lock" && tierShift.label && (
-                      <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[9px] font-semibold text-amber-200">
+                      <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-semibold text-amber-200">
                         {tierShift.label}
                       </span>
                     )}
                     {isNeeded && (
-                      <span className="rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[9px] font-bold text-violet-200">
+                      <span className="rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[10px] font-bold text-violet-200">
                         Need
                       </span>
                     )}
                     {item.cardEditionName === "rookie" && (
-                      <span className="rounded border border-fuchsia-400/40 bg-fuchsia-500/15 px-1 text-[9px] font-semibold text-fuchsia-200">
+                      <span className="rounded border border-fuchsia-400/40 bg-fuchsia-500/15 px-1 text-[10px] font-semibold text-fuchsia-200">
                         Draft 26&apos;
                       </span>
                     )}
                     {isHot ? (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[9px] font-bold text-amber-200">
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
                         <Flame className="h-2.5 w-2.5" />
                         HOT
                       </span>
                     ) : item.inSeasonEligible ? (
-                      <span className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[9px] font-semibold text-sky-300">
+                      <span className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-semibold text-sky-300">
                         26-27
                       </span>
                     ) : null}

@@ -119,7 +119,7 @@ export function SquadActivityCard({ mySlug }: { mySlug: string | null }) {
               </li>
             ))}
           </ul>
-          <div className="mt-1 text-[9.5px] text-slate-500">
+          <div className="mt-1 text-[10px] text-slate-500">
             Scanned {new Date(snapshot?.scannedAt ?? Date.now()).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}
             {summary.membersInferred ? " • member list not loaded: open the Members page and scan again" : ""}
           </div>

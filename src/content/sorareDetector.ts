@@ -150,8 +150,6 @@ import type {
   let decoratingBusy = false;
   let redecoratePending = false;
   let clearBeforeRedecorate = false;
-  let publicGalleryTagsUser = "";
-  let publicGalleryTagsMap: Record<string, string> = {};
   let lastHref = window.location.href;
   let lastPathname = window.location.pathname;
   let observerTimer: number | null = null;
@@ -2686,33 +2684,6 @@ import type {
     }
   }
 
-  async function ensurePublicGalleryTagsForRoute(): Promise<void> {
-    const visitedUser = extractVisitedClubUsername(window.location.href);
-    if (!visitedUser) {
-      publicGalleryTagsUser = "";
-      publicGalleryTagsMap = {};
-      return;
-    }
-    if (visitedUser === publicGalleryTagsUser) return;
-    publicGalleryTagsUser = visitedUser;
-    publicGalleryTagsMap = {};
-    try {
-      const resp = (await chrome.runtime.sendMessage({
-        type: "CLOUD_FETCH_PUBLIC_TAGS",
-        username: visitedUser,
-      })) as { ok?: boolean; data?: { tags?: Record<string, string> } } | undefined;
-      if (resp?.ok && resp.data?.tags && publicGalleryTagsUser === visitedUser) {
-        publicGalleryTagsMap = resp.data.tags;
-      } else if (publicGalleryTagsUser === visitedUser) {
-        publicGalleryTagsUser = "";
-      }
-    } catch {
-      if (publicGalleryTagsUser === visitedUser) {
-        publicGalleryTagsUser = "";
-      }
-    }
-  }
-
   function detectRarityFromHrefOrRoute(cardSlug: string | null, href: string): string | null {
     const slugMatch = (cardSlug ?? href).match(
       /-\d{4}-(common|limited|rare|super_rare|unique)(?:-|$)/i,
@@ -3116,7 +3087,6 @@ import type {
     try {
       ensureCardOverlayStyles();
       injectCardDetailTagControl();
-      await ensurePublicGalleryTagsForRoute();
       const anchors = Array.from(
         document.querySelectorAll<HTMLAnchorElement>(
           'a[href*="/nba/cards/"], a[href*="/cards/"], a[href*="/nba/players/"], a[href*="card="], a[href*="player="]',
@@ -3202,12 +3172,9 @@ import type {
                   : overlayLookup);
 
               const tags: string[] = [];
-              const publicTag = cardSlug ? publicGalleryTagsMap[cardSlug] : undefined;
               const ownTag =
                 cardSlug && !isCommonCard ? overlayLookup.ownCardTags[cardSlug] : undefined;
-              if (publicTag) {
-                tags.push(`TAG: ${publicTag.toUpperCase()}`);
-              } else if (!canTagProCards && ownTag) {
+              if (!canTagProCards && ownTag) {
                 tags.push(`TAG: ${ownTag.toUpperCase()}`);
               }
               if (cardMeta?.sealed) {
@@ -3405,7 +3372,14 @@ import type {
     syncLiveCraftOverlayOnRoute();
   };
 
+  const PAGE_SCAN_MIN_GAP_MS = 700;
+  const PAGE_SCAN_IDLE_MS = 3000;
+  let lastPageScanAt = 0;
+
+  /** Reads balances and progress from the page. Only on Sorare NBA pages. */
   function reportEssenceFast(): void {
+    lastPageScanAt = Date.now();
+    if (!isNbaSorareUrl(window.location.href)) return;
     sendEssenceBalancesAndTriggerSync();
     reportCollectProgressIfChanged();
     checkPurchaseOrClaimFeedback();
@@ -3445,7 +3419,7 @@ import type {
       }
     }
     const now = Date.now();
-    if (now - lastAccountStateSyncAt >= 2000 && isNbaSorareUrl(window.location.href)) {
+    if (now - lastAccountStateSyncAt >= (isCraftRoute() ? 2000 : 5000)) {
       lastAccountStateSyncAt = now;
       try {
         chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
@@ -3479,7 +3453,8 @@ import type {
   if (typeof window.setInterval === "function") {
     window.setInterval(() => {
       if (!document.hidden) {
-        reportEssenceFast();
+        // Page changes already trigger a scan; this only covers quiet pages.
+        if (Date.now() - lastPageScanAt >= PAGE_SCAN_IDLE_MS) reportEssenceFast();
         if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
           pollLiveCraftAnalysis(false);
         }
@@ -3507,11 +3482,13 @@ import type {
 
   const observer = new MutationObserver(() => {
     syncBottomLauncherVisibility(false);
-    if (essenceObserverTimer === null) {
+    if (essenceObserverTimer === null && !document.hidden) {
+      // First change after a quiet moment is read at once; a busy page is read about once per 0.7 s.
+      const wait = Math.max(90, PAGE_SCAN_MIN_GAP_MS - (Date.now() - lastPageScanAt));
       essenceObserverTimer = window.setTimeout(() => {
         essenceObserverTimer = null;
         reportEssenceFast();
-      }, 90);
+      }, wait);
     }
     if (observerTimer !== null) return;
     observerTimer = window.setTimeout(() => {

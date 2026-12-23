@@ -2,6 +2,18 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp9 (2026-12-23)
+
+Privacy (the server part needs a Worker deploy):
+- **Private tags:** removed the public `GET /api/tags/:username` endpoint and the club-page lookup that sent visited managers' names to the Worker.
+- **Delete cloud data:** `DELETE /api/account` and a button in Settings > Account.
+- **Username changes:** accounts are matched by Sorare user id. A rename keeps the data (it broke sign-in before), and a new owner of an old name never sees the previous owner's data.
+- Worker tests run on real SQLite with the shipped schema.
+
+Changed:
+- **Page script:** scans only NBA pages, at most about once per 0.7 s on busy pages and every 3 s on quiet ones; runs on `sorare.com` only, not on subdomains.
+- **Panel:** tabs on one row, 10 px minimum text, one "Better option" box per lineup instead of two, plainer labels.
+
 ## 3.1.2-exp8 (2026-12-23)
 
 Fixed:

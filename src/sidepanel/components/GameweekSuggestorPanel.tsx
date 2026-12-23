@@ -185,7 +185,7 @@ export function GameweekSuggestorPanel({
           onClick={onToggleIncludeArena}
           className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
             includeArenaInPlan
-              ? "border-amber-400/45 bg-amber-500/15 text-amber-200"
+              ? "border-sky-400/40 bg-sky-500/15 text-sky-200"
               : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
           }`}
         >
@@ -197,7 +197,7 @@ export function GameweekSuggestorPanel({
           onClick={onToggleExcludeOut}
           className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
             excludeOut
-              ? "border-rose-400/40 bg-rose-500/15 text-rose-200"
+              ? "border-sky-400/40 bg-sky-500/15 text-sky-200"
               : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
           }`}
         >
@@ -209,7 +209,7 @@ export function GameweekSuggestorPanel({
           onClick={onToggleExcludeQuestionable}
           className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
             excludeQuestionable
-              ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+              ? "border-sky-400/40 bg-sky-500/15 text-sky-200"
               : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
           }`}
         >
@@ -263,7 +263,7 @@ export function GameweekSuggestorPanel({
           className={`rounded-xl border px-3 py-2 text-[10.5px] ${
             hasUrgentAlerts
               ? "border-rose-400/45 bg-rose-500/12 text-rose-100"
-              : "border-amber-400/40 bg-amber-500/10 text-amber-100"
+              : "border-sky-400/40 bg-sky-500/10 text-sky-100"
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -271,20 +271,20 @@ export function GameweekSuggestorPanel({
               {hasUrgentAlerts ? (
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-300" />
               ) : (
-                <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 text-sky-300" />
               )}
               <span>
-                {totalAlertCount} Submitted Lineup{totalAlertCount === 1 ? "" : "s"} Advised to Replace
+                {totalAlertCount} Submitted Lineup{totalAlertCount === 1 ? "" : "s"} could be better
               </span>
             </div>
             {replacementReport.drawerReplaceCount > 0 && (
               <button
                 type="button"
                 onClick={openAndScrollToDrawer}
-                className={`shrink-0 cursor-pointer rounded-lg border px-2 py-0.5 text-[9.5px] font-bold ${
+                className={`shrink-0 cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
                   hasUrgentAlerts
                     ? "border-rose-300/45 bg-rose-500/20 text-white hover:bg-rose-500/30"
-                    : "border-amber-300/45 bg-amber-500/20 text-white hover:bg-amber-500/30"
+                    : "border-sky-300/45 bg-sky-500/20 text-white hover:bg-sky-500/30"
                 }`}
               >
                 View {replacementReport.drawerReplaceCount} in Free Fills
@@ -298,7 +298,7 @@ export function GameweekSuggestorPanel({
                   {item.matchedSubmittedName ?? "Submitted Lineup"}:
                 </span>{" "}
                 {item.reasons[0] ?? item.headline}
-                {item.scoreDelta !== null && item.scoreDelta > 0
+                {item.scoreDelta !== null && item.scoreDelta > 0 && !(item.reasons[0] ?? item.headline).includes(" pts")
                   ? ` (+${item.scoreDelta.toFixed(1)} pts)`
                   : ""}
               </li>
@@ -338,7 +338,7 @@ export function GameweekSuggestorPanel({
             <button
               type="button"
               onClick={openAndScrollToDrawer}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-white/10"
             >
               +{drawerLongShots.length} Free Fills
               <ChevronDown className="h-3 w-3" />
@@ -356,7 +356,7 @@ export function GameweekSuggestorPanel({
                   key={p.planId}
                   type="button"
                   onClick={() => onSelectPlanId(p.planId)}
-                  className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[9.5px] font-semibold transition ${
+                  className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
                     selected
                       ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100"
                       : "border-white/10 bg-[#0b0f17]/70 text-slate-300 hover:text-white"
@@ -394,7 +394,7 @@ export function GameweekSuggestorPanel({
               )}
               {fillPct > 0 && (
                 <div
-                  className="bg-amber-400/85 transition-all"
+                  className="bg-slate-400/70 transition-all"
                   style={{ width: `${fillPct}%` }}
                   title={`${drawerCardsCount} cards in expandable Free Fills`}
                 />
@@ -407,13 +407,13 @@ export function GameweekSuggestorPanel({
         {activePlan && (
           <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[10px]">
             <div className="rounded-lg border border-white/6 bg-[#0d1320] px-1.5 py-1">
-              <div className="text-slate-400">Core ≥1 Rew</div>
+              <div className="text-slate-400">Chance of a reward</div>
               <div className="font-bold tabular-nums text-emerald-300">
                 {activePlan.atLeastOneRewardPct}%
               </div>
             </div>
             <div className="rounded-lg border border-white/6 bg-[#0d1320] px-1.5 py-1">
-              <div className="text-slate-400">Exp. Rewards</div>
+              <div className="text-slate-400">Average rewards</div>
               <div className="font-bold tabular-nums text-sky-200">
                 {activePlan.expectedRewardsCount.toFixed(2)}
                 {activePlan.totalExpectedCashUsd > 0
@@ -479,10 +479,10 @@ export function GameweekSuggestorPanel({
         <details
           ref={drawerRef}
           id="sec-longshot-fills"
-          className="cascade-section rounded-xl border border-amber-400/25 bg-[#101624]"
+          className="cascade-section rounded-xl border border-white/10 bg-[#101624]"
         >
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-[11px]">
-            <span className="font-semibold text-amber-200">
+            <span className="font-semibold text-slate-200">
               {drawerLongShots.length > 0
                 ? `Fill Remaining Players: +${drawerLongShots.length} Low-Chance Lineup${drawerLongShots.length === 1 ? "" : "s"} (${drawerCardsCount} cards)`
                 : `Unused Active Bench (${unusedCards.length} card${unusedCards.length === 1 ? "" : "s"})`}
@@ -490,16 +490,16 @@ export function GameweekSuggestorPanel({
             <div className="flex shrink-0 items-center gap-1.5">
               {replacementReport && replacementReport.drawerReplaceCount > 0 && (
                 <span
-                  className={`rounded border px-1.5 py-0.5 text-[9.5px] font-bold ${
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
                     hasUrgentAlerts
                       ? "border-rose-400/45 bg-rose-500/20 text-rose-200"
-                      : "border-amber-400/45 bg-amber-500/20 text-amber-200"
+                      : "border-sky-400/45 bg-sky-500/20 text-sky-200"
                   }`}
                 >
                   {replacementReport.drawerReplaceCount} replace alert
                 </span>
               )}
-              <span className="shrink-0 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300">
+              <span className="shrink-0 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
                 0 Energy · Free XP + upside
               </span>
             </div>
@@ -516,7 +516,7 @@ export function GameweekSuggestorPanel({
                     <button
                       type="button"
                       onClick={() => setForceCompactFills(!useCompactFills)}
-                      className="shrink-0 cursor-pointer rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 hover:text-white"
+                      className="shrink-0 cursor-pointer rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-white"
                     >
                       {useCompactFills ? "Card View" : "Compact View"}
                     </button>
@@ -557,7 +557,7 @@ export function GameweekSuggestorPanel({
                 Bench Status: {formatUnusedBenchReason(activePlan.unusedBenchReason, unusedCards.length)}
               </div>
               {unusedCards.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1 text-[9.5px] text-slate-300">
+                <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] text-slate-300">
                   {unusedCards.slice(0, 18).map((ev) => (
                     <span
                       key={ev.card.slug}

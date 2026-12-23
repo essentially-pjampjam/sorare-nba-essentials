@@ -208,7 +208,7 @@ export function StarRatingBadge({
         title={hoverTitle}
         style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
         className={`inline-flex items-center font-bold leading-none tabular-nums ${pillChrome} ${
-          variant === "card_corner" ? "text-[8.5px]" : "text-[10px]"
+          variant === "card_corner" ? "text-[10px]" : "text-[10px]"
         } ${visual.textColor} ${visual.className}`}
       >
         {label}
@@ -223,7 +223,7 @@ export function StarRatingBadge({
         title={hoverTitle}
         style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
         className={`inline-flex items-center gap-0.5 font-bold leading-none tabular-nums ${pillChrome} ${
-          variant === "card_corner" ? "text-[8.5px]" : "text-[10px]"
+          variant === "card_corner" ? "text-[10px]" : "text-[10px]"
         } ${visual.textColor} ${visual.className}`}
       >
         <span>{label}★</span>
@@ -238,7 +238,7 @@ export function StarRatingBadge({
         title={hoverTitle}
         style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
         className={`inline-flex items-center gap-1 font-bold leading-none tabular-nums ${
-          variant === "card_corner" ? "rounded bg-black/65 px-1 py-0.5 text-[8.5px]" : "text-[9.5px]"
+          variant === "card_corner" ? "rounded bg-black/65 px-1 py-0.5 text-[10px]" : "text-[10px]"
         } ${visual.textColor} ${visual.className}`}
       >
         <ConstellationCluster

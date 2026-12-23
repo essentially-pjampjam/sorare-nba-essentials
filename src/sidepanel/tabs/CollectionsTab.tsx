@@ -699,7 +699,7 @@ export function CollectionsTab({
                     style={{ width: `${g.pct}%` }}
                   />
                 </div>
-                <div className="mt-0.5 text-[9.5px] text-slate-400">
+                <div className="mt-0.5 text-[10px] text-slate-400">
                   {g.detail}
                 </div>
               </div>
@@ -722,7 +722,7 @@ export function CollectionsTab({
           <span className="inline-flex items-center gap-1.5 text-[10px] text-emerald-300">
             {questEval.syncedFromSorare && (
               <span
-                className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200"
+                className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
                 title="Exact progress synced from your open Sorare Collect modal (keeps credit for sold 1st-owner cards)"
               >
                 Synced from Collect
@@ -742,7 +742,7 @@ export function CollectionsTab({
             {questEval.bestOverallSummary}
           </div>
           {!questEval.syncedFromSorare && (
-            <div className="rounded-lg border border-white/6 bg-[#111726]/70 px-2.5 py-1 text-[9.5px] text-slate-400">
+            <div className="rounded-lg border border-white/6 bg-[#111726]/70 px-2.5 py-1 text-[10px] text-slate-400">
               Tip: sold 1st-owner cards keep counting on Sorare Collect. Open Sorare&apos;s Collect modal once on any tab to auto-sync exact quest progress.
             </div>
           )}
@@ -789,7 +789,7 @@ export function CollectionsTab({
                         <button
                           type="button"
                           onClick={() => onSwitchTab("gallery")}
-                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
                         >
                           Sell Cards
                         </button>
@@ -821,7 +821,7 @@ export function CollectionsTab({
                     key={opt.id}
                     type="button"
                     onClick={() => setQuestBuyFilter(opt.id)}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[9.5px] font-semibold transition ${
+                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
                       questBuyFilter === opt.id
                         ? "bg-emerald-500/20 text-emerald-200"
                         : "text-slate-400 hover:text-slate-200"
@@ -900,13 +900,13 @@ export function CollectionsTab({
                             {q.name}
                           </span>
                           {q.isTopOptimal && (
-                            <span className="shrink-0 rounded bg-amber-400/20 px-1 text-[9px] font-bold text-amber-300">
+                            <span className="shrink-0 rounded bg-amber-400/20 px-1 text-[10px] font-bold text-amber-300">
                               BEST
                             </span>
                           )}
                         </span>
                         <span
-                          className={`shrink-0 rounded border px-1 text-[9px] font-bold ${
+                          className={`shrink-0 rounded border px-1 text-[10px] font-bold ${
                             q.firstOwnerOnly
                               ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
                               : "border-sky-400/40 bg-sky-500/15 text-sky-300"
@@ -943,7 +943,7 @@ export function CollectionsTab({
                       </div>
                     </button>
 
-                    <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-400">
+                    <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
                       <span>
                         {q.remaining === 0
                           ? "Completed"
@@ -977,7 +977,7 @@ export function CollectionsTab({
                     {isOpen && (
                       <div className="mt-2 space-y-1 border-t border-white/8 pt-1.5">
                         {visibleBuys.length === 0 ? (
-                          <div className="flex items-center justify-between gap-2 text-[9.5px] text-slate-400">
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
                             <span>
                               {hasLoadedQuestDeals || allScannedBargains.length > 0
                                 ? "No live matches on Sorare right now (auctions only show if < 24h left). Click Refresh or check Sorare directly."
@@ -1022,7 +1022,7 @@ export function CollectionsTab({
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1">
                                   <span
-                                    className={`shrink-0 rounded px-1 text-[8.5px] font-bold ${
+                                    className={`shrink-0 rounded px-1 text-[10px] font-bold ${
                                       cand.isPrimaryOffer
                                         ? "bg-emerald-500/25 text-emerald-200"
                                         : cand.isFirstOwnerEligible
@@ -1042,13 +1042,13 @@ export function CollectionsTab({
                                     {cand.playerName}
                                   </span>
                                   {cand.saleType === "auction" && cand.endDate && (
-                                    <span className="shrink-0 text-[8.5px] font-semibold text-sky-300">
+                                    <span className="shrink-0 text-[10px] font-semibold text-sky-300">
                                       {formatTimeLeft(cand.endDate)}
                                     </span>
                                   )}
                                 </div>
                                 {cand.overlappingQuestLabels.length > 1 && (
-                                  <div className="truncate text-[8.5px] text-violet-300">
+                                  <div className="truncate text-[10px] text-violet-300">
                                     Multi: {cand.overlappingQuestLabels.join(" + ")}
                                   </div>
                                 )}
@@ -1266,7 +1266,7 @@ export function CollectionsTab({
             </div>
 
             {(allUnpricedIncompleteSlugs.length > 0 || Boolean(pricingSlug)) && (
-              <div className="mt-1.5 text-[9.5px] leading-relaxed text-slate-400">
+              <div className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
                 <strong className="text-amber-200">Rate-limit note:</strong> Public Mode (~50-120 req/min):{" "}
                 <strong className="text-emerald-300">Top 3</strong> ~4s,{" "}
                 <strong className="text-sky-300">26-27</strong> ~45s,{" "}
@@ -1302,7 +1302,7 @@ export function CollectionsTab({
                             {item.collection.name}
                           </span>
                           {seasonTag && (
-                            <span className="rounded bg-white/8 px-1 text-[9px] text-slate-300">
+                            <span className="rounded bg-white/8 px-1 text-[10px] text-slate-300">
                               {seasonTag}
                             </span>
                           )}
@@ -1483,7 +1483,7 @@ export function CollectionsTab({
                           <div className="mt-0.5 flex flex-wrap items-center gap-1 pl-5 text-[10px] text-slate-400">
                             {seasonTag && (
                               <span
-                                className={`rounded px-1 text-[9px] font-semibold ${
+                                className={`rounded px-1 text-[10px] font-semibold ${
                                   collection.inSeason
                                     ? "border border-amber-400/35 bg-amber-400/15 text-amber-200"
                                     : "bg-white/6 text-slate-400"
@@ -1511,7 +1511,7 @@ export function CollectionsTab({
                               </span>
                             )}
                             {isCraftBridge && (
-                              <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[9px] font-semibold text-emerald-300">
+                              <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-300">
                                 Craft Ready
                               </span>
                             )}
@@ -1689,14 +1689,14 @@ export function CollectionsTab({
                                             </button>
                                             {op.instantBuyCents !== null && (
                                               <span
-                                                className="rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[9px] font-bold text-amber-200"
+                                                className="rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[10px] font-bold text-amber-200"
                                                 title="Secondary market Instant Buy: counts for Team Collections, NOT First-Owner League Collect Quests."
                                               >
                                                 2ND
                                               </span>
                                             )}
                                             <span
-                                              className={`rounded border px-1 text-[9px] font-semibold ${
+                                              className={`rounded border px-1 text-[10px] font-semibold ${
                                                 collection.inSeason
                                                   ? "border-sky-400/35 bg-sky-500/15 text-sky-200"
                                                   : "border-slate-700 bg-slate-800/70 text-slate-400"
@@ -1713,7 +1713,7 @@ export function CollectionsTab({
                                             </span>
                                             {inj && inj.status !== "ACTIVE" && (
                                               <span
-                                                className={`inline-flex items-center gap-0.5 rounded border px-1 text-[9px] font-bold ${
+                                                className={`inline-flex items-center gap-0.5 rounded border px-1 text-[10px] font-bold ${
                                                   inj.status === "OUT" ||
                                                   inj.status === "DOUBTFUL"
                                                     ? "border-rose-400/45 bg-rose-500/15 text-rose-200"
@@ -1729,7 +1729,7 @@ export function CollectionsTab({
                                             )}
                                             {hasOverlap && (
                                               <span
-                                                className="inline-flex items-center gap-0.5 rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[9px] font-semibold text-violet-300"
+                                                className="inline-flex items-center gap-0.5 rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[10px] font-semibold text-violet-300"
                                                 title={`Also needed in: ${otherCollections}`}
                                               >
                                                 <Layers className="h-2.5 w-2.5" />

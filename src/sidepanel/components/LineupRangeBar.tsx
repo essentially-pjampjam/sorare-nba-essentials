@@ -97,7 +97,7 @@ export function LineupRangeBar({
         {safeP90.toFixed(0)}
       </span>
       {validCut !== null && (
-        <span className="shrink-0 text-[9.5px] text-amber-300/90" title="Leaderboard reward cut-line">
+        <span className="shrink-0 text-[10px] text-amber-300/90" title="Leaderboard reward cut-line">
           Cut {validCut.toFixed(0)}
         </span>
       )}

@@ -133,8 +133,8 @@ import {
 } from "./portfolioStore";
 import {
   clearCloudSession,
+  deleteCloudAccount,
   extractSyncablePreferences,
-  fetchPublicCloudTags,
   loadSorareOAuthAccessToken,
   loginWithSorareOAuth,
   pullCloudSyncState,
@@ -186,7 +186,6 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_COLLECT_QUESTS_FROM_CONTENT",
   "DETECTED_WALLET_FROM_CONTENT",
   "DETECTED_LINEUPS_FROM_CONTENT",
-  "CLOUD_FETCH_PUBLIC_TAGS",
   "SET_CARD_TAG_FROM_CONTENT",
   "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
   "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
@@ -3688,17 +3687,17 @@ async function handleMessage(
         const res = await pushCloudCardTags(url, msg.tags);
         return { ok: true, data: res };
       }
-      case "CLOUD_FETCH_PUBLIC_TAGS": {
-        const settings = await loadSettings();
-        // Content scripts must never override the configured worker URL (prevents SSRF).
-        const url =
-          sender && isExtensionPageSender(sender)
-            ? resolveCloudWorkerUrl(msg.workerUrl, settings.cloudSyncWorkerUrl)
-            : resolveCloudWorkerUrl(undefined, settings.cloudSyncWorkerUrl);
-        const res = await fetchPublicCloudTags(url, msg.username);
-        return { ok: true, data: res };
-      }
+      case "CLOUD_DELETE_ACCOUNT":
       case "CLOUD_LOGOUT": {
+        // A sync waiting to run would store the data again.
+        if (cloudAutoSyncTimer !== null) {
+          clearTimeout(cloudAutoSyncTimer);
+          cloudAutoSyncTimer = null;
+        }
+        if (msg.type === "CLOUD_DELETE_ACCOUNT") {
+          const settings = await loadSettings();
+          await deleteCloudAccount(resolveCloudWorkerUrl(undefined, settings.cloudSyncWorkerUrl));
+        }
         await clearCloudSession();
         sorareClient.setOAuthToken(null);
         applyQueueLimitsFromClient();

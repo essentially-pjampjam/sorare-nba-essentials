@@ -385,7 +385,7 @@ export function CraftTab({
     return (
       <div className="space-y-1">
         {matchingEvents.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
             <span className="text-slate-400">Events:</span>
             {matchingEvents.map((ev) => {
               const cd = formatCraftEventCountdown(ev, nowMs);
@@ -404,7 +404,7 @@ export function CraftTab({
           </div>
         )}
         {otherRarityHighlights.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
             <span className="text-slate-400">Other Essences:</span>
             {otherRarityHighlights.map((h) => {
               const parts = [
@@ -494,7 +494,7 @@ export function CraftTab({
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className={`rounded px-1.5 py-px text-[9px] font-bold uppercase ${
+              className={`rounded px-1.5 py-px text-[10px] font-bold uppercase ${
                 liveAnalysis.mode === "active_draw"
                   ? "bg-emerald-500/20 text-emerald-200"
                   : liveAnalysis.mode === "post_pick"
@@ -514,7 +514,7 @@ export function CraftTab({
             {liveAnalysis.activeClueLabels.map((lbl) => (
               <span
                 key={lbl}
-                className="rounded border border-amber-400/35 bg-amber-400/15 px-1.5 py-px text-[9px] font-semibold text-amber-200"
+                className="rounded border border-amber-400/35 bg-amber-400/15 px-1.5 py-px text-[10px] font-semibold text-amber-200"
               >
                 {lbl}
               </span>
@@ -547,7 +547,7 @@ export function CraftTab({
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
-                  className={`rounded px-1.5 py-px text-[9.5px] font-extrabold uppercase tracking-wide ${
+                  className={`rounded px-1.5 py-px text-[10px] font-extrabold uppercase tracking-wide ${
                     postPick.primaryAction === "USE_SNOWGLOBE"
                       ? "bg-amber-400/25 text-amber-200"
                       : postPick.primaryAction === "REFUND_ESSENCE"
@@ -567,7 +567,7 @@ export function CraftTab({
                       : ""}
                 </span>
               </div>
-              <span className="rounded border border-white/15 bg-black/25 px-1.5 py-px text-[9px] font-semibold tabular-nums text-slate-200">
+              <span className="rounded border border-white/15 bg-black/25 px-1.5 py-px text-[10px] font-semibold tabular-nums text-slate-200">
                 {postPick.refundPct}% Refund (+{postPick.refundEssence}E): {postPick.refundVerdict}
               </span>
             </div>
@@ -581,7 +581,7 @@ export function CraftTab({
             {(postPick.snowglobePoolCount ?? 0) > 0 && (
               <div className="grid grid-cols-3 gap-1.5 pt-0.5 text-center tabular-nums">
                 <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
-                  <div className="text-[8.5px] uppercase tracking-wide text-slate-400">
+                  <div className="text-[10px] uppercase tracking-wide text-slate-400">
                     {postPick.snowglobeAlreadyUsed ? "Snowglobe" : "Upgrade Odds"}
                   </div>
                   <div
@@ -597,12 +597,12 @@ export function CraftTab({
                       ? "Used"
                       : `${(postPick.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`}
                   </div>
-                  <div className="text-[8.5px] text-slate-400">
+                  <div className="text-[10px] text-slate-400">
                     {postPick.snowglobePoolCount} left ({(postPick.snowglobePerCardChancePct ?? 0).toFixed(1)}% ea)
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
-                  <div className="text-[8.5px] uppercase tracking-wide text-slate-400">
+                  <div className="text-[10px] uppercase tracking-wide text-slate-400">
                     Globe Avg
                   </div>
                   <div className="text-[11px] font-bold text-slate-100">
@@ -613,20 +613,20 @@ export function CraftTab({
                       ? ` · L${Math.round(postPick.snowglobeAvgL10)}`
                       : ""}
                   </div>
-                  <div className="text-[8.5px] text-slate-400">
+                  <div className="text-[10px] text-slate-400">
                     {postPick.boardAvgFloorCents !== null
                       ? `Avg ${formatMoney(postPick.boardAvgFloorCents, currency)}`
                       : `4★+ ${(postPick.snowglobeStarPlusChancePct ?? 0).toFixed(0)}%`}
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
-                  <div className="text-[8.5px] uppercase tracking-wide text-slate-400">
+                  <div className="text-[10px] uppercase tracking-wide text-slate-400">
                     Top Target
                   </div>
                   <div className="truncate text-[10.5px] font-bold text-amber-300">
                     {postPick.snowglobeBestTarget?.playerName ?? "--"}
                   </div>
-                  <div className="text-[8.5px] text-slate-400">
+                  <div className="text-[10px] text-slate-400">
                     {postPick.snowglobeBestTarget
                       ? `${postPick.snowglobeBestTarget.starCost}★ · ${postPick.snowglobeBestTarget.hitChancePct.toFixed(1)}%`
                       : reshuffleDisplayName}
@@ -635,7 +635,7 @@ export function CraftTab({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-300">
               <span>
                 {reshuffleDisplayName}: <strong>{postPick.reshuffleVerdict}</strong>
                 {postPick.reshuffleNetGainCents !== null
@@ -656,7 +656,7 @@ export function CraftTab({
         {liveAnalysis.mode === "post_pick" ? (
           revealedSlots.length > 0 && (
             <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
-              <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                 <span>Revealed Board Cards</span>
                 <span>{revealedSlots.length} shown</span>
               </div>
@@ -671,7 +671,7 @@ export function CraftTab({
                     <div key={s.cardId} className="flex items-center justify-between gap-1.5 text-[10px]">
                       <div className="flex min-w-0 items-center gap-1">
                         {s.gameplayTier && (
-                          <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
+                          <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
                             {NBA_GAMEPLAY_TIER_META[s.gameplayTier].stars}★
                           </span>
                         )}
@@ -679,18 +679,18 @@ export function CraftTab({
                           {s.revealedCard?.playerName}
                         </span>
                         {s.revealedCard?.teamName && (
-                          <span className="truncate text-[9px] text-slate-500">
+                          <span className="truncate text-[10px] text-slate-500">
                             {s.revealedCard.teamName}
                           </span>
                         )}
                         {targetMatch?.betterThanPicked && !postPick?.snowglobeAlreadyUsed && (
-                          <span className="shrink-0 rounded bg-emerald-500/20 px-1 text-[8px] font-bold text-emerald-300">
+                          <span className="shrink-0 rounded bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-300">
                             UPGRADE
                           </span>
                         )}
                       </div>
                       <span
-                        className={`shrink-0 text-[9.5px] font-bold tabular-nums ${
+                        className={`shrink-0 text-[10px] font-bold tabular-nums ${
                           s.status === "picked"
                             ? "text-emerald-300"
                             : targetMatch?.betterThanPicked
@@ -718,7 +718,7 @@ export function CraftTab({
         ) : (
           <>
             {liveAnalysis.mode === "active_draw" && liveAnalysis.slots.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
                 <button
                   type="button"
                   onClick={() => setFocusedLiveSlot(null)}
@@ -761,7 +761,7 @@ export function CraftTab({
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
-                <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                   <span>{focusedSlot ? `Card #${focusedSlot.index + 1} Top Teams` : "Best Team Odds"}</span>
                   <span>{teams.length} active</span>
                 </div>
@@ -776,7 +776,7 @@ export function CraftTab({
                         <span className="truncate font-semibold text-slate-100">
                           {t.abbr}
                         </span>
-                        <span className="truncate text-[9.5px] text-slate-400">
+                        <span className="truncate text-[10px] text-slate-400">
                           {t.topPlayers.slice(0, 2).join(", ")}
                         </span>
                       </div>
@@ -789,7 +789,7 @@ export function CraftTab({
               </div>
 
               <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
-                <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                   <span>{focusedSlot ? `Card #${focusedSlot.index + 1} Top Hits` : "Top Best Players"}</span>
                   <span>Tier • Odds</span>
                 </div>
@@ -797,14 +797,14 @@ export function CraftTab({
                   {players.slice(0, 4).map((p) => (
                     <div key={p.playerSlug} className="flex items-center justify-between gap-1.5 text-[10px]">
                       <div className="flex min-w-0 items-center gap-1">
-                        <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
+                        <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
                           {NBA_GAMEPLAY_TIER_META[p.gameplayTier].stars}★
                         </span>
                         <span className="truncate font-medium text-slate-100">
                           {p.playerName}
                         </span>
                         {p.teamAbbr && (
-                          <span className="shrink-0 text-[9px] text-slate-500">
+                          <span className="shrink-0 text-[10px] text-slate-500">
                             {p.teamAbbr}
                           </span>
                         )}
@@ -821,14 +821,14 @@ export function CraftTab({
                 open={ruledOut.length > 0 && ruledOut.length < 30}
                 className="col-span-full rounded-xl border border-rose-400/20 bg-[#0b101b] p-2"
               >
-                <summary className="flex cursor-pointer items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-rose-300">
+                <summary className="flex cursor-pointer items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-rose-300">
                   <span>Won&apos;t Be For Sure (0%): {ruledOut.length} / 30 NBA Teams</span>
-                  <span className="text-[9px] text-slate-400">
+                  <span className="text-[10px] text-slate-400">
                     {ruledOut.length > 0 ? "Toggle" : "All 30 active"}
                   </span>
                 </summary>
                 {ruledOut.length === 0 ? (
-                  <div className="mt-1 text-[9.5px] text-slate-400">
+                  <div className="mt-1 text-[10px] text-slate-400">
                     All 30 NBA teams still possible. Use Division, Best Star Rank, or 50/50 on Sorare to rule teams out live.
                   </div>
                 ) : (
@@ -837,7 +837,7 @@ export function CraftTab({
                       <span
                         key={rt.teamSlug}
                         title={`${rt.teamName} (${rt.reason})`}
-                        className="rounded border border-rose-400/30 bg-rose-500/10 px-1.5 py-px text-[9px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/30 bg-rose-500/10 px-1.5 py-px text-[10px] font-bold text-rose-200"
                       >
                         {rt.abbr}
                       </span>
@@ -875,7 +875,7 @@ export function CraftTab({
               </div>
             )}
             {(syncedClueBalances.length > 0 || syncedExtraClues.length > 0) && (
-              <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+              <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
                 <span className="text-slate-400">Live Clues:</span>
                 {syncedClueBalances.map((cb) => (
                   <span
@@ -1007,7 +1007,7 @@ export function CraftTab({
               type="button"
               onClick={() => void openInActiveTab(buildCraftPoolUrl(rarity))}
               title="Open Sorare live crafting pool"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 hover:text-white"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-white"
             >
               Pool
             </button>
@@ -1015,7 +1015,7 @@ export function CraftTab({
               type="button"
               onClick={() => void openInActiveTab(buildEssenceHistoryUrl())}
               title="Open Sorare Essence transaction history"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 hover:text-white"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-white"
             >
               History
             </button>
@@ -1023,7 +1023,7 @@ export function CraftTab({
         </div>
 
         {(syncedClueBalances.length > 0 || syncedExtraClues.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
             <span className="text-slate-400">Live Clues:</span>
             {syncedClueBalances.map((cb) => (
               <span
@@ -1228,7 +1228,7 @@ export function CraftTab({
           <div className="mt-1 text-[10px] text-slate-300">
             Top outcome: <span className="text-slate-100">{clueEvoi.bestClue.bestOutcomeLabel}</span>
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-1 text-[9.5px] tabular-nums">
+          <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] tabular-nums">
             {clueEvoi.rankedClues
               .filter((c) => !c.alreadyUsed)
               .slice(0, 4)
@@ -1474,7 +1474,7 @@ export function CraftTab({
         </div>
 
         {excludedEntries.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[9.5px]">
+          <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px]">
             <span className="text-slate-400">Excluded:</span>
             {excludedEntries.map((ex) => (
               <button
@@ -1513,7 +1513,7 @@ export function CraftTab({
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-semibold text-sky-200">Keep Best 5 (10 -&gt; 5)</span>
                   <span
-                    className={`rounded px-1.5 py-px text-[9px] font-bold ${
+                    className={`rounded px-1.5 py-px text-[10px] font-bold ${
                       drawDecisions.keep5.verdict === "USE_CLUE"
                         ? "bg-emerald-500/20 text-emerald-200"
                         : drawDecisions.keep5.verdict === "FREE_CLUE_ONLY"
@@ -1565,7 +1565,7 @@ export function CraftTab({
                   <span className="font-semibold text-amber-200">
                     {drawDecisions.refund.refundPct}% Essence Refund Rule
                   </span>
-                  <span className="rounded bg-white/10 px-1.5 py-px text-[9px] font-semibold text-slate-200">
+                  <span className="rounded bg-white/10 px-1.5 py-px text-[10px] font-semibold text-slate-200">
                     +{drawDecisions.refund.refundEssence}E back
                   </span>
                 </div>
@@ -1592,7 +1592,7 @@ export function CraftTab({
                   Post-Pick {reshuffleDisplayName} EV
                 </span>
                 <span
-                  className={`rounded px-1.5 py-px text-[9.5px] font-bold ${
+                  className={`rounded px-1.5 py-px text-[10px] font-bold ${
                     shuffleEval.verdict === "SHUFFLE"
                       ? "bg-emerald-500/20 text-emerald-200"
                       : "bg-slate-700 text-slate-300"
@@ -1638,7 +1638,7 @@ export function CraftTab({
                   />
                 </label>
               </div>
-              <div className="text-[9.5px] text-slate-400">
+              <div className="text-[10px] text-slate-400">
                 Board ({shuffleEval.boardSize} cards) avg{" "}
                 <strong className="text-slate-200">
                   {formatMoney(shuffleEval.avgBoardFloorCents, currency)}
@@ -1711,7 +1711,7 @@ export function CraftTab({
                   <div className="col-span-5 min-w-0 pr-1">
                     <div className="flex items-center gap-1">
                       <span
-                        className={`shrink-0 rounded border px-1 text-[9px] font-bold ${tierMeta.badgeClass}`}
+                        className={`shrink-0 rounded border px-1 text-[10px] font-bold ${tierMeta.badgeClass}`}
                       >
                         {tierMeta.shortLabel}
                       </span>
@@ -1729,13 +1729,13 @@ export function CraftTab({
                         {posText || "NBA"} • {c.starCost}★ • {c.player.age}y
                       </span>
                       {c.division && (
-                        <span className="rounded bg-white/5 px-1 text-[9px] text-slate-300">
+                        <span className="rounded bg-white/5 px-1 text-[10px] text-slate-300">
                           {NBA_DIVISION_LABELS[c.division]}
                         </span>
                       )}
                       {inj && inj.status !== "ACTIVE" && (
                         <span
-                          className={`rounded border px-1 text-[9px] font-semibold ${
+                          className={`rounded border px-1 text-[10px] font-semibold ${
                             inj.status === "OUT" || inj.status === "DOUBTFUL"
                               ? "border-rose-400/45 bg-rose-500/15 text-rose-200"
                               : "border-amber-400/45 bg-amber-500/15 text-amber-200"
@@ -1746,14 +1746,14 @@ export function CraftTab({
                         </span>
                       )}
                       {c.advancesCollection && (
-                        <span className="rounded border border-violet-500/40 bg-violet-500/15 px-1 text-[9px] font-semibold text-violet-300">
+                        <span className="rounded border border-violet-500/40 bg-violet-500/15 px-1 text-[10px] font-semibold text-violet-300">
                           Need
                         </span>
                       )}
                       {c.questLabels.slice(0, 1).map((ql) => (
                         <span
                           key={ql}
-                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-semibold text-emerald-200"
+                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-200"
                           title="Crafting mints 1st-Owner cards eligible for this League Quest"
                         >
                           +{ql}
@@ -1771,7 +1771,7 @@ export function CraftTab({
                       {c.pullChancePct.toFixed(1)}%
                     </div>
                     {c.oddsMultiplier > 1.05 && (
-                      <div className="text-[9px] text-emerald-300">
+                      <div className="text-[10px] text-emerald-300">
                         {c.oddsMultiplier.toFixed(1)}x
                       </div>
                     )}

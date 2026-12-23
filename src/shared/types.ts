@@ -1463,11 +1463,7 @@ export type BackgroundRequest =
       tags: Record<string, CardTag>;
       workerUrl: string;
     }
-  | {
-      type: "CLOUD_FETCH_PUBLIC_TAGS";
-      username: string;
-      workerUrl?: string;
-    }
+  | { type: "CLOUD_DELETE_ACCOUNT" }
   | { type: "CLOUD_LOGOUT" }
   | {
       type: "CLOUD_OAUTH_LOGIN";
@@ -1876,12 +1872,6 @@ export interface CloudAuthChallenge {
 export interface CloudAuthVerifyResult {
   username: string;
   verified: boolean;
-}
-
-export interface CloudPublicTagsResult {
-  username: string;
-  tags: Record<string, CardTag>;
-  updatedAtIso: string | null;
 }
 
 export interface CloudSyncPreferences {

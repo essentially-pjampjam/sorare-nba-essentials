@@ -269,7 +269,7 @@ export function ProProgressCard({
           <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
             <span className="font-semibold text-slate-300">Game Week history (saved on this device)</span>
             {pulse && pulse.currentRewardStreak >= 2 && (
-              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px text-[9.5px] font-semibold text-emerald-300">
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px text-[10px] font-semibold text-emerald-300">
                 {pulse.currentRewardStreak} GW streak
               </span>
             )}
@@ -277,19 +277,19 @@ export function ProProgressCard({
           {pulse && (
             <div className="mb-1.5 grid grid-cols-4 gap-1 text-center">
               <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[8.5px] uppercase tracking-wide text-slate-500">Tracked</div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-500">Tracked</div>
                 <div className="text-[11px] font-bold tabular-nums text-slate-100">{pulse.gameWeeks} GW</div>
               </div>
               <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[8.5px] uppercase tracking-wide text-slate-500">Reward %</div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-500">Reward %</div>
                 <div className="text-[11px] font-bold tabular-nums text-emerald-300">{pulse.rewardHitRatePct}%</div>
               </div>
               <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[8.5px] uppercase tracking-wide text-slate-500">Cash %</div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-500">Cash %</div>
                 <div className="text-[11px] font-bold tabular-nums text-emerald-200">{pulse.cashHitRatePct}%</div>
               </div>
               <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[8.5px] uppercase tracking-wide text-slate-500">Best</div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-500">Best</div>
                 <div className="text-[11px] font-bold tabular-nums text-sky-300">
                   {pulse.bestTopPct !== null ? `Top ${pulse.bestTopPct}%` : "--"}
                 </div>

@@ -114,7 +114,7 @@ export function SealDealsSection({ gallery, rarity, currency }: { gallery: Galle
                     title={`${d.sealingPoints} Sealing Points (Sorare's live value for this card)`}
                   >
                     <span className="text-[13px] font-bold">{d.sealingPoints}</span>
-                    <span className="text-[8px] uppercase tracking-wide opacity-80">pts</span>
+                    <span className="text-[10px] uppercase tracking-wide opacity-80">pts</span>
                   </span>
                   <div className="min-w-0">
                     <div className="truncate font-semibold text-slate-100">

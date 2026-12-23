@@ -368,7 +368,7 @@ export function CommandPaletteModal({
                           {item.title}
                         </span>
                         {item.badge && (
-                          <span className="rounded bg-emerald-500/20 px-1 text-[9px] font-bold text-emerald-300">
+                          <span className="rounded bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-300">
                             {item.badge}
                           </span>
                         )}
@@ -378,7 +378,7 @@ export function CommandPaletteModal({
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5 text-[9.5px] text-slate-400">
+                  <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
                     <span className="rounded border border-white/10 bg-black/30 px-1.5 py-0.5">
                       {item.group}
                     </span>

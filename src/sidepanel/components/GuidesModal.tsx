@@ -338,7 +338,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                         key={preset.label}
                         type="button"
                         onClick={() => setBoxScore(preset.stats)}
-                        className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300 hover:border-sky-400/40 hover:text-white"
+                        className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:border-sky-400/40 hover:text-white"
                       >
                         {preset.label}
                       </button>
@@ -390,7 +390,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                     <div className="text-[10px] text-slate-400">
                       Base Score
                       {calc.doubleDoubleBonus > 0 && (
-                        <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                        <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-semibold text-amber-200">
                           {calc.tripleDoubleBonus > 0 ? "TD (+2)" : "DD (+1)"}
                         </span>
                       )}

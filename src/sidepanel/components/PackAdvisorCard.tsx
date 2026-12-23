@@ -129,7 +129,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
                 <td className="py-0.5">
                   {a.pack.title}
                   {a.pack.special && (
-                    <span className="ml-1 rounded border border-set-400/40 bg-set-500/15 px-1 text-[9px] font-bold text-set-200">
+                    <span className="ml-1 rounded border border-set-400/40 bg-set-500/15 px-1 text-[10px] font-bold text-set-200">
                       {isNewPack(a.pack.firstSeen) ? "NEW" : "SPECIAL"}
                     </span>
                   )}

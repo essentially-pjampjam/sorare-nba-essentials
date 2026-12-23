@@ -27,7 +27,6 @@ import type {
   CloudAuthChallenge,
   CloudAuthVerifyResult,
   CloudOAuthLoginResult,
-  CloudPublicTagsResult,
   CloudSyncStatePayload,
   PlayerPricePoint,
   PortfolioPnlResult,
@@ -618,15 +617,9 @@ export function pushCloudTags(
   });
 }
 
-export function fetchPublicCloudTags(
-  username: string,
-  workerUrl?: string,
-): Promise<CloudPublicTagsResult> {
-  return sendBackground<CloudPublicTagsResult>({
-    type: "CLOUD_FETCH_PUBLIC_TAGS",
-    username,
-    workerUrl,
-  });
+/** Deletes all data stored on the sync server and signs out. */
+export function cloudDeleteAccount(): Promise<boolean> {
+  return sendBackground<boolean>({ type: "CLOUD_DELETE_ACCOUNT" });
 }
 
 export function cloudLogout(): Promise<boolean> {

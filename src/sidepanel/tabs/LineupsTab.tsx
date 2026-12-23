@@ -1610,12 +1610,12 @@ export function LineupsTab({
             >
               {t.label}
               {t.id === "overview" && currentLineupComparisons.length > 0 && (
-                <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[9px] font-bold text-emerald-200">
+                <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[10px] font-bold text-emerald-200">
                   {currentLineupComparisons.length}
                 </span>
               )}
               {t.id === "upgrades" && injuryImpacts.length > 0 && (
-                <span className="rounded-full bg-rose-500/25 px-1.5 py-0.2 text-[9px] font-bold text-rose-200">
+                <span className="rounded-full bg-rose-500/25 px-1.5 py-0.2 text-[10px] font-bold text-rose-200">
                   {injuryImpacts.length}
                 </span>
               )}
@@ -1675,7 +1675,7 @@ export function LineupsTab({
                   </strong>
                 </span>
                 {typeof effectiveRarityXp === "number" && (
-                  <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[9px] font-semibold text-emerald-200">
+                  <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[10px] font-semibold text-emerald-200">
                     Live
                   </span>
                 )}
@@ -1701,7 +1701,7 @@ export function LineupsTab({
                     isValidBoostCooldownExpiry(c.boostCooldownUntilMs, now),
                   ).length;
                   return cdCount > 0 ? (
-                    <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-px text-[9.5px] font-semibold text-sky-200">
+                    <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-px text-[10px] font-semibold text-sky-200">
                       {cdCount} on cooldown
                     </span>
                   ) : null;
@@ -1737,7 +1737,7 @@ export function LineupsTab({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate font-semibold text-slate-100">{preset.name}</span>
-                        <span className="rounded border border-white/10 bg-white/5 px-1 text-[9px] text-slate-400">
+                        <span className="rounded border border-white/10 bg-white/5 px-1 text-[10px] text-slate-400">
                           {preset.formatLabel}
                         </span>
                         <span className="font-semibold text-emerald-300">
@@ -1879,7 +1879,7 @@ export function LineupsTab({
                     </option>
                   ))}
                 </select>
-                <div className="inline-flex shrink-0 items-center rounded-lg border border-white/10 bg-[#0b101b] p-0.5 text-[9.5px]">
+                <div className="inline-flex shrink-0 items-center rounded-lg border border-white/10 bg-[#0b101b] p-0.5 text-[10px]">
                   <button
                     type="button"
                     onClick={() => setSwapPoolMode("bench_only")}
@@ -1913,7 +1913,7 @@ export function LineupsTab({
                       <ArrowLeftRight className="h-3 w-3 text-sky-400" />
                       Cross-Lineup Mutual Swaps
                     </span>
-                    <span className="text-[9.5px] text-slate-400">2-way legal trades</span>
+                    <span className="text-[10px] text-slate-400">2-way legal trades</span>
                   </div>
                   {mutualCrossLineupSwaps.map((m) => (
                     <div
@@ -1933,7 +1933,7 @@ export function LineupsTab({
                           +{m.netGain.toFixed(1)} net pts
                         </span>
                       </div>
-                      <div className="mt-0.5 text-[9px] text-slate-400">
+                      <div className="mt-0.5 text-[10px] text-slate-400">
                         {m.lineupAName}: {m.lineupADelta >= 0 ? "+" : ""}
                         {m.lineupADelta.toFixed(1)} pts • {m.lineupBName}:{" "}
                         {m.lineupBDelta >= 0 ? "+" : ""}
@@ -2002,22 +2002,22 @@ export function LineupsTab({
                     <div className="flex flex-wrap items-center gap-1 font-semibold text-slate-100">
                       <span>{cmp.entry.leaderboardName}</span>
                       {cmp.entry.source === "dom" && (
-                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-bold text-emerald-200">
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-200">
                           Live Synced
                         </span>
                       )}
                       {cmp.entry.rank && cmp.entry.rank > 0 ? (
-                        <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[8.5px] font-bold tabular-nums text-sky-200">
+                        <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-bold tabular-nums text-sky-200">
                           #{cmp.entry.rank.toLocaleString()}
                         </span>
                       ) : null}
                       {typeof cmp.entry.score === "number" && cmp.entry.score > 0 ? (
-                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-bold tabular-nums text-emerald-200">
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold tabular-nums text-emerald-200">
                           {cmp.entry.score.toFixed(1)} pts
                         </span>
                       ) : null}
                       {cmp.entry.draft && (
-                        <span className="rounded bg-amber-500/20 px-1 text-[9px] text-amber-300">
+                        <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-300">
                           DRAFT
                         </span>
                       )}
@@ -2068,7 +2068,7 @@ export function LineupsTab({
                       />
                     </div>
                   )}
-                  <div className="mt-1 flex items-center gap-2 text-[9.5px] text-slate-400">
+                  <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
                     <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/50">
                       <div
                         className="h-full bg-emerald-400"
@@ -2107,13 +2107,13 @@ export function LineupsTab({
                     </span>
                   </div>
                   {submittedCards.length > 0 && (
-                    <div className="mt-1 truncate text-[9.5px] text-slate-400">
+                    <div className="mt-1 truncate text-[10px] text-slate-400">
                       Lineup ({submittedCards.length}/5):{" "}
                       {submittedCards.map((sc) => sc.playerName).join(" • ")}
                     </div>
                   )}
                   {cmp.overlaySummary && submittedCards.length > 0 && (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9.5px] text-slate-400">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400">
                       <span title="10th to 90th percentile of the lineup score (variance model)">
                         Floor/Ceiling:{" "}
                         <strong className="text-slate-200">
@@ -2136,13 +2136,13 @@ export function LineupsTab({
                     </div>
                   )}
                   {(cmp.editFocusPoints ?? []).filter((p) => p.kind !== "swap").length > 0 && (
-                    <ul className="mt-1 space-y-0.5 text-[9.5px] text-slate-300">
+                    <ul className="mt-1 space-y-0.5 text-[10px] text-slate-300">
                       {(cmp.editFocusPoints ?? [])
                         .filter((p) => p.kind !== "swap")
                         .slice(0, 4)
                         .map((p, i) => (
                           <li key={`${p.kind}-${i}`} className="flex gap-1">
-                            <span className="shrink-0 rounded bg-white/5 px-1 text-[8.5px] uppercase text-slate-400">
+                            <span className="shrink-0 rounded bg-white/5 px-1 text-[10px] uppercase text-slate-400">
                               {p.kind}
                             </span>
                             <span>{p.text}</span>
@@ -2151,7 +2151,7 @@ export function LineupsTab({
                     </ul>
                   )}
                   {totalSlateGames > 0 && (
-                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[9.5px] text-slate-400">
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
                       <span>
                         GW Sweat: {completedSlateGames}/{totalSlateGames}G played •{" "}
                         {liveSlateGames > 0 && (
@@ -2177,11 +2177,11 @@ export function LineupsTab({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-                                <span className="rounded bg-emerald-500/20 px-1 text-[9px]">
+                                <span className="rounded bg-emerald-500/20 px-1 text-[10px]">
                                   2-Step Cap Swap
                                 </span>
                                 {typeof sw.finalStars === "number" && cmp.starCap ? (
-                                  <span className="text-[9px] font-normal text-slate-400">
+                                  <span className="text-[10px] font-normal text-slate-400">
                                     {sw.finalStars}★ / {cmp.starCap}★
                                   </span>
                                 ) : null}
@@ -2199,7 +2199,7 @@ export function LineupsTab({
                             {sw.steps.map((st, sIdx) => (
                               <div
                                 key={sIdx}
-                                className="flex items-center justify-between gap-2 text-[9.5px]"
+                                className="flex items-center justify-between gap-2 text-[10px]"
                               >
                                 <span className="flex min-w-0 items-center gap-1 text-slate-300">
                                   <span className="shrink-0 text-slate-500">
@@ -2213,7 +2213,7 @@ export function LineupsTab({
                                     {st.inPlayer} ({st.inStars}★)
                                   </span>
                                   {st.usedInOtherLineup && (
-                                    <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[8.5px] text-sky-300">
+                                    <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[10px] text-sky-300">
                                       in other lineup
                                     </span>
                                   )}
@@ -2241,7 +2241,7 @@ export function LineupsTab({
                           >
                             <span className="flex min-w-0 items-center gap-1 text-slate-300">
                               {sw.kind === "cap_fix" && (
-                                <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[9px] font-semibold text-amber-300">
+                                <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[10px] font-semibold text-amber-300">
                                   Cap fix
                                 </span>
                               )}
@@ -2249,7 +2249,7 @@ export function LineupsTab({
                               <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-500" />
                               <span className="truncate text-emerald-300">{sw.inPlayer}</span>
                               {sw.usedInOtherLineup && (
-                                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[9px] text-sky-300">
+                                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[10px] text-sky-300">
                                   in other lineup
                                 </span>
                               )}
@@ -2315,11 +2315,11 @@ export function LineupsTab({
                     {FORMAT_OPTIONS.find((f) => f.id === formatRec.recommendedFormat)
                       ?.label ?? formatRec.recommendedFormat}
                   </span>
-                  <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[9px] font-bold uppercase text-sky-200">
+                  <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-bold uppercase text-sky-200">
                     Optimal EV
                   </span>
                   {formatRec.fieldPaidPct !== undefined && (
-                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[9px] font-semibold text-emerald-200">
+                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-200">
                       {formatRec.fieldPaidPct}% rewarded
                       {formatRec.paidCutoffScore
                         ? ` • Cut ~${Math.round(formatRec.paidCutoffScore)}`
@@ -2408,7 +2408,7 @@ export function LineupsTab({
                 }
                 return (
                   <div className="mt-2 space-y-1 border-t border-white/6 pt-2">
-                    <div className="text-[9.5px] font-medium text-slate-400">
+                    <div className="text-[10px] font-medium text-slate-400">
                       Live Reward Preview ({topCand.label}, last GW):
                     </div>
                     <RewardPreviewStrip
@@ -2657,7 +2657,7 @@ export function LineupsTab({
                 <Sparkles className="h-3.5 w-3.5 text-amber-300" />
                 Pro Advent Calendar
                 <span
-                  className={`rounded border px-1 py-px text-[9px] font-bold ${
+                  className={`rounded border px-1 py-px text-[10px] font-bold ${
                     adventStatus?.proClaimedToday
                       ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                       : "border-amber-400/40 bg-amber-500/15 text-amber-200"
@@ -2666,7 +2666,7 @@ export function LineupsTab({
                   {adventStatus?.proClaimedToday ? "Opened today" : "Check today's door"}
                 </span>
               </div>
-              <div className="mt-0.5 text-[9.5px] text-slate-400">
+              <div className="mt-0.5 text-[10px] text-slate-400">
                 Pro Advent gives Essence, XP, Shuffle Clues &amp; Market Credits. Future days stay locked server-side on Sorare until midnight UTC.
               </div>
             </div>
@@ -2968,7 +2968,7 @@ export function LineupsTab({
                     setSetLockedSlugs([]);
                     setSetExcludedSlugs([]);
                   }}
-                  className="ml-auto cursor-pointer rounded-md border border-amber-400/35 bg-amber-500/12 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                  className="ml-auto cursor-pointer rounded-md border border-amber-400/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
                 >
                   Clear {setLockedSlugs.length}🔒 / {setExcludedSlugs.length}✕
                 </button>
@@ -3044,7 +3044,7 @@ export function LineupsTab({
                       <div className="min-w-0">
                         <span className="font-semibold text-slate-100">{preset.name}</span>{" "}
                         <span className="text-emerald-300">{preset.projectedTotal.toFixed(1)} pts</span>
-                        <div className="truncate text-[9.5px] text-slate-400">{preset.playerNames.join(", ")}</div>
+                        <div className="truncate text-[10px] text-slate-400">{preset.playerNames.join(", ")}</div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <button
@@ -3056,7 +3056,7 @@ export function LineupsTab({
                               preset.projectedTotal,
                             )
                           }
-                          className="cursor-pointer rounded-md border border-set-400/35 bg-set-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-set-200"
+                          className="cursor-pointer rounded-md border border-set-400/35 bg-set-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-set-200"
                         >
                           Load
                         </button>
@@ -3140,7 +3140,7 @@ export function LineupsTab({
                             {lu.capLimit ? `${lu.capUsed}/${lu.capLimit}★` : `${lu.totalStars}★`}
                           </span>
                           {team.avgBoostPct > 0 && (
-                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-set-200">
+                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-set-200">
                               +{team.avgBoostPct}% boost
                             </span>
                           )}
@@ -3349,31 +3349,31 @@ export function LineupsTab({
                                     <span className="truncate font-semibold text-slate-100">
                                       {sl.evaluated.card.playerName}
                                     </span>
-                                    <span className="text-[9.5px] font-semibold text-amber-300">
+                                    <span className="text-[10px] font-semibold text-amber-300">
                                       {sl.evaluated.card.starCost}★
                                     </span>
                                     {edition !== "standard" && (
                                       <span
-                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${setTierPillClass(edition)}`}
+                                        className={`rounded px-1 text-[10px] font-bold uppercase ${setTierPillClass(edition)}`}
                                       >
                                         {sl.evaluated.card.skinEdition?.variantName ?? edition}
                                       </span>
                                     )}
                                     {boostPct > 0 && (
-                                      <span className="text-[9px] font-semibold text-sky-300">+{boostPct}%</span>
+                                      <span className="text-[10px] font-semibold text-sky-300">+{boostPct}%</span>
                                     )}
                                     {soloTiming !== "today_only" && (
-                                      <span className="text-[9px] text-slate-400">
+                                      <span className="text-[10px] text-slate-400">
                                         {isToday ? "Today" : "Tomorrow"}
                                       </span>
                                     )}
                                     {sl.evaluated.staleZeroProjActiveForm && (
-                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[8.5px] font-semibold text-amber-200">
+                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200">
                                         RW 0 · Active L5?
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-[9.5px] text-slate-400">
+                                  <div className="text-[10px] text-slate-400">
                                     Proj {realScore.toFixed(1)} • L10 {sl.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
                                     {sl.evaluated.card.l5?.toFixed(1) ?? "-"}
                                     {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
@@ -3446,9 +3446,9 @@ export function LineupsTab({
                                 <div key={o.playerSlug} className="flex items-center justify-between gap-2">
                                   <span className="truncate font-medium text-slate-200">
                                     {o.playerName}{" "}
-                                    <span className="text-[9px] text-amber-300">{o.starCost}★</span>
+                                    <span className="text-[10px] text-amber-300">{o.starCost}★</span>
                                   </span>
-                                  <span className="shrink-0 text-[9.5px] text-slate-400">{o.reason}</span>
+                                  <span className="shrink-0 text-[10px] text-slate-400">{o.reason}</span>
                                 </div>
                               ))}
                             </div>
@@ -3492,7 +3492,7 @@ export function LineupsTab({
                             {team.capLimit ? `${team.capUsed}/${team.capLimit}★` : `${team.totalStars}★`}
                           </span>
                           {squadTeam.avgBoostPct > 0 && (
-                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-set-200">
+                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-set-200">
                               +{squadTeam.avgBoostPct}% boost
                             </span>
                           )}
@@ -3675,26 +3675,26 @@ export function LineupsTab({
                                     <span className="truncate font-semibold text-slate-100">
                                       {s.evaluated.card.playerName}
                                     </span>
-                                    <span className="text-[9.5px] font-semibold text-amber-300">
+                                    <span className="text-[10px] font-semibold text-amber-300">
                                       {s.evaluated.card.starCost}★
                                     </span>
                                     {edition !== "standard" && (
                                       <span
-                                        className={`rounded px-1 text-[8.5px] font-bold uppercase ${setTierPillClass(edition)}`}
+                                        className={`rounded px-1 text-[10px] font-bold uppercase ${setTierPillClass(edition)}`}
                                       >
                                         {s.evaluated.card.skinEdition?.variantName ?? edition}
                                       </span>
                                     )}
                                     {boostPct > 0 && (
-                                      <span className="text-[9px] font-semibold text-sky-300">+{boostPct}%</span>
+                                      <span className="text-[10px] font-semibold text-sky-300">+{boostPct}%</span>
                                     )}
                                     {s.evaluated.staleZeroProjActiveForm && (
-                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[8.5px] font-semibold text-amber-200">
+                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200">
                                         RW 0 · Active L5?
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-[9.5px] text-slate-400">
+                                  <div className="text-[10px] text-slate-400">
                                     Proj {s.slotScore.toFixed(1)} • L10 {s.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
                                     {s.evaluated.card.l5?.toFixed(1) ?? "-"}
                                     {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
@@ -3765,9 +3765,9 @@ export function LineupsTab({
                                 <div key={o.playerSlug} className="flex items-center justify-between gap-2">
                                   <span className="truncate font-medium text-slate-200">
                                     {o.playerName}{" "}
-                                    <span className="text-[9px] text-amber-300">{o.starCost}★</span>
+                                    <span className="text-[10px] text-amber-300">{o.starCost}★</span>
                                   </span>
-                                  <span className="shrink-0 text-[9.5px] text-slate-400">{o.reason}</span>
+                                  <span className="shrink-0 text-[10px] text-slate-400">{o.reason}</span>
                                 </div>
                               ))}
                             </div>
@@ -3797,7 +3797,7 @@ export function LineupsTab({
                       <Sparkles className="h-3.5 w-3.5 text-set-300" />
                       Set Advent Calendar
                       <span
-                        className={`rounded border px-1 py-px text-[9px] font-bold ${
+                        className={`rounded border px-1 py-px text-[10px] font-bold ${
                           adventStatus?.setClaimedToday
                             ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                             : "border-set-400/40 bg-set-500/15 text-set-200"
@@ -3806,7 +3806,7 @@ export function LineupsTab({
                         {adventStatus?.setClaimedToday ? "Opened today" : "Check today's door"}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[9.5px] text-slate-400">
+                    <div className="mt-0.5 text-[10px] text-slate-400">
                       Set Advent rewards Packs, Essence &amp; Gems daily. Locked future doors cannot be revealed before midnight UTC.
                     </div>
                   </div>
@@ -3883,7 +3883,7 @@ export function LineupsTab({
                 <div className="text-[10px] font-semibold leading-tight">
                   {opt.label}
                 </div>
-                <div className="text-[9px] opacity-80">{opt.sub}</div>
+                <div className="text-[10px] opacity-80">{opt.sub}</div>
               </button>
             );
           })}
@@ -4007,7 +4007,7 @@ export function LineupsTab({
                   All Pro Mix
                 </button>
               </div>
-              <span className="truncate text-[9.5px] text-slate-400">
+              <span className="truncate text-[10px] text-slate-400">
                 {rarityEligibilityMode === "all_pro" || rarityScope === "ALL"
                   ? "Sandbox mix: all Pro rarities combined"
                   : rarityEligibilityMode === "exclusive"
@@ -4626,7 +4626,7 @@ export function LineupsTab({
                       </div>
                     </div>
                     <div
-                      className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg border border-indigo-400/20 bg-indigo-500/8 px-2 py-1 text-[9.5px] text-slate-300"
+                      className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg border border-indigo-400/20 bg-indigo-500/8 px-2 py-1 text-[10px] text-slate-300"
                       title="Reference only (does not alter lineup ranking): 2,000-sample Peak-Game Monte Carlo simulating best-of-N NBA games with log-normal upside skew and teammate correlation"
                     >
                       <span className="font-semibold text-indigo-200">
@@ -4714,7 +4714,7 @@ export function LineupsTab({
                           {(effectiveRarityFilter === "ALL" || c.rarity !== effectiveLobbyRarity) &&
                             c.rarity !== "common" && (
                               <span
-                                className={`shrink-0 rounded border px-1 text-[8.5px] font-bold uppercase ${
+                                className={`shrink-0 rounded border px-1 text-[10px] font-bold uppercase ${
                                   c.rarity === "unique"
                                     ? "border-violet-400/45 bg-violet-500/20 text-violet-200"
                                     : c.rarity === "super_rare"
@@ -4729,7 +4729,7 @@ export function LineupsTab({
                               </span>
                             )}
                           {isLockedCard && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-400/45 bg-sky-500/20 px-1 text-[9px] font-semibold text-sky-200">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-400/45 bg-sky-500/20 px-1 text-[10px] font-semibold text-sky-200">
                               <Lock className="h-2 w-2" />
                               Locked
                             </span>
@@ -4738,8 +4738,8 @@ export function LineupsTab({
                             <span
                               className={
                                 avgMinutes < 20
-                                  ? "shrink-0 rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-200"
-                                  : "shrink-0 rounded border border-white/10 bg-white/5 px-1 text-[9px] font-medium text-slate-300"
+                                  ? "shrink-0 rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200"
+                                  : "shrink-0 rounded border border-white/10 bg-white/5 px-1 text-[10px] font-medium text-slate-300"
                               }
                               title={
                                 avgMinutes < 20
@@ -4752,7 +4752,7 @@ export function LineupsTab({
                           )}
                           {inj && (
                             <span
-                              className={`shrink-0 rounded border px-1 text-[9px] font-semibold ${inj.cls}`}
+                              className={`shrink-0 rounded border px-1 text-[10px] font-semibold ${inj.cls}`}
                             >
                               {inj.label}
                             </span>
@@ -4761,8 +4761,8 @@ export function LineupsTab({
                             <span
                               className={
                                 ev.staleZeroProjActiveForm
-                                  ? "shrink-0 rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-200"
-                                  : "shrink-0 rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[9px] font-semibold text-rose-200"
+                                  ? "shrink-0 rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200"
+                                  : "shrink-0 rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[10px] font-semibold text-rose-200"
                               }
                               title={
                                 ev.staleZeroProjActiveForm
@@ -4779,26 +4779,26 @@ export function LineupsTab({
                             ev.starSurplus >= 4 &&
                             ev.effectiveScore >= 18 && (
                               <span
-                                className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[9px] font-semibold text-sky-200"
+                                className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-semibold text-sky-200"
                                 title="High value-per-star starter (+star surplus): frees star cap in Main lineups so you can pair higher-star anchors."
                               >
                                 Cap-Saver
                               </span>
                             )}
                           {isOnFire && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[9px] font-bold text-amber-200">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
                               <Flame className="h-2.5 w-2.5" />
                               +{formDelta}
                             </span>
                           )}
                           {isCold && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-rose-400/35 bg-rose-500/15 px-1 text-[9px] font-semibold text-rose-200">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-rose-400/35 bg-rose-500/15 px-1 text-[10px] font-semibold text-rose-200">
                               <Snowflake className="h-2.5 w-2.5" />
                               {formDelta}
                             </span>
                           )}
                           {!inj && usageBoost && (
-                            <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[9px] font-semibold text-emerald-300">
+                            <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-300">
                               {usageBoost}
                             </span>
                           )}
@@ -4974,9 +4974,9 @@ export function LineupsTab({
                         <div key={o.playerSlug} className="flex items-center justify-between gap-2">
                           <span className="truncate font-medium text-slate-200">
                             {o.playerName}{" "}
-                            <span className="text-[9px] text-amber-300">{o.starCost}★</span>
+                            <span className="text-[10px] text-amber-300">{o.starCost}★</span>
                           </span>
-                          <span className="shrink-0 text-[9.5px] text-slate-400">{o.reason}</span>
+                          <span className="shrink-0 text-[10px] text-slate-400">{o.reason}</span>
                         </div>
                       ))}
                     </div>
@@ -5212,25 +5212,25 @@ export function LineupsTab({
                             <span className="truncate font-semibold text-slate-100">
                               {rec.listing.playerName}
                             </span>
-                            <span className="rounded border border-white/10 bg-white/5 px-1 text-[8.5px] font-semibold text-slate-300">
+                            <span className="rounded border border-white/10 bg-white/5 px-1 text-[10px] font-semibold text-slate-300">
                               {rec.listing.inSeasonEligible ? "26-27" : rec.listing.seasonYear}
                             </span>
                             {rec.listing.isPrimaryOffer && (
-                              <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[8.5px] font-bold text-emerald-300">
+                              <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-300">
                                 1ST
                               </span>
                             )}
                             {(rec.listing.injuryStatus === "QUESTIONABLE" ||
                               rec.listing.injuryStatus === "DAY_TO_DAY") && (
                               <span
-                                className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200"
+                                className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200"
                                 title={rec.listing.injuryDetail ?? "Questionable / Day-to-day"}
                               >
                                 GTD
                               </span>
                             )}
                             {rec.advancesCollection && (
-                              <span className="inline-flex items-center gap-0.5 rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[8.5px] font-bold text-violet-200">
+                              <span className="inline-flex items-center gap-0.5 rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[10px] font-bold text-violet-200">
                                 <Trophy className="h-2 w-2" />
                                 Need
                               </span>
@@ -5242,7 +5242,7 @@ export function LineupsTab({
                               +{rec.deltaLineupPts} pts
                             </strong>
                             {typeof rec.deltaRewardPct === "number" && rec.deltaRewardPct > 0 && (
-                              <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-bold text-emerald-200">
+                              <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-200">
                                 +{rec.deltaRewardPct}% Rew
                               </span>
                             )}{" "}
@@ -5285,7 +5285,7 @@ export function LineupsTab({
                         <span className="shrink-0 font-bold text-emerald-300">
                           +{combo.deltaLineupPts} pts
                           {typeof combo.deltaRewardPct === "number" && combo.deltaRewardPct > 0 && (
-                            <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[8.5px] font-bold text-emerald-200">
+                            <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-200">
                               +{combo.deltaRewardPct}% Rew
                             </span>
                           )}{" "}
@@ -5465,22 +5465,22 @@ export function LineupsTab({
                           pictureUrl={c.pictureUrl}
                           leftBadge={
                             <span
-                              className={`inline-flex w-9 items-center justify-center rounded-md border py-0.5 text-[9.5px] font-bold ${slotBadgeClass(slot.slotLabel)}`}
+                              className={`inline-flex w-9 items-center justify-center rounded-md border py-0.5 text-[10px] font-bold ${slotBadgeClass(slot.slotLabel)}`}
                             >
                               {slot.slotLabel}
                             </span>
                           }
                           statusBadge={
                             meta?.isOwned ? (
-                              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[8.5px] font-bold text-sky-200">
+                              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-bold text-sky-200">
                                 OWNED
                               </span>
                             ) : meta?.isPrimaryOffer ? (
-                              <span className="rounded border border-emerald-400/40 bg-emerald-500/20 px-1 text-[8.5px] font-bold text-emerald-200">
+                              <span className="rounded border border-emerald-400/40 bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-200">
                                 1ST BUY
                               </span>
                             ) : (
-                              <span className="rounded border border-amber-400/35 bg-amber-400/15 px-1 text-[8.5px] font-bold text-amber-200">
+                              <span className="rounded border border-amber-400/35 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
                                 MARKET
                               </span>
                             )
@@ -5519,7 +5519,7 @@ export function LineupsTab({
                                 onClick={() =>
                                   void openInActiveTab(meta.marketUrl)
                                 }
-                                className="inline-flex items-center gap-0.5 rounded-lg bg-amber-400/15 px-1.5 py-1 text-[9.5px] font-semibold text-amber-200 hover:bg-amber-400/25"
+                                className="inline-flex items-center gap-0.5 rounded-lg bg-amber-400/15 px-1.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-400/25"
                               >
                                 Buy
                                 <ExternalLink className="h-2.5 w-2.5" />
@@ -5564,7 +5564,7 @@ export function LineupsTab({
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold text-slate-100">{tm.abbr}</span>
                     <span
-                      className={`rounded px-1 text-[9px] font-bold ${
+                      className={`rounded px-1 text-[10px] font-bold ${
                         tm.games >= 3
                           ? "bg-emerald-500/20 text-emerald-300"
                           : tm.games === 2
@@ -5575,16 +5575,16 @@ export function LineupsTab({
                       {tm.games}G
                     </span>
                     {tm.hasBackToBack && (
-                      <span className="rounded bg-amber-400/15 px-1 text-[8.5px] font-semibold text-amber-300">
+                      <span className="rounded bg-amber-400/15 px-1 text-[10px] font-semibold text-amber-300">
                         B2B
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 truncate text-[9.5px] text-slate-400">
+                  <div className="mt-0.5 truncate text-[10px] text-slate-400">
                     {tm.matchups.join(" • ")}
                   </div>
                   {tm.dvpByPos && (
-                    <div className="mt-1 flex flex-wrap gap-1 text-[8.5px]">
+                    <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
                       {(["G", "F", "C"] as const).map((pos) => (
                         <span
                           key={pos}
@@ -5597,7 +5597,7 @@ export function LineupsTab({
                   )}
                 </div>
                 <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
                     tm.difficultyTag === "EASY"
                       ? "border border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
                       : tm.difficultyTag === "TOUGH"
@@ -5640,7 +5640,7 @@ export function LineupsTab({
                 <span className="font-semibold text-amber-200">
                   {rule.title}
                 </span>
-                <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
                   {rule.tag}
                 </span>
               </div>

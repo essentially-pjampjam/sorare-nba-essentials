@@ -191,7 +191,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
           <Target className="h-3.5 w-3.5 text-slate-300" />
           <span className="text-xs font-semibold text-slate-100">Daily Play: {info.title}</span>
           <span
-            className={`rounded-md border px-1.5 py-0.5 text-[9.5px] font-bold ${
+            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
               info.unrecognizedTheme || info.kind === "unsupported"
                 ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
                 : "border-sky-400/35 bg-sky-500/15 text-sky-200"
@@ -316,7 +316,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
                 <div className="flex flex-wrap items-center gap-1 font-semibold text-slate-100">
                   <span className="truncate">{idea.card.playerName}</span>
                   {!idea.owned && (
-                    <span className="rounded bg-slate-600/40 px-1 text-[9px] font-semibold text-slate-200">Not owned</span>
+                    <span className="rounded bg-slate-600/40 px-1 text-[10px] font-semibold text-slate-200">Not owned</span>
                   )}
                   <span className="text-[10px] font-normal text-slate-400">{idea.card.teamName ?? ""}</span>
                 </div>
@@ -324,7 +324,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
                   Exp {idea.expected} • need {idea.targetLabel} • {idea.reason}
                 </div>
                 {(idea.upsideTags.length > 0 || idea.riskTags.length > 0) && (
-                  <div className="flex flex-wrap gap-1 text-[9.5px]">
+                  <div className="flex flex-wrap gap-1 text-[10px]">
                     {idea.upsideTags.map((t) => (
                       <span key={t} className="text-emerald-300">
                         ▲ {t}

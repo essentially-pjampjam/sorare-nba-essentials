@@ -5,7 +5,8 @@
  * - Official Sorare OAuth2 Code Exchange + Profile Verification fallback -> HMAC-SHA256 signed JWT
  * - Cross-device sync (GET/PUT /api/state) for card tags, non-secret UI preferences, saved rosters & Wrapped progress
  * - Strict anti-bloat guardrails: enum tags only, max 500 tags/user, 64 KB state limit, D1 rate limits
- * - Public read endpoint GET /api/tags/:username for gallery overlays
+ * - DELETE /api/account removes everything stored for the signed-in manager
+ * - Card tags are private: only their owner can read them (GET /api/state)
  */
 
 export interface Env {
@@ -114,7 +115,7 @@ async function fetchSorareWith429Retry(
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
@@ -174,7 +175,7 @@ async function signJwt(
 async function verifyJwt(
   token: string,
   secret: string,
-): Promise<{ sub: string; uid?: string } | null> {
+): Promise<{ sub: string; uid?: string; iat: number } | null> {
   try {
     const parts = token.split(".");
     if (parts.length !== 3) return null;
@@ -196,17 +197,91 @@ async function verifyJwt(
     const parsed = JSON.parse(new TextDecoder().decode(base64UrlDecode(bodyB64))) as {
       sub?: string;
       uid?: string;
+      iat?: number;
       exp?: number;
     };
     const now = Math.floor(Date.now() / 1000);
     if (!parsed.sub || !parsed.exp || parsed.exp < now) return null;
     return {
       sub: parsed.sub,
+      iat: parsed.iat ?? 0,
       ...(typeof parsed.uid === "string" && parsed.uid ? { uid: parsed.uid } : {}),
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Checks the session token and returns the manager's current username. Usernames can change on
+ * Sorare, so accounts with a Sorare user id are looked up by that id, never by the name in the token.
+ * A deleted account has no row, so its old tokens stop working.
+ */
+async function authenticate(
+  request: Request,
+  env: Env,
+): Promise<{ sub: string; uid?: string } | null> {
+  const authHeader = request.headers.get("Authorization") ?? "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const claims = token ? await verifyJwt(token, env.JWT_SECRET) : null;
+  if (!claims) return null;
+  if (!claims.uid) {
+    // Signed in by profile code: the token is only good for the account it was issued to, so it
+    // stops working when the account is deleted or the name moves to another Sorare account.
+    const row = await env.DB.prepare("SELECT verified_at FROM users WHERE username = ?")
+      .bind(claims.sub)
+      .first<{ verified_at: string }>();
+    return row && (claims.iat + 1) * 1000 >= Date.parse(row.verified_at) ? { sub: claims.sub } : null;
+  }
+  const row = await env.DB.prepare("SELECT username FROM users WHERE sorare_user_id = ?")
+    .bind(claims.uid)
+    .first<{ username: string }>();
+  return row ? { sub: row.username, uid: claims.uid } : null;
+}
+
+/** Stores a signed-in manager, also after a username change on Sorare. */
+async function upsertOAuthUser(
+  db: D1Database,
+  user: { username: string; sorareUserId: string; nickname: string | null },
+): Promise<void> {
+  const { username, sorareUserId, nickname } = user;
+  const nowIso = new Date().toISOString();
+  const statements: D1PreparedStatement[] = [];
+
+  const nameOwner = await db
+    .prepare("SELECT sorare_user_id FROM users WHERE username = ?")
+    .bind(username)
+    .first<{ sorare_user_id: string | null }>();
+  if (nameOwner?.sorare_user_id && nameOwner.sorare_user_id !== sorareUserId) {
+    // Someone else used this name before: the new owner must not see or inherit their data.
+    statements.push(
+      db.prepare("DELETE FROM card_tags WHERE username = ?").bind(username),
+      db.prepare("DELETE FROM user_state WHERE username = ?").bind(username),
+      db.prepare("DELETE FROM users WHERE username = ?").bind(username),
+    );
+  }
+
+  const previous = await db
+    .prepare("SELECT username FROM users WHERE sorare_user_id = ?")
+    .bind(sorareUserId)
+    .first<{ username: string }>();
+  if (previous && previous.username !== username) {
+    statements.push(
+      db.prepare("DELETE FROM card_tags WHERE username = ?").bind(username),
+      db.prepare("UPDATE card_tags SET username = ? WHERE username = ?").bind(username, previous.username),
+      db.prepare("UPDATE user_state SET username = ? WHERE username = ?").bind(username, previous.username),
+      db.prepare("DELETE FROM users WHERE username = ?").bind(previous.username),
+    );
+  }
+
+  statements.push(
+    db
+      .prepare(
+        "INSERT INTO users (username, sorare_user_id, nickname, verified_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(username) DO UPDATE SET verified_at = CASE WHEN users.sorare_user_id IS NULL THEN excluded.verified_at ELSE users.verified_at END, sorare_user_id = excluded.sorare_user_id, nickname = excluded.nickname, updated_at = excluded.updated_at",
+      )
+      .bind(username, sorareUserId, nickname, nowIso, nowIso),
+  );
+  await db.batch(statements);
 }
 
 function sanitizeCardTagsInput(
@@ -561,12 +636,7 @@ export default {
         return json({ error: "Invalid Sorare username slug from OAuth." }, 400);
       }
 
-      const nowIso = new Date().toISOString();
-      await env.DB.prepare(
-        "INSERT INTO users (username, sorare_user_id, nickname, verified_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(username) DO UPDATE SET sorare_user_id = excluded.sorare_user_id, nickname = excluded.nickname, updated_at = excluded.updated_at",
-      )
-        .bind(slug, sorareUserId, nickname, nowIso, nowIso)
-        .run();
+      await upsertOAuthUser(env.DB, { username: slug, sorareUserId, nickname });
 
       const ttlDays = Math.max(1, Number(env.JWT_TTL_DAYS ?? "30") || 30);
       const token = await signJwt({ sub: slug, uid: sorareUserId }, env.JWT_SECRET, ttlDays * 86_400);
@@ -587,9 +657,7 @@ export default {
       if (!env.JWT_SECRET || !env.SORARE_CLIENT_SECRET) {
         return json({ error: "Worker OAuth secrets are not configured." }, 500);
       }
-      const authHeader = request.headers.get("Authorization") ?? "";
-      const jwt = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      const claims = jwt ? await verifyJwt(jwt, env.JWT_SECRET) : null;
+      const claims = await authenticate(request, env);
       if (!claims) {
         return json({ error: "Unauthorized. Sign in with Sorare first." }, 401);
       }
@@ -669,9 +737,7 @@ export default {
       if (!env.JWT_SECRET) {
         return json({ error: "Worker JWT_SECRET is not configured." }, 500);
       }
-      const authHeader = request.headers.get("Authorization") ?? "";
-      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      const claims = token ? await verifyJwt(token, env.JWT_SECRET) : null;
+      const claims = await authenticate(request, env);
       if (!claims) {
         return json({ error: "Unauthorized. Complete Sorare sign-in first." }, 401);
       }
@@ -724,9 +790,7 @@ export default {
       if (!env.JWT_SECRET) {
         return json({ error: "Worker JWT_SECRET is not configured." }, 500);
       }
-      const authHeader = request.headers.get("Authorization") ?? "";
-      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      const claims = token ? await verifyJwt(token, env.JWT_SECRET) : null;
+      const claims = await authenticate(request, env);
       if (!claims) {
         return json({ error: "Unauthorized. Complete Sorare sign-in first." }, 401);
       }
@@ -751,7 +815,7 @@ export default {
         }
 
         const stateRow = await env.DB.prepare(
-          "SELECT preferences_json, saved_rosters_json, pro_progress_json, updated_at FROM user_state WHERE user_key = ? OR username = ?",
+          "SELECT preferences_json, saved_rosters_json, pro_progress_json, updated_at FROM user_state WHERE user_key = ? OR username = ? ORDER BY updated_at DESC LIMIT 1",
         )
           .bind(userKey, claims.sub)
           .first<{
@@ -879,36 +943,30 @@ export default {
       });
     }
 
-    // 4. Public read endpoint GET /api/tags/:username
-    const publicMatch = path.match(/^\/api\/tags\/([a-z0-9_-]{2,40})$/i);
-    if (request.method === "GET" && publicMatch) {
-      const username = publicMatch[1].toLowerCase();
-      const rows = await env.DB.prepare(
-        "SELECT card_slug, tag, updated_at FROM card_tags WHERE username = ?",
-      )
-        .bind(username)
-        .all<{ card_slug: string; tag: CardTag; updated_at: string }>();
-
-      const tags: Record<string, CardTag> = {};
-      let latestUpdated: string | null = null;
-      for (const r of rows.results ?? []) {
-        if (ALLOWED_TAGS.has(r.tag)) {
-          tags[r.card_slug] = r.tag;
-          if (!latestUpdated || r.updated_at > latestUpdated) {
-            latestUpdated = r.updated_at;
-          }
-        }
+    // 4. Delete everything stored for the signed-in manager
+    if (request.method === "DELETE" && path === "/api/account") {
+      if (!env.JWT_SECRET) {
+        return json({ error: "Worker JWT_SECRET is not configured." }, 500);
       }
-
-      return json(
-        {
-          username,
-          tags,
-          updatedAtIso: latestUpdated,
-        },
-        200,
-        { "Cache-Control": "public, max-age=120" },
-      );
+      const claims = await authenticate(request, env);
+      if (!claims) {
+        return json({ error: "Unauthorized. Complete Sorare sign-in first." }, 401);
+      }
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM card_tags WHERE username = ?").bind(claims.sub),
+        env.DB.prepare("DELETE FROM user_state WHERE user_key = ? OR username = ?").bind(
+          claims.uid || claims.sub,
+          claims.sub,
+        ),
+        env.DB.prepare("DELETE FROM auth_challenges WHERE username = ?").bind(claims.sub),
+        env.DB.prepare("DELETE FROM rate_limits WHERE bucket_key IN (?, ?, ?)").bind(
+          `put:${claims.sub}`,
+          `state:${claims.sub}`,
+          `oauth_refresh:${claims.sub}`,
+        ),
+        env.DB.prepare("DELETE FROM users WHERE username = ?").bind(claims.sub),
+      ]);
+      return json({ deleted: true });
     }
 
     return json({ error: "Not found" }, 404);

@@ -1,6 +1,6 @@
 # Sorare NBA Essentials - Cloudflare Workers + D1 Sync Backend
 
-Optional backend for 1-click **"Sign in with Sorare"** (OAuth2), cross-device Cloud Sync (Card Tags, Preferences, Saved Rosters, Wrapped Progress), and public gallery tag overlays in **pjampjam's Sorare NBA Essentials**.
+Optional backend for 1-click **"Sign in with Sorare"** (OAuth2), cross-device Cloud Sync (Card Tags, Preferences, Saved Rosters, Wrapped Progress) in **pjampjam's Sorare NBA Essentials**.
 
 ## Architecture & Guardrails
 
@@ -11,8 +11,10 @@ Optional backend for 1-click **"Sign in with Sorare"** (OAuth2), cross-device Cl
 2. **Cross-Device Sync (`GET /api/state`, `PUT /api/state`):**
    - Stores card tags in `card_tags` plus non-secret UI preferences (`theme`, `starDisplayMode`, `launcherPosition`, etc.), saved rosters (`<= 25`), and Wrapped Pro progress history (`<= 120`) in `user_state`.
    - Enforces `<= 64 KB` payload limit, strict enum tags (`keep`, `sell`, `core`, `trade`), max 500 tags/manager, and rate limits in D1. Personal Sorare API keys are never uploaded.
-3. **Public Gallery Read Endpoint:**
-   - `GET /api/tags/:username` returns `{ username, tags, updatedAtIso }` with `Cache-Control: public, max-age=120`.
+3. **Privacy:**
+   - Card tags are private: only the signed-in owner reads them through `GET /api/state`. There is no public endpoint.
+   - `DELETE /api/account` removes everything stored for the signed-in manager.
+   - Accounts are matched by Sorare user id, so a username change keeps the data and a new owner of an old name never sees it.
 
 ## Setup & Deployment
 

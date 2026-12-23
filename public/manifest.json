@@ -38,8 +38,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://sorare.com/*",
-        "https://*.sorare.com/*"
+        "https://sorare.com/*"
       ],
       "js": [
         "content/sorareDetector.js"
@@ -53,8 +52,7 @@
         "logo.png"
       ],
       "matches": [
-        "https://sorare.com/*",
-        "https://*.sorare.com/*"
+        "https://sorare.com/*"
       ]
     }
   ],
@@ -71,5 +69,5 @@
     "https://sorare.com/*",
     "https://site.api.espn.com/*"
   ],
-  "version_name": "3.1.2-exp8"
+  "version_name": "3.1.2-exp9"
 }

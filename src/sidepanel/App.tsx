@@ -1853,7 +1853,7 @@ export function App() {
                       <Sparkles className="h-3.5 w-3.5 text-amber-300" />
                       <span>What&apos;s New</span>
                       <span
-                        className={`ml-auto inline-flex items-center gap-1 rounded px-1 py-px font-mono text-[9.5px] font-medium ${
+                        className={`ml-auto inline-flex items-center gap-1 rounded px-1 py-px font-mono text-[10px] font-medium ${
                           isExperimentalBuild
                             ? "border border-rose-400/50 bg-rose-500/15 text-rose-300"
                             : "bg-white/8 text-amber-300"
@@ -1905,7 +1905,7 @@ export function App() {
               >
                 Set
                 {playMode !== "set" && essenceGainByRarity.set && (
-                  <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[8.5px] font-bold text-emerald-300">
+                  <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[10px] font-bold text-emerald-300">
                     +{essenceGainByRarity.set.delta}
                   </span>
                 )}
@@ -1937,7 +1937,7 @@ export function App() {
                       meta.label
                     )}
                     {pillGain && (
-                      <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[8.5px] font-bold text-emerald-300">
+                      <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[10px] font-bold text-emerald-300">
                         +{pillGain.delta}
                       </span>
                     )}
@@ -2088,7 +2088,7 @@ export function App() {
                     {xpDelta && xpDelta.delta !== 0 && (
                       <span
                         key={xpDelta.key}
-                        className={`rounded px-1 py-0 text-[9px] font-bold ${
+                        className={`rounded px-1 py-0 text-[10px] font-bold ${
                           xpDelta.delta > 0
                             ? "bg-emerald-500/25 text-emerald-200"
                             : "bg-rose-500/25 text-rose-200"
@@ -2113,7 +2113,7 @@ export function App() {
           </div>
 
           {/* Accessible Tablist + Scan Age */}
-          <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-white/8 pt-1 text-[11px]">
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-white/8 pt-1 text-[11px]">
             <div
               role="tablist"
               aria-label="Workspace views"
@@ -2138,7 +2138,7 @@ export function App() {
                   document.getElementById(`tab-${prev}`)?.focus();
                 }
               }}
-              className="flex min-w-0 flex-wrap items-center gap-1"
+              className="flex min-w-0 flex-1 items-center gap-0.5 min-[440px]:gap-1"
             >
               <button
                 type="button"
@@ -2150,7 +2150,7 @@ export function App() {
                 onClick={() => navigateTab("lineups")}
                 className="jam-nav-tab"
               >
-                <Wand2 className="h-3 w-3" />
+                <Wand2 className="hidden h-3 w-3 min-[480px]:block" />
                 Lineups
               </button>
               <button
@@ -2165,7 +2165,7 @@ export function App() {
                 title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
                 className="jam-nav-tab"
               >
-                <Trophy className="h-3 w-3" />
+                <Trophy className="hidden h-3 w-3 min-[480px]:block" />
                 Collections
               </button>
               <button
@@ -2180,7 +2180,7 @@ export function App() {
                 title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
                 className="jam-nav-tab"
               >
-                <Sparkles className="h-3 w-3" />
+                <Sparkles className="hidden h-3 w-3 min-[480px]:block" />
                 Craft
               </button>
               <button
@@ -2195,10 +2195,10 @@ export function App() {
                 title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
                 className="jam-nav-tab"
               >
-                <TrendingDown className="h-3 w-3" />
+                <TrendingDown className="hidden h-3 w-3 min-[480px]:block" />
                 Deals
                 {(settings.watchlistAlerts?.length ?? 0) > 0 && (
-                  <span className="rounded-full bg-amber-400 px-1 text-[9px] font-bold leading-tight text-slate-950">
+                  <span className="rounded-full bg-amber-400 px-1 text-[10px] font-bold leading-tight text-slate-950">
                     {settings.watchlistAlerts!.length}
                   </span>
                 )}
@@ -2213,7 +2213,7 @@ export function App() {
                 onClick={() => navigateTab("gallery")}
                 className="jam-nav-tab"
               >
-                <Layers className="h-3 w-3" />
+                <Layers className="hidden h-3 w-3 min-[480px]:block" />
                 Gallery
               </button>
             </div>
@@ -2221,14 +2221,15 @@ export function App() {
             <div className="flex shrink-0 items-center gap-1.5 pr-1">
               {autoActivityNotice && (
                 <span
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
                   role="status"
                 >
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                   {autoActivityNotice}
                 </span>
               )}
-              {liveLineupBadge && (
+              {/* The Lineups tab already shows the live rank in its status row. */}
+              {liveLineupBadge && !(activeTab === "lineups" && playMode === "pro") && (
                 <button
                   type="button"
                   onClick={() => navigateTab("lineups", "pro", "overview")}
@@ -2875,7 +2876,7 @@ export function App() {
               // Ignore
             }
           }}
-          className={`mr-1.5 inline-flex items-center rounded px-1 py-px font-mono text-[9.5px] font-medium transition ${
+          className={`mr-1.5 inline-flex items-center rounded px-1 py-px font-mono text-[10px] font-medium transition ${
             isExperimentalBuild
               ? "border border-rose-400/40 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20"
               : "bg-white/8 text-amber-300 hover:bg-amber-400/20"

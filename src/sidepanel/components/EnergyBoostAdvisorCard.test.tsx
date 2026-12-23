@@ -35,7 +35,7 @@ describe("EnergyBoostAdvisorCard", () => {
         savedEnergyBalance={null}
       />,
     );
-    expect(html).toContain("XP Reserve &amp; Level-Up Boost Advisor");
+    expect(html).toContain("XP Boost Advisor");
     expect(html).toContain("Build a Pro lineup or sync your Open Lineups");
   });
 

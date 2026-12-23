@@ -904,11 +904,11 @@ export function GalleryTab({
                   <div className="min-w-0">
                     <div className="truncate font-semibold text-slate-100">
                       {opp.playerName}{" "}
-                      <span className="text-[9.5px] font-normal text-slate-400">
+                      <span className="text-[10px] font-normal text-slate-400">
                         ({opp.rarity.replace("_", " ")})
                       </span>
                     </div>
-                    <div className="truncate text-[9.5px] text-slate-400">
+                    <div className="truncate text-[10px] text-slate-400">
                       {opp.baselineSp} SP -&gt; {opp.liveSp} SP
                     </div>
                   </div>
@@ -1037,7 +1037,7 @@ export function GalleryTab({
                 <div className="flex flex-wrap items-center gap-1">
                   {isInactiveThisSeason(c) && (
                     <span
-                      className="rounded border border-slate-500/50 bg-slate-600/30 px-1 text-[9px] font-bold text-slate-300"
+                      className="rounded border border-slate-500/50 bg-slate-600/30 px-1 text-[10px] font-bold text-slate-300"
                       title="No NBA games this season: L10 / L5 are from last season, so he is left out of lineup suggestions."
                     >
                       No games this season
@@ -1045,32 +1045,32 @@ export function GalleryTab({
                   )}
                   {depressedTier && (
                     <span
-                      className="rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[9px] font-bold text-amber-200"
+                      className="rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[10px] font-bold text-amber-200"
                       title="Sorare temporarily drops injured players' live tier and Set scrap payout (e.g. 1★ / 5E) until they return. Hold duplicates until healthy."
                     >
                       Temp {depressedTier.liveStars}★ (norm ~{depressedTier.healthyStars}★)
                     </span>
                   )}
                   {isOnFire && (
-                    <span className="inline-flex items-center gap-0.5 rounded border border-amber-400/45 bg-amber-400/20 px-1 text-[9px] font-bold text-amber-200">
+                    <span className="inline-flex items-center gap-0.5 rounded border border-amber-400/45 bg-amber-400/20 px-1 text-[10px] font-bold text-amber-200">
                       <Flame className="h-2.5 w-2.5" />
                       +{formDelta}
                     </span>
                   )}
                   {isCold && (
-                    <span className="inline-flex items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/15 px-1 text-[9px] font-bold text-rose-200">
+                    <span className="inline-flex items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/15 px-1 text-[10px] font-bold text-rose-200">
                       <Snowflake className="h-2.5 w-2.5" />
                       {formDelta}
                     </span>
                   )}
                   {projEdge !== null && projEdge >= 3.0 && (
-                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[9px] font-semibold text-emerald-200">
+                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-200">
                       Proj +{projEdge}
                     </span>
                   )}
                   {tierShift.label && (
                     <span
-                      className={`rounded border px-1 text-[9px] font-semibold ${
+                      className={`rounded border px-1 text-[10px] font-semibold ${
                         tierShift.direction === "value_lock"
                           ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                           : "border-sky-400/40 bg-sky-500/15 text-sky-200"
@@ -1081,7 +1081,7 @@ export function GalleryTab({
                   )}
                   {showVaultBadge && (
                     <span
-                      className={`inline-flex items-center gap-0.5 rounded border px-1 text-[9px] font-semibold ${
+                      className={`inline-flex items-center gap-0.5 rounded border px-1 text-[10px] font-semibold ${
                         vaultAdvice.action === "SELL_CASH"
                           ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                           : "border-violet-400/40 bg-violet-500/15 text-violet-200"
@@ -1099,18 +1099,18 @@ export function GalleryTab({
                     </span>
                   )}
                   {c.isFirstOwner && (
-                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[9px] font-bold text-emerald-300">
+                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-300">
                       1ST
                     </span>
                   )}
                   {isRookie && (
-                    <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[9px] font-semibold text-violet-200">
+                    <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[10px] font-semibold text-violet-200">
                       Draft 26&apos;
                     </span>
                   )}
                   {isLocked && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[9px] font-semibold text-sky-200"
+                      className="inline-flex items-center gap-0.5 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-semibold text-sky-200"
                       title="Currently placed in an open Sorare Pro lineup"
                     >
                       <Lock className="h-2.5 w-2.5" />
@@ -1172,7 +1172,7 @@ export function GalleryTab({
                         onClick={() =>
                           setOpenTagPickerSlug((prev) => (prev === c.slug ? null : c.slug))
                         }
-                        className={`rounded-lg border px-1.5 py-1 text-[9.5px] font-bold transition ${
+                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold transition ${
                           cardTags[c.slug]
                             ? CARD_TAG_META[cardTags[c.slug]].activeClass
                             : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
@@ -1188,7 +1188,7 @@ export function GalleryTab({
                           role="menu"
                           className="absolute right-0 top-full z-30 mt-1 flex min-w-[108px] flex-col gap-0.5 rounded-xl border border-white/15 bg-[#0b101b]/95 p-1.5 shadow-xl backdrop-blur-md"
                         >
-                          <div className="px-2 pb-1 pt-0.5 text-[8.5px] font-extrabold uppercase tracking-wider text-slate-400">
+                          <div className="px-2 pb-1 pt-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                             Card Tag
                           </div>
                           {CARD_TAG_VALUES.map((tagVal) => {
@@ -1220,7 +1220,7 @@ export function GalleryTab({
                                   <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
                                   <span>{CARD_TAG_META[tagVal].label}</span>
                                 </span>
-                                {activeTag && <span className="text-[9px]">✓</span>}
+                                {activeTag && <span className="text-[10px]">✓</span>}
                               </button>
                             );
                           })}
@@ -1232,7 +1232,7 @@ export function GalleryTab({
                                 onSetCardTag(c.slug, null);
                                 setOpenTagPickerSlug(null);
                               }}
-                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[9.5px] font-semibold text-rose-300 hover:bg-rose-500/15"
+                              className="mt-0.5 border-t border-white/10 px-2 py-1 text-left text-[10px] font-semibold text-rose-300 hover:bg-rose-500/15"
                             >
                               Clear Tag
                             </button>

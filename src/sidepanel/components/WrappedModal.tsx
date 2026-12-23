@@ -568,7 +568,7 @@ export function WrappedModal({
                 <h1 id="wrapped-modal-title" className="text-sm font-extrabold tracking-tight text-white">
                   Sorare NBA Wrapped
                 </h1>
-                <span className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${palette.badgeClass}`}>
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${palette.badgeClass}`}>
                   {yearBadgeText}
                 </span>
               </div>
@@ -701,7 +701,7 @@ export function WrappedModal({
             >
               <div className="flex items-center justify-between gap-2">
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${theme.badge}`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${theme.badge}`}
                 >
                   {isTeasing ? "COMING UP" : activeSlide.eyebrow}
                 </span>
@@ -797,19 +797,19 @@ export function WrappedModal({
                       </div>
                       <div className="jam-wrapped-stagger-3 mt-3 grid grid-cols-3 gap-1.5">
                         <div className={`rounded-xl border px-2 py-2 text-center ${theme.chip}`}>
-                          <div className="text-[9px] uppercase tracking-wider text-emerald-200/75">Best Finish</div>
+                          <div className="text-[10px] uppercase tracking-wider text-emerald-200/75">Best Finish</div>
                           <div className="mt-0.5 text-xs font-extrabold tabular-nums">
                             {summary.bestTopPct !== null ? `Top ${summary.bestTopPct}%` : "--"}
                           </div>
                         </div>
                         <div className={`rounded-xl border px-2 py-2 text-center ${theme.chip}`}>
-                          <div className="text-[9px] uppercase tracking-wider text-emerald-200/75">Hot Streak</div>
+                          <div className="text-[10px] uppercase tracking-wider text-emerald-200/75">Hot Streak</div>
                           <div className="mt-0.5 text-xs font-extrabold tabular-nums">
                             {summary.longestRewardStreak > 0 ? `${summary.longestRewardStreak} GW` : "--"}
                           </div>
                         </div>
                         <div className={`rounded-xl border px-2 py-2 text-center ${theme.chip}`}>
-                          <div className="text-[9px] uppercase tracking-wider text-emerald-200/75">Cash Wins</div>
+                          <div className="text-[10px] uppercase tracking-wider text-emerald-200/75">Cash Wins</div>
                           <div className="mt-0.5 text-xs font-extrabold tabular-nums">
                             {summary.cashLineups}
                           </div>
@@ -836,31 +836,31 @@ export function WrappedModal({
                       </div>
                       <div className="jam-wrapped-stagger-3 mt-2.5 grid grid-cols-4 gap-1.5 text-center">
                         <div className="rounded-xl border border-white/10 bg-black/35 px-1.5 py-1.5">
-                          <div className="text-[8.5px] font-bold uppercase text-fuchsia-200/80">Bought</div>
+                          <div className="text-[10px] font-bold uppercase text-fuchsia-200/80">Bought</div>
                           <div className="text-xs font-black tabular-nums text-white">
                             {activityStats.cardsBoughtCount}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 px-1.5 py-1.5">
-                          <div className="text-[8.5px] font-bold uppercase text-pink-200/80">Crafted</div>
+                          <div className="text-[10px] font-bold uppercase text-pink-200/80">Crafted</div>
                           <div className="text-xs font-black tabular-nums text-white">
                             {activityStats.cardsCraftedCount}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 px-1.5 py-1.5">
-                          <div className="text-[8.5px] font-bold uppercase text-emerald-200/80">Rewards</div>
+                          <div className="text-[10px] font-bold uppercase text-emerald-200/80">Rewards</div>
                           <div className="text-xs font-black tabular-nums text-white">
                             {activityStats.cardsRewardedCount}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 px-1.5 py-1.5">
-                          <div className="text-[8.5px] font-bold uppercase text-sky-200/80">Sold</div>
+                          <div className="text-[10px] font-bold uppercase text-sky-200/80">Sold</div>
                           <div className="text-xs font-black tabular-nums text-white">
                             {activityStats.cardsSoldCount}
                           </div>
                         </div>
                       </div>
-                      <div className="jam-wrapped-stagger-4 mt-2 flex flex-wrap gap-1 rounded-xl border border-white/10 bg-black/40 p-2 text-[9.5px] font-bold">
+                      <div className="jam-wrapped-stagger-4 mt-2 flex flex-wrap gap-1 rounded-xl border border-white/10 bg-black/40 p-2 text-[10px] font-bold">
                         {rarityBreakdown.unique > 0 && (
                           <span className="rounded-md bg-purple-500/25 px-1.5 py-0.5 text-purple-100">
                             {rarityBreakdown.unique} Unique
@@ -899,7 +899,7 @@ export function WrappedModal({
                       </div>
                       <div className="jam-wrapped-stagger-3 mt-2.5 grid grid-cols-2 gap-1.5">
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-cyan-200/85">
+                          <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-200/85">
                             <Zap className="h-2.5 w-2.5" />
                             Most Boosted
                           </div>
@@ -908,14 +908,14 @@ export function WrappedModal({
                               ? xpVaultStats.mostBoostedCard.playerName
                               : "--"}
                           </div>
-                          <div className="text-[9.5px] text-cyan-200/80">
+                          <div className="text-[10px] text-cyan-200/80">
                             {xpVaultStats.mostBoostedCard
                               ? `+${xpVaultStats.mostBoostedCard.totalBoostPct}% total (G${xpVaultStats.mostBoostedCard.grade})`
                               : "Scan Pro gallery"}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-violet-200/85">
+                          <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-violet-200/85">
                             <Shield className="h-2.5 w-2.5" />
                             Sealed Vault
                           </div>
@@ -923,7 +923,7 @@ export function WrappedModal({
                             {pluralize(xpVaultStats.sealedCardsCount, "card")} •{" "}
                             {xpVaultStats.totalSealingPoints} VP
                           </div>
-                          <div className="truncate text-[9.5px] text-violet-200/80">
+                          <div className="truncate text-[10px] text-violet-200/80">
                             {xpVaultStats.topSealedCard
                               ? `Top: ${xpVaultStats.topSealedCard.playerName}`
                               : "No sealed cards"}
@@ -954,7 +954,7 @@ export function WrappedModal({
                       </div>
                       <div className="jam-wrapped-stagger-3 mt-2.5 grid grid-cols-2 gap-1.5">
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="text-[9px] font-bold uppercase tracking-wider text-emerald-300/85">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300/85">
                             Biggest Sale
                           </div>
                           <div className="mt-0.5 truncate text-[11px] font-bold text-white">
@@ -964,7 +964,7 @@ export function WrappedModal({
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="text-[9px] font-bold uppercase tracking-wider text-amber-300/85">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/85">
                             Biggest Purchase
                           </div>
                           <div className="mt-0.5 truncate text-[11px] font-bold text-white">
@@ -974,7 +974,7 @@ export function WrappedModal({
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="text-[9px] font-bold uppercase tracking-wider text-fuchsia-300/85">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-fuchsia-300/85">
                             Best Craft
                           </div>
                           <div className="mt-0.5 truncate text-[11px] font-bold text-white">
@@ -984,7 +984,7 @@ export function WrappedModal({
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="text-[9px] font-bold uppercase tracking-wider text-violet-300/85">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-violet-300/85">
                             Top Steal / Floor
                           </div>
                           <div
@@ -999,7 +999,7 @@ export function WrappedModal({
                         </div>
                       </div>
                       {Object.keys(activityStats.bestCraftByRarity ?? {}).length > 0 && (
-                        <div className="jam-wrapped-stagger-4 mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-2 text-[9.5px]">
+                        <div className="jam-wrapped-stagger-4 mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-2 text-[10px]">
                           <span className="font-bold uppercase tracking-wider text-slate-400">
                             Crafts by Rarity:
                           </span>
@@ -1069,7 +1069,7 @@ export function WrappedModal({
 
                       <div className="jam-wrapped-stagger-3 mt-2.5 grid grid-cols-2 gap-1.5">
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="text-[9px] font-bold uppercase tracking-wider text-sky-300/85">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300/85">
                             Favorite Player
                           </div>
                           <div className="mt-0.5 truncate text-[11px] font-extrabold text-white">
@@ -1077,14 +1077,14 @@ export function WrappedModal({
                               ? identityStats.favoritePlayer.playerName
                               : "--"}
                           </div>
-                          <div className="text-[9.5px] text-slate-300">
+                          <div className="text-[10px] text-slate-300">
                             {identityStats.favoritePlayer
                               ? `${pluralize(identityStats.favoritePlayer.copiesOwned, "card")} collected`
                               : "Scan gallery"}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 p-2">
-                          <div className="text-[9px] font-bold uppercase tracking-wider text-amber-300/85">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/85">
                             Wildcard Pick
                           </div>
                           <div className="mt-0.5 truncate text-[11px] font-extrabold text-white">
@@ -1092,7 +1092,7 @@ export function WrappedModal({
                               ? identityStats.wildcardPlayer.playerName
                               : "--"}
                           </div>
-                          <div className="truncate text-[9.5px] text-amber-200/85">
+                          <div className="truncate text-[10px] text-amber-200/85">
                             {identityStats.wildcardPlayer
                               ? identityStats.wildcardPlayer.reason
                               : "Low-star sleeper"}
@@ -1129,7 +1129,7 @@ export function WrappedModal({
                               {commonSetStats.bestCommonPull.edition} •{" "}
                               {commonSetStats.bestCommonPull.tierLabel}
                             </span>
-                            <span className="shrink-0 rounded-md bg-purple-500/25 px-1.5 py-0.5 text-[9px] text-purple-100">
+                            <span className="shrink-0 rounded-md bg-purple-500/25 px-1.5 py-0.5 text-[10px] text-purple-100">
                               {commonSetStats.bestCommonPull.oddsLabel}
                             </span>
                           </div>
@@ -1140,33 +1140,33 @@ export function WrappedModal({
                       )}
                       <div className="jam-wrapped-stagger-4 mt-2 grid grid-cols-3 gap-1.5 text-center">
                         <div className="rounded-xl border border-white/10 bg-black/35 px-1.5 py-2">
-                          <div className="text-[8.5px] font-bold uppercase text-purple-200/80">
+                          <div className="text-[10px] font-bold uppercase text-purple-200/80">
                             Scrapped
                           </div>
                           <div className="mt-0.5 text-xs font-black tabular-nums text-white">
                             {commonSetStats.scrappedCardsCount}
                           </div>
-                          <div className="text-[8.5px] text-slate-400">
+                          <div className="text-[10px] text-slate-400">
                             {commonSetStats.scrappedEssenceTotal > 0
                               ? `${commonSetStats.scrappedEssenceTotal}E`
                               : "cards"}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 px-1.5 py-2">
-                          <div className="text-[8.5px] font-bold uppercase text-amber-200/80">
+                          <div className="text-[10px] font-bold uppercase text-amber-200/80">
                             Squad #1 / Carry
                           </div>
                           <div className="mt-0.5 text-xs font-black tabular-nums text-white">
                             {commonSetStats.squadFirstPlaceCount} / {commonSetStats.squadCarriedCount}
                           </div>
-                          <div className="truncate text-[8.5px] text-slate-400">
+                          <div className="truncate text-[10px] text-slate-400">
                             {commonSetStats.squadCarriedCount > 0
                               ? "stages won"
                               : commonSetStats.squadName ?? "Scan Squad"}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/35 px-1.5 py-2">
-                          <div className="text-[8.5px] font-bold uppercase text-emerald-200/80">
+                          <div className="text-[10px] font-bold uppercase text-emerald-200/80">
                             Best Solo
                           </div>
                           <div className="mt-0.5 text-xs font-black tabular-nums text-white">
@@ -1174,7 +1174,7 @@ export function WrappedModal({
                               ? `Lv.${commonSetStats.biggestSoloLevel}`
                               : "--"}
                           </div>
-                          <div className="text-[8.5px] text-slate-400">
+                          <div className="text-[10px] text-slate-400">
                             {commonSetStats.biggestSoloTarget > 0
                               ? `${commonSetStats.biggestSoloTarget} PTS`
                               : "Scan Play"}
@@ -1255,25 +1255,25 @@ export function WrappedModal({
                       </div>
                       <div className="jam-wrapped-stagger-2 mt-2.5 grid grid-cols-2 gap-1.5">
                         <div className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-2">
-                          <div className="text-[9px] uppercase tracking-wider text-slate-400">Hit Rate</div>
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400">Hit Rate</div>
                           <div className="text-sm font-black tabular-nums text-fuchsia-200">
                             {summary.rewardHitRatePct}%
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-2">
-                          <div className="text-[9px] uppercase tracking-wider text-slate-400">Best Score</div>
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400">Best Score</div>
                           <div className="text-sm font-black tabular-nums text-emerald-200">
                             {summary.bestScore !== null ? `${summary.bestScore.toFixed(1)} PTS` : "--"}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-2">
-                          <div className="text-[9px] uppercase tracking-wider text-slate-400">MVP Card</div>
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400">MVP Card</div>
                           <div className="truncate text-xs font-extrabold text-sky-100">
                             {summary.mvpCardName ?? "--"}
                           </div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-2">
-                          <div className="text-[9px] uppercase tracking-wider text-slate-400">Total Essence</div>
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400">Total Essence</div>
                           <div className="text-sm font-black tabular-nums text-violet-200">
                             {summary.totalEssence.toLocaleString()} E
                           </div>

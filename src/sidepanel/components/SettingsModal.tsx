@@ -34,6 +34,7 @@ import type {
   UserSettings,
 } from "../../shared/types";
 import {
+  cloudDeleteAccount,
   cloudLogout,
   cloudOAuthLogin,
   cloudSyncNow,
@@ -111,6 +112,7 @@ export function SettingsModal({
   });
   const [cloudChallenge, setCloudChallenge] = useState<CloudAuthChallenge | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [confirmCloudDelete, setConfirmCloudDelete] = useState(false);
   const [cloudMsg, setCloudMsg] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState(() =>
@@ -501,7 +503,7 @@ export function SettingsModal({
                       <span className="truncate">{t.label}</span>
                       {active && <Check className="h-3 w-3 shrink-0 text-amber-300" />}
                     </div>
-                    <div className="truncate text-[9.5px] text-slate-400">{t.description}</div>
+                    <div className="truncate text-[10px] text-slate-400">{t.description}</div>
                   </div>
                 </button>
               );
@@ -513,7 +515,7 @@ export function SettingsModal({
         <div className="rounded-xl border border-white/10 bg-[#0b101b] p-3 text-xs">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-semibold text-slate-100">Star Rating Display</span>
-            <span className="text-[9.5px] text-amber-300/80">1★ - 5★ preview</span>
+            <span className="text-[10px] text-amber-300/80">1★ - 5★ preview</span>
           </div>
           <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-[#141c2f] px-2.5 py-2">
             {[1, 2, 3, 3.5, 4, 5].map((lvl) => (
@@ -523,7 +525,7 @@ export function SettingsModal({
                   mode={settings.starDisplayMode ?? "vertical"}
                   variant="row_badge"
                 />
-                <span className="text-[8.5px] tabular-nums text-slate-400">{lvl}★</span>
+                <span className="text-[10px] tabular-nums text-slate-400">{lvl}★</span>
               </div>
             ))}
           </div>
@@ -567,7 +569,7 @@ export function SettingsModal({
                   key={pos.id}
                   type="button"
                   onClick={() => onUpdateSettings({ launcherPosition: pos.id })}
-                  className={`${pos.gridArea} cursor-pointer rounded-md border text-[9.5px] font-semibold transition ${
+                  className={`${pos.gridArea} cursor-pointer rounded-md border text-[10px] font-semibold transition ${
                     selected
                       ? "border-sky-400 bg-sky-500/25 text-sky-100 shadow-[0_0_8px_rgba(56,189,248,0.3)]"
                       : "border-white/10 bg-[#0b101b]/80 text-slate-400 hover:border-white/25 hover:text-slate-200"
@@ -1067,6 +1069,36 @@ export function SettingsModal({
                   <LogOut className="h-3 w-3" />
                   Sign Out
                 </button>
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={async () => {
+                    if (!confirmCloudDelete) {
+                      setConfirmCloudDelete(true);
+                      window.setTimeout(() => setConfirmCloudDelete(false), 6000);
+                      return;
+                    }
+                    setConfirmCloudDelete(false);
+                    setCloudBusy(true);
+                    try {
+                      await cloudDeleteAccount();
+                      onUpdateSettings({
+                        cloudSyncUsername: "",
+                        cloudSyncUserId: "",
+                        cloudLastSyncedAtIso: "",
+                      });
+                      setCloudMsg("Your cloud data is deleted. Everything on this device is still here.");
+                    } catch (err) {
+                      setCloudMsg(err instanceof Error ? err.message : "Could not delete your cloud data.");
+                    } finally {
+                      setCloudBusy(false);
+                    }
+                  }}
+                  title="Deletes your tags, preferences, rosters and history from the sync server. This device keeps its copy."
+                  className="rounded-lg border border-rose-400/30 bg-[#141c2f] px-2 py-1 text-[10.5px] text-rose-200 hover:bg-rose-500/15 disabled:opacity-40"
+                >
+                  {confirmCloudDelete ? "Click again to delete" : "Delete cloud data"}
+                </button>
               </div>
               {settings.cloudLastSyncedAtIso && (
                 <div className="text-[10px] text-slate-500">
@@ -1156,7 +1188,7 @@ export function SettingsModal({
                     style={{ width: `${Math.max(2, pct)}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between text-[9.5px] tabular-nums text-slate-500">
+                <div className="flex items-center justify-between text-[10px] tabular-nums text-slate-500">
                   <span>History: {Math.round(storageUsage.historyBytes / 1024)} KB</span>
                   <span>10m Cache: {Math.round(storageUsage.cacheBytes / 1024)} KB</span>
                 </div>
@@ -1164,7 +1196,7 @@ export function SettingsModal({
             );
           })()}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[9.5px] text-slate-400">
+            <span className="text-[10px] text-slate-400">
               Clears local chart snapshots &amp; ledgers. Keeps settings, keys, tags &amp; rosters.
             </span>
             <button

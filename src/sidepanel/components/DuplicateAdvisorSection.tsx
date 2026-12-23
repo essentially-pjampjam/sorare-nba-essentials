@@ -342,7 +342,7 @@ export function DuplicateAdvisorSection({
               </div>
             )}
 
-            <div className="flex items-center gap-1 text-[9.5px] text-slate-400">
+            <div className="flex items-center gap-1 text-[10px] text-slate-400">
               <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-400" />
               <span>
                 Never selects Holo/Legendary, Sealed, or In-Lineup cards, and never clicks Sorare's
@@ -424,7 +424,7 @@ export function DuplicateAdvisorSection({
                   )}
                 </div>
                 {g.depressedTier && (
-                  <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-[1px] text-[9.5px] font-semibold text-amber-200">
+                  <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-[1px] text-[10px] font-semibold text-amber-200">
                     <span>
                       Temp {g.depressedTier.liveStars}★ ({g.depressedTier.liveEssence}E now) -&gt; norm ~
                       {g.depressedTier.healthyStars}★ (~

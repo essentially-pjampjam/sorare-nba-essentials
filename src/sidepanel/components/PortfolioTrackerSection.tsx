@@ -497,7 +497,7 @@ function SvgTimeSeriesChart({
               type="button"
               onClick={resetZoom}
               title="Show full range (or double-click chart)"
-              className="inline-flex items-center gap-0.5 rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-px text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25"
+              className="inline-flex items-center gap-0.5 rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-px text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
             >
               <RotateCcw className="h-2.5 w-2.5" />
               Reset Zoom
@@ -775,7 +775,7 @@ function SvgTimeSeriesChart({
             }}
             className="pointer-events-none absolute z-20 w-[146px] rounded-lg border border-white/15 bg-[#0f172a]/95 px-2 py-1.5 shadow-xl backdrop-blur-sm"
           >
-            <div className="truncate text-[8.5px] font-medium text-slate-400">
+            <div className="truncate text-[10px] font-medium text-slate-400">
               {formatHoverDateLabel(activePt.timestampMs, bucket)}
             </div>
             <div className="mt-0.5 flex items-baseline justify-between gap-1">
@@ -784,7 +784,7 @@ function SvgTimeSeriesChart({
               </span>
               {pts.length > 1 && (
                 <span
-                  className={`text-[8.5px] font-semibold tabular-nums ${
+                  className={`text-[10px] font-semibold tabular-nums ${
                     activeDeltaCents >= 0 ? "text-emerald-300" : "text-rose-300"
                   }`}
                 >
@@ -794,7 +794,7 @@ function SvgTimeSeriesChart({
               )}
             </div>
             {activePt.tooltipLabel && activePt.tooltipLabel.includes("•") && (
-              <div className="mt-0.5 truncate text-[8px] text-slate-400">
+              <div className="mt-0.5 truncate text-[10px] text-slate-400">
                 {activePt.tooltipLabel.split("•").slice(1).join("•").trim()}
               </div>
             )}
@@ -802,7 +802,7 @@ function SvgTimeSeriesChart({
         )}
       </div>
 
-      <div className="mt-1 flex items-center justify-between text-[9px] tabular-nums text-slate-500">
+      <div className="mt-1 flex items-center justify-between text-[10px] tabular-nums text-slate-500">
         <span>Low {formatMoney(lowVis, currency)}</span>
         <span>
           {pts.length}
@@ -1301,11 +1301,11 @@ export function PortfolioTrackerSection({
           <span className="text-xs font-semibold text-slate-100">
             Portfolio Value &amp; History
           </span>
-          <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-px text-[9.5px] font-semibold tabular-nums text-emerald-300">
+          <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-px text-[10px] font-semibold tabular-nums text-emerald-300">
             {headerBadgeText}
           </span>
           {pnlResult?.lastSyncedAtMs && (
-            <span className="hidden text-[9px] text-slate-500 sm:inline">
+            <span className="hidden text-[10px] text-slate-500 sm:inline">
               Synced {formatSyncedAge(pnlResult.lastSyncedAtMs)}
             </span>
           )}
@@ -1394,7 +1394,7 @@ export function PortfolioTrackerSection({
             </div>
 
             {memberSinceLabel && (
-              <span className="text-[9.5px] text-slate-400">
+              <span className="text-[10px] text-slate-400">
                 Member since {memberSinceLabel}
               </span>
             )}
@@ -1426,7 +1426,7 @@ export function PortfolioTrackerSection({
                     );
                   })}
                 </div>
-                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[9.5px]">
+                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
                   {rarityBreakdown.items
                     .filter((item) => item.cardCount > 0)
                     .map((item) => (
@@ -1457,7 +1457,7 @@ export function PortfolioTrackerSection({
                   <button
                     type="button"
                     onClick={() => setChartMode("live")}
-                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                       chartMode === "live"
                         ? "bg-emerald-500/20 text-emerald-200"
                         : "text-slate-400 hover:text-slate-200"
@@ -1468,7 +1468,7 @@ export function PortfolioTrackerSection({
                   <button
                     type="button"
                     onClick={() => setChartMode("history")}
-                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                       chartMode === "history"
                         ? "bg-sky-500/20 text-sky-200"
                         : "text-slate-400 hover:text-slate-200"
@@ -1502,7 +1502,7 @@ export function PortfolioTrackerSection({
                     <button
                       type="button"
                       onClick={() => setHistoryMetric("cost")}
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                         historyMetric === "cost"
                           ? "bg-sky-500/20 text-sky-200"
                           : "text-slate-400 hover:text-slate-200"
@@ -1513,7 +1513,7 @@ export function PortfolioTrackerSection({
                     <button
                       type="button"
                       onClick={() => setHistoryMetric("net")}
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                         historyMetric === "net"
                           ? "bg-sky-500/20 text-sky-200"
                           : "text-slate-400 hover:text-slate-200"
@@ -1532,7 +1532,7 @@ export function PortfolioTrackerSection({
                       key={b.id}
                       type="button"
                       onClick={() => setRange(b.id)}
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                         range === b.id
                           ? "bg-emerald-500/20 text-emerald-200"
                           : "text-slate-400 hover:text-slate-200"
@@ -1546,7 +1546,7 @@ export function PortfolioTrackerSection({
             </div>
 
             {/* Dot Interval Selector (Auto / 1H / 1D / 1W / 1M / 1Y) */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[9.5px]">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
               <div className="flex items-center gap-1">
                 <span className="text-slate-500">Dots:</span>
                 <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-[#0b101b] p-0.5">
@@ -1555,7 +1555,7 @@ export function PortfolioTrackerSection({
                       key={b.id}
                       type="button"
                       onClick={() => setBucketGranularity(b.id)}
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                         bucketGranularity === b.id
                           ? chartMode === "live"
                             ? "bg-emerald-500/20 text-emerald-200"
@@ -1617,7 +1617,7 @@ export function PortfolioTrackerSection({
                       ? "First Sync Needed to Start Live Value Curve"
                       : `Unlock Full Account History (${memberSinceLabel ?? "Since Join"})`}
                   </div>
-                  <p className="mt-0.5 max-w-[290px] text-[9.5px] text-slate-400">
+                  <p className="mt-0.5 max-w-[290px] text-[10px] text-slate-400">
                     Prices every Pro rarity floor, snaps a Live Value dot, and imports card cost basis, auctions, sales &amp; trades.
                   </p>
                   <button
@@ -1679,7 +1679,7 @@ export function PortfolioTrackerSection({
                   )}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[9.5px] sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-4">
                 <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
                   <div className="text-slate-500">Tradable</div>
                   <div className="font-semibold tabular-nums text-slate-100">
@@ -1720,12 +1720,12 @@ export function PortfolioTrackerSection({
                   <ArrowLeftRight className="h-3 w-3 text-emerald-300" />
                   Account Deals &amp; Wallet Cash Flow
                 </span>
-                <span className="text-[9px] text-slate-500">
+                <span className="text-[10px] text-slate-500">
                   {scopedDeals.length} NBA deal{scopedDeals.length === 1 ? "" : "s"} synced
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 text-[9.5px] sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-4">
                 <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
                   <div className="text-slate-500">Total Bought ({activityStats.boughtCount})</div>
                   <div className="font-semibold tabular-nums text-sky-200">
@@ -1758,7 +1758,7 @@ export function PortfolioTrackerSection({
               </div>
 
               {convertedCashFlow ? (
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5 text-[9.5px] sm:grid-cols-4">
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-4">
                   <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1">
                     <div className="flex items-center gap-1 text-slate-500">
                       <Wallet className="h-2.5 w-2.5 text-sky-300" />
@@ -1809,7 +1809,7 @@ export function PortfolioTrackerSection({
                   </div>
                 </div>
               ) : (
-                <div className="mt-1.5 text-[9.5px] text-slate-500">
+                <div className="mt-1.5 text-[10px] text-slate-500">
                   Sign in with Sorare OAuth (header button) to also unlock total Deposited, Withdrawn, Cash Rewards &amp; Fee totals.
                 </div>
               )}
@@ -1825,7 +1825,7 @@ export function PortfolioTrackerSection({
                   Cost Basis, Realized Sales &amp; P&amp;L
                 </span>
                 {earliestAcqLabel && (
-                  <span className="text-[9.5px] text-slate-500">
+                  <span className="text-[10px] text-slate-500">
                     from {earliestAcqLabel}
                   </span>
                 )}
@@ -1848,21 +1848,21 @@ export function PortfolioTrackerSection({
                 {/* 4-Card KPI Strip */}
                 <div className="grid grid-cols-2 gap-1.5 text-center sm:grid-cols-4">
                   <div className="rounded-lg border border-white/6 bg-[#111726] p-1.5">
-                    <div className="text-[9px] uppercase text-slate-500">Live Floor</div>
+                    <div className="text-[10px] uppercase text-slate-500">Live Floor</div>
                     <div className="text-[11.5px] font-bold tabular-nums text-sky-200">
                       {formatMoney(pnlSummary.totalCurrentValueCents, currency)}
                     </div>
-                    <div className="text-[8.5px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       {liveFloorStats.pricedCardCount}/{liveFloorStats.cardCount} priced
                     </div>
                   </div>
 
                   <div className="rounded-lg border border-white/6 bg-[#111726] p-1.5">
-                    <div className="text-[9px] uppercase text-slate-500">Cost Basis</div>
+                    <div className="text-[10px] uppercase text-slate-500">Cost Basis</div>
                     <div className="text-[11.5px] font-bold tabular-nums text-slate-100">
                       {formatMoney(pnlSummary.totalCostBasisCents, currency)}
                     </div>
-                    <div className="text-[8.5px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       {pnlSummary.includedCards} scanned
                       {pnlSummary.unpricedCostCount > 0
                         ? ` (${pnlSummary.unpricedCostCount} $0/unk)`
@@ -1871,7 +1871,7 @@ export function PortfolioTrackerSection({
                   </div>
 
                   <div className="rounded-lg border border-white/6 bg-[#111726] p-1.5">
-                    <div className="text-[9px] uppercase text-slate-500">Unrealized P&amp;L</div>
+                    <div className="text-[10px] uppercase text-slate-500">Unrealized P&amp;L</div>
                     <div
                       className={`text-[11.5px] font-bold tabular-nums ${
                         pnlSummary.pairedCards === 0
@@ -1890,7 +1890,7 @@ export function PortfolioTrackerSection({
                         </>
                       )}
                     </div>
-                    <div className="text-[8.5px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       {pnlSummary.unrealizedPnlPct !== null
                         ? `${pnlSummary.unrealizedPnlPct >= 0 ? "+" : ""}${pnlSummary.unrealizedPnlPct}% ROI (${pnlSummary.pairedCards} paired)`
                         : "Need cost + floor"}
@@ -1898,13 +1898,13 @@ export function PortfolioTrackerSection({
                   </div>
 
                   <div className="rounded-lg border border-white/6 bg-[#111726] p-1.5">
-                    <div className="text-[9px] uppercase text-slate-500">Realized Sales</div>
+                    <div className="text-[10px] uppercase text-slate-500">Realized Sales</div>
                     <div className="text-[11.5px] font-bold tabular-nums text-emerald-200">
                       {pnlSummary.realizedSalesCount > 0
                         ? formatMoney(pnlSummary.realizedRevenueCents, currency)
                         : "--"}
                     </div>
-                    <div className="text-[8.5px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       {pnlSummary.realizedSalesCount > 0
                         ? `${pnlSummary.realizedSalesCount} NBA sale${pnlSummary.realizedSalesCount === 1 ? "" : "s"}`
                         : "0 sales found"}
@@ -1916,7 +1916,7 @@ export function PortfolioTrackerSection({
                 {(pnlSummary.topGainers.length > 0 || pnlSummary.topLosers.length > 0) && (
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     <div className="rounded-lg border border-emerald-500/20 bg-[#111726] p-2">
-                      <div className="mb-1 text-[9.5px] font-semibold uppercase text-emerald-300">
+                      <div className="mb-1 text-[10px] font-semibold uppercase text-emerald-300">
                         Top Gainers
                       </div>
                       {pnlSummary.topGainers.length === 0 ? (
@@ -1947,7 +1947,7 @@ export function PortfolioTrackerSection({
                     </div>
 
                     <div className="rounded-lg border border-rose-500/20 bg-[#111726] p-2">
-                      <div className="mb-1 text-[9.5px] font-semibold uppercase text-rose-300">
+                      <div className="mb-1 text-[10px] font-semibold uppercase text-rose-300">
                         Biggest Drops
                       </div>
                       {pnlSummary.topLosers.length === 0 ? (
@@ -1982,7 +1982,7 @@ export function PortfolioTrackerSection({
                 {/* Highlights + Acquisition Mix */}
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                   <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1.5">
-                    <div className="text-[9px] uppercase text-slate-500">Biggest Spend</div>
+                    <div className="text-[10px] uppercase text-slate-500">Biggest Spend</div>
                     <div className="truncate text-[10.5px] font-semibold text-slate-100">
                       {pnlSummary.biggestSpend
                         ? `${pnlSummary.biggestSpend.playerName} (${formatMoney(pnlSummary.biggestSpend.acquiredPriceCents, currency)})`
@@ -1990,7 +1990,7 @@ export function PortfolioTrackerSection({
                     </div>
                   </div>
                   <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1.5">
-                    <div className="text-[9px] uppercase text-slate-500">Best Auction Won</div>
+                    <div className="text-[10px] uppercase text-slate-500">Best Auction Won</div>
                     <div className="truncate text-[10.5px] font-semibold text-emerald-300">
                       {pnlSummary.bestAuctionWon && pnlSummary.bestAuctionWon.pnlCents !== null
                         ? `${pnlSummary.bestAuctionWon.playerName} (${pnlSummary.bestAuctionWon.pnlCents >= 0 ? "+" : ""}${formatMoney(pnlSummary.bestAuctionWon.pnlCents, currency)})`
@@ -1998,7 +1998,7 @@ export function PortfolioTrackerSection({
                     </div>
                   </div>
                   <div className="rounded-lg border border-white/6 bg-[#111726] px-2 py-1.5">
-                    <div className="text-[9px] uppercase text-slate-500">Best Trade</div>
+                    <div className="text-[10px] uppercase text-slate-500">Best Trade</div>
                     <div className="truncate text-[10.5px] font-semibold text-sky-300">
                       {pnlSummary.bestTrade && pnlSummary.bestTrade.pnlCents !== null
                         ? `${pnlSummary.bestTrade.playerName} (${pnlSummary.bestTrade.pnlCents >= 0 ? "+" : ""}${formatMoney(pnlSummary.bestTrade.pnlCents, currency)})`
@@ -2015,7 +2015,7 @@ export function PortfolioTrackerSection({
                       return (
                         <span
                           key={t}
-                          className="rounded-md border border-white/8 bg-[#111726] px-1.5 py-0.5 text-[9.5px] text-slate-300"
+                          className="rounded-md border border-white/8 bg-[#111726] px-1.5 py-0.5 text-[10px] text-slate-300"
                         >
                           {ACQ_LABELS[t]}: {bucket.count}
                           {bucket.costCents > 0
@@ -2049,7 +2049,7 @@ export function PortfolioTrackerSection({
                             <button
                               type="button"
                               onClick={() => setLedgerTab("holdings")}
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                                 ledgerTab === "holdings"
                                   ? "bg-emerald-500/20 text-emerald-200"
                                   : "text-slate-400 hover:text-slate-200"
@@ -2060,7 +2060,7 @@ export function PortfolioTrackerSection({
                             <button
                               type="button"
                               onClick={() => setLedgerTab("deals")}
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                                 ledgerTab === "deals"
                                   ? "bg-sky-500/20 text-sky-200"
                                   : "text-slate-400 hover:text-slate-200"
@@ -2083,7 +2083,7 @@ export function PortfolioTrackerSection({
                                   key={opt.id}
                                   type="button"
                                   onClick={() => setLedgerSort(opt.id)}
-                                  className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                                     ledgerSort === opt.id
                                       ? "bg-sky-500/20 text-sky-200"
                                       : "text-slate-400 hover:text-slate-200"
@@ -2125,7 +2125,7 @@ export function PortfolioTrackerSection({
                                 <span className="truncate font-medium text-slate-200">
                                   {row.playerName}
                                 </span>
-                                <span className="shrink-0 rounded bg-white/5 px-1 text-[8.5px] text-slate-400">
+                                <span className="shrink-0 rounded bg-white/5 px-1 text-[10px] text-slate-400">
                                   {ACQ_LABELS[row.acquisitionType]}
                                 </span>
                               </div>
@@ -2165,7 +2165,7 @@ export function PortfolioTrackerSection({
                     {ledgerOpen && ledgerTab === "deals" && (
                       <div className="mt-2 max-h-52 space-y-1 overflow-y-auto pr-1">
                         {pnlResult?.tradesTruncated && (
-                          <div className="mb-1 flex items-center gap-1 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[9.5px] text-amber-200">
+                          <div className="mb-1 flex items-center gap-1 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
                             <Info className="h-3 w-3 shrink-0 text-amber-300" />
                             <span>
                               Recent {pnlResult.deals?.length ?? scopedDeals.length} NBA trades synced (older history capped by API page limit).
@@ -2193,7 +2193,7 @@ export function PortfolioTrackerSection({
                                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
                                   />
                                   <span
-                                    className={`shrink-0 rounded border px-1 text-[8.5px] font-semibold ${meta.badgeClass}`}
+                                    className={`shrink-0 rounded border px-1 text-[10px] font-semibold ${meta.badgeClass}`}
                                   >
                                     {meta.label}
                                   </span>
@@ -2203,7 +2203,7 @@ export function PortfolioTrackerSection({
                                   </span>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                                  <span className="text-[9px] text-slate-500">
+                                  <span className="text-[10px] text-slate-500">
                                     {formatShortDayDate(d.occurredAtMs)}
                                   </span>
                                   <span
@@ -2230,14 +2230,14 @@ export function PortfolioTrackerSection({
                 )}
 
                 {excludeCurrentSeason && pnlSummary.excludedCurrentSeasonCards > 0 && (
-                  <div className="text-[9.5px] text-slate-500">
+                  <div className="text-[10px] text-slate-500">
                     Excluded {pnlSummary.excludedCurrentSeasonCards} current-season cards for prior-year comparison.
                   </div>
                 )}
 
                 {pnlResult?.totalGalleryCardsInScope &&
                   pnlSummary.includedCards < pnlResult.totalGalleryCardsInScope && (
-                    <div className="text-[9.5px] text-amber-300/90">
+                    <div className="text-[10px] text-amber-300/90">
                       Showing {pnlSummary.includedCards} of {pnlResult.totalGalleryCardsInScope} cards in this scope (click Sync Portfolio to hydrate more).
                     </div>
                   )}
@@ -2249,7 +2249,7 @@ export function PortfolioTrackerSection({
             )}
 
             {/* Honest Historical P&L Disclaimer */}
-            <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-400/20 bg-amber-500/5 px-2 py-1.5 text-[9.5px] leading-snug text-slate-400">
+            <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-400/20 bg-amber-500/5 px-2 py-1.5 text-[10px] leading-snug text-slate-400">
               <Info className="mt-0.5 h-3 w-3 shrink-0 text-amber-300" />
               <span>
                 Historical P&amp;L notice: reconstructed from Sorare ownership transfers, NBA marketplace trades, and wallet entries. Multi-card bundles, card-for-card swaps, ETH/SOL rate swings, marketplace fees, $0 crafts/rewards, and unpriced cards can make historical totals approximate. Live floor uses lowest Instant Buy asks, and Net Cash applies a 5% secondary sale fee estimate.
@@ -2275,7 +2275,7 @@ export function PortfolioTrackerSection({
                         key={b.id}
                         type="button"
                         onClick={() => setPriceRange(b.id)}
-                        className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                           priceRange === b.id
                             ? "bg-sky-500/20 text-sky-200"
                             : "text-slate-400 hover:text-slate-200"
