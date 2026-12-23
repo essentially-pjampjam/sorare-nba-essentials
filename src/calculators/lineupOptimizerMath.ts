@@ -624,6 +624,9 @@ function buildCardAnalytics(args: {
 }
 
 
+/** Lineup variance is at most this times the sum of card variances (4 same-game partners at most). */
+const CEIL_MAX_VAR_FACTOR = 1 + 4 * Math.max(0, MODEL.correlation.opponents);
+
 /** Same-team score correlation (NBA teammates compete for fixed shots, usage, and rebounds). */
 const TEAMMATE_RHO = MODEL.correlation.teammates;
 /** Opponents in the same game: high-pace / OT shootouts lift both sides slightly. */
@@ -1446,6 +1449,16 @@ export function generateTopLineups(
     const topSigmaSqSum = buildSuffixExtremesSum(sigmaSqVals, true);
     const bottomSigmaSqSum = buildSuffixExtremesSum(sigmaSqVals, false);
     const topFloorContribSum = buildSuffixExtremesSum(floorContribVals, true);
+    // Per-card upper bound for the ceiling: sqrt(x) <= s/2 + x / (2s) for every s > 0, so
+    // score + Z90 * sd splits into one number per card. Tightest when s is close to the real sd.
+    const ceilRefSd = Math.sqrt(
+      (CEIL_MAX_VAR_FACTOR * 5 * sigmaSqVals.reduce((a, b) => a + b, 0)) / Math.max(1, n),
+    );
+    const ceilVarWeight = ceilRefSd > 0 ? (Z90 * CEIL_MAX_VAR_FACTOR) / (2 * ceilRefSd) : 0;
+    const topCeilContribSum = buildSuffixExtremesSum(
+      effVals.map((eff, i) => eff + ceilVarWeight * sigmaSqVals[i]),
+      true,
+    );
 
     const dfs = (
       startIdx: number,
@@ -1485,6 +1498,14 @@ export function generateTopLineups(
               (currentScoreSum + chosenMaxEff * (captainBonusPct / 100)) * 10,
             ) / 10;
           if (approxTotal < bestObjective - 0.15) return;
+        } else if (captainBonusPct === 0) {
+          // Same variance limits as the pruning below: skip lineups that cannot win before the
+          // slower labelling step (0.15 tie margin + 0.2 rounding).
+          const best =
+            strategy === "floor"
+              ? currentScoreSum - Z90 * Math.sqrt(0.8 * currentSigmaSqSum)
+              : currentScoreSum + Z90 * Math.sqrt(CEIL_MAX_VAR_FACTOR * currentSigmaSqSum);
+          if (best < bestObjective - 0.35) return;
         }
 
         const sig = chosen
@@ -1547,9 +1568,18 @@ export function generateTopLineups(
             2 * maxSigmaPotential * capBonusUpper + capBonusUpper * capBonusUpper;
         }
         const maxVar =
-          1.24 * (currentSigmaSqSum + topSigmaSqSum[suffixBase + remainingNeed] + capSigmaSqExtra);
+          CEIL_MAX_VAR_FACTOR * (currentSigmaSqSum + topSigmaSqSum[suffixBase + remainingNeed] + capSigmaSqExtra);
         const optimisticCeil = maxTotalScore + Z90 * Math.sqrt(maxVar);
-        if (optimisticCeil <= bestObjective) return;
+        const linearCeil =
+          ceilRefSd > 0
+            ? currentScoreSum +
+              topCeilContribSum[suffixBase + remainingNeed] +
+              ceilVarWeight * (currentSigmaSqSum + capSigmaSqExtra) +
+              (Z90 * ceilRefSd) / 2 +
+              capBonusUpper +
+              0.2
+            : optimisticCeil;
+        if (Math.min(optimisticCeil, linearCeil) <= bestObjective) return;
       }
 
       for (let i = startIdx; i <= n - remainingNeed; i += 1) {

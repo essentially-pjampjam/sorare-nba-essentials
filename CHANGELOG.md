@@ -11,6 +11,7 @@ Privacy (the server part needs a Worker deploy):
 - Worker tests run on real SQLite with the shipped schema.
 
 Changed:
+- **Lineup search:** tighter safe bounds make floor and ceiling lineups faster again after the exp8 spread change (same lineups in 450 random galleries).
 - **Page script:** scans only NBA pages, at most about once per 0.7 s on busy pages and every 3 s on quiet ones; runs on `sorare.com` only, not on subdomains.
 - **Panel:** tabs on one row, 10 px minimum text, one "Better option" box per lineup instead of two, plainer labels.
 
