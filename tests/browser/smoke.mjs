@@ -244,7 +244,7 @@ try {
       await shot(panel, `${String(n++).padStart(2, "0")}-${name}-${i + 1}`);
     }
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, panel);
-    await sleep(400);
+    for (let i = 0; i < 15 && (await run(panel, "return !!document.querySelector('dialog[open]')")); i += 1) await sleep(150);
     if (await run(panel, "return !!document.querySelector('dialog[open]')")) {
       note(name, "Escape does not close it");
       await run(panel, "document.querySelector('dialog[open]').close()");
