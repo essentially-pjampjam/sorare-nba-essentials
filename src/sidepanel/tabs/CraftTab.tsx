@@ -1195,7 +1195,7 @@ export function CraftTab({
             </>
           ) : (
             <div className="mt-1 text-[11px] text-slate-400">
-              Price top pulls to see EV
+              Press Get prices
             </div>
           )}
         </div>
@@ -1211,7 +1211,7 @@ export function CraftTab({
               <strong>
                 {evaluation.bestCollectionNeedPlayer.player.playerName}
               </strong>{" "}
-              ({evaluation.bestCollectionNeedPlayer.pullChancePct.toFixed(1)}%)
+              ({evaluation.bestCollectionNeedPlayer.pullChancePct.toFixed(2)}%)
             </span>
           </span>
         </div>
@@ -1545,7 +1545,7 @@ export function CraftTab({
                       (based on {formatMoney(drawDecisions.refund.essenceValuePer1000Cents ?? 0, currency)}/1,000E).
                     </>
                   ) : (
-                    <>Price top pulls above to compute the exact {currency} refund threshold.</>
+                    <>Press Get prices to see below which {currency} price a return pays off.</>
                   )}
                 </div>
               </div>
@@ -1737,7 +1737,7 @@ export function CraftTab({
 
                   <div className="col-span-2 text-right">
                     <div className="font-semibold text-amber-300">
-                      {c.pullChancePct.toFixed(1)}%
+                      {c.pullChancePct.toFixed(c.pullChancePct < 1 ? 2 : 1)}%
                     </div>
                     {c.oddsMultiplier > 1.05 && (
                       <div className="text-[11px] text-emerald-300">
