@@ -2,7 +2,7 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.3-exp1 (2026-12-23)
+## 3.1.3 (2026-12-23)
 
 Fixed:
 - **"Bench" on players who now start:** minutes came from the season average alone, so Nikola Vucevic still counted as a bench player after Goga Bitadze's season-ending injury. Minutes are now half last 3 games, half season average (ESPN box scores of the last 9 days, each finished game loaded once). On 268 games this misses by 4.9 minutes instead of 6.3 for players whose role changed. It feeds the label, the low-minutes penalty and the picker notes.
