@@ -260,3 +260,5 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - ESPN answers 403 to headless browsers.
 
 - **Game Week in competition names** (checked live 2026-12-23): every leaderboard slug starts with its Game Week's slug, e.g. `nba-25-28-dec-2026-nba_limited_in_season_champion` (GW 20: 26 of 26, GW 19: 203 of 203). One NBA Game Week is `opened` at a time, while the one before it can be `started`. `so5Leaderboards` can only be selected on one `so5Fixture(slug)`, not in the `so5Fixtures` list.
+
+- **ESPN box scores** (checked live 2026-12-23): `summary?event=<id>` gives minutes and starters per player (about 42 KB compressed). Next-game minutes over 268 games: half last 3 games + half season is best (average miss 4.41 vs 4.58 for season only; 4.91 vs 6.25 when the last 3 games differ by 6+ minutes).

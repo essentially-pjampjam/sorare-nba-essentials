@@ -20,6 +20,8 @@ export const MODEL = {
   /** Share of the normal projection kept per injury tag. */
   playChance: { OUT: 0, DOUBTFUL: 0.25, QUESTIONABLE: 0.8, DAY_TO_DAY: 0.8, ACTIVE: 1 },
   vegas: { leagueAvgTeamTotal: 114.5, elasticity: 0.5, backToBack: 0.96, blowout: 0.97, blowoutSpread: 10 },
+  /** Next-game minutes: `recentWeight` x last `recentGames` games + the rest x season average. */
+  minutes: { recentGames: 3, minRecentGames: 2, recentWeight: 0.5 },
   /** Boost for rotation teammates when 1 or 2+ stars are out. */
   starOutUsageBoost: { one: 0.05, twoPlus: 0.08 },
   /** Reward line forecast from past closed Game Weeks. */
@@ -47,6 +49,7 @@ export const MODEL_SOURCES: ReadonlyArray<{ part: string; status: ModelSourceSta
   { part: "Best game of 2", status: "measured", note: "Real best game was 1.17x to 1.42x one game, depending on the player." },
   { part: "Best game of 3 or 4", status: "estimate", note: "From the same formula; too few real cases yet." },
   { part: "Reward lines", status: "measured", note: "8 past Game Weeks, +1% per NBA game. Typical miss 5% (last week alone: 9%)." },
+  { part: "Expected minutes", status: "measured", note: "Half last 3 games, half season. When a role changed: typical miss 4.9 minutes instead of 6.3 (268 games)." },
   { part: "Teammate effect", status: "measured", note: "Teammates' scores are almost unrelated." },
   { part: "Injury, back-to-back and blowout effects", status: "estimate", note: "Not tested against results yet." },
   { part: "Boost when a star is out", status: "estimate", note: "Not tested against results yet." },

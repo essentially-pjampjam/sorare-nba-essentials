@@ -1,3 +1,4 @@
+import { expectedMinutes, latestMinutesByName, type GameMinutes } from "../calculators/recentMinutesMath";
 import { normalizePlayerName } from "../calculators/lineupOptimizerMath";
 import {
   deriveGameOdds,
@@ -38,6 +39,7 @@ interface EspnInjuriesPayload {
 
 interface EspnScoreboardPayload {
   events?: Array<{
+    id?: string;
     date?: string;
     competitions?: Array<{
       date?: string;
@@ -455,8 +457,110 @@ interface EspnByAthletePayload {
   }>;
 }
 
-/** ESPN season averages for every NBA player (one request, cached 10 min). */
+interface EspnBoxScorePayload {
+  boxscore?: {
+    players?: Array<{
+      statistics?: Array<{
+        names?: string[];
+        labels?: string[];
+        athletes?: Array<{ athlete?: { displayName?: string }; stats?: string[] }>;
+      }>;
+    }>;
+  };
+}
+
+const RECENT_MINUTES_KEY = "jamassist_recent_minutes_v1";
+const RECENT_MINUTES_DAYS = 9;
+/** Longest wait for new box scores; the download goes on and the next load uses it. */
+const RECENT_MINUTES_MAX_WAIT_MS = 4_000;
+
+/** Minutes per player from one ESPN box score. */
+export function parseBoxScoreMinutes(payload: EspnBoxScorePayload): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const team of payload.boxscore?.players ?? []) {
+    const table = team.statistics?.[0];
+    const col = (table?.names ?? table?.labels ?? []).indexOf("MIN");
+    if (col < 0) continue;
+    for (const a of table?.athletes ?? []) {
+      const minutes = Number.parseFloat(a.stats?.[col] ?? "");
+      if (a.athlete?.displayName && minutes > 0) out[normalizePlayerName(a.athlete.displayName)] = minutes;
+    }
+  }
+  return out;
+}
+
+async function readRecentGames(): Promise<Record<string, GameMinutes>> {
+  const raw = await chrome.storage.local.get(RECENT_MINUTES_KEY);
+  return (raw[RECENT_MINUTES_KEY] as Record<string, GameMinutes> | undefined) ?? {};
+}
+
+/** Downloads box scores of the last days that are not saved yet. A finished game is only asked once. */
+async function updateRecentGames(nowMs: number): Promise<void> {
+  const checkedKey = "espn_recent_minutes_checked_v1";
+  if (await getCached<boolean>(checkedKey)) return;
+  const saved = await readRecentGames();
+  const oldest = nowMs - RECENT_MINUTES_DAYS * 86_400_000;
+  const games = Object.fromEntries(Object.entries(saved).filter(([, g]) => Date.parse(g.dateIso) >= oldest));
+
+  const half = nowMs - 5 * 86_400_000;
+  const boards = await Promise.all([fetchScoreboardDays(oldest, half), fetchScoreboardDays(half, nowMs)]);
+  const missing = new Map<string, string>();
+  for (const ev of boards.flatMap((b) => b?.events ?? [])) {
+    const comp = ev.competitions?.[0];
+    const date = comp?.date ?? ev.date;
+    if (ev.id && date && comp?.status?.type?.state === "post" && !games[ev.id]) missing.set(ev.id, date);
+  }
+  const queue = [...missing].sort((a, b) => Date.parse(b[1]) - Date.parse(a[1]));
+  let failed = boards.some((b) => b === null);
+  const worker = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [id, dateIso] = next;
+      try {
+        const res = await fetch(ESPN_SCOREBOARD_URL.replace("/scoreboard", `/summary?event=${id}`), {
+          credentials: "omit",
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!res.ok) {
+          failed = true;
+          continue;
+        }
+        // A postponed game has no box score: that is an answer, not a failure.
+        const minutes = parseBoxScoreMinutes((await res.json()) as EspnBoxScorePayload);
+        if (Object.keys(minutes).length > 0) games[id] = { dateIso, minutes };
+      } catch {
+        failed = true;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  await chrome.storage.local.set({ [RECENT_MINUTES_KEY]: games });
+  if (!failed) await setCached(checkedKey, true);
+}
+
+let recentGamesUpdate: Promise<void> | null = null;
+
+/** Season averages with `avgMinutes` moved toward each player's latest games (their role right now). */
+async function withRecentMinutes(stats: Record<string, PlayerSeasonStats>): Promise<Record<string, PlayerSeasonStats>> {
+  recentGamesUpdate ??= updateRecentGames(Date.now())
+    .catch(() => undefined)
+    .finally(() => {
+      recentGamesUpdate = null;
+    });
+  await Promise.race([recentGamesUpdate, new Promise<void>((r) => setTimeout(r, RECENT_MINUTES_MAX_WAIT_MS))]);
+  const latest = latestMinutesByName(Object.values(await readRecentGames()));
+  return Object.fromEntries(
+    Object.entries(stats).map(([name, s]) => [name, { ...s, avgMinutes: expectedMinutes(s.avgMinutes, latest[name]) }]),
+  );
+}
+
+/** ESPN season averages for every NBA player, with minutes that follow the current role. */
 export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSeasonStats>> {
+  const stats = await fetchSeasonAverages();
+  return Object.keys(stats).length > 0 ? withRecentMinutes(stats) : stats;
+}
+
+/** One request, cached 10 min. */
+async function fetchSeasonAverages(): Promise<Record<string, PlayerSeasonStats>> {
   const cacheKey = "espn_player_season_stats_v3";
   const cached = await getCached<Record<string, PlayerSeasonStats>>(cacheKey);
   if (cached) return cached.value;
