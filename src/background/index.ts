@@ -5,6 +5,7 @@ import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } f
 import { convertCardPriceCents, convertCurrencyCents } from "../calculators/portfolioMath";
 import { selectOpenGameWeek } from "../calculators/countdownMath";
 import { selectDailyPickerWindow } from "../calculators/dailySlateMath";
+import { loadGameData, raritiesToTrack, refreshGameData } from "./gameRulesStore";
 import { mergeProProgressHistory } from "../calculators/proProgressMath";
 import {
   ALERT_TRACKER_ALARM_NAME,
@@ -578,6 +579,23 @@ const GALLERY_CACHE_PREFIX = "gallery_v8";
 const BENCHMARKS_CACHE_PREFIX = "benchmarks_v1";
 const BENCHMARKS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const SCOPED_PRESERVE_MAX_AGE_MS = 60 * 60 * 1000;
+
+/** Keeps Sorare's rules and the reward line forecast current for the rarities the manager owns. */
+async function refreshGameDataForUser(force = false): Promise<void> {
+  const settings = await loadSettings();
+  const cached = settings.username
+    ? await getCached<GalleryResult>(`${GALLERY_CACHE_PREFIX}:${settings.username.trim().toLowerCase()}`).catch(() => null)
+    : null;
+  await refreshGameData(
+    sorareClient,
+    raritiesToTrack(cached?.value.cards ?? []),
+    (snapshot) => broadcastMessage({ type: "GAME_DATA_UPDATED", gameData: snapshot }),
+    force,
+  );
+  broadcastMessage({ type: "GAME_DATA_CHECKED" });
+}
+
+void loadGameData().catch(() => {});
 
 async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
   const settings = await loadSettings();
@@ -3347,6 +3365,11 @@ async function handleMessage(
             cacheBytes,
           } satisfies StorageUsageInfo,
         };
+      }
+      case "GET_GAME_DATA": {
+        const snapshot = await loadGameData();
+        void refreshGameDataForUser(msg.refresh === true);
+        return { ok: true, data: snapshot };
       }
       case "RESET_LOCAL_HISTORY": {
         await chrome.storage.local.remove(LOCAL_HISTORY_STORAGE_KEYS);

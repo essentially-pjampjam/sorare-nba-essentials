@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp8",
+    title: "v3.1.2-exp8: Better odds, and rules straight from Sorare",
+    items: [
+      "Reward odds now use up to 8 past Game Weeks instead of only the last one, separately for each rarity.",
+      "Players with 2 games in a Game Week are no longer valued too low, and cheap players' ups and downs are more realistic.",
+      "Star caps, entry limits and fees are read from Sorare every 6 hours. You get a notice when Sorare changes one.",
+      "Fixed the U23 and Veterans Arena star cap (11★) and the Classic entry limit (3 in every rarity).",
+    ],
+  },
+  {
     version: "3.1.2-exp7",
     title: "v3.1.2-exp7: Deal Finder Inactive/Injury Guard & Multi-Target Lineup Buy Advisor",
     items: [

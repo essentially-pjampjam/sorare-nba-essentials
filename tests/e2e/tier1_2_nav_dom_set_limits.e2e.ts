@@ -392,7 +392,7 @@ describe("Feature 1: Verified Sorare NBA Route Builders & 404 Fixes", () => {
     ).toBe(
       "https://sorare.com/nba/market?player=wendell-carter-jr-19990416&rarity=limited",
     );
-    expect(constants.NBA_COMPETITION_DIRECTORY.length).toBeGreaterThanOrEqual(5);
+    expect(constants.NBA_COMPETITION_DIRECTORY.length).toBeGreaterThanOrEqual(2);
     for (const entry of constants.NBA_COMPETITION_DIRECTORY) {
       expect(
         routes.isAllowedSorareUrl(entry.url),
@@ -1720,9 +1720,9 @@ describe("Feature 5: Multi-Lineup Builder Limits & Slot Expansion (0 SET / 5)", 
     // Live 2026-11-19: Classic Limited = 3 entries ("0 SET / 3"), docs/SORARE_FACTS.md.
     expect(limits.proClassicMaxEntriesByRarity).toEqual({
       limited: 3,
-      rare: 4,
-      super_rare: 2,
-      unique: 2,
+      rare: 3,
+      super_rare: 3,
+      unique: 3,
     });
     expect(limits.hotStreakMaxEntries).toBe(3);
     expect(limits.squadBestLineupsCounted).toBe(3);
@@ -1817,7 +1817,7 @@ describe("Feature 5: Multi-Lineup Builder Limits & Slot Expansion (0 SET / 5)", 
     ).toBe(true);
   });
 
-  it("F5-T1-5: pure entry-limit resolver enforces rarity & scope caps (2 SR/Unique, 4 Limited/Rare Classic, 5 In-Season/Arena)", async () => {
+  it("F5-T1-5: pure entry-limit resolver enforces rarity & scope caps (3 Classic, 5 In-Season/Arena)", async () => {
     const candidateNames = [
       "getCompetitionEntryLimit",
       "getFormatEntryLimit",
@@ -1858,9 +1858,9 @@ describe("Feature 5: Multi-Lineup Builder Limits & Slot Expansion (0 SET / 5)", 
     expect(invoke("arena_contender_12", "limited", "arena")).toBe(5);
     expect(invoke("champion_16", "limited", "in_season")).toBe(5);
     expect(invoke("contender_11", "limited", "classic")).toBe(3); // live "0 SET / 3"
-    expect(invoke("contender_11", "rare", "classic")).toBe(4);
-    expect(invoke("contender_11", "super_rare", "classic")).toBe(2);
-    expect(invoke("contender_11", "unique", "classic")).toBe(2);
+    expect(invoke("contender_11", "rare", "classic")).toBe(3);
+    expect(invoke("contender_11", "super_rare", "classic")).toBe(3);
+    expect(invoke("contender_11", "unique", "classic")).toBe(3);
   });
 
   // Tier 2

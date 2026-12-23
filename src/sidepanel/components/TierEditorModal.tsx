@@ -1,6 +1,6 @@
 import { RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_MILESTONE_RULES, RARITY_META } from "../../shared/constants";
+import { activeSeasonLabel, DEFAULT_MILESTONE_RULES, RARITY_META } from "../../shared/constants";
 import type { EssenceMilestoneRule, Rarity } from "../../shared/types";
 
 interface TierEditorModalProps {
@@ -73,7 +73,7 @@ export function TierEditorModal({
             Custom {meta.label} Team Essence Tiers (Optional)
           </h2>
           <p className="text-[11px] text-slate-400">
-            Sorare NBA 2026-27 Team Collections award Lineup Bonus % by default
+            Sorare NBA {activeSeasonLabel()} Team Collections award Lineup Bonus % by default
             (Quests handle real Essence). Only add custom tiers for promos or
             personal targets.
           </p>

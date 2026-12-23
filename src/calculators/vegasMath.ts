@@ -1,5 +1,7 @@
+import { MODEL } from "./modelTuning";
+
 /** Spread (points) from which a game counts as a blowout risk for starters' minutes. */
-export const BLOWOUT_SPREAD_THRESHOLD = 10;
+export const BLOWOUT_SPREAD_THRESHOLD = MODEL.vegas.blowoutSpread;
 
 export interface GameOddsInput {
   overUnder?: number | null;
@@ -155,18 +157,6 @@ export function computePeakOrderStatistic(gameMeans: number[], cv = 0.35): numbe
   return computePeakOrderStatisticMoments(gameMeans, cv).mean;
 }
 
-/**
- * Peak-of-k order statistics compress relative spread (sd / mean) as a player gets
- * multiple games in a Game Week. Blends exact Clark compression with ~0.25 within-week
- * form correlation so multi-game slates show tighter, more realistic variance.
- */
-export function peakSlateCvFactor(gamesInSlate: number): number {
-  if (gamesInSlate <= 1) return 1.0;
-  if (gamesInSlate === 2) return 0.86;
-  if (gamesInSlate === 3) return 0.78;
-  return 0.73;
-}
-
 export interface PerGamePeakInput {
   impliedTeamTotal?: number | null;
   spread?: number | null;
@@ -190,10 +180,10 @@ export function computePerGamePeakMultiplier(
   } = {},
 ): number {
   if (games.length === 0) return 0;
-  const leagueAvg = options.leagueAvgTotal ?? 114.5;
-  const elasticity = options.ittElasticity ?? 0.5;
-  const b2bMult = options.b2bMultiplier ?? 0.96;
-  const blowoutMult = options.blowoutMultiplier ?? 0.97;
+  const leagueAvg = options.leagueAvgTotal ?? MODEL.vegas.leagueAvgTeamTotal;
+  const elasticity = options.ittElasticity ?? MODEL.vegas.elasticity;
+  const b2bMult = options.b2bMultiplier ?? MODEL.vegas.backToBack;
+  const blowoutMult = options.blowoutMultiplier ?? MODEL.vegas.blowout;
   const blowoutSpread = options.blowoutSpread ?? BLOWOUT_SPREAD_THRESHOLD;
   const cv = options.cv ?? 0.35;
 
@@ -211,7 +201,6 @@ export function computePerGamePeakMultiplier(
     return vegas * rest;
   });
 
-  // Cap at 1.40 so extreme 4G shootouts never distort projections unrealistically
   const rawPeak = computePeakOrderStatistic(perGameMeans, cv);
-  return Math.min(1.4, Math.max(0.82, Math.round(rawPeak * 1000) / 1000));
+  return Math.min(MODEL.peakMultiplierCap, Math.max(0.82, Math.round(rawPeak * 1000) / 1000));
 }

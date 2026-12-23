@@ -38,6 +38,7 @@ import {
   RARITY_META,
   RESERVED_USER_SLUGS,
 } from "../shared/constants";
+import { setLiveGameRules } from "../shared/gameRules";
 import type {
   BargainListing,
   BargainMode,
@@ -47,6 +48,7 @@ import type {
   Currency,
   EssenceMilestoneRule,
   GalleryResult,
+  GameDataSnapshot,
   LiveCraftOverlayPayload,
   ProjectionSource,
   Rarity,
@@ -66,6 +68,7 @@ import {
   fetchBargains,
   fetchCraftPool,
   fetchGalleryForLineups,
+  getGameData,
   getDetectedUsername,
   getSavedLiveCraftState,
   getSetPackAdvisor,
@@ -152,6 +155,20 @@ export function App() {
   const [craftPool, setCraftPool] = useState<CraftPoolResult | null>(null);
   const [liveCraft, setLiveCraft] = useState<LiveCraftOverlayPayload | null>(null);
   const [isLiveCraftSyncing, setIsLiveCraftSyncing] = useState(false);
+  const [gameData, setGameData] = useState<GameDataSnapshot | null>(null);
+  const [isCheckingRules, setIsCheckingRules] = useState(false);
+  const applyGameData = useCallback((data: GameDataSnapshot) => {
+    // Rules first: every calculator reads them while the new state renders.
+    setLiveGameRules(data.rules);
+    setGameData(data);
+  }, []);
+  const refreshGameRules = useCallback(() => {
+    setIsCheckingRules(true);
+    getGameData(true).then(applyGameData, () => setIsCheckingRules(false));
+  }, [applyGameData]);
+  useEffect(() => {
+    getGameData().then(applyGameData, () => undefined);
+  }, [applyGameData]);
   const [galleryResult, setGalleryResult] = useState<GalleryResult | null>(
     null,
   );
@@ -776,6 +793,10 @@ export function App() {
           galleryNoteTimerRef.current = null;
           setGalleryUpdateNote(null);
         }, 6000);
+      },
+      (data) => {
+        setIsCheckingRules(false);
+        if (data) applyGameData(data);
       },
     );
 
@@ -2602,6 +2623,9 @@ export function App() {
               requestedSetSubTab={setSubTabNav}
               onConsumeRequestedSetSubTab={() => setSetSubTabNav(null)}
               commonEssence={settings.commonEssence}
+              gameData={gameData}
+              onRefreshRules={refreshGameRules}
+              isCheckingRules={isCheckingRules}
               gallery={galleryResult}
               bargains={bargainsResult}
               allScannedBargains={allScannedBargains}

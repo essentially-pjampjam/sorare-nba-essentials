@@ -1,3 +1,4 @@
+import { getGameRules } from "../shared/gameRules";
 import type { CardRarity, GalleryCard } from "../shared/types";
 
 /**
@@ -12,7 +13,10 @@ import type { CardRarity, GalleryCard } from "../shared/types";
  *   not Arena, Hot Streaks, Missions or Special Events.
  */
 export const SEALING_POINT_TIERS = [1, 2, 5, 20, 50, 200] as const;
-export const UNSEAL_COOLDOWN_DAYS = 14;
+/** Days between unseals per scarcity (live from Sorare's sealingConfig). */
+export function unsealCooldownDays(): number {
+  return getGameRules().unsealPeriodDays;
+}
 
 export const SEALABLE_RARITIES: ReadonlySet<CardRarity> = new Set<CardRarity>([
   "limited",

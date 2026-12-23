@@ -5,6 +5,7 @@
  * 3. Supports optional auto-open on Craft / Sorare pages on first user gesture.
  * Imports only ./sorareDomParser (inlined by Rollup into a classic zero-import/zero-export IIFE).
  */
+import { setLiveGameRules, type GameRules } from "../shared/gameRules";
 import {
   buildLiveCraftHudMetaView,
   CARD_OVERLAY_STYLES_CSS,
@@ -1383,9 +1384,11 @@ import type {
         "set_shop_status_v1",
         "jamassist_advent_status_v1",
         "jamassist_picker_eligible_v1",
+        "jamassist_game_rules_v1",
         DAILY_MANUAL_STORAGE_KEY,
       ],
       (raw) => {
+        setLiveGameRules((raw?.jamassist_game_rules_v1 as { rules?: GameRules } | undefined)?.rules);
         parseFlagsFromStorage(raw?.jamassist_content_flags_v1);
         applyRawOverlayLookup(raw?.jamassist_overlay_lookup_v1);
         if (raw?.picker_missions_v1 && typeof raw.picker_missions_v1 === "object") {

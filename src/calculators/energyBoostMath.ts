@@ -19,6 +19,7 @@ import {
   lineupStdDev,
   probabilityAtLeast,
 } from "./entryEvMath";
+import { withCutoffUncertainty } from "./cutoffForecastMath";
 import {
   computeLineupVariance,
   evaluateCardForLineup,
@@ -807,7 +808,7 @@ export function evaluateSlotEnergyBoost(
   });
 
   const thresholds = resolveLineupThresholds(context);
-  const sd =
+  const sd = withCutoffUncertainty(
     typeof context.stdDev === "number" && Number.isFinite(context.stdDev) && context.stdDev > 0
       ? context.stdDev
       : lineupStdDev(
@@ -815,7 +816,9 @@ export function evaluateSlotEnergyBoost(
             projectedScore: s.slotScore,
             teamSlug: s.card.teamSlug,
           })),
-        ) || 18;
+        ) || 18,
+    context.benchmark,
+  );
 
   const meanBefore = Math.max(0, context.totalScore);
   const meanAfter = meanBefore + scoreBoost.deltaPts;
@@ -1055,7 +1058,7 @@ export function allocateEnergyBudgetPlan(
   }
 
   const runningLineupScores = sortedContexts.map((c) => Math.max(0, c.totalScore));
-  const runningLineupSds = sortedContexts.map((c) =>
+  const runningLineupSds = sortedContexts.map((c) => withCutoffUncertainty(
     typeof c.stdDev === "number" && Number.isFinite(c.stdDev) && c.stdDev > 0
       ? c.stdDev
       : lineupStdDev(
@@ -1064,7 +1067,8 @@ export function allocateEnergyBudgetPlan(
             teamSlug: s.card.teamSlug,
           })),
         ) || 18,
-  );
+    c.benchmark,
+  ));
 
   const seenCardSlugs = new Set<string>();
   const cardStates: MutableCardState[] = [];

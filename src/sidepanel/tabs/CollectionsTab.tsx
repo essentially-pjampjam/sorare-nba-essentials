@@ -21,6 +21,7 @@ import { normalizePlayerName } from "../../calculators/lineupOptimizerMath";
 import { evaluateLeagueQuests } from "../../calculators/questOptimizerMath";
 import {
   ESSENCE_EARNING_SOURCES,
+  activeSeasonLabel,
   LEAGUE_ESSENCE_MISSIONS,
   RARITY_META,
 } from "../../shared/constants";
@@ -1150,7 +1151,7 @@ export function CollectionsTab({
                   ? "border-sky-400/50 bg-sky-500/15 text-sky-200"
                   : "border-amber-400/50 bg-amber-500/15 text-amber-200"
               }`}
-              title="Toggle between Active 2026-27 sets only and All Seasons (to hunt cheapest any-year options)"
+              title={`Toggle between Active ${activeSeasonLabel()} sets only and All Seasons (to hunt cheapest any-year options)`}
             >
               {inSeasonOnly ? "Active 26-27" : "All Years"}
             </button>
@@ -1222,7 +1223,7 @@ export function CollectionsTab({
                         onPriceTopCollections(inSeasonUnpricedSlugs);
                       }}
                       className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/20 px-2.5 py-1 text-[10.5px] font-bold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-50"
-                      title="Price all incomplete active 2026-27 team collections (~45s in Public Mode)"
+                      title={`Price all incomplete active ${activeSeasonLabel()} team collections (~45s in Public Mode)`}
                     >
                       {currentBatchBtn === "season" && (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -1702,7 +1703,7 @@ export function CollectionsTab({
                                               }`}
                                               title={
                                                 collection.inSeason
-                                                  ? "In-Season 2026-27 eligible"
+                                                  ? `In-Season ${activeSeasonLabel()} eligible`
                                                   : "Classic season card"
                                               }
                                             >

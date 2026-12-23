@@ -18,6 +18,22 @@ import {
   type NbaBoxScoreInput,
 } from "../../calculators/nbaScoringMath";
 
+import { MODEL } from "../../calculators/modelTuning";
+import { activeSeasonLabel } from "../../shared/constants";
+import { findCompetitionRuleByKind, maxPerTeamDefault, starCapFor } from "../../shared/gameRules";
+
+/** Rule text built from the live rules, so the guide never disagrees with the optimizer. */
+function guideRules() {
+  const limit = (kind: string) => findCompetitionRuleByKind(kind)?.entryLimit ?? null;
+  return {
+    champion: starCapFor("champion_16"),
+    contender: starCapFor("contender_11"),
+    perTeam: maxPerTeamDefault(),
+    inSeasonEntries: limit("limited_in_season_champion"),
+    classicEntries: limit("limited_champion"),
+  };
+}
+
 type GuideTabId =
   | "scoring"
   | "competitions"
@@ -58,7 +74,7 @@ const PRELOCK_CHECKLIST_ITEMS: Array<{ id: string; title: string; detail: string
   {
     id: "season-cap",
     title: "Verify 4 In-Season + 1 Classic & Star Cap (16★ / 11★)",
-    detail: "In-Season competitions require at least 4 current 2026-27 cards and fit your star cap.",
+    detail: `In-Season competitions require at least 4 current ${activeSeasonLabel()} cards and fit your star cap.`,
   },
   {
     id: "daily-reset",
@@ -393,16 +409,16 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
           {activeTab === "competitions" && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5 space-y-1.5">
-                <div className="font-bold text-slate-100">2026-27 Pro &amp; Arena Caps</div>
+                <div className="font-bold text-slate-100">{activeSeasonLabel()} Pro &amp; Arena Caps</div>
                 <ul className="list-disc space-y-1 pl-4 text-[10.5px] text-slate-300">
                   <li>
-                    <strong className="text-slate-100">Champion (16★ Cap):</strong> 5 cards, max 4 per NBA team, no position locks, no Captain multiplier. In-Season requires 4+ 2026-27 cards (up to 1 Classic card allowed). Up to 5 entries.
+                    <strong className="text-slate-100">Champion ({guideRules().champion}★ Cap):</strong> 5 cards, max {guideRules().perTeam} per NBA team, no position locks, no Captain multiplier. In-Season requires 4+ {activeSeasonLabel()} cards (up to 1 Classic card allowed). Up to {guideRules().inSeasonEntries} entries.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Contender (11★ Cap):</strong> 5 cards, max 4 per NBA team. Rewards value-per-star efficiency and breakout 1.5★-2.5★ starters.
+                    <strong className="text-slate-100">Contender ({guideRules().contender}★ Cap):</strong> 5 cards, max {guideRules().perTeam} per NBA team. Rewards value-per-star efficiency and breakout 1.5★-2.5★ starters.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Classic Boards:</strong> Any season eligible, max 4 per NBA team, lower entry limits (3 in Limited) and steeper paid cutoffs than In-Season.
+                    <strong className="text-slate-100">Classic Boards:</strong> Any season eligible, max {guideRules().perTeam} per NBA team, lower entry limits ({guideRules().classicEntries} per competition) and steeper paid cutoffs than In-Season.
                   </li>
                   <li>
                     <strong className="text-slate-100">Arena Rooms:</strong> 10-manager pods (50% paid) in Contender 11★, Champion 16★, Uncapped, U23 11★ (age &lt;= 23), and Veterans 11★ (age &gt;= 30).
@@ -448,7 +464,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                     <strong className="text-sky-300">Cap Drop:</strong> When L5 drags L10 down, the player&apos;s star cost can drop by 0.5★ for future Contender fits.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Stackable Bonuses:</strong> +5% In-Season (2026-27), +1% to +5% Team Collection, +1%/level Card XP (0-10%, halves on sale), and +10% Rare card boost in Champion.
+                    <strong className="text-slate-100">Stackable Bonuses:</strong> +5% In-Season ({activeSeasonLabel()}), +1% to +5% Team Collection, +1%/level Card XP (0-10%, halves on sale), and +10% Rare card boost in Champion.
                   </li>
                 </ul>
               </div>
@@ -578,16 +594,19 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 <div className="font-bold text-slate-100">Math Transparency</div>
                 <ul className="list-disc space-y-1 pl-4 text-[10.5px]">
                   <li>
-                    <strong className="text-slate-100">Player Distributions &amp; Minutes/Usage:</strong> Right-skewed log-normal model with unified NBA CV = 0.35 (tightened for 32+ MPG starters; widened for bench &lt;18 MPG, low L10 &lt;15, GTD, B2B, and blowout spreads &gt;= 10) plus conservative OUT-star usage bumps (+5%/+8% for active rotation teammates).
+                    <strong className="text-slate-100">Projections and spread:</strong> {Math.round(MODEL.blend.sorare * 100)}% Sorare projection, {Math.round(MODEL.blend.l5 * 100)}% last 5 and {Math.round(MODEL.blend.l10 * 100)}% last 10 games. One game usually lands within {MODEL.spread.base} points plus {Math.round(MODEL.spread.slope * 100)}% of the projection, measured on 890 real games.
                   </li>
                   <li>
-                    <strong className="text-slate-100">NBA Correlation &amp; Lobby Rules:</strong> Teammates use rho = -0.05 (shared shot/usage pool), while same-game opponents use rho = +0.06 (pace / shootout lift). Super Rare lobbies allow mixing Super Rare + Unique (0-5 each) while Limited, Rare, and Unique enforce strict 5/5 lobbies.
+                    <strong className="text-slate-100">NBA Correlation &amp; Lobby Rules:</strong> Players in the same game are almost independent (teammates {MODEL.correlation.teammates}, opponents +{MODEL.correlation.opponents}). Super Rare lobbies allow mixing Super Rare + Unique (0-5 each) while Limited, Rare, and Unique enforce strict 5/5 lobbies.
                   </li>
                   <li>
                     <strong className="text-slate-100">Direct Floor / Ceiling DFS:</strong> Safe floor (p10) and High ceiling (p90) optimize totalScore - 1.2816*sd and totalScore + 1.2816*sd directly inside branch-and-bound search.
                   </li>
                   <li>
                     <strong className="text-slate-100">Exact 0/1 Knapsack Sealing:</strong> Sealing Deal Finder packs your budget with exact dynamic programming to maximize total Sealing Points (breaking ties by lowest cost).
+                  </li>
+                  <li>
+                    <strong className="text-slate-100">Reward lines:</strong> The score you need is the average of the last {MODEL.cutoff.gameWeeks} Game Weeks, adjusted {MODEL.cutoff.changePerGame * 100}% per NBA game. It usually misses by about {Math.round(MODEL.cutoff.typicalError * 100)}%, and the odds include that.
                   </li>
                   <li>
                     <strong className="text-slate-100">Honest Market Pricing:</strong> Instant Buy floors never mix in live auction bids or multi-card bundles.

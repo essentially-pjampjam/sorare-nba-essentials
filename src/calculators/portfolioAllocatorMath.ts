@@ -1,4 +1,7 @@
 import { LINEUP_FORMAT_TARGETS } from "../shared/constants";
+import { findCompetitionRule } from "../shared/gameRules";
+import { withCutoffUncertainty } from "./cutoffForecastMath";
+import { MODEL, singleGameCv } from "./modelTuning";
 import type {
   CardRarity,
   GalleryCard,
@@ -13,7 +16,7 @@ import {
   probabilityAtLeast,
 } from "./entryEvMath";
 import {
-  DEFAULT_MAX_PER_TEAM,
+  defaultMaxPerTeam,
   findBenchmarkForFormat,
   generateTopLineups,
   getCompetitionEntryLimit,
@@ -33,64 +36,30 @@ export interface AllocatorContestSpec {
   energyCost: number;
 }
 
-export const ALLOCATOR_CONTESTS: readonly AllocatorContestSpec[] = [
-  {
-    id: "in_season_champion",
-    format: "champion_16",
-    scope: "in_season",
-    label: "In-Season Champion 16★",
-    minInSeasonCards: 4,
-    energyCost: 0,
-  },
-  {
-    id: "in_season_contender",
-    format: "contender_11",
-    scope: "in_season",
-    label: "In-Season Contender 11★",
-    minInSeasonCards: 4,
-    energyCost: 0,
-  },
-  {
-    id: "classic_champion",
-    format: "champion_16",
-    scope: "classic",
-    label: "Classic Champion 16★",
-    minInSeasonCards: 0,
-    energyCost: 0,
-  },
-  {
-    id: "classic_contender",
-    format: "contender_11",
-    scope: "classic",
-    label: "Classic Contender 11★",
-    minInSeasonCards: 0,
-    energyCost: 0,
-  },
-  {
-    id: "arena_contender",
-    format: "arena_contender_12",
-    scope: "arena",
-    label: "Arena Contender 11★",
-    minInSeasonCards: 0,
-    energyCost: 75,
-  },
-  {
-    id: "arena_champion",
-    format: "arena_champion_15",
-    scope: "arena",
-    label: "Arena Champion 16★",
-    minInSeasonCards: 0,
-    energyCost: 150,
-  },
-  {
-    id: "arena_uncapped",
-    format: "uncapped",
-    scope: "arena",
-    label: "Arena Uncapped",
-    minInSeasonCards: 0,
-    energyCost: 200,
-  },
-] as const;
+const ALLOCATOR_CONTEST_BASE: ReadonlyArray<Pick<AllocatorContestSpec, "id" | "format" | "scope"> & { name: string }> = [
+  { id: "in_season_champion", format: "champion_16", scope: "in_season", name: "In-Season Champion" },
+  { id: "in_season_contender", format: "contender_11", scope: "in_season", name: "In-Season Contender" },
+  { id: "classic_champion", format: "champion_16", scope: "classic", name: "Classic Champion" },
+  { id: "classic_contender", format: "contender_11", scope: "classic", name: "Classic Contender" },
+  { id: "arena_contender", format: "arena_contender_12", scope: "arena", name: "Arena Contender" },
+  { id: "arena_champion", format: "arena_champion_15", scope: "arena", name: "Arena Champion" },
+  { id: "arena_uncapped", format: "uncapped", scope: "arena", name: "Arena Uncapped" },
+];
+
+/** Contests the plan fills. Caps, In-Season minimums and entry costs come live from Sorare. */
+export function getAllocatorContests(rarity?: CardRarity): AllocatorContestSpec[] {
+  return ALLOCATOR_CONTEST_BASE.map(({ id, format, scope, name }) => {
+    const rule = findCompetitionRule({ format, scope, rarity });
+    return {
+      id,
+      format,
+      scope,
+      label: rule?.starCap ? `${name} ${rule.starCap}★` : name,
+      minInSeasonCards: rule?.minInSeason ?? 0,
+      energyCost: rule?.entryCost ?? 0,
+    };
+  });
+}
 
 export type PortfolioAllocatorOptions = Omit<
   AutoBuildOptions,
@@ -208,9 +177,9 @@ export function classifyAllocatedLineupTier(
   entry: Pick<AllocatedContestLineup, "seasonScope" | "cashProb" | "energyCost" | "viable">,
 ): LineupConfidenceTier {
   if (entry.seasonScope === "arena" && entry.viable) return "strong";
-  if (entry.cashProb >= 45) return "strong";
-  if (entry.seasonScope === "in_season" && entry.cashProb >= 25) return "solid";
-  if (entry.seasonScope === "classic" && entry.cashProb >= 15) return "solid";
+  if (entry.cashProb >= MODEL.confidence.strong) return "strong";
+  if (entry.seasonScope === "in_season" && entry.cashProb >= MODEL.confidence.solidInSeason) return "solid";
+  if (entry.seasonScope === "classic" && entry.cashProb >= MODEL.confidence.solidClassic) return "solid";
   return "long_shot";
 }
 
@@ -246,7 +215,7 @@ function evaluateAllocatedLineup(
 
   const sd =
     typeof lineup.stdDev === "number" && Number.isFinite(lineup.stdDev) && lineup.stdDev > 0
-      ? lineup.stdDev
+      ? withCutoffUncertainty(lineup.stdDev, bm)
       : 0;
   const ev = evaluateContestEv(lineup.totalScore, sd, thresholds);
   const tierEv =
@@ -328,7 +297,7 @@ function buildQuickVarianceAndScore(
     totalStars += cards[i].card.starCost;
   }
 
-  const sigmas = cards.map((c) => Math.max(4, c.effectiveScore * (c.cv || 0.35)));
+  const sigmas = cards.map((c) => Math.max(4, c.effectiveScore * (c.cv || singleGameCv(c.effectiveScore))));
   let variance = 0;
   for (let i = 0; i < cards.length; i += 1) {
     variance += sigmas[i] * sigmas[i];
@@ -336,14 +305,14 @@ function buildQuickVarianceAndScore(
       const ta = cards[i].card.teamSlug;
       const tb = cards[j].card.teamSlug;
       let rho = 0;
-      if (ta && tb && ta === tb) rho = -0.05;
+      if (ta && tb && ta === tb) rho = MODEL.correlation.teammates;
       else if (ta && tb && scheduleByTeam?.[ta]?.abbr && scheduleByTeam?.[tb]?.abbr) {
         const aAbbr = scheduleByTeam[ta].abbr.toUpperCase();
         const bAbbr = scheduleByTeam[tb].abbr.toUpperCase();
         const matchesOpponent =
           scheduleByTeam[ta].matchups.some((m) => m.toUpperCase().includes(bAbbr)) ||
           scheduleByTeam[tb].matchups.some((m) => m.toUpperCase().includes(aAbbr));
-        if (matchesOpponent) rho = 0.06;
+        if (matchesOpponent) rho = MODEL.correlation.opponents;
       }
       variance += 2 * rho * sigmas[i] * sigmas[j];
     }
@@ -462,7 +431,7 @@ function refineDisjointPortfolioBySwaps(
 ): AllocatedContestLineup[] {
   if (entries.length === 0) return entries;
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
 
   const states: InternalScoredSlot[] = entries.map((e) => ({
     contest: contestMap.get(e.contestId)!,
@@ -748,7 +717,7 @@ function buildFreeRosterFillEntries(
   unusedActiveCards: EvaluatedLineupCard[];
   unusedBenchReason: UnusedBenchReason;
 } {
-  const freeContests = ALLOCATOR_CONTESTS.filter((c) => c.energyCost === 0);
+  const freeContests = getAllocatorContests(options.lobbyRarity).filter((c) => c.energyCost === 0);
   const freeMaxByContest = new Map<string, number>();
   for (const c of freeContests) {
     freeMaxByContest.set(
@@ -978,7 +947,7 @@ export function planOptimalGameweekPortfolio(
     };
   }
 
-  const eligibleContests = ALLOCATOR_CONTESTS.filter((c) => {
+  const eligibleContests = getAllocatorContests(options.lobbyRarity).filter((c) => {
     if (!includeArena && c.scope === "arena") return false;
     if (energyBudget !== null && c.energyCost > energyBudget) return false;
     if (c.minInSeasonCards > inSeasonCardCount) return false;

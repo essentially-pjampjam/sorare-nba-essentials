@@ -1,3 +1,4 @@
+import { netSaleFactor } from "../shared/gameRules";
 import type { BargainListing, Currency } from "../shared/types";
 import { isBargainInactiveOrOut } from "./bargainHunterMath";
 import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "./portfolioMath";
@@ -98,7 +99,7 @@ export function evaluateCreditDeals(
     const estimatedRef = resolvedRef === null;
     // Without a live secondary floor or recent sale reference, apply a conservative 15% primary discount haircut.
     const estResaleRefCents = resolvedRef ?? Math.round(itemPriceInTargetCents * 0.85);
-    const estNetResaleCents = Math.round(estResaleRefCents * 0.95);
+    const estNetResaleCents = Math.round(estResaleRefCents * netSaleFactor());
     const netProfitCents = estNetResaleCents - outOfPocketCents;
     const creditEfficiencyPct =
       creditUsedCents > 0 ? Math.round((netProfitCents / creditUsedCents) * 100) : 0;

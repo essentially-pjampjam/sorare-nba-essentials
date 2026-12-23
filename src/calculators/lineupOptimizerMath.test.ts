@@ -693,11 +693,11 @@ describe("lineupOptimizerMath", () => {
       makeCard("y3", "Young Three", 20, 28, { playerAge: 22 }),
       makeCard("y4", "Young Four", 20, 24, { playerAge: 23 }),
       makeCard("y5", "Young Five", 10, 14, { playerAge: 19 }),
-      makeCard("v1", "Vet One", 44, 48, { playerAge: 32 }),
-      makeCard("v2", "Vet Two", 34, 36, { playerAge: 31 }),
-      makeCard("v3", "Vet Three", 28, 30, { playerAge: 30 }),
-      makeCard("v4", "Vet Four", 22, 24, { playerAge: 34 }),
-      makeCard("v5", "Vet Five", 14, 18, { playerAge: 33 }),
+      makeCard("v1", "Vet One", 28, 30, { playerAge: 32 }),
+      makeCard("v2", "Vet Two", 18, 20, { playerAge: 31 }),
+      makeCard("v3", "Vet Three", 18, 20, { playerAge: 30 }),
+      makeCard("v4", "Vet Four", 14, 16, { playerAge: 34 }),
+      makeCard("v5", "Vet Five", 12, 14, { playerAge: 33 }),
     ];
 
     const u23Res = generateTopLineups(mixedRoster, {
@@ -735,7 +735,8 @@ describe("lineupOptimizerMath", () => {
       maxLineups: 1,
     });
     expect(vetRes.lineups).toHaveLength(1);
-    expect(vetRes.lineups[0].capLimit).toBe(16);
+    // Live 2026-12-23: U23 and Veterans Arena Rooms are 11★, not the 16★ of the open Champion room.
+    expect(vetRes.lineups[0].capLimit).toBe(11);
     expect(vetRes.lineups[0].slots.every((s) => (s.evaluated.card.playerAge ?? 0) >= 30)).toBe(true);
   });
 
@@ -1322,7 +1323,8 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     );
 
     expect(starterEval.effectiveScore).toBeGreaterThan(benchEval.effectiveScore);
-    expect(starterEval.cv).toBeLessThan(benchEval.cv);
+    // Spread follows the projection (same here), not the minutes.
+    expect(starterEval.cv).toBe(benchEval.cv);
     expect(starterEval.upsideTags.some((t) => t.includes("Usage +5%"))).toBe(true);
     expect(benchEval.riskTags.some((t) => t.includes("Low MPG"))).toBe(true);
 
@@ -1477,7 +1479,7 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     );
     expect(sgBoth.baseProjection).toBeCloseTo(30, 1);
 
-    // When sorareDailyProjected is absent on a 2G slate, deflate classic by 1.12
+    // When sorareDailyProjected is absent on a 2G slate, use classic as is (it is a one-game number)
     const sgClassic = evaluateCardForLineup(
       classicOnlyCard,
       "sorare_projected",
@@ -1487,7 +1489,7 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
       undefined,
       { singleGameScoring: true },
     );
-    expect(sgClassic.baseProjection).toBeCloseTo(33.6 / 1.12, 1);
+    expect(sgClassic.baseProjection).toBeCloseTo(33.6, 1);
 
     // Pro rawClassic === 0 with positive rawDaily recovers instead of zeroing out as DNP
     const proRec = evaluateCardForLineup(
@@ -1497,7 +1499,7 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
       {},
       { "boston-celtics": 2 },
     );
-    expect(proRec.baseProjection).toBeCloseTo(25 * 1.12, 1);
+    expect(proRec.baseProjection).toBeCloseTo(25 * 1.234, 1);
   });
 
   it("halves uniform opponent-strength DvP proxy when Vegas ITT is active and ramps momentum smoothly", () => {

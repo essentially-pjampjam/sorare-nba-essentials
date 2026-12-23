@@ -16,6 +16,7 @@ import {
   type SuggestedLineup,
 } from "./lineupOptimizerMath";
 import { lineupStdDev, probabilityAtLeast } from "./entryEvMath";
+import { singleGameCv } from "./modelTuning";
 
 /** Live Set Solo (Arcade / Hot Streak) step targets, checked 2026-11-19 (CareerStep.target). */
 export const SET_SOLO_STEP_TARGETS = [150, 180, 210, 240, 270, 290] as const;
@@ -241,8 +242,7 @@ export function rankDailyPickerCandidates(
     const targetScore = Math.round(Math.max(20, l10 + 7) * 10) / 10;
     const edgeVsTarget = Math.round((projectedScore - targetScore) * 10) / 10;
 
-    // Single-game NBA fantasy scoring stdev (~35% CV matching the unified NBA model, min 5.5)
-    const sigma = Math.max(5.5, projectedScore * 0.35);
+    const sigma = projectedScore * singleGameCv(projectedScore);
     const z = (projectedScore - targetScore) / sigma;
     const hitChancePct = Math.round(
       Math.max(1, Math.min(92, (1 - normalCdf(-z)) * 100)),

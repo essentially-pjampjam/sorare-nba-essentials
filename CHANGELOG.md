@@ -2,6 +2,19 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp8 (2026-12-23)
+
+Fixed:
+- **Reward lines:** forecast from up to 8 closed Game Weeks and the number of NBA games instead of last week alone, per rarity (Rare and Super Rare were judged against Limited lines). The remaining miss (about 5%) is part of the odds.
+- **2-game weeks:** Sorare's projection is for one game, so 2-game players were valued about 10% too low.
+- **Player spread:** fitted on 890 real games; cheap players swing more than the old model said. Monte Carlo no longer narrows the spread twice.
+- **Rules:** U23 and Veterans Arena rooms use 11★; Classic allows 3 entries in every rarity.
+
+Added:
+- **Live rules (`gameRules.ts`, `gameRulesStore.ts`, `LiveRulesCard.tsx`):** caps, entry limits, entry cost, team limit, market fee and unseal cooldown are read from Sorare every 6 hours, with a change log and a notice when something changes.
+- **One place per kind of number:** `gameRules.ts` (rules), `modelTuning.ts` (model), `seasonData.ts` (per-season teams, draft, missions, ladders). Season labels are calculated.
+- `npm run rules:check` compares the built-in copy with Sorare.
+
 ## 3.1.2-exp7 (2026-12-20)
 
 Fixed & Improved:

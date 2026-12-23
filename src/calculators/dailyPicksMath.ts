@@ -1,6 +1,7 @@
 import type { GalleryCard, InjuryReportEntry, PlayerSeasonStats } from "../shared/types";
 import { rankDailyPickerCandidates } from "./commonSetMath";
 import { evaluateCardForLineup, normalCdf, normalizePlayerName } from "./lineupOptimizerMath";
+import { singleGameCv } from "./modelTuning";
 import { buildTeamOutStarMap } from "./questOptimizerMath";
 
 /** Preset mission ids (used until the live missions are scanned from Sorare). */
@@ -621,7 +622,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
       const expected = round1(daily ?? ev.injuryAdjustedBase);
       if (expected <= 0) continue;
       const target = info.kind === "fantasy_threshold" && info.target ? info.target : 30;
-      const sigma = Math.max(5.5, expected * 0.35);
+      const sigma = expected * singleGameCv(expected);
       const z = (expected - target) / sigma;
       const hitPct = Math.round(Math.max(1, Math.min(95, (1 - normalCdf(-z)) * 100)));
       const usageTag = card.teamSlug ? usageByTeam[card.teamSlug] : undefined;

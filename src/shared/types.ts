@@ -790,6 +790,29 @@ export interface LeaderboardBenchmark {
   topCashLabel?: string | null;
   /** Live reward tiers (cumulative ranks) for display. */
   rewardTiers?: LeaderboardRewardTier[];
+  /** Set when the scores are a forecast from several closed Game Weeks (see cutoffForecastMath). */
+  forecast?: CutoffForecastInfo;
+}
+
+/** Live rules, what changed, and the reward line forecast shown in the panel. */
+export interface GameDataSnapshot {
+  rules: import("./gameRules").GameRules;
+  log: Array<{ at: number; fixtureSlug: string | null; changes: import("./gameRules").GameRuleChange[] }>;
+  benchmarks: LeaderboardBenchmark[];
+  /** NBA games in the coming Game Week. */
+  upcomingGames: number | null;
+  gameWeeksKnown: number;
+}
+
+export interface CutoffForecastInfo {
+  /** Closed Game Weeks averaged. */
+  gameWeeks: number;
+  /** NBA games in the coming Game Week, when known. */
+  games: number | null;
+  /** Typical miss of the reward line, as a share (0.05 = 5%). */
+  errorPct: number;
+  low: number | null;
+  high: number | null;
 }
 
 export type RewardTierKind = "cash" | "essence" | "xp" | "other";
@@ -1518,7 +1541,8 @@ export type BackgroundRequest =
   | { type: "GET_SAVED_LIVE_CRAFT_STATE" }
   | { type: "GET_ADVENT_STATUS" }
   | { type: "GET_STORAGE_USAGE" }
-  | { type: "RESET_LOCAL_HISTORY" };
+  | { type: "RESET_LOCAL_HISTORY" }
+  | { type: "GET_GAME_DATA"; refresh?: boolean };
 
 export interface StorageUsageInfo {
   bytesInUse: number;

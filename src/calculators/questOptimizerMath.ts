@@ -6,6 +6,7 @@ import {
   NBA_26_PLAYOFF_TEAMS,
   SORARE_NBA_MARKET_URL,
 } from "../shared/constants";
+import { QUEST_LADDERS, type QuestStep } from "../shared/seasonData";
 import type {
   BargainListing,
   CollectionAnalysis,
@@ -16,6 +17,8 @@ import type {
   QuestShoppingCandidate,
 } from "../shared/types";
 import { normalizePlayerName } from "./lineupOptimizerMath";
+
+export { QUEST_LADDERS };
 
 export interface QuestProgressItem {
   id: string;
@@ -43,34 +46,6 @@ export interface EvaluateLeagueQuestsOptions {
   /** Live Collect progress keyed by canonical quest id ("draft-26", "non-playoffs-26", etc.) */
   liveProgress?: Record<string, LiveCollectQuestEntry> | null;
 }
-
-type QuestStep = { target: number; reward: number };
-const ladder = (targets: number[], rewards: number[]): QuestStep[] =>
-  targets.map((target, i) => ({ target, reward: rewards[i] }));
-
-/**
- * Live NBA League Collect ladders (Sorare `TasksTrack.steps`, checked 2026-11-20). Each quest has
- * its own milestones and Essence rewards; Full Collection counts complete teams.
- */
-export const QUEST_LADDERS: Record<string, QuestStep[]> = {
-  "draft-26": ladder([5, 10, 12, 14, 16, 18, 20, 25, 28, 30], [500, 500, 500, 500, 500, 500, 1000, 1000, 1000, 3000]),
-  "non-playoffs-26": ladder(
-    [10, 20, 35, 50, 75, 100, 125, 150, 200, 250],
-    [1000, 1000, 1000, 2000, 2000, 2000, 3000, 4000, 4500, 5000],
-  ),
-  "playoffs-26": ladder(
-    [12, 25, 40, 60, 80, 100, 125, 150, 175, 200],
-    [500, 500, 750, 750, 1000, 2000, 3000, 4000, 5000, 6000],
-  ),
-  "conf-finals-26": ladder(
-    [10, 15, 20, 25, 30, 40, 50, 60, 65, 70],
-    [500, 500, 750, 750, 1000, 2000, 3000, 4000, 5000, 6000],
-  ),
-  "full-collection": ladder(
-    [1, 3, 6, 8, 10, 12, 15, 20, 25, 30],
-    [2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 15000],
-  ),
-};
 
 /** Next milestone above `current` for a quest (last step once the ladder is finished). */
 export function resolveNextQuestStep(questId: string, current: number): QuestStep {

@@ -18,6 +18,7 @@ import type {
   PageLineupSnapshot,
   EssenceBalances,
   GalleryResult,
+  GameDataSnapshot,
   LiveCollectQuestProgress,
   LiveCraftOverlayPayload,
   Rarity,
@@ -283,6 +284,11 @@ export function getStorageUsage(): Promise<StorageUsageInfo> {
   return sendBackground<StorageUsageInfo>({ type: "GET_STORAGE_USAGE" });
 }
 
+/** Live rules and reward line forecast; the background refreshes them and sends updates. */
+export function getGameData(refresh = false): Promise<GameDataSnapshot> {
+  return sendBackground<GameDataSnapshot>({ type: "GET_GAME_DATA", refresh });
+}
+
 export function resetLocalHistory(): Promise<boolean> {
   return sendBackground<boolean>({ type: "RESET_LOCAL_HISTORY" });
 }
@@ -328,6 +334,7 @@ export function connectProgressPort(
     addedPlayerNames: string[];
     reason: "purchase" | "claim" | "craft";
   }) => void,
+  onGameData?: (data: GameDataSnapshot | null) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -352,6 +359,7 @@ export function connectProgressPort(
     snapshot?: PageLineupSnapshot;
     gallery?: GalleryResult;
     addedPlayerNames?: string[];
+    gameData?: GameDataSnapshot;
   }) => {
     if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
@@ -410,6 +418,10 @@ export function connectProgressPort(
       onLiveCraftUpdated
     ) {
       onLiveCraftUpdated(msg.payload);
+    } else if (msg.type === "GAME_DATA_UPDATED" && msg.gameData && onGameData) {
+      onGameData(msg.gameData);
+    } else if (msg.type === "GAME_DATA_CHECKED" && onGameData) {
+      onGameData(null);
     } else if (msg.type === "GALLERY_UPDATED" && msg.gallery && onGalleryUpdated) {
       onGalleryUpdated({
         gallery: msg.gallery,

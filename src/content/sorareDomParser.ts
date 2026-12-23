@@ -1,3 +1,4 @@
+import { boardKindFromSlug, findCompetitionRuleByKind } from "../shared/gameRules";
 import type {
   CraftChestRarity,
   CurrentLineupEntry,
@@ -113,8 +114,8 @@ const RARITY_LABELS: Record<string, string> = {
 };
 
 /**
- * Turns a Sorare leaderboard slug into display info. Caps live-verified 2026-11-19
- * (docs/SORARE_FACTS.md): Champion 16★, Contender / U23 / Veterans 11★, Uncapped none.
+ * Turns a Sorare leaderboard slug into display info. The star cap comes from
+ * the shared rules (shared/gameRules.ts).
  */
 function describeSorareLeaderboardSlug(slug: string): {
   label: string;
@@ -128,7 +129,7 @@ function describeSorareLeaderboardSlug(slug: string): {
     .find((k) => s.includes(`_${k}_`) || s.endsWith(`_${k}`));
   const tier = /uncapped/.test(s)
     ? "Uncapped"
-    : /u23/.test(s)
+    : /u23|under_twenty/.test(s)
       ? "U23"
       : /veteran/.test(s)
         ? "Veterans"
@@ -139,8 +140,7 @@ function describeSorareLeaderboardSlug(slug: string): {
             : "";
   const isRoom = /arena|room|uncapped|u23|veteran/.test(s);
   const seasonScope = /in_season/.test(s) ? "in_season" : isRoom ? undefined : "classic";
-  const starCap =
-    tier === "Champion" ? 16 : tier === "Contender" || tier === "U23" || tier === "Veterans" ? 11 : null;
+  const starCap = findCompetitionRuleByKind(boardKindFromSlug(s))?.starCap ?? null;
   const parts = [
     isRoom ? "Arena Room" : seasonScope === "in_season" ? "In-Season" : "Classic",
     rarityKey ? RARITY_LABELS[rarityKey] : "",

@@ -28,6 +28,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { LiveRulesCard, describeRuleChange, importantRuleChanges } from "../components/LiveRulesCard";
+import { benchmarksForRarity } from "../../calculators/cutoffForecastMath";
 import { StatusStrip } from "../components/StatusStrip";
 import { DailyPlayHub } from "../components/DailyPlayHub";
 import { SquadActivityCard } from "../components/SquadActivityCard";
@@ -71,6 +73,7 @@ import {
   analyzeFocusStrength,
   getCompetitionEntryLimit,
   getFormatStarCap,
+  injuryFactor,
   getSorareNbaLobbyRarityRule,
   isCardRarityEligible,
   normalizePlayerName,
@@ -99,8 +102,8 @@ import {
 } from "../../calculators/portfolioAllocatorMath";
 import { analyzePlanReplacements } from "../../calculators/lineupReplacementMath";
 import {
+  activeSeasonLabel,
   BOOSTING_GUIDE_RULES,
-  NBA_COMPETITION_DIRECTORY,
   NBA_POSITION_LABELS,
   RARITY_META,
 } from "../../shared/constants";
@@ -111,6 +114,7 @@ import type {
   BargainsResult,
   Currency,
   GalleryResult,
+  GameDataSnapshot,
   InjuryStatus,
   LineupAgeFilter,
   LineupFormat,
@@ -154,7 +158,13 @@ function setTierPillClass(tier: ReturnType<typeof extractSetEditionTier>): strin
   return "bg-cyan-500/25 text-cyan-200";
 }
 
+const RULES_SEEN_KEY = "jamassist_rules_seen_at";
+
 interface LineupsTabProps {
+  /** Live Sorare rules and forecast reward lines. */
+  gameData?: GameDataSnapshot | null;
+  onRefreshRules?: () => void;
+  isCheckingRules?: boolean;
   gallery: GalleryResult | null;
   bargains?: BargainsResult | null;
   allScannedBargains?: BargainListing[];
@@ -271,7 +281,10 @@ function primaryPosKey(positions: readonly string[]): "G" | "F" | "C" {
 }
 
 export function LineupsTab({
-  gallery,
+  gameData = null,
+  onRefreshRules,
+  isCheckingRules = false,
+  gallery: loadedGallery,
   bargains,
   allScannedBargains = [],
   collectionNeedSlugs,
@@ -307,6 +320,37 @@ export function LineupsTab({
   onUpdateEnergyBalance,
   starDisplayMode = "vertical",
 }: LineupsTabProps) {
+  const [rulesSeenAt, setRulesSeenAt] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem(RULES_SEEN_KEY)) || 0;
+    } catch {
+      return 0;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(RULES_SEEN_KEY, String(rulesSeenAt));
+    } catch {
+      // Only the "seen" mark is lost.
+    }
+  }, [rulesSeenAt]);
+  const newRuleChanges = useMemo(() => importantRuleChanges(gameData, rulesSeenAt), [gameData, rulesSeenAt]);
+  // Reward lines: forecast for the selected rarity when known, else the last closed Game Week.
+  const gallery = useMemo(
+    () =>
+      loadedGallery
+        ? {
+            ...loadedGallery,
+            leaderboardBenchmarks: benchmarksForRarity(
+              gameData && gameData.benchmarks.length > 0
+                ? gameData.benchmarks
+                : loadedGallery.leaderboardBenchmarks,
+              activeRarity,
+            ),
+          }
+        : null,
+    [activeRarity, gameData, loadedGallery],
+  );
   const initialFormat = initialFormatProp ?? "contender_11";
   const [localArenaMode, setLocalArenaMode] = useState<"pro" | "set_common">(initialArenaMode);
   const arenaMode = mode ?? localArenaMode;
@@ -2415,6 +2459,26 @@ export function LineupsTab({
           </div>
 
           {suggestedMode === "plan" && (
+            <>
+            <>
+            {newRuleChanges.length > 0 && (
+              <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                <div className="min-w-0">
+                  <div className="font-semibold">Sorare changed its rules</div>
+                  {newRuleChanges.slice(0, 3).map((c, i) => (
+                    <div key={`${c.kind}-${c.field ?? c.type}-${i}`}>{describeRuleChange(c)}</div>
+                  ))}
+                  {newRuleChanges.length > 3 && <div>and {newRuleChanges.length - 3} more (XP &amp; Buys, Competition rules)</div>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRulesSeenAt(Date.now())}
+                  className="shrink-0 rounded-lg border border-amber-300/40 px-2 py-1 font-semibold hover:bg-amber-400/15"
+                >
+                  Got it
+                </button>
+              </div>
+            )}
             <GameweekSuggestorPanel
               rarityLabel={
                 rarityScope === "ALL" || rarityEligibilityMode === "all_pro"
@@ -2572,6 +2636,8 @@ export function LineupsTab({
                 ) : null
               }
             />
+            </>
+            </>
           )}
         </div>
       )}
@@ -3973,7 +4039,7 @@ export function LineupsTab({
                 ? "bg-sky-500/20 text-sky-200"
                 : "text-slate-400 hover:text-slate-200"
             }`}
-            title="Strictly 5/5 current 2026-27 In-Season cards"
+            title={`Strictly 5/5 current ${activeSeasonLabel()} In-Season cards`}
           >
             5/5 In-Season
           </button>
@@ -4501,32 +4567,21 @@ export function LineupsTab({
                       projectionSource === "pjampjam_ref" ||
                       projectionSource === "blended_smart" ||
                       projectionSource === "custom_csv"
-                        ? ev.injuryStatus === "DOUBTFUL"
-                          ? 0.25
-                          : ev.injuryStatus === "QUESTIONABLE" || ev.injuryStatus === "DAY_TO_DAY"
-                            ? 0.8
-                            : 1
+                        ? injuryFactor(ev.injuryStatus) || 1
                         : 1;
                     const healthyPeakBeforePower =
                       appliedInjFactor > 0 ? Math.max(0, s.slotScore / mult / appliedInjFactor) : 0;
                     const singleMean = calibrateSingleGameMeanForPeakMc(
                       healthyPeakBeforePower,
                       games,
-                      ev.cv,
+                      ev.singleGameCv ?? ev.cv,
                     );
-                    const playProb =
-                      ev.injuryStatus === "OUT"
-                        ? 0
-                        : ev.injuryStatus === "DOUBTFUL"
-                          ? 0.25
-                          : ev.injuryStatus === "QUESTIONABLE" || ev.injuryStatus === "DAY_TO_DAY"
-                            ? 0.8
-                            : 1;
+                    const playProb = injuryFactor(ev.injuryStatus);
                     return {
                       slug: ev.card.slug,
                       teamSlug: ev.card.teamSlug,
                       singleGameMean: singleMean,
-                      cv: ev.cv,
+                      cv: ev.singleGameCv ?? ev.cv,
                       gamesInWindow: games,
                       multiplier: mult,
                       playProbability: playProb,
@@ -4998,7 +5053,7 @@ export function LineupsTab({
               </div>
               <span className="shrink-0 tabular-nums text-slate-300">
                 {activeBuyTarget.lineup.totalScore.toFixed(1)} pts •{" "}
-                {activeBuyTarget.lineup.totalStars}/{getFormatStarCap(activeBuyTarget.format) ?? "∞"}★ •{" "}
+                {activeBuyTarget.lineup.totalStars}/{getFormatStarCap(activeBuyTarget.format, ageFilter) ?? "∞"}★ •{" "}
                 <strong className="text-emerald-300">
                   {activeBuyTarget.lineup.odds.essencePct}% Rew
                 </strong>
@@ -5597,52 +5652,12 @@ export function LineupsTab({
         </div>
       </details>
 
-      {/* Live Competition Rooms & Sub-Rooms Directory (Pro, Arena & Set) */}
-      <details className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
-        <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
-          <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
-            <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-emerald-400" />
-            <Trophy className="h-3.5 w-3.5 text-emerald-400" />
-            Live Competition Rooms &amp; Sub-Rooms (2026-27)
-          </span>
-          <span className="text-[10px] text-slate-400">
-            {NBA_COMPETITION_DIRECTORY.length} rooms
-          </span>
-        </summary>
-        <div className="space-y-1.5 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
-          {NBA_COMPETITION_DIRECTORY.map((room) => (
-            <div
-              key={room.id}
-              className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#111726] p-2"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded bg-white/8 px-1.5 py-0.5 text-[9px] font-semibold text-slate-300">
-                    {room.group}
-                  </span>
-                  <span className="font-semibold text-slate-100">
-                    {room.name}
-                  </span>
-                  <span className="rounded bg-amber-400/15 px-1 text-[9px] font-semibold text-amber-300">
-                    {room.capLabel}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[10px] text-slate-400">
-                  {room.eligibility}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void openInActiveTab(room.url)}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-1 text-[10px] font-semibold text-sky-300 hover:border-sky-400/40"
-              >
-                Open
-                <ExternalLink className="h-2.5 w-2.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      </details>
+      <LiveRulesCard
+        data={gameData}
+        rarity={activeRarity}
+        onRefresh={() => onRefreshRules?.()}
+        isRefreshing={isCheckingRules}
+      />
       </div>
     </div>
   );

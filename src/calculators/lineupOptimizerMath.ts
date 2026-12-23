@@ -1,4 +1,7 @@
-import { COMPETITION_ENTRY_LIMITS, LINEUP_FORMAT_TARGETS } from "../shared/constants";
+import { LINEUP_FORMAT_TARGETS } from "../shared/constants";
+import { allowedRaritiesFor, findCompetitionRule, maxPerTeamDefault, starCapFor } from "../shared/gameRules";
+import { withCutoffUncertainty } from "./cutoffForecastMath";
+import { MODEL, peakSpreadFactor, singleGameCv } from "./modelTuning";
 import { isBargainInactiveOrOut } from "./bargainHunterMath";
 import { estimateSealingPoints } from "./sealingPoints";
 import {
@@ -9,7 +12,7 @@ import {
   lineupStdDev,
   probabilityAtLeast,
 } from "./entryEvMath";
-import { computePerGamePeakMultiplier, peakSlateCvFactor } from "./vegasMath";
+import { computePerGamePeakMultiplier, computePeakOrderStatistic } from "./vegasMath";
 import type {
   BargainListing,
   NbaPosition,
@@ -29,21 +32,12 @@ import type {
 /**
  * Returns the Pro / Arena maximum total ★ star cap for capped formats, or null if uncapped / L10-capped.
  *
- * Live-verified 2026-11-19 (docs/SORARE_FACTS.md): Arena Rooms use the same caps as Pro,
- * Champion 16★ and Contender 11★. The legacy ids `arena_champion_15` / `arena_contender_12`
- * are kept as stable identifiers for the Arena Room formats; their caps are 16★ / 11★.
+ * Read live from Sorare (shared/gameRules.ts). The ids `arena_champion_15` / `arena_contender_12`
+ * are only stable names; the number in them is not the cap. U23 and Veterans Arena Rooms have
+ * their own cap, so pass the age filter when one is active.
  */
-export function getFormatStarCap(format: LineupFormat): number | null {
-  switch (format) {
-    case "champion_16":
-    case "arena_champion_15":
-      return 16;
-    case "arena_contender_12":
-    case "contender_11":
-      return 11;
-    default:
-      return null;
-  }
+export function getFormatStarCap(format: LineupFormat, ageFilter: LineupAgeFilter = "all"): number | null {
+  return starCapFor(format, ageFilter);
 }
 
 export function matchesAgeFilter(
@@ -75,6 +69,8 @@ export interface EvaluatedLineupCard {
   p90Ceiling: number;
   /** Coefficient of variation used for the distribution. */
   cv: number;
+  /** Spread of one game, before the best-game effect (for simulations). */
+  singleGameCv?: number;
   /** Points over a freely available replacement-level card (REPLACEMENT_LEVEL_PTS). */
   vorp: number;
   /** Points over what the card's star cost typically scores (value per star). */
@@ -153,41 +149,28 @@ export interface LobbyRarityRule {
  * cards (`0-5` each), while Limited, Rare, and Unique lobbies are strict `5/5` exclusive.
  */
 export function getSorareNbaLobbyRarityRule(lobbyRarity: Rarity): LobbyRarityRule {
-  switch (lobbyRarity) {
-    case "super_rare":
-      return {
-        lobbyRarity: "super_rare",
-        allowedRarities: ["super_rare", "unique"],
-        allowsCrossRarity: true,
-        summaryLabel: "Super Rare lobby: Super Rare + Unique allowed (0-5 each)",
-        shortBadge: "SR + Uniq",
-      };
-    case "rare":
-      return {
-        lobbyRarity: "rare",
-        allowedRarities: ["rare"],
-        allowsCrossRarity: false,
-        summaryLabel: "Rare lobby: 5/5 Rare only",
-        shortBadge: "5/5 Rare",
-      };
-    case "unique":
-      return {
-        lobbyRarity: "unique",
-        allowedRarities: ["unique"],
-        allowsCrossRarity: false,
-        summaryLabel: "Unique lobby: 5/5 Unique only",
-        shortBadge: "5/5 Uniq",
-      };
-    case "limited":
-    default:
-      return {
-        lobbyRarity: "limited",
-        allowedRarities: ["limited"],
-        allowsCrossRarity: false,
-        summaryLabel: "Limited lobby: 5/5 Limited only",
-        shortBadge: "5/5 Lim",
-      };
-  }
+  const name: Record<Rarity, [string, string]> = {
+    limited: ["Limited", "Lim"],
+    rare: ["Rare", "Rare"],
+    super_rare: ["Super Rare", "SR"],
+    unique: ["Unique", "Uniq"],
+  };
+  // Lobby rarity first, then the higher ones Sorare also accepts.
+  const allowedRarities = [
+    lobbyRarity,
+    ...allowedRaritiesFor(lobbyRarity).filter((r) => r !== lobbyRarity),
+  ];
+  const [label, short] = name[lobbyRarity];
+  const allowsCrossRarity = allowedRarities.length > 1;
+  return {
+    lobbyRarity,
+    allowedRarities,
+    allowsCrossRarity,
+    summaryLabel: allowsCrossRarity
+      ? `${label} lobby: ${allowedRarities.map((r) => name[r][0]).join(" + ")} allowed (0-5 each)`
+      : `${label} lobby: 5/5 ${label} only`,
+    shortBadge: allowsCrossRarity ? allowedRarities.map((r) => name[r][1]).join(" + ") : `5/5 ${short}`,
+  };
 }
 
 /** Resolves eligible card rarities for Lineups builders from the lobby + eligibility mode. */
@@ -219,8 +202,10 @@ export function isCardRarityEligible(
   return rarityFilter === "ALL" || cardRarity === rarityFilter;
 }
 
-/** Sorare NBA competition rule: at most 4 players from the same NBA team in a 5-card lineup. */
-export const DEFAULT_MAX_PER_TEAM = 4;
+/** Sorare NBA competition rule: max players from the same NBA team in a 5-card lineup (live). */
+export function defaultMaxPerTeam(): number {
+  return maxPerTeamDefault();
+}
 
 function exceedsMaxPerTeam(
   cards: Array<{ teamSlug: string | null }>,
@@ -377,7 +362,7 @@ export function computeTeamOutUsageBoostMap(
   }
   const out: Record<string, number> = {};
   for (const [team, players] of outStarsByTeam) {
-    out[team] = players.size >= 2 ? 0.08 : 0.05;
+    out[team] = players.size >= 2 ? MODEL.starOutUsageBoost.twoPlus : MODEL.starOutUsageBoost.one;
   }
   return out;
 }
@@ -443,41 +428,28 @@ export function parseCustomProjections(rawText: string): Map<string, number> {
   return map;
 }
 
-function injuryFactor(status: InjuryStatus): number {
-  switch (status) {
-    case "OUT":
-      return 0;
-    case "DOUBTFUL":
-      return 0.25;
-    case "QUESTIONABLE":
-    case "DAY_TO_DAY":
-      return 0.8;
-    case "ACTIVE":
-    default:
-      return 1;
-  }
+export function injuryFactor(status: InjuryStatus): number {
+  return MODEL.playChance[status] ?? 1;
 }
 
-function slatePeakMultiplier(gamesInSlate: number): number {
-  if (gamesInSlate <= 0) return 0.25;
-  if (gamesInSlate === 1) return 1.0;
-  if (gamesInSlate === 2) return 1.12;
-  if (gamesInSlate === 3) return 1.19;
-  return 1.24;
+/** Expected best game of `games` games compared with one game, for a player with this spread. */
+export function bestGameMultiplier(games: number, cv: number): number {
+  const k = Math.floor(games);
+  if (k <= 1) return 1;
+  return Math.min(MODEL.peakMultiplierCap, computePeakOrderStatistic(new Array<number>(k).fill(1), cv));
 }
 
 /** League-average implied team total (2025-26 NBA scoring environment, ~114-115 ppg). */
-export const LEAGUE_AVG_TEAM_TOTAL = 114.5;
+export const LEAGUE_AVG_TEAM_TOTAL = MODEL.vegas.leagueAvgTeamTotal;
 /** Fantasy points move ~half as much as team points (usage share stays flat). */
-const ITT_ELASTICITY = 0.5;
+const ITT_ELASTICITY = MODEL.vegas.elasticity;
 /** Back-to-back: rest/minutes risk on the second night. */
-const B2B_MULTIPLIER = 0.96;
+const B2B_MULTIPLIER = MODEL.vegas.backToBack;
 /** Heavy favourite / underdog: starters can sit the 4th quarter. */
-const BLOWOUT_MULTIPLIER = 0.97;
-export const BLOWOUT_SPREAD = 10;
+const BLOWOUT_MULTIPLIER = MODEL.vegas.blowout;
+export const BLOWOUT_SPREAD = MODEL.vegas.blowoutSpread;
 /** Score of a freely available bench card (about a 1-1.5 star L10). */
 export const REPLACEMENT_LEVEL_PTS = 12;
-const BASE_PLAYER_CV = 0.35;
 const Z90 = 1.2816;
 
 interface SlateContext {
@@ -529,25 +501,21 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-function computeCardCv(args: {
-  l10: number | null;
-  avgMinutes: number | null;
+/** Relative spread of a card: by its projection, plus risk extras, before the best-game effect. */
+function computeSingleGameCv(args: {
+  projected: number;
   staleZeroProjActiveForm?: boolean;
   injuryStatus: InjuryStatus;
   context: SlateContext;
-  gamesInSlate: number;
 }): number {
-  const { l10, avgMinutes, staleZeroProjActiveForm, injuryStatus, context, gamesInSlate } = args;
-  let cv = BASE_PLAYER_CV;
-  if ((l10 ?? 0) < 15) cv += 0.1;
-  if (avgMinutes !== null && avgMinutes >= 32) cv -= 0.04;
-  else if (avgMinutes !== null && avgMinutes > 0 && avgMinutes < 18) cv += 0.07;
-  if (staleZeroProjActiveForm) cv += 0.15;
-  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += 0.1;
-  if (context.backToBack) cv += 0.05;
-  if (context.blowout) cv += 0.05;
-  cv *= peakSlateCvFactor(gamesInSlate);
-  return Math.round(Math.max(0.16, Math.min(0.55, cv)) * 100) / 100;
+  const { projected, staleZeroProjActiveForm, injuryStatus, context } = args;
+  const extra = MODEL.spreadExtra;
+  let cv = singleGameCv(projected);
+  if (staleZeroProjActiveForm) cv += extra.staleProjection;
+  if (injuryStatus === "DAY_TO_DAY" || injuryStatus === "QUESTIONABLE") cv += extra.questionable;
+  if (context.backToBack) cv += extra.backToBack;
+  if (context.blowout) cv += extra.blowout;
+  return Math.max(MODEL.spread.minCv, Math.min(MODEL.spread.maxCv, cv));
 }
 
 function buildCardAnalytics(args: {
@@ -565,9 +533,10 @@ function buildCardAnalytics(args: {
   minutesHaircutApplied?: boolean;
   dvpDeltaPct?: number;
   floorEdgeMult?: number;
+  oneGameCv: number;
 }): Pick<
   EvaluatedLineupCard,
-  "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
+  "p10Floor" | "p50Median" | "p90Ceiling" | "cv" | "singleGameCv" | "vorp" | "starSurplus" | "riskTags" | "upsideTags"
 > {
   const {
     card,
@@ -584,6 +553,7 @@ function buildCardAnalytics(args: {
     minutesHaircutApplied = false,
     dvpDeltaPct = 0,
     floorEdgeMult = 1,
+    oneGameCv,
   } = args;
   const riskTags: string[] = [];
   const upsideTags: string[] = [];
@@ -626,14 +596,8 @@ function buildCardAnalytics(args: {
   }
   if (l5 !== null && l10 !== null && l10 > 0 && l5 >= l10 * 1.15) upsideTags.push("Hot form (L5 > L10)");
 
-  const cv = computeCardCv({
-    l10,
-    avgMinutes,
-    staleZeroProjActiveForm,
-    injuryStatus,
-    context,
-    gamesInSlate,
-  });
+  const cv =
+    Math.round(Math.max(MODEL.spread.minCv, oneGameCv * peakSpreadFactor(gamesInSlate)) * 100) / 100;
 
   let p10Floor = 0;
   let p50Median = 0;
@@ -651,6 +615,7 @@ function buildCardAnalytics(args: {
     p50Median,
     p90Ceiling,
     cv,
+    singleGameCv: Math.round(oneGameCv * 100) / 100,
     vorp: round1(effectiveScore - REPLACEMENT_LEVEL_PTS),
     starSurplus: round1(effectiveScore - expectedScoreForStars(card.starCost)),
     riskTags,
@@ -660,9 +625,9 @@ function buildCardAnalytics(args: {
 
 
 /** Same-team score correlation (NBA teammates compete for fixed shots, usage, and rebounds). */
-const TEAMMATE_RHO = -0.05;
+const TEAMMATE_RHO = MODEL.correlation.teammates;
 /** Opponents in the same game: high-pace / OT shootouts lift both sides slightly. */
-const SAME_GAME_RHO = 0.06;
+const SAME_GAME_RHO = MODEL.correlation.opponents;
 
 function playsAgainst(
   a: TeamSlateSchedule | undefined,
@@ -684,7 +649,7 @@ export function computeLineupVariance(
   slots: Array<{ slotScore: number; evaluated: EvaluatedLineupCard }>,
   scheduleByTeam?: Record<string, TeamSlateSchedule>,
 ): number {
-  const sigmas = slots.map((s) => Math.max(4, s.slotScore * (s.evaluated.cv || 0.35)));
+  const sigmas = slots.map((s) => Math.max(4, s.slotScore * (s.evaluated.cv || singleGameCv(s.slotScore))));
   let variance = 0;
   for (let i = 0; i < slots.length; i += 1) {
     variance += sigmas[i] * sigmas[i];
@@ -733,19 +698,15 @@ export function evaluateCardForLineup(
     typeof card.sorareDailyProjected === "number" && Number.isFinite(card.sorareDailyProjected)
       ? card.sorareDailyProjected
       : null;
+  // Sorare's projection is for ONE game, also in 2-game weeks (checked on 226 players 2026-12-23,
+  // docs/SORARE_FACTS.md); the best-game effect is added below.
   const sorareProj = (() => {
     if (extra?.singleGameScoring) {
       if (rawDaily !== null && rawDaily > 0) return rawDaily;
-      if (rawClassic !== null && rawClassic > 0) {
-        return gamesInSlate >= 2
-          ? rawClassic / slatePeakMultiplier(gamesInSlate)
-          : rawClassic;
-      }
+      if (rawClassic !== null && rawClassic > 0) return rawClassic;
       return rawDaily !== null ? rawDaily : rawClassic;
     }
-    if (rawClassic === 0 && rawDaily !== null && rawDaily > 0) {
-      return rawDaily * (gamesInSlate >= 2 ? slatePeakMultiplier(gamesInSlate) : 1);
-    }
+    if (rawClassic === 0 && rawDaily !== null && rawDaily > 0) return rawDaily;
     return rawClassic !== null ? rawClassic : rawDaily;
   })();
   const isExplicitZeroProj = sorareProj === 0 && (!hasSchedule || gamesInSlate > 0);
@@ -760,6 +721,16 @@ export function evaluateCardForLineup(
     hasSchedule &&
     Array.isArray(sched?.gameContexts) &&
     sched!.gameContexts!.length > 0;
+  const oneGameProjection = sorareProj && sorareProj > 0 ? sorareProj : (l10 ?? l5 ?? 0);
+  const oneGameCv = computeSingleGameCv({
+    projected: oneGameProjection,
+    staleZeroProjActiveForm:
+      isExplicitZeroProj && injuryStatus !== "OUT" && l5 !== null && l5 > 0 && !(hasSchedule && gamesInSlate === 0),
+    injuryStatus,
+    context,
+  });
+  const baseCv = singleGameCv(oneGameProjection);
+  const gamesPeakMult = hasSchedule ? bestGameMultiplier(effectiveGamesForPeak, baseCv) : 1;
   const peakMult = usePerGameOrderStats
     ? computePerGamePeakMultiplier(sched!.gameContexts!, {
         leagueAvgTotal: LEAGUE_AVG_TEAM_TOTAL,
@@ -767,11 +738,11 @@ export function evaluateCardForLineup(
         b2bMultiplier: B2B_MULTIPLIER,
         blowoutMultiplier: BLOWOUT_MULTIPLIER,
         blowoutSpread: BLOWOUT_SPREAD,
-        cv: BASE_PLAYER_CV,
+        cv: baseCv,
       })
-    : hasSchedule
-      ? slatePeakMultiplier(effectiveGamesForPeak)
-      : 1;
+    : gamesPeakMult;
+  // Sorare's projection already knows the matchups, so only the best-game effect is added to it.
+  const sorarePeakProj = sorareProj !== null ? sorareProj * gamesPeakMult : null;
   const avgAdjL10 = l10 !== null ? l10 * peakMult : null;
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
 
@@ -795,16 +766,16 @@ export function evaluateCardForLineup(
         activeRecentW
       : 0;
 
-  const projWeight = sorareProj !== null ? 0.55 : 0;
-  const l5Weight = avgAdjL5 !== null ? 0.25 : 0;
-  const l10Weight = avgAdjL10 !== null ? 0.20 : 0;
+  const projWeight = sorareProj !== null ? MODEL.blend.sorare : 0;
+  const l5Weight = avgAdjL5 !== null ? MODEL.blend.l5 : 0;
+  const l10Weight = avgAdjL10 !== null ? MODEL.blend.l10 : 0;
   const totalW = projWeight + l5Weight + l10Weight;
   const blended = isExplicitZeroProj
     ? isStaleZeroWithActiveForm
       ? recentFormFallback * 0.65
       : 0
     : totalW > 0
-      ? ((sorareProj ?? 0) * projWeight +
+      ? ((sorarePeakProj ?? 0) * projWeight +
           (avgAdjL5 ?? 0) * l5Weight +
           (avgAdjL10 ?? 0) * l10Weight) /
         totalW
@@ -813,13 +784,13 @@ export function evaluateCardForLineup(
   let baseProjection = blended;
   switch (projectionSource) {
     case "sorare_projected":
-      baseProjection = isExplicitZeroProj ? 0 : (sorareProj ?? avgAdjL10 ?? avgAdjL5 ?? 0);
+      baseProjection = isExplicitZeroProj ? 0 : (sorarePeakProj ?? avgAdjL10 ?? avgAdjL5 ?? 0);
       break;
     case "sorare_l10":
-      baseProjection = avgAdjL10 ?? sorareProj ?? avgAdjL5 ?? 0;
+      baseProjection = avgAdjL10 ?? sorarePeakProj ?? avgAdjL5 ?? 0;
       break;
     case "sorare_l5":
-      baseProjection = avgAdjL5 ?? sorareProj ?? avgAdjL10 ?? 0;
+      baseProjection = avgAdjL5 ?? sorarePeakProj ?? avgAdjL10 ?? 0;
       break;
     case "custom_csv":
       baseProjection =
@@ -944,16 +915,10 @@ export function evaluateCardForLineup(
 
       // 3. Safer-floor certainty-equivalent tilt (rewards steady 3G-4G starters slightly over volatile 1G/GTD,
       // with a gentler floor for non-ACTIVE cards already discounted by injuryFactor).
-      const cardCv = computeCardCv({
-        l10,
-        avgMinutes,
-        staleZeroProjActiveForm: isStaleZeroWithActiveForm && !noGame,
-        injuryStatus,
-        context,
-        gamesInSlate: effectiveGamesForPeak,
-      });
+      // Compared with a normal single game of the same player, so cheap players are not punished twice.
+      const extraCv = oneGameCv * peakSpreadFactor(effectiveGamesForPeak) - baseCv;
       const floorMin = injuryStatus === "ACTIVE" ? 0.96 : 0.975;
-      floorEdgeMult = Math.max(floorMin, Math.min(1.02, 1 - 0.15 * (cardCv - 0.28)));
+      floorEdgeMult = Math.max(floorMin, Math.min(1.02, 1 - 0.15 * extraCv));
 
       const rawCombined = (1 + dvpDeltaPct + momentumDelta) * floorEdgeMult;
       pjampjamEdgeMult = Math.max(0.90, Math.min(1.10, rawCombined));
@@ -983,6 +948,7 @@ export function evaluateCardForLineup(
     minutesHaircutApplied,
     dvpDeltaPct,
     floorEdgeMult,
+    oneGameCv,
   });
 
   return {
@@ -1215,7 +1181,7 @@ export function generateTopLineups(
           ),
         }
       : fallbackTargets;
-  const starCap = getFormatStarCap(options.format);
+  const starCap = getFormatStarCap(options.format, options.ageFilter);
   const capLimit =
     starCap !== null ? starCap : options.format === "daily_120_mvp" ? 120 : null;
 
@@ -1282,9 +1248,9 @@ export function generateTopLineups(
 
   const strategy: LineupBuildStrategy = options.strategy ?? "proj";
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
   const cardSigma = (ev: EvaluatedLineupCard): number =>
-    Math.max(4, ev.effectiveScore * (ev.cv || 0.35));
+    Math.max(4, ev.effectiveScore * (ev.cv || singleGameCv(ev.effectiveScore)));
   // Exact per-card linear upper bound for 5-card floor (sqrt(0.80 / 5) === 0.4)
   const cardFloorContrib = (ev: EvaluatedLineupCard): number =>
     ev.effectiveScore - 0.4 * Z90 * cardSigma(ev);
@@ -1659,6 +1625,8 @@ export function generateTopLineups(
     const variance = computeLineupVariance(assigned.slots, options.scheduleByTeam);
     const stdDev = Math.sqrt(variance);
 
+    const oddsSd = withCutoffUncertainty(stdDev, benchmark);
+
     const hasInjuryRisk = assigned.slots.some(
       (s) => s.evaluated.injuryStatus !== "ACTIVE",
     );
@@ -1686,7 +1654,7 @@ export function generateTopLineups(
         essencePct: Math.round(
           estimateWinProbability(
             assigned.totalScore,
-            stdDev,
+            oddsSd,
             targets.essenceTarget,
           ),
         ),
@@ -1694,7 +1662,7 @@ export function generateTopLineups(
         tier1Pct: Math.round(
           estimateWinProbability(
             assigned.totalScore,
-            stdDev,
+            oddsSd,
             targets.tier1Target,
           ),
         ),
@@ -1702,7 +1670,7 @@ export function generateTopLineups(
         podiumPct: Math.round(
           estimateWinProbability(
             assigned.totalScore,
-            stdDev,
+            oddsSd,
             targets.podiumTarget,
           ),
         ),
@@ -1792,21 +1760,32 @@ export interface FormatRecommendation {
   candidates: FormatRecommendationCandidate[];
 }
 
-/** Live Sorare NBA contests evaluated side by side (Daily Pickup 120+MVP was retired in Sorare 26). */
-const RECOMMENDATION_CONTESTS: Array<{
+/** Contests evaluated side by side; caps and In-Season minimums come live from Sorare. */
+function recommendationContests(): Array<{
   format: LineupFormat;
   scope: ContestScope;
   label: string;
   minInSeasonCards: number;
-}> = [
-  { format: "contender_11", scope: "in_season", label: "In-Season Contender 11★", minInSeasonCards: 4 },
-  { format: "champion_16", scope: "in_season", label: "In-Season Champion 16★", minInSeasonCards: 4 },
-  { format: "contender_11", scope: "classic", label: "Classic Contender 11★", minInSeasonCards: 0 },
-  { format: "champion_16", scope: "classic", label: "Classic Champion 16★", minInSeasonCards: 0 },
-  { format: "arena_contender_12", scope: "arena", label: "Arena Room Contender 11★", minInSeasonCards: 0 },
-  { format: "arena_champion_15", scope: "arena", label: "Arena Room Champion 16★", minInSeasonCards: 0 },
-  { format: "uncapped", scope: "arena", label: "Arena Room Uncapped", minInSeasonCards: 0 },
-];
+}> {
+  const base: Array<{ format: LineupFormat; scope: ContestScope; name: string }> = [
+    { format: "contender_11", scope: "in_season", name: "In-Season Contender" },
+    { format: "champion_16", scope: "in_season", name: "In-Season Champion" },
+    { format: "contender_11", scope: "classic", name: "Classic Contender" },
+    { format: "champion_16", scope: "classic", name: "Classic Champion" },
+    { format: "arena_contender_12", scope: "arena", name: "Arena Room Contender" },
+    { format: "arena_champion_15", scope: "arena", name: "Arena Room Champion" },
+    { format: "uncapped", scope: "arena", name: "Arena Room Uncapped" },
+  ];
+  return base.map(({ format, scope, name }) => {
+    const rule = findCompetitionRule({ format, scope });
+    return {
+      format,
+      scope,
+      label: rule?.starCap ? `${name} ${rule.starCap}★` : name,
+      minInSeasonCards: rule?.minInSeason ?? 0,
+    };
+  });
+}
 
 /**
  * Recommends the Sorare NBA contest with the best field-calibrated expected value for the
@@ -1820,7 +1799,7 @@ export function recommendBestFormat(
   let eliteCardCount = 0;
   let activePoolCount = 0;
 
-  const candidates: FormatRecommendationCandidate[] = RECOMMENDATION_CONTESTS.map((contest) => {
+  const candidates: FormatRecommendationCandidate[] = recommendationContests().map((contest) => {
     const res = generateTopLineups(cards, {
       ...options,
       format: contest.format,
@@ -1852,7 +1831,7 @@ export function recommendBestFormat(
     });
     const sd =
       top && typeof top.stdDev === "number" && Number.isFinite(top.stdDev) && top.stdDev > 0
-        ? top.stdDev
+        ? withCutoffUncertainty(top.stdDev, bm)
         : 0;
     const ev = evaluateContestEv(top ? top.totalScore : null, sd, thresholds);
     const tierEv =
@@ -2272,7 +2251,7 @@ function resolveSubmittedLineupEntry(
     : lowerLb.includes("veteran")
       ? "veterans"
       : "all";
-  const starCap = getFormatStarCap(inferredFormat);
+  const starCap = getFormatStarCap(inferredFormat, ageFilter);
   const currentInSeasonCount = currentEvaluated.filter((ev) => ev.card.inSeasonEligible).length;
   const minInSeasonRequired =
     entryScope === "in_season"
@@ -2592,7 +2571,7 @@ export function findMutualCrossLineupSwaps(
   if (currentLineups.length < 2 || cards.length === 0) return [];
   const captainBonusPct = options.captainBonusPct ?? 0;
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
   const { evalBySlug, evalList } = buildEvaluatedCardMap(cards, options);
   const resolved = currentLineups.map((entry) =>
     resolveSubmittedLineupEntry(entry, evalBySlug, evalList, options.minInSeasonCards),
@@ -2849,7 +2828,7 @@ export function buildBudgetLineups(
   const capLimit =
     starCap !== null ? starCap : options.format === "daily_120_mvp" ? 120 : null;
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
 
   const picks: BudgetLineupPick[] = [];
   const usedSignatures = new Set<string>();
@@ -3373,7 +3352,7 @@ export function recommendLineupMarketBuys(
     if (candEv.effectiveScore <= 0) continue;
 
     const maxPerTeam =
-      options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+      options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
     let bestSlotRec: Omit<
       LineupBuyRecommendation,
       "ptsGainPerEuro" | "advancesCollection" | "questSynergyLabels" | "synergyScore"
@@ -3669,7 +3648,7 @@ export function recommendTwoCardComboSwaps(
   if (pool.length < 2) return [];
 
   const maxPerTeam =
-    options.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (options.maxPerTeam ?? 0);
+    options.maxPerTeam === undefined ? defaultMaxPerTeam() : (options.maxPerTeam ?? 0);
   const results: TwoCardComboSwapRecommendation[] = [];
 
   for (let i = 0; i < 4; i += 1) {
@@ -4499,7 +4478,7 @@ export function buildEditFocusPoints(args: {
     const gamesPerTeam = args.gamesPerTeam ?? {};
     const minInSeason = args.minInSeasonCards ?? 0;
     const maxPerTeam =
-      args.maxPerTeam === undefined ? DEFAULT_MAX_PER_TEAM : (args.maxPerTeam ?? 0);
+      args.maxPerTeam === undefined ? defaultMaxPerTeam() : (args.maxPerTeam ?? 0);
     const keptCards = args.evaluated.filter((e) => e.card.slug !== weakest.card.slug);
 
     const pick = args.marketListings
@@ -4587,6 +4566,8 @@ export function buildEditFocusPoints(args: {
 // Competition entry limits (Feature #5)
 // ---------------------------------------------------------------------------
 
+export const ARENA_SUGGESTED_ENTRIES = 5;
+
 export interface CompetitionEntryLimitQuery {
   format: LineupFormat;
   rarity: CardRarity;
@@ -4594,16 +4575,14 @@ export interface CompetitionEntryLimitQuery {
 }
 
 /**
- * Max lineups the manager can enter in one competition, from COMPETITION_ENTRY_LIMITS:
- * Arena Rooms and In-Season 5, Classic by rarity (Limited 3 live-verified), Daily 1.
- * M3 replaces these constants with Sorare's live per-leaderboard caps.
+ * Max lineups the manager can enter in one competition, read live from Sorare (shared/gameRules.ts).
  */
 export function getCompetitionEntryLimit(query: CompetitionEntryLimitQuery): number {
-  if (query.format === "daily_120_mvp") return 1;
-  if (query.seasonScope === "arena") return COMPETITION_ENTRY_LIMITS.arenaCashMaxEntries;
-  if (query.seasonScope === "in_season") return COMPETITION_ENTRY_LIMITS.proInSeasonMaxEntries;
-  const byRarity: Partial<Record<CardRarity, number>> = COMPETITION_ENTRY_LIMITS.proClassicMaxEntriesByRarity;
-  return byRarity[query.rarity] ?? 1;
+  if (query.format === "daily_120_mvp" || query.rarity === "common") return 1;
+  const rule = findCompetitionRule({ format: query.format, scope: query.seasonScope, rarity: query.rarity });
+  if (!rule) return 1;
+  // Arena Rooms have no Sorare limit: suggest at most this many so the plan stays readable.
+  return rule.entryLimit ?? ARENA_SUGGESTED_ENTRIES;
 }
 
 export interface OmittedCardReason {

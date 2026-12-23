@@ -1,3 +1,12 @@
+import {
+  BUILTIN_GAME_RULES,
+  boardKindFromSlug,
+  findCompetitionRuleByKind,
+  parseRuleBoard,
+  type CompetitionRule,
+  type GameRules,
+  type RawRuleBoard,
+} from "../shared/gameRules";
 import { scoreBargainListing } from "../calculators/bargainHunterMath";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
@@ -1739,6 +1748,96 @@ export class SorareClient {
     };
   }
 
+  /** Recent NBA Game Weeks, newest first (opened, started, closed). */
+  async fetchRecentFixtures(first: number, signal?: AbortSignal): Promise<So5FixtureSummary[]> {
+    const data = await this.postGraphQL<{ so5: { featuredSo5Fixtures: So5FixtureSummary[] | null } }>(
+      `query RecentFixtures($first: Int!) {
+        so5 { featuredSo5Fixtures(sport: NBA, first: $first) { slug displayName cutOffDate endDate aasmState } }
+      }`,
+      { first },
+      `recent_fixtures_v1:${first}`,
+      signal,
+    );
+    return data.so5?.featuredSo5Fixtures ?? [];
+  }
+
+  /** Number of NBA games in a Game Week. */
+  async fetchFixtureGameCount(fixtureSlug: string, signal?: AbortSignal): Promise<number | null> {
+    const data = await this.postGraphQL<{ so5: { so5Fixture: { anyGames: Array<{ date: string }> | null } | null } }>(
+      `query FixtureGames($slug: String!) { so5 { so5Fixture(slug: $slug) { anyGames { date } } } }`,
+      { slug: fixtureSlug },
+      `fixture_games_v1:${fixtureSlug}`,
+      signal,
+    );
+    const n = data.so5?.so5Fixture?.anyGames?.length ?? 0;
+    return n > 0 ? n : null;
+  }
+
+  /**
+   * Competition rules exactly as Sorare publishes them for a Game Week (public, no key needed):
+   * star caps, entry limits, team limits, In-Season minimums, age rooms, Arena entry cost, fees.
+   */
+  async fetchGameRules(
+    fixtureSlug: string,
+    signal?: AbortSignal,
+  ): Promise<{ rules: GameRules; games: number | null } | null> {
+    interface Resp {
+      so5: { so5Fixture: { anyGames: Array<{ date: string }> | null; so5Leaderboards: RawRuleBoard[] } | null };
+      config: {
+        marketFeeRateBasisPoints: number | null;
+        sealingConfig: { unsealPeriodDays: number | null; unsealsPerPeriod: number | null } | null;
+      } | null;
+    }
+    const data = await this.postGraphQL<Resp>(
+      `query LiveGameRules($slug: String!) {
+        so5 {
+          so5Fixture(slug: $slug) {
+            anyGames { date }
+            so5Leaderboards {
+              slug displayName teamsCap rarityType isArena seasonality
+              displayedTypedRules {
+                __typename
+                ... on So5AverageScoresRule { averageType max }
+                ... on So5SameActiveClubRule { boundaries { max } }
+                ... on So5SeasonBonusRule { boundaries { min } }
+                ... on So5AgeRule { age { min max } }
+                ... on So5ScarcityRule { rarities }
+                ... on So5EntryItemRule { entryItem { ... on So5CardShardsEntryItem { quantity } } }
+              }
+            }
+          }
+        }
+        config { marketFeeRateBasisPoints sealingConfig(sport: NBA) { unsealPeriodDays unsealsPerPeriod } }
+      }`,
+      { slug: fixtureSlug },
+      `game_rules_v1:${fixtureSlug}`,
+      signal,
+    );
+    const rawBoards = data.so5?.so5Fixture?.so5Leaderboards ?? [];
+    const boards = new Map<string, CompetitionRule>();
+    for (const raw of rawBoards) {
+      const rule = parseRuleBoard(raw);
+      if (rule && !boards.has(rule.kind)) boards.set(rule.kind, rule);
+    }
+    if (boards.size === 0) return null;
+    const positive = (n: number | null | undefined, fallback: number) =>
+      typeof n === "number" && Number.isFinite(n) && n > 0 ? n : fallback;
+    const cfg = data.config;
+    const games = data.so5?.so5Fixture?.anyGames?.length ?? 0;
+    return {
+      games: games > 0 ? games : null,
+      rules: {
+        source: "live",
+        fixtureSlug,
+        checkedAt: Date.now(),
+        boards: Array.from(boards.values()),
+        marketFeeBps: positive(cfg?.marketFeeRateBasisPoints, BUILTIN_GAME_RULES.marketFeeBps),
+        unsealPeriodDays: positive(cfg?.sealingConfig?.unsealPeriodDays, BUILTIN_GAME_RULES.unsealPeriodDays),
+        unsealsPerPeriod: positive(cfg?.sealingConfig?.unsealsPerPeriod, BUILTIN_GAME_RULES.unsealsPerPeriod),
+      },
+    };
+  }
+
   /**
    * Fetches real closed-Gameweek field counts, paid places, and exact cutoff scores
    * across In-Season, Classic, and Arena rooms so win odds & entry recommendations
@@ -2006,6 +2105,8 @@ export class SorareClient {
 
     let listResp: ListResp;
     try {
+      // Without a key this query is always refused (depth 8), so go straight to the basic one.
+      if (!this.hasElevatedAuth()) throw new Error("needs a key");
       listResp = await this.postGraphQL<ListResp>(
         listQuery,
         { slug: fixtureSlug },
@@ -2090,26 +2191,18 @@ export class SorareClient {
 
     for (const lb of allBoards) {
       if ((lb.rarityType ?? "").toLowerCase() !== suffixRarity) continue;
-      const s = lb.slug.toLowerCase();
-      if (s.endsWith(`-nba_${suffixRarity}_in_season_champion`)) {
-        recordAgg("in_champ", lb, "champion_16", "in_season", "all", false);
-      } else if (s.endsWith(`-nba_${suffixRarity}_champion`)) {
-        recordAgg("cl_champ", lb, "champion_16", "classic", "all", false);
-      } else if (s.endsWith(`-nba_${suffixRarity}_in_season_contender`)) {
-        recordAgg("in_cont", lb, "contender_11", "in_season", "all", false);
-      } else if (s.endsWith(`-nba_${suffixRarity}_contender`)) {
-        recordAgg("cl_cont", lb, "contender_11", "classic", "all", false);
-      } else if (s.includes(`-nba_${suffixRarity}_arena_75-`)) {
-        recordAgg("ar_cont", lb, "arena_contender_12", "arena", "all", true);
-      } else if (s.includes(`-nba_${suffixRarity}_arena_140-`)) {
-        recordAgg("ar_champ", lb, "arena_champion_15", "arena", "all", true);
-      } else if (s.includes(`-nba_${suffixRarity}_arena_140_under_twenty_one-`)) {
-        recordAgg("ar_u23", lb, "arena_champion_15", "arena", "u23", true);
-      } else if (s.includes(`-nba_${suffixRarity}_arena_140_veterans-`)) {
-        recordAgg("ar_vet", lb, "arena_champion_15", "arena", "veterans", true);
-      } else if (s.includes(`-nba_${suffixRarity}_arena_uncapped-`)) {
-        recordAgg("ar_uncap", lb, "uncapped", "arena", "all", true);
-      }
+      // Same classifier as the live rules, so a renamed or new board is recognised in one place.
+      const rule = parseRuleBoard(lb);
+      if (!rule?.format) continue;
+      const known = findCompetitionRuleByKind(rule.kind);
+      recordAgg(
+        boardKindFromSlug(lb.slug).replace(/[^a-z0-9]+/g, "_"),
+        lb,
+        rule.format,
+        rule.scope,
+        known?.ageScope ?? rule.ageScope,
+        rule.scope === "arena",
+      );
     }
 
     const targets = Array.from(aggMap.values()).filter((t) => t.sampleTotal >= 5);
