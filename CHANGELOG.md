@@ -2,6 +2,29 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp11 (2026-12-23)
+
+Design (panel):
+- **One selected color:** every filter and switch turns blue when on (it was blue, green, amber, violet, gray or red). Green, amber and red now only mean good, attention and stop. About 100 buttons also tell screen readers whether they are on.
+- **Readable:** no text below 11px, no weak gray text, buttons in the page at least 24px high, a visible focus ring on every field.
+- **Themes reach everything:** surfaces use `bg-card`, `bg-inset` and `bg-raised` tokens instead of about 20 fixed colors.
+- The page no longer shifts when the scrollbar appears, and only the dialog scrolls while one is open.
+- Daily Picker choices sit in named rows; the cutoff reminder is a bell icon; contest names are written out in the Recommended Entry heading.
+
+Design (on Sorare's pages): dock, dailies, lineup helper, scrap helper and live craft share one style (`src/content/overlayStyles.ts`).
+
+Fixed:
+- The ⋯ menu was see-through and did not close with Escape.
+- The dailies list, lineup helper and scrap helper could run off a small window. The helpers now sit on the side the dock does not use.
+- The dock stays minimized on the next page.
+- Icon buttons on Sorare's pages had no name for screen readers; Escape closes the dailies list and the tag menu.
+- Essence shows "--" until it was read or typed, not 0.
+- Speed claims said 3x, 4x and 60x in different places. They now come from the real request limits (sign in 4x, API key 5x).
+- The footer said "local-only storage", which is not true when Cloud Sync is on.
+- Unpriced card groups no longer show $0.00.
+
+Tests: `npm run test:browser` now checks every overlay on a stand-in page, the menu, a second theme, and text below 11px (`-- --overlay` runs only the overlays).
+
 ## 3.1.2-exp10 (2026-12-23)
 
 Fixed:

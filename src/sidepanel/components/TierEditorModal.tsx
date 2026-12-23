@@ -92,13 +92,13 @@ export function TierEditorModal({
         {draft.map((rule, idx) => (
           <div
             key={rule.id}
-            className="grid grid-cols-12 items-center gap-1.5 rounded-xl border border-white/8 bg-[#0b101b] p-2"
+            className="grid grid-cols-12 items-center gap-1.5 rounded-xl border border-white/8 bg-inset p-2"
           >
             <input
               type="text"
               value={rule.label}
               onChange={(e) => updateRule(idx, { label: e.target.value })}
-              className="col-span-4 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+              className="col-span-4 rounded-lg border border-white/10 bg-raised px-2 py-1 text-xs text-slate-100 focus:border-sky-400"
               placeholder="Label"
             />
             <select
@@ -108,7 +108,7 @@ export function TierEditorModal({
                   kind: e.target.value as "slots" | "score",
                 })
               }
-              className="col-span-2 rounded-lg border border-white/10 bg-[#141c2f] px-1 py-1 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              className="col-span-2 rounded-lg border border-white/10 bg-raised px-1 py-1 text-xs text-slate-200 focus:border-sky-400"
             >
               <option value="slots">Cards</option>
               <option value="score">Score</option>
@@ -122,7 +122,7 @@ export function TierEditorModal({
                   threshold: Math.max(1, Number(e.target.value) || 1),
                 })
               }
-              className="col-span-2 rounded-lg border border-white/10 bg-[#141c2f] px-1.5 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+              className="col-span-2 rounded-lg border border-white/10 bg-raised px-1.5 py-1 text-xs text-slate-100 focus:border-sky-400"
               title="Target threshold"
             />
             <input
@@ -134,13 +134,13 @@ export function TierEditorModal({
                   essenceReward: Math.max(1, Number(e.target.value) || 1),
                 })
               }
-              className="col-span-3 rounded-lg border border-white/10 bg-[#141c2f] px-1.5 py-1 text-xs text-amber-300 focus:border-amber-400 focus:outline-none"
+              className="col-span-3 rounded-lg border border-white/10 bg-raised px-1.5 py-1 text-xs text-amber-300 focus:border-sky-400"
               title="Essence rewarded"
             />
             <button
               type="button"
               onClick={() => removeTier(idx)}
-              className="col-span-1 flex justify-center text-slate-500 hover:text-rose-400"
+              className="col-span-1 flex justify-center text-slate-400 hover:text-rose-400"
               title="Remove tier"
             >
               <X className="h-3.5 w-3.5" />
@@ -154,7 +154,7 @@ export function TierEditorModal({
           <button
             type="button"
             onClick={addTier}
-            className="rounded-lg border border-white/10 bg-[#141c2f] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="rounded-lg border border-white/10 bg-raised px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
           >
             + Add Tier
           </button>

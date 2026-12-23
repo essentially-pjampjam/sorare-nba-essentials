@@ -24,6 +24,8 @@ import {
   activeSeasonLabel,
   LEAGUE_ESSENCE_MISSIONS,
   RARITY_META,
+  SIGN_IN_SPEEDUP,
+  MAX_REQUESTS_PER_MINUTE,
 } from "../../shared/constants";
 import type {
   BargainsResult,
@@ -556,7 +558,7 @@ export function CollectionsTab({
 
   if (!hasScanned && !isLoading) {
     return (
-      <div className="rounded-2xl border border-white/8 bg-[#111726] p-6 text-center">
+      <div className="rounded-2xl border border-white/8 bg-card p-6 text-center">
         <Sparkles className={`mx-auto mb-2.5 h-7 w-7 ${rarityMeta.accentClass}`} />
         <h2 className="text-sm font-semibold text-slate-100">
           {hasUsername
@@ -580,7 +582,7 @@ export function CollectionsTab({
           <button
             type="button"
             onClick={onTryDemo}
-            className="mt-3.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-4 py-1.5 text-xs font-semibold text-sky-200 hover:border-sky-300 hover:bg-sky-500/25"
+            className="jam-btn-secondary mt-3.5 rounded-xl px-4 py-1.5 text-xs font-semibold"
           >
             Try Demo (@pjampjam)
           </button>
@@ -593,8 +595,8 @@ export function CollectionsTab({
     <div className="space-y-3">
       {/* Minimalist 4-Card KPI Grid (Real Verified Data Only) */}
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-3">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
             <Trophy className="h-3 w-3 text-amber-400" />
             {rarityMeta.label} Gallery
           </div>
@@ -608,8 +610,8 @@ export function CollectionsTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-3">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
             <Sparkles className={`h-3 w-3 ${rarityMeta.accentClass}`} />
             Live Quest Essence
           </div>
@@ -621,8 +623,8 @@ export function CollectionsTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-3">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
             <Zap className="h-3 w-3 text-emerald-400" />
             Best Real Quest
           </div>
@@ -643,8 +645,8 @@ export function CollectionsTab({
           )}
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-3">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
             <TrendingDown className="h-3 w-3 text-sky-400" />
             Cheapest Any-Year
           </div>
@@ -671,8 +673,8 @@ export function CollectionsTab({
 
       {/* Nearing Goal Progress Radar */}
       {nearingGoals.length > 0 && (
-        <div className="rounded-2xl border border-white/8 bg-[#111726] p-3">
-          <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        <div className="rounded-2xl border border-white/8 bg-card p-3">
+          <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <span className="inline-flex items-center gap-1.5 text-slate-200">
               <Sparkles className={`h-3.5 w-3.5 ${rarityMeta.accentClass}`} />
               Nearing Goal Radar
@@ -683,7 +685,7 @@ export function CollectionsTab({
             {nearingGoals.map((g) => (
               <div
                 key={g.id}
-                className="rounded-xl border border-white/6 bg-[#0b101b] px-2.5 py-1.5 text-[10px]"
+                className="rounded-xl border border-white/6 bg-inset px-2.5 py-1.5 text-[11px]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate font-semibold text-slate-100">
@@ -699,7 +701,7 @@ export function CollectionsTab({
                     style={{ width: `${g.pct}%` }}
                   />
                 </div>
-                <div className="mt-0.5 text-[10px] text-slate-400">
+                <div className="mt-0.5 text-[11px] text-slate-400">
                   {g.detail}
                 </div>
               </div>
@@ -711,7 +713,7 @@ export function CollectionsTab({
       {/* Hero Section 1 (Open by default): Real NBA League Quests Quick Finder */}
       <details
         open
-        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
       >
         <summary className="flex w-full cursor-pointer select-none items-center justify-between px-3 py-2.5 text-left text-[11px] hover:bg-white/[0.03]">
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
@@ -719,10 +721,10 @@ export function CollectionsTab({
             <Zap className="h-3.5 w-3.5 text-emerald-400" />
             Real Essence Quests (Quick Finder)
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[10px] text-emerald-300">
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-emerald-300">
             {questEval.syncedFromSorare && (
               <span
-                className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
                 title="Exact progress synced from your open Sorare Collect modal (keeps credit for sold 1st-owner cards)"
               >
                 Synced from Collect
@@ -736,20 +738,20 @@ export function CollectionsTab({
           </span>
         </summary>
 
-        <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
-          <div className="rounded-lg border border-white/6 bg-[#111726] px-2.5 py-1.5 text-[10px] text-amber-200">
+        <div className="space-y-2.5 border-t border-white/8 bg-inset p-3 text-[11px]">
+          <div className="rounded-lg border border-white/6 bg-card px-2.5 py-1.5 text-[11px] text-amber-200">
             <strong className="text-amber-300">Best Move:</strong>{" "}
             {questEval.bestOverallSummary}
           </div>
           {!questEval.syncedFromSorare && (
-            <div className="rounded-lg border border-white/6 bg-[#111726]/70 px-2.5 py-1 text-[10px] text-slate-400">
+            <div className="rounded-lg border border-white/6 bg-card/70 px-2.5 py-1 text-[11px] text-slate-400">
               Tip: sold 1st-owner cards keep counting on Sorare Collect. Open Sorare&apos;s Collect modal once on any tab to auto-sync exact quest progress.
             </div>
           )}
 
           {(walletBalance?.cashAmount !== null ||
             walletBalance?.ethAmount !== null) && (
-            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/6 bg-[#111726] px-2.5 py-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/6 bg-card px-2.5 py-1.5 text-[11px]">
               <div className="flex items-center gap-1.5 text-slate-200">
                 <Wallet className="h-3 w-3 text-emerald-400" />
                 <span>
@@ -789,7 +791,7 @@ export function CollectionsTab({
                         <button
                           type="button"
                           onClick={() => onSwitchTab("gallery")}
-                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                          className="jam-btn-secondary rounded px-1.5 py-0.5 text-[11px] font-semibold"
                         >
                           Sell Cards
                         </button>
@@ -808,8 +810,8 @@ export function CollectionsTab({
           )}
 
           <div>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
-              <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#111726] p-0.5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-card p-0.5">
                 {(
                   [
                     { id: "all", label: "All 1ST" },
@@ -821,9 +823,10 @@ export function CollectionsTab({
                     key={opt.id}
                     type="button"
                     onClick={() => setQuestBuyFilter(opt.id)}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                    aria-pressed={questBuyFilter === opt.id}
+                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
                       questBuyFilter === opt.id
-                        ? "bg-emerald-500/20 text-emerald-200"
+                        ? "bg-sky-500/20 text-sky-100"
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -837,7 +840,7 @@ export function CollectionsTab({
                   type="button"
                   disabled={isQuestDealsLoading}
                   onClick={onLoadQuestDeals}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1 text-[10px] font-bold text-slate-950 shadow-xs transition disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1 text-[11px] font-bold text-slate-950 shadow-xs transition disabled:opacity-50"
                 >
                   {isQuestDealsLoading && (
                     <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -875,8 +878,8 @@ export function CollectionsTab({
                     title={q.description}
                     className={`rounded-xl border p-2.5 ${
                       q.isTopOptimal
-                        ? "border-amber-400/50 bg-[#141c2f]"
-                        : "border-white/8 bg-[#111726]"
+                        ? "border-amber-400/50 bg-raised"
+                        : "border-white/8 bg-card"
                     }`}
                   >
                     <button
@@ -900,13 +903,13 @@ export function CollectionsTab({
                             {q.name}
                           </span>
                           {q.isTopOptimal && (
-                            <span className="shrink-0 rounded bg-amber-400/20 px-1 text-[10px] font-bold text-amber-300">
+                            <span className="shrink-0 rounded bg-amber-400/20 px-1 text-[11px] font-bold text-amber-300">
                               BEST
                             </span>
                           )}
                         </span>
                         <span
-                          className={`shrink-0 rounded border px-1 text-[10px] font-bold ${
+                          className={`shrink-0 rounded border px-1 text-[11px] font-bold ${
                             q.firstOwnerOnly
                               ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
                               : "border-sky-400/40 bg-sky-500/15 text-sky-300"
@@ -917,7 +920,7 @@ export function CollectionsTab({
                       </div>
 
                       {/* Progress Count & Bar */}
-                      <div className="mt-1 flex items-center justify-between text-[10px]">
+                      <div className="mt-1 flex items-center justify-between text-[11px]">
                         <span className="text-slate-300">
                           {q.id === "full-collection"
                             ? q.closestTeamName
@@ -943,7 +946,7 @@ export function CollectionsTab({
                       </div>
                     </button>
 
-                    <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
                       <span>
                         {q.remaining === 0
                           ? "Completed"
@@ -977,7 +980,7 @@ export function CollectionsTab({
                     {isOpen && (
                       <div className="mt-2 space-y-1 border-t border-white/8 pt-1.5">
                         {visibleBuys.length === 0 ? (
-                          <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
                             <span>
                               {hasLoadedQuestDeals || allScannedBargains.length > 0
                                 ? "No live matches on Sorare right now (auctions only show if < 24h left). Click Refresh or check Sorare directly."
@@ -1017,12 +1020,12 @@ export function CollectionsTab({
                           visibleBuys.map((cand, idx) => (
                             <div
                               key={`${cand.playerSlug}-${cand.saleType}-${cand.isPrimaryOffer ? "p" : "s"}-${idx}`}
-                              className="flex items-center justify-between gap-1.5 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1 text-[10px]"
+                              className="flex items-center justify-between gap-1.5 rounded-lg border border-white/6 bg-inset px-2 py-1 text-[11px]"
                             >
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1">
                                   <span
-                                    className={`shrink-0 rounded px-1 text-[10px] font-bold ${
+                                    className={`shrink-0 rounded px-1 text-[11px] font-bold ${
                                       cand.isPrimaryOffer
                                         ? "bg-emerald-500/25 text-emerald-200"
                                         : cand.isFirstOwnerEligible
@@ -1042,13 +1045,13 @@ export function CollectionsTab({
                                     {cand.playerName}
                                   </span>
                                   {cand.saleType === "auction" && cand.endDate && (
-                                    <span className="shrink-0 text-[10px] font-semibold text-sky-300">
+                                    <span className="shrink-0 text-[11px] font-semibold text-sky-300">
                                       {formatTimeLeft(cand.endDate)}
                                     </span>
                                   )}
                                 </div>
                                 {cand.overlappingQuestLabels.length > 1 && (
-                                  <div className="truncate text-[10px] text-violet-300">
+                                  <div className="truncate text-[11px] text-violet-300">
                                     Multi: {cand.overlappingQuestLabels.join(" + ")}
                                   </div>
                                 )}
@@ -1073,14 +1076,14 @@ export function CollectionsTab({
           </div>
 
           <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               All Essence Earning Channels
             </div>
             <div className="space-y-1">
               {ESSENCE_EARNING_SOURCES.map((src) => (
                 <div
                   key={src.id}
-                  className="flex items-baseline justify-between gap-2 rounded-lg border border-white/6 bg-[#111726] px-2 py-1 text-[10px]"
+                  className="flex items-baseline justify-between gap-2 rounded-lg border border-white/6 bg-card px-2 py-1 text-[11px]"
                 >
                   <span className="font-medium text-slate-200">
                     {src.label}
@@ -1091,7 +1094,7 @@ export function CollectionsTab({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 border-t border-white/8 pt-2 text-[10px]">
+          <div className="flex flex-wrap gap-1.5 border-t border-white/8 pt-2 text-[11px]">
             <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
               1ST = First-Owner (Quests)
             </span>
@@ -1114,7 +1117,7 @@ export function CollectionsTab({
       {/* Hero Section 2 (Open by default): Team Collections - Bonus % & Cheapest Any-Year Hunter */}
       <details
         open
-        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
       >
         <summary className="flex w-full cursor-pointer select-none items-center justify-between border-b border-white/6 px-3 py-2.5 text-left text-[11px] hover:bg-white/[0.03]">
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
@@ -1122,13 +1125,13 @@ export function CollectionsTab({
             <Layers className="h-3.5 w-3.5 text-sky-400" />
             Team Collections - Bonus % &amp; Any-Year Hunter
           </span>
-          <span className="text-[10px] text-slate-400">
+          <span className="text-[11px] text-slate-400">
             {filteredAndSorted.length} shown
           </span>
         </summary>
 
-        <div className="space-y-2.5 border-b border-white/6 bg-[#0e1422]/70 p-3">
-          <div className="text-[10px] leading-relaxed text-slate-400">
+        <div className="space-y-2.5 border-b border-white/6 bg-raised/70 p-3">
+          <div className="text-[11px] leading-relaxed text-slate-400">
             Team Collections earn <strong className="text-sky-300">+1% to +5% Lineup Bonus</strong> across any season
             {" "}(finishing 100% of a team unlocks the <strong className="text-amber-300">+2,000E Full Collection</strong> Quest above).
           </div>
@@ -1141,14 +1144,14 @@ export function CollectionsTab({
               onChange={(e) => onSearchQueryChange(e.target.value)}
               placeholder="Filter team or player..."
               aria-label="Filter collections by team or player"
-              className="min-w-[120px] flex-1 rounded-xl border border-white/8 bg-[#0b101b] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
+              className="min-w-[120px] flex-1 rounded-xl border border-white/8 bg-inset px-3 py-1.5 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-400"
             />
             <button
               type="button"
               onClick={onToggleInSeasonOnly}
               className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
                 !inSeasonOnly
-                  ? "border-sky-400/50 bg-sky-500/15 text-sky-200"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                   : "border-amber-400/50 bg-amber-500/15 text-amber-200"
               }`}
               title={`Toggle between Active ${activeSeasonLabel()} sets only and All Seasons (to hunt cheapest any-year options)`}
@@ -1158,10 +1161,11 @@ export function CollectionsTab({
             <button
               type="button"
               onClick={() => setPricedOnly((prev) => !prev)}
+              aria-pressed={pricedOnly}
               className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
                 pricedOnly
-                  ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
-                  : "border-white/8 bg-[#0b101b] text-slate-300 hover:text-slate-100"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-300 hover:text-slate-100"
               }`}
             >
               Priced ({pricedSlugs.length})
@@ -1170,16 +1174,17 @@ export function CollectionsTab({
               <button
                 type="button"
                 onClick={onToggleCraftReadyOnly}
+                aria-pressed={craftReadyOnly}
                 className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
                   craftReadyOnly
-                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
-                    : "border-white/8 bg-[#0b101b] text-slate-300 hover:text-slate-100"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/8 bg-inset text-slate-300 hover:text-slate-100"
                 }`}
               >
                 <Sparkles className="h-3 w-3" />
                 Craft Ready
                 {summary.craftReadyMatches.length > 0 && (
-                  <span className="rounded bg-emerald-500/25 px-1 text-[10px] text-emerald-100">
+                  <span className="rounded bg-emerald-500/25 px-1 text-[11px] text-emerald-100">
                     {summary.craftReadyMatches.length}
                   </span>
                 )}
@@ -1188,7 +1193,7 @@ export function CollectionsTab({
           </div>
 
           {/* Cheapest Any-Year Team Hunter Controls */}
-          <div className="rounded-xl border border-sky-400/20 bg-[#0b101b] p-2.5">
+          <div className="rounded-xl border border-sky-400/20 bg-inset p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-[11px] font-semibold text-slate-100">
                 Cheapest Any-Year &amp; Quickest Team Hunter
@@ -1202,7 +1207,7 @@ export function CollectionsTab({
                       setActiveBatchButton("top3");
                       onPriceTopCollections(closestUnpricedSlugs);
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1 text-[10.5px] font-bold text-slate-950 shadow-xs transition disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1 text-[11px] font-bold text-slate-950 shadow-xs transition disabled:opacity-50"
                     title="Price the 3 closest unpriced teams (~4s)"
                   >
                     {currentBatchBtn === "top3" && (
@@ -1222,7 +1227,7 @@ export function CollectionsTab({
                         setActiveBatchButton("season");
                         onPriceTopCollections(inSeasonUnpricedSlugs);
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/20 px-2.5 py-1 text-[10.5px] font-bold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-50"
+                      className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50"
                       title={`Price all incomplete active ${activeSeasonLabel()} team collections (~45s in Public Mode)`}
                     >
                       {currentBatchBtn === "season" && (
@@ -1241,7 +1246,7 @@ export function CollectionsTab({
                       setActiveBatchButton("all");
                       onPriceTopCollections(allUnpricedIncompleteSlugs);
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1 text-[10.5px] font-bold text-slate-950 shadow-xs transition disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1 text-[11px] font-bold text-slate-950 shadow-xs transition disabled:opacity-50"
                     title="Price every incomplete team in this view (2-4 min in Public Mode)"
                   >
                     {currentBatchBtn === "all" && (
@@ -1256,7 +1261,7 @@ export function CollectionsTab({
                   <button
                     type="button"
                     onClick={onCancelScan}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/20 px-2 py-1 text-[10px] font-bold text-rose-100 hover:bg-rose-500/30"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/20 px-2 py-1 text-[11px] font-bold text-rose-100 hover:bg-rose-500/30"
                   >
                     <X className="h-3 w-3" />
                     Stop
@@ -1266,19 +1271,15 @@ export function CollectionsTab({
             </div>
 
             {(allUnpricedIncompleteSlugs.length > 0 || Boolean(pricingSlug)) && (
-              <div className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
-                <strong className="text-amber-200">Rate-limit note:</strong> Public Mode (~50-120 req/min):{" "}
-                <strong className="text-emerald-300">Top 3</strong> ~4s,{" "}
-                <strong className="text-sky-300">26-27</strong> ~45s,{" "}
-                <strong className="text-amber-300">
-                  Load All ({allUnpricedIncompleteSlugs.length})
-                </strong>{" "}
-                2-4 min. Add a local API Key in Settings for 60x speed.
+              <div className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                Without sign-in Sorare is read at most {MAX_REQUESTS_PER_MINUTE} times a minute, so Load All (
+                {allUnpricedIncompleteSlugs.length}) can take several minutes. Signing in with Sorare is about{" "}
+                {SIGN_IN_SPEEDUP}x faster.
               </div>
             )}
 
             {teamQuickPicks.length === 0 ? (
-              <p className="mt-1.5 text-[10.5px] text-slate-400">
+              <p className="mt-1.5 text-[11px] text-slate-400">
                 Switch between <strong>Active 26-27</strong> and <strong>All Years</strong> above, then click{" "}
                 <strong>Top {Math.max(1, closestUnpricedSlugs.length)}</strong> or <strong>Load All</strong> to hunt the cheapest team cards &amp; Bonus % jumps.
               </p>
@@ -1294,7 +1295,7 @@ export function CollectionsTab({
                       key={item.collection.slug}
                       type="button"
                       onClick={() => handleToggleRow(item.collection.slug)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#111726] px-2.5 py-1.5 text-left text-[11px] hover:border-sky-400/40"
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/6 bg-card px-2.5 py-1.5 text-left text-[11px] hover:border-sky-400/40"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -1302,12 +1303,12 @@ export function CollectionsTab({
                             {item.collection.name}
                           </span>
                           {seasonTag && (
-                            <span className="rounded bg-white/8 px-1 text-[10px] text-slate-300">
+                            <span className="rounded bg-white/8 px-1 text-[11px] text-slate-300">
                               {seasonTag}
                             </span>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-400">
+                        <div className="text-[11px] text-slate-400">
                           {target.kind === "custom_essence" ? (
                             <>
                               {target.cardsNeeded} buys →{" "}
@@ -1355,7 +1356,7 @@ export function CollectionsTab({
             NBA team collections ranked by cheapest floor and bonus targets
           </caption>
           <thead>
-            <tr className="border-b border-white/8 bg-[#0e1422] text-[10px] font-medium uppercase tracking-wider text-slate-400">
+            <tr className="border-b border-white/8 bg-raised text-[11px] font-medium uppercase tracking-wider text-slate-400">
               <th scope="col" aria-sort={ariaSortFor("name")} className="p-0">
                 <button
                   type="button"
@@ -1474,16 +1475,16 @@ export function CollectionsTab({
                             ) : isExpanded ? (
                               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                             ) : (
-                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                             )}
                             <span className="max-w-[145px] truncate text-xs font-medium text-slate-100">
                               {collection.name}
                             </span>
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1 pl-5 text-[10px] text-slate-400">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 pl-5 text-[11px] text-slate-400">
                             {seasonTag && (
                               <span
-                                className={`rounded px-1 text-[10px] font-semibold ${
+                                className={`rounded px-1 text-[11px] font-semibold ${
                                   collection.inSeason
                                     ? "border border-amber-400/35 bg-amber-400/15 text-amber-200"
                                     : "bg-white/6 text-slate-400"
@@ -1511,7 +1512,7 @@ export function CollectionsTab({
                               </span>
                             )}
                             {isCraftBridge && (
-                              <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-300">
+                              <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-semibold text-emerald-300">
                                 Craft Ready
                               </span>
                             )}
@@ -1524,7 +1525,7 @@ export function CollectionsTab({
                           {target.cardsNeeded}
                         </div>
                         <div
-                          className={`text-[10px] ${
+                          className={`text-[11px] ${
                             target.kind === "custom_essence"
                               ? "text-amber-300"
                               : target.kind === "bonus"
@@ -1549,13 +1550,13 @@ export function CollectionsTab({
                             {target.auctionCostCents !== null &&
                               target.auctionCostCents <
                                 (target.costCents ?? Number.MAX_SAFE_INTEGER) && (
-                                <div className="text-[10px] text-sky-400">
+                                <div className="text-[11px] text-sky-400">
                                   Auc: {formatMoney(target.auctionCostCents, currency)}
                                 </div>
                               )}
                           </>
                         ) : (
-                          <span className="rounded-md border border-white/10 bg-[#182136] px-1.5 py-0.5 text-[10px] text-slate-300">
+                          <span className="rounded-md border border-white/10 bg-raised px-1.5 py-0.5 text-[11px] text-slate-300">
                             Price
                           </span>
                         )}
@@ -1572,7 +1573,7 @@ export function CollectionsTab({
                                   )
                                 : "--"}
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[11px] text-slate-400">
                               {target.subLabel}
                             </div>
                           </>
@@ -1583,7 +1584,7 @@ export function CollectionsTab({
                                 ? formatMoney(target.minCardCents, currency)
                                 : "--"}
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[11px] text-slate-400">
                               {target.kind === "bonus"
                                 ? target.subLabel
                                 : "1st card"}
@@ -1597,7 +1598,7 @@ export function CollectionsTab({
                       <tr>
                         <td
                           colSpan={4}
-                          className="border-t border-white/6 bg-[#0b101b] px-3 py-2.5"
+                          className="border-t border-white/6 bg-inset px-3 py-2.5"
                         >
                           {isRowLoading ? (
                             <div className="flex items-center gap-2 py-2 text-xs text-amber-200">
@@ -1664,12 +1665,12 @@ export function CollectionsTab({
                                         className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
                                           isTargetPick
                                             ? "border-amber-400/35 bg-amber-500/10"
-                                            : "border-white/6 bg-[#111726]"
+                                            : "border-white/6 bg-card"
                                         }`}
                                       >
                                         <div className="min-w-0 flex-1">
                                           <div className="flex flex-wrap items-center gap-1">
-                                            <span className="font-mono text-[10px] text-slate-500">
+                                            <span className="font-mono text-[11px] text-slate-400">
                                               #{idx + 1}
                                             </span>
                                             <button
@@ -1689,14 +1690,14 @@ export function CollectionsTab({
                                             </button>
                                             {op.instantBuyCents !== null && (
                                               <span
-                                                className="rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[10px] font-bold text-amber-200"
+                                                className="rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[11px] font-bold text-amber-200"
                                                 title="Secondary market Instant Buy: counts for Team Collections, NOT First-Owner League Collect Quests."
                                               >
                                                 2ND
                                               </span>
                                             )}
                                             <span
-                                              className={`rounded border px-1 text-[10px] font-semibold ${
+                                              className={`rounded border px-1 text-[11px] font-semibold ${
                                                 collection.inSeason
                                                   ? "border-sky-400/35 bg-sky-500/15 text-sky-200"
                                                   : "border-slate-700 bg-slate-800/70 text-slate-400"
@@ -1713,7 +1714,7 @@ export function CollectionsTab({
                                             </span>
                                             {inj && inj.status !== "ACTIVE" && (
                                               <span
-                                                className={`inline-flex items-center gap-0.5 rounded border px-1 text-[10px] font-bold ${
+                                                className={`inline-flex items-center gap-0.5 rounded border px-1 text-[11px] font-bold ${
                                                   inj.status === "OUT" ||
                                                   inj.status === "DOUBTFUL"
                                                     ? "border-rose-400/45 bg-rose-500/15 text-rose-200"
@@ -1729,7 +1730,7 @@ export function CollectionsTab({
                                             )}
                                             {hasOverlap && (
                                               <span
-                                                className="inline-flex items-center gap-0.5 rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[10px] font-semibold text-violet-300"
+                                                className="inline-flex items-center gap-0.5 rounded border border-violet-400/35 bg-violet-500/15 px-1 text-[11px] font-semibold text-violet-300"
                                                 title={`Also needed in: ${otherCollections}`}
                                               >
                                                 <Layers className="h-2.5 w-2.5" />
@@ -1737,7 +1738,7 @@ export function CollectionsTab({
                                               </span>
                                             )}
                                           </div>
-                                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                                             <span>
                                               {op.slot.seasonYear ?? "Any"} •{" "}
                                               {op.slot.teamName ?? "NBA"}
@@ -1790,8 +1791,8 @@ export function CollectionsTab({
                                           }
                                           className={`shrink-0 rounded-lg px-2 py-0.5 font-semibold transition ${
                                             op.instantBuyCents !== null
-                                              ? "bg-[#192236] text-emerald-300 hover:bg-slate-700"
-                                              : "bg-[#192236]/60 text-slate-400 hover:bg-slate-800"
+                                              ? "bg-raised text-emerald-300 hover:bg-slate-700"
+                                              : "bg-raised/60 text-slate-400 hover:bg-slate-800"
                                           }`}
                                         >
                                           {op.instantBuyCents !== null

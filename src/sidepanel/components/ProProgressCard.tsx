@@ -107,18 +107,18 @@ export function ProProgressCard({
   };
 
   return (
-    <div className={`rounded-2xl border border-white/8 bg-[#111726] p-3 ${groups.some((g) => g.phase === "live") ? "jam-attn-live" : ""}`}>
+    <div className={`rounded-2xl border border-white/8 bg-card p-3 ${groups.some((g) => g.phase === "live") ? "jam-attn-live" : ""}`}>
       <div className="mb-1.5 flex items-center gap-1.5">
         <TrendingUp className="h-3.5 w-3.5 text-sky-300" />
         <span className="text-xs font-semibold text-slate-100">Current Pro Progress</span>
-        {snap && <span className="text-[10px] text-slate-500">synced {formatRelativeAge(snap.scannedAt)}</span>}
+        {snap && <span className="text-[11px] text-slate-400">synced {formatRelativeAge(snap.scannedAt)}</span>}
         <div className="ml-auto flex items-center gap-1">
           {recapData && (
             <button
               type="button"
               onClick={() => void exportRecap()}
               title="Copy or download a 16:9 PNG Game Week Recap card"
-              className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:border-emerald-300"
+              className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold"
             >
               <ImageDown className="h-3 w-3" />
               {recapStatus ?? "Recap"}
@@ -129,7 +129,7 @@ export function ProProgressCard({
             onClick={() => void sync()}
             disabled={syncing}
             title="Re-read your lineups from open sorare.com tabs"
-            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:border-sky-300 disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${syncing ? "animate-spin" : ""}`} />
             Sync
@@ -138,7 +138,7 @@ export function ProProgressCard({
       </div>
 
       {groups.length === 0 && apiRows.length === 0 ? (
-        <div className="space-y-1.5 text-[10px] text-slate-400">
+        <div className="space-y-1.5 text-[11px] text-slate-400">
           <p>
             Your lineups are private on Sorare, so they are read from your logged-in Sorare tab. Open the Lineups page
             once (live or upcoming Game Week) and they sync automatically.
@@ -173,7 +173,7 @@ export function ProProgressCard({
             const bestScore = scoredLive.length > 0 ? Math.max(...scoredLive.map((r) => r.score!)) : null;
             const rewardedCount = liveRows.filter((r) => r.status === "cash" || r.status === "rewarded").length;
             return (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[10.5px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-rose-200">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
                   Live Standings ({liveRows.length})
@@ -189,7 +189,7 @@ export function ProProgressCard({
                       Top {bestScore.toFixed(1)} pts
                     </span>
                   )}
-                  <span className="text-[10px] font-semibold text-slate-300">
+                  <span className="text-[11px] font-semibold text-slate-300">
                     {rewardedCount}/{liveRows.length} paying
                   </span>
                 </div>
@@ -198,19 +198,19 @@ export function ProProgressCard({
           })()}
           {groups.map((g) => (
             <div key={g.fixtureSlug}>
-              <div className="mb-1 flex items-center gap-1.5 text-[10px]">
+              <div className="mb-1 flex items-center gap-1.5 text-[11px]">
                 <span className={`rounded border px-1.5 py-px font-bold ${PHASE[g.phase].cls}`}>{PHASE[g.phase].label}</span>
                 <span className="font-semibold text-slate-200">{g.fixtureName}</span>
-                <span className="text-slate-500">
+                <span className="text-slate-400">
                   {g.rows.length} lineup{g.rows.length === 1 ? "" : "s"}
                 </span>
               </div>
-              <ul className="space-y-1 text-[10.5px]">
+              <ul className="space-y-1 text-[11px]">
                 {g.rows.map((p) => (
-                  <li key={p.lineupId} className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1.5">
+                  <li key={p.lineupId} className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-inset px-2 py-1.5">
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-slate-100">{p.leaderboardName}</div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums text-slate-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums text-slate-400">
                         {p.rank ? (
                           <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-px font-bold text-sky-200">
                             #{p.rank.toLocaleString()}
@@ -234,13 +234,13 @@ export function ProProgressCard({
                         ) : null}
                       </div>
                       {p.status === "outside" && p.ranksToReward ? (
-                        <div className="mt-0.5 text-[10px] text-amber-300/80">{p.ranksToReward.toLocaleString()} ranks to rewards (est.)</div>
+                        <div className="mt-0.5 text-[11px] text-amber-300/80">{p.ranksToReward.toLocaleString()} ranks to rewards (est.)</div>
                       ) : null}
                       {g.phase === "upcoming" && p.playerNames.length > 0 && (
-                        <div className="truncate text-[10px] text-slate-500">{p.playerNames.join(", ")}</div>
+                        <div className="truncate text-[11px] text-slate-400">{p.playerNames.join(", ")}</div>
                       )}
                     </div>
-                    <span className={`shrink-0 rounded border px-1.5 py-px text-[10px] font-semibold ${STATUS[p.status].cls}`}>
+                    <span className={`shrink-0 rounded border px-1.5 py-px text-[11px] font-semibold ${STATUS[p.status].cls}`}>
                       {STATUS[p.status].label}
                     </span>
                   </li>
@@ -249,56 +249,56 @@ export function ProProgressCard({
             </div>
           ))}
           {apiRows.map((p) => (
-            <div key={p.lineupId} className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1 text-[10.5px] text-slate-200">
+            <div key={p.lineupId} className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-inset px-2 py-1 text-[11px] text-slate-200">
               <span className="truncate font-semibold">{p.leaderboardName}</span>
-              <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-[10px]">
+              <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-[11px]">
                 {p.rank ? <span className="font-bold text-sky-200">#{p.rank.toLocaleString()}</span> : null}
                 {p.score !== null ? <span className="font-bold text-emerald-200">{p.score.toFixed(1)} pts</span> : null}
               </span>
             </div>
           ))}
           {groups.some((g) => g.phase === "live") && (
-            <div className="text-[10px] text-slate-500">Reward places are estimated from last week&apos;s field of the same competition.</div>
+            <div className="text-[11px] text-slate-400">Reward places are estimated from last week&apos;s field of the same competition.</div>
           )}
         </div>
       )}
-      {syncNote && <div className="mt-1 text-[10px] text-amber-300/90">{syncNote}</div>}
+      {syncNote && <div className="mt-1 text-[11px] text-amber-300/90">{syncNote}</div>}
 
       {weeks.length > 0 && (
         <div className="mt-2">
-          <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+          <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
             <span className="font-semibold text-slate-300">Game Week history (saved on this device)</span>
             {pulse && pulse.currentRewardStreak >= 2 && (
-              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px text-[10px] font-semibold text-emerald-300">
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px text-[11px] font-semibold text-emerald-300">
                 {pulse.currentRewardStreak} GW streak
               </span>
             )}
           </div>
           {pulse && (
             <div className="mb-1.5 grid grid-cols-4 gap-1 text-center">
-              <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[10px] uppercase tracking-wide text-slate-500">Tracked</div>
+              <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
+                <div className="text-[11px] uppercase tracking-wide text-slate-400">Tracked</div>
                 <div className="text-[11px] font-bold tabular-nums text-slate-100">{pulse.gameWeeks} GW</div>
               </div>
-              <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[10px] uppercase tracking-wide text-slate-500">Reward %</div>
+              <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
+                <div className="text-[11px] uppercase tracking-wide text-slate-400">Reward %</div>
                 <div className="text-[11px] font-bold tabular-nums text-emerald-300">{pulse.rewardHitRatePct}%</div>
               </div>
-              <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[10px] uppercase tracking-wide text-slate-500">Cash %</div>
+              <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
+                <div className="text-[11px] uppercase tracking-wide text-slate-400">Cash %</div>
                 <div className="text-[11px] font-bold tabular-nums text-emerald-200">{pulse.cashHitRatePct}%</div>
               </div>
-              <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
-                <div className="text-[10px] uppercase tracking-wide text-slate-500">Best</div>
+              <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
+                <div className="text-[11px] uppercase tracking-wide text-slate-400">Best</div>
                 <div className="text-[11px] font-bold tabular-nums text-sky-300">
                   {pulse.bestTopPct !== null ? `Top ${pulse.bestTopPct}%` : "--"}
                 </div>
               </div>
             </div>
           )}
-          <table className="w-full text-[10px]">
+          <table className="w-full text-[11px]">
             <thead>
-              <tr className="text-left text-slate-500">
+              <tr className="text-left text-slate-400">
                 <th className="font-medium">Game Week</th>
                 <th className="font-medium">Lineups</th>
                 <th className="font-medium">Rewards</th>

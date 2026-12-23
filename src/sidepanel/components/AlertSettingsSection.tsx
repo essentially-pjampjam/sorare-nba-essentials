@@ -32,11 +32,11 @@ interface ToggleRowProps {
 function ToggleRow({ title, description, checked, disabled, onChange }: ToggleRowProps) {
   return (
     <label
-      className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-white/6 bg-[#0f1524] px-2.5 py-2 ${disabled ? "opacity-50" : ""}`}
+      className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-white/6 bg-card px-2.5 py-2 ${disabled ? "opacity-50" : ""}`}
     >
       <div>
         <div className="font-medium text-slate-100">{title}</div>
-        <div className="text-[10px] text-slate-400">{description}</div>
+        <div className="text-[11px] text-slate-400">{description}</div>
       </div>
       <input
         type="checkbox"
@@ -44,7 +44,7 @@ function ToggleRow({ title, description, checked, disabled, onChange }: ToggleRo
         disabled={disabled}
         aria-label={title}
         onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 accent-amber-400"
+        className="h-4 w-4 accent-sky-400"
       />
     </label>
   );
@@ -108,7 +108,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
   const nowMs = Date.now();
 
   return (
-    <div className="mt-3 space-y-1.5 rounded-xl border border-white/8 bg-[#0b101b] p-2.5 text-[11px]">
+    <div className="mt-3 space-y-1.5 rounded-xl border border-white/8 bg-inset p-2.5 text-[11px]">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
           <BellRing className="h-3.5 w-3.5 text-amber-400" />
@@ -119,10 +119,10 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
           checked={alertsOn}
           aria-label="Enable Alert & Price Tracker"
           onChange={(e) => onUpdateSettings({ alertsEnabled: e.target.checked })}
-          className="h-4 w-4 accent-amber-400"
+          className="h-4 w-4 accent-sky-400"
         />
       </div>
-      <p className="text-[10px] text-slate-400">
+      <p className="text-[11px] text-slate-400">
         Checks every 15 min using your last panel load (no extra Sorare calls). Open the panel to
         refresh prices and injuries.
       </p>
@@ -141,7 +141,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
           disabled={!alertsOn}
           aria-label="Price surge threshold percent"
           onChange={(e) => setPref({ priceSurgePctThreshold: Number(e.target.value) })}
-          className="rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+          className="rounded-lg border border-white/10 bg-raised px-2 py-1 text-xs text-slate-100 focus:border-sky-400"
         >
           {[10, 15, 25, 40, 60].map((p) => (
             <option key={p} value={p}>
@@ -188,7 +188,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
           value={settings.cutoffReminderMinutesBefore ?? 60}
           aria-label="Cutoff reminder minutes before lock"
           onChange={(e) => onUpdateSettings({ cutoffReminderMinutesBefore: Number(e.target.value) })}
-          className="rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+          className="rounded-lg border border-white/10 bg-raised px-2 py-1 text-xs text-slate-100 focus:border-sky-400"
         >
           {[30, 60, 120, 240].map((m) => (
             <option key={m} value={m}>
@@ -218,7 +218,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
           disabled={!alertsOn}
           aria-label="Alert cooldown minutes"
           onChange={(e) => setPref({ cooldownMinutes: Number(e.target.value) })}
-          className="rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+          className="rounded-lg border border-white/10 bg-raised px-2 py-1 text-xs text-slate-100 focus:border-sky-400"
         >
           {[30, 60, 180, 720, 1440].map((m) => (
             <option key={m} value={m}>
@@ -241,21 +241,21 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
           type="button"
           onClick={handleCheck}
           disabled={!alertsOn && settings.cutoffReminderEnabled !== true}
-          className="flex-1 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1.5 font-semibold text-slate-200 hover:border-amber-400/40 disabled:opacity-50"
+          className="flex-1 rounded-lg border border-white/10 bg-raised px-2 py-1.5 font-semibold text-slate-200 hover:border-amber-400/40 disabled:opacity-50"
         >
           Check now
         </button>
       </div>
-      {status && <div className="text-[10px] text-amber-200">{status}</div>}
+      {status && <div className="text-[11px] text-amber-200">{status}</div>}
 
       <div className="pt-1">
         <div className="mb-1 font-semibold text-slate-300">Recent alerts</div>
         {feed.length === 0 ? (
-          <div className="text-[10px] text-slate-500">No alerts yet.</div>
+          <div className="text-[11px] text-slate-400">No alerts yet.</div>
         ) : (
           <ul className="max-h-40 space-y-1 overflow-y-auto">
             {feed.slice(0, 10).map((ev) => (
-              <li key={ev.id} className="rounded-md border border-white/6 bg-[#0f1524] px-2 py-1">
+              <li key={ev.id} className="rounded-md border border-white/6 bg-card px-2 py-1">
                 <div className="flex justify-between gap-2">
                   {ev.targetUrl ? (
                     <a
@@ -269,11 +269,11 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
                   ) : (
                     <span className="font-medium text-slate-100">{ev.title}</span>
                   )}
-                  <span className="shrink-0 text-[10px] text-slate-500">
+                  <span className="shrink-0 text-[11px] text-slate-400">
                     {formatAgo(ev.createdAtMs, nowMs)}
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-400">{ev.message}</div>
+                <div className="text-[11px] text-slate-400">{ev.message}</div>
               </li>
             ))}
           </ul>

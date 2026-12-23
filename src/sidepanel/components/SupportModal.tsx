@@ -110,7 +110,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
             void openInActiveTab(SUPPORT_DONATION_INFO.feedbackUrl);
             dialogRef.current?.close();
           }}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+          className="jam-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-semibold"
         >
           <MessageSquare className="h-3.5 w-3.5" />
           Send Feedback / Report Bug
@@ -122,7 +122,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
             void openInActiveTab(SUPPORT_DONATION_INFO.githubUrl);
             dialogRef.current?.close();
           }}
-          className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-[#0b101b] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40"
+          className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40"
         >
           Source Code (GitHub)
           <ExternalLink className="h-3 w-3" />
@@ -160,7 +160,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
 
       {/* Multi-Chain Crypto Tip Addresses */}
       <div className="mt-3.5">
-        <div className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           <Wallet className="h-3 w-3 text-sky-400" />
           Crypto Tip Wallets (1-Click Copy)
         </div>
@@ -170,25 +170,25 @@ export function SupportModal({ onClose }: SupportModalProps) {
             return (
               <div
                 key={w.network}
-                className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0b101b] px-2.5 py-2"
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-inset px-2.5 py-2"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[11px]">
                     <span className="font-semibold text-slate-100">
                       {w.network}
                     </span>
-                    <span className="truncate text-[10px] text-slate-400">
+                    <span className="truncate text-[11px] text-slate-400">
                       {w.hint}
                     </span>
                   </div>
-                  <div className="mt-0.5 truncate font-mono text-[10px] text-amber-300">
+                  <div className="mt-0.5 truncate font-mono text-[11px] text-amber-300">
                     {w.address}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleCopy(w.network, w.address)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-[#141c2f] px-2 py-1 text-[10px] font-medium text-slate-200 hover:border-amber-400/50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-raised px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-amber-400/50"
                 >
                   {isCopied ? (
                     <>

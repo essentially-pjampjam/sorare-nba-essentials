@@ -243,31 +243,31 @@ export function EnergyBoostAdvisorCard({
     return (
       <div
         key={`${rec.lineupId}:${rec.cardSlug}`}
-        className="rounded-xl border border-white/8 bg-[#111726] p-2.5 text-[10.5px]"
+        className="rounded-xl border border-white/8 bg-card p-2.5 text-[11px]"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded border border-white/10 bg-white/5 px-1 py-0.2 text-[10px] font-bold text-slate-200">
+              <span className="rounded border border-white/10 bg-white/5 px-1 py-0.2 text-[11px] font-bold text-slate-200">
                 {rec.slotLabel}
               </span>
               <span className="truncate font-semibold text-slate-100">
                 {rec.playerName}
               </span>
-              <span className="rounded border border-amber-400/35 bg-amber-400/10 px-1 py-0.2 text-[10px] font-semibold text-amber-200">
+              <span className="rounded border border-amber-400/35 bg-amber-400/10 px-1 py-0.2 text-[11px] font-semibold text-amber-200">
                 {rec.starCost}★
               </span>
-              <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.2 text-[10px] font-bold text-sky-200">
+              <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.2 text-[11px] font-bold text-sky-200">
                 {rec.levelsGained > 0
                   ? `Lv ${rec.currentGrade} -> Lv ${rec.targetGrade} (+${rec.levelsGained})`
                   : `Lv ${rec.currentGrade}`}
               </span>
-              <span className="rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.2 text-[10px] text-slate-300">
+              <span className="rounded border border-white/10 bg-inset px-1.5 py-0.2 text-[11px] text-slate-300">
                 {rec.lineupSource === "open" ? `Open: ${rec.lineupName}` : rec.lineupName}
               </span>
             </div>
 
-            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] tabular-nums text-slate-300">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] tabular-nums text-slate-300">
               <span>
                 XP Cost:{" "}
                 <strong
@@ -289,12 +289,12 @@ export function EnergyBoostAdvisorCard({
                     : `~${rec.energyCost.toLocaleString()} XP est.`}
                 </strong>
                 {rec.onCooldown && (
-                  <span className="ml-1 text-[10px] text-amber-300">
+                  <span className="ml-1 text-[11px] text-amber-300">
                     (Boost cooldown: {rec.cooldownLabel ?? "active"})
                   </span>
                 )}
                 {!rec.onCooldown && !rec.affordable && parsedEnergyBudget !== null && (
-                  <span className="ml-1 text-[10px] text-rose-300">
+                  <span className="ml-1 text-[11px] text-rose-300">
                     (need +{Math.max(1, rec.energyCost - parsedEnergyBudget)} XP
                     {rec.maxAffordableLevels > 0 ? `, can afford +${rec.maxAffordableLevels} lvl` : ""})
                   </span>
@@ -314,7 +314,7 @@ export function EnergyBoostAdvisorCard({
               </span>
             </div>
 
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
               <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-200">
                 Reward: <strong>+{rec.deltaRewardPct.toFixed(2)}%</strong>{" "}
                 <span className="text-emerald-300/80">
@@ -339,7 +339,7 @@ export function EnergyBoostAdvisorCard({
                   )}
                 </span>
               )}
-              <span className="rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-slate-400">
+              <span className="rounded border border-white/10 bg-inset px-1.5 py-0.5 text-slate-400">
                 {cutoffText}
               </span>
             </div>
@@ -347,7 +347,7 @@ export function EnergyBoostAdvisorCard({
 
           <div className="flex shrink-0 flex-col items-end gap-1">
             <span
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${verdictBadgeClasses(
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${verdictBadgeClasses(
                 rec.verdict,
               )}`}
             >
@@ -359,7 +359,7 @@ export function EnergyBoostAdvisorCard({
               onClick={() =>
                 void openInActiveTab(`${SORARE_NBA_CARD_URL}/${rec.cardSlug}`)
               }
-              className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-0.5 text-[10px] font-semibold text-sky-300 hover:border-sky-400/40"
+              className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg border border-white/10 bg-inset px-2 py-0.5 text-[11px] font-semibold text-sky-300 hover:border-sky-400/40"
               title="Open this card on Sorare to level it up"
             >
               Card
@@ -368,7 +368,7 @@ export function EnergyBoostAdvisorCard({
           </div>
         </div>
 
-        <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
           {rec.reason}
         </p>
       </div>
@@ -393,7 +393,7 @@ export function EnergyBoostAdvisorCard({
     <details
       id="sec-energy"
       open={defaultOpen || undefined}
-      className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+      className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
     >
       <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-left text-xs hover:bg-white/[0.03]">
         <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
@@ -401,7 +401,7 @@ export function EnergyBoostAdvisorCard({
           <Zap className="h-3.5 w-3.5 text-amber-400" />
           XP Boost Advisor
           <span
-            className={`shrink-0 whitespace-nowrap rounded border px-1 py-px text-[10px] font-medium ${
+            className={`shrink-0 whitespace-nowrap rounded border px-1 py-px text-[11px] font-medium ${
               hasLiveXp
                 ? "border-emerald-400/35 bg-emerald-500/10 text-emerald-300"
                 : "border-amber-400/30 bg-amber-500/10 text-amber-300"
@@ -415,19 +415,19 @@ export function EnergyBoostAdvisorCard({
             {hasLiveXp ? "live XP" : "estimated XP"}
           </span>
         </span>
-        <span className="shrink-0 text-[10px] font-semibold text-emerald-300">
+        <span className="shrink-0 text-[11px] font-semibold text-emerald-300">
           {analysis.highImpactCount > 0
             ? `${analysis.highImpactCount} High Impact • ${analysis.actionableCount} Boosts`
             : `${analysis.actionableCount} Boost${analysis.actionableCount === 1 ? "" : "s"}`}
         </span>
       </summary>
 
-      <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
-        <div className="rounded-lg border border-amber-400/20 bg-amber-500/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-300">
+      <div className="space-y-2.5 border-t border-white/8 bg-inset p-3 text-[11px]">
+        <div className="rounded-lg border border-amber-400/20 bg-amber-500/[0.06] px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-300">
           <strong className="text-amber-200">How XP Reserve works:</strong> Spend reserve XP on any Pro card to push its level (+1% score/level up to Lv 10). Boosting triggers a card cooldown (1d Lv1, 1w Lv2-3, 2-4w Lv4+). Selling a card halves its XP.
         </div>
         {activeCooldownCards.length > 0 && (
-          <div className="rounded-lg border border-sky-400/20 bg-[#111726] px-2.5 py-1.5 text-[10px]">
+          <div className="rounded-lg border border-sky-400/20 bg-card px-2.5 py-1.5 text-[11px]">
             <div className="mb-1 font-semibold text-sky-200">
               Active XP Boost Cooldowns ({activeCooldownCards.length})
             </div>
@@ -435,7 +435,7 @@ export function EnergyBoostAdvisorCard({
               {activeCooldownCards.map((c) => (
                 <span
                   key={c.slug}
-                  className="rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[10px] text-slate-300"
+                  className="rounded border border-white/10 bg-inset px-1.5 py-0.5 text-[11px] text-slate-300"
                 >
                   {c.playerName}:{" "}
                   <strong className="text-amber-300">
@@ -447,17 +447,18 @@ export function EnergyBoostAdvisorCard({
           </div>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
             {STEP_MODE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 title={opt.hint}
                 onClick={() => setStepMode(opt.id)}
+                aria-pressed={stepMode === opt.id}
                 className={`cursor-pointer rounded-lg border px-2 py-1 font-semibold transition ${
                   stepMode === opt.id
-                    ? "border-amber-400/50 bg-amber-400/20 text-amber-200"
-                    : "border-white/8 bg-[#111726] text-slate-300 hover:border-white/25"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/8 bg-card text-slate-300 hover:border-white/25"
                 }`}
               >
                 {opt.label}
@@ -467,7 +468,7 @@ export function EnergyBoostAdvisorCard({
 
           <div className="flex flex-wrap items-center gap-1.5">
             {openLineupContexts.length > 0 && generatedLineupContexts.length > 0 && (
-              <div className="flex items-center gap-1 rounded-lg border border-white/8 bg-[#111726] p-0.5 text-[10px]">
+              <div className="flex items-center gap-1 rounded-lg border border-white/8 bg-card p-0.5 text-[11px]">
                 {(
                   [
                     { id: "all", label: "All Lineups" },
@@ -479,9 +480,10 @@ export function EnergyBoostAdvisorCard({
                     key={tab.id}
                     type="button"
                     onClick={() => setLineupScope(tab.id)}
+                    aria-pressed={lineupScope === tab.id}
                     className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition ${
                       lineupScope === tab.id
-                        ? "bg-sky-500/20 text-sky-200"
+                        ? "bg-sky-500/20 text-sky-100"
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -493,7 +495,7 @@ export function EnergyBoostAdvisorCard({
             <button
               type="button"
               onClick={() => void openInActiveTab(bulkBoostUrl)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+              className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold"
               title="Open Sorare's multi-card Boost selection mode for this rarity"
             >
               Boost Mode
@@ -503,7 +505,7 @@ export function EnergyBoostAdvisorCard({
         </div>
 
         {/* XP Reserve Budget Input & Quick Presets */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#111726] px-2.5 py-2 text-[10px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-card px-2.5 py-2 text-[11px]">
           <div className="flex items-center gap-1.5">
             <Zap className="h-3.5 w-3.5 text-amber-400" />
             <label
@@ -522,13 +524,13 @@ export function EnergyBoostAdvisorCard({
               onChange={(e) => commitEnergyBudget(e.target.value)}
               placeholder="XP (e.g. 500)"
               aria-label="Available XP Reserve"
-              className="w-24 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-1 text-right text-[10.5px] font-semibold tabular-nums text-amber-300 placeholder-slate-500 focus:border-amber-400/50 focus:outline-none"
+              className="w-24 rounded-lg border border-white/10 bg-inset px-2 py-1 text-right text-[11px] font-semibold tabular-nums text-amber-300 placeholder-slate-400 focus:border-sky-400"
             />
             {isManualBudget && hasDetectedEnergy && (
               <button
                 type="button"
                 onClick={snapToLiveXp}
-                className="cursor-pointer rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                className="jam-btn-secondary cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-semibold"
                 title="Reset to live Sorare XP Reserve"
               >
                 Live ({Math.floor(detectedEnergyAmount!)})
@@ -538,7 +540,7 @@ export function EnergyBoostAdvisorCard({
               <button
                 type="button"
                 onClick={() => commitEnergyBudget("", true)}
-                className="cursor-pointer rounded border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+                className="cursor-pointer rounded border border-white/10 px-1.5 py-0.5 text-[11px] text-slate-400 hover:text-slate-200"
               >
                 Clear
               </button>
@@ -551,10 +553,11 @@ export function EnergyBoostAdvisorCard({
                 key={preset}
                 type="button"
                 onClick={() => commitEnergyBudget(String(preset))}
+                aria-pressed={parsedEnergyBudget === preset}
                 className={`cursor-pointer rounded-md border px-1.5 py-0.5 font-semibold tabular-nums transition ${
                   parsedEnergyBudget === preset
-                    ? "border-amber-400/50 bg-amber-400/20 text-amber-200"
-                    : "border-white/8 bg-[#0b101b] text-slate-300 hover:border-white/25"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/8 bg-inset text-slate-300 hover:border-white/25"
                 }`}
               >
                 {preset} XP
@@ -562,7 +565,7 @@ export function EnergyBoostAdvisorCard({
             ))}
             {typeof detectedEnergyAmount === "number" && detectedEnergyAmount >= 0 && (
               <span
-                className="rounded-md border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                className="rounded-md border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
                 title="Live XP Reserve detected from your open Sorare tab"
               >
                 Synced: {Math.floor(detectedEnergyAmount)} XP
@@ -573,7 +576,7 @@ export function EnergyBoostAdvisorCard({
                 <button
                   type="button"
                   onClick={snapToLiveXp}
-                  className="cursor-pointer rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-200"
+                  className="jam-btn-secondary cursor-pointer rounded-md px-1.5 py-0.5 font-semibold"
                 >
                   Use Synced ({Math.floor(detectedEnergyAmount!)} XP)
                 </button>
@@ -583,7 +586,7 @@ export function EnergyBoostAdvisorCard({
 
         {/* Optimal Greedy Budget Allocation Plan */}
         {analysis.budgetPlan && analysis.budgetPlan.allocations.length > 0 && (
-          <div className="space-y-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/[0.07] p-2.5 text-[10px]">
+          <div className="space-y-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/[0.07] p-2.5 text-[11px]">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="inline-flex items-center gap-1 font-bold text-emerald-200">
                 <Sparkles className="h-3 w-3 text-emerald-400" />
@@ -603,7 +606,7 @@ export function EnergyBoostAdvisorCard({
               {analysis.budgetPlan.allocations.map((alloc) => (
                 <div
                   key={alloc.cardSlug}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#111726] px-2 py-1 text-[10px]"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-card px-2 py-1 text-[11px]"
                 >
                   <div className="min-w-0">
                     <span className="font-semibold text-slate-100">
@@ -628,20 +631,21 @@ export function EnergyBoostAdvisorCard({
 
         {/* Ranked Starter Recommendations */}
         {analysis.recommendations.length === 0 ? (
-          <div className="rounded-xl border border-white/6 bg-[#111726] p-3 text-center text-[11px] text-slate-400">
+          <div className="rounded-xl border border-white/6 bg-card p-3 text-center text-[11px] text-slate-400">
             Build a Pro lineup or sync your Open Lineups to evaluate card level-up XP ROI and cutoff impact.
           </div>
         ) : (
           <div className="space-y-1.5">
             {parsedEnergyBudget !== null && (
-              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setEnergyFilter("all")}
+                  aria-pressed={energyFilter === "all"}
                   className={`cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition ${
                     energyFilter === "all"
-                      ? "border-white/25 bg-white/10 text-slate-100"
-                      : "border-white/8 bg-[#111726] text-slate-400 hover:text-slate-200"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                      : "border-white/8 bg-card text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   All ({analysis.recommendations.length})
@@ -649,10 +653,11 @@ export function EnergyBoostAdvisorCard({
                 <button
                   type="button"
                   onClick={() => setEnergyFilter("affordable")}
+                  aria-pressed={energyFilter === "affordable"}
                   className={`cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition ${
                     energyFilter === "affordable"
-                      ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                      : "border-white/8 bg-[#111726] text-slate-400 hover:text-slate-200"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                      : "border-white/8 bg-card text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   Fits My XP ({affordableCount})
@@ -660,17 +665,18 @@ export function EnergyBoostAdvisorCard({
                 <button
                   type="button"
                   onClick={() => setEnergyFilter("save_for")}
+                  aria-pressed={energyFilter === "save_for"}
                   className={`cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition ${
                     energyFilter === "save_for"
-                      ? "border-amber-400/50 bg-amber-400/20 text-amber-200"
-                      : "border-white/8 bg-[#111726] text-slate-400 hover:text-slate-200"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                      : "border-white/8 bg-card text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   Save For ({saveForCount})
                 </button>
               </div>
             )}
-            <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
               <span className="inline-flex items-center gap-1 font-semibold text-slate-300">
                 <TrendingUp className="h-3 w-3 text-amber-400" />
                 Ranked by Cutoff Impact &amp; EV per 100 XP ({filteredRecommendations.length} starters)
@@ -688,7 +694,7 @@ export function EnergyBoostAdvisorCard({
               )}
             </div>
             {visibleRows.length === 0 ? (
-              <div className="rounded-xl border border-white/6 bg-[#111726] p-2.5 text-center text-[10.5px] text-slate-400">
+              <div className="rounded-xl border border-white/6 bg-card p-2.5 text-center text-[11px] text-slate-400">
                 {energyFilter === "affordable"
                   ? `No queued upgrades fit within ${parsedEnergyBudget} XP yet. Switch to Save For or +1 Lvl.`
                   : "All starter upgrades already fit within your current XP Reserve."}

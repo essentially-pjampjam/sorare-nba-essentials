@@ -32,11 +32,13 @@ import {
   isValidBoostCooldownExpiry,
 } from "../calculators/energyBoostMath";
 import {
+  API_KEY_SPEEDUP,
   DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
   RARITIES,
   RARITY_META,
   RESERVED_USER_SLUGS,
+  SIGN_IN_SPEEDUP,
 } from "../shared/constants";
 import { setLiveGameRules } from "../shared/gameRules";
 import type {
@@ -202,6 +204,25 @@ export function App() {
   const [showWhatsNew, setShowWhatsNew] = useState<boolean>(false);
   const [showGuides, setShowGuides] = useState<boolean>(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState<boolean>(false);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
+  // The menu closes with a click anywhere else and with Escape (focus goes back to its button).
+  useEffect(() => {
+    if (!showHeaderMenu) return;
+    const onPointer = (e: PointerEvent) => {
+      if (e.target instanceof Node && !headerMenuRef.current?.contains(e.target)) setShowHeaderMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setShowHeaderMenu(false);
+      headerMenuRef.current?.querySelector("button")?.focus();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showHeaderMenu]);
   const [setPackTarget, setSetPackTarget] = useState<{ label: string; price: number }>({
     label: "Bronze Pack",
     price: 1000,
@@ -1427,6 +1448,11 @@ export function App() {
   const setPackReadyCount =
     setPackTarget.price > 0 ? Math.floor(commonEssenceVal / setPackTarget.price) : 0;
   const isSetBar = playMode === "set";
+  // Before anything was read or typed, 0 would be a guess: show "--" instead.
+  const essenceKnown =
+    typeof settings.commonEssence === "number" ||
+    Boolean(settings.walletBalance?.updatedAt) ||
+    Object.values(settings.essenceByRarity).some((v) => v > 0);
   const barAmount = isSetBar ? commonEssenceVal : activeEssence;
   const barPct = isSetBar ? setEssencePct : essencePct;
   const barRarity: Rarity | "set" = isSetBar ? "set" : activeRarity;
@@ -1642,7 +1668,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setEditingUsername(true)}
-                    className="glass-pill inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-semibold text-slate-100 hover:border-sky-400/50"
+                    className="glass-pill inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold text-slate-100 hover:border-sky-400/50"
                     title="Change the Sorare manager"
                   >
                     <span className="truncate">@{settings.username}</span>
@@ -1655,7 +1681,7 @@ export function App() {
                         setSettingsInitialTab("account");
                         setShowSettings(true);
                       }}
-                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10.5px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
                       title={`Signed in via Sorare OAuth (@${settings.cloudSyncUsername}) - click for Cloud Sync settings`}
                       aria-label="Cloud Sync connected, open Account settings"
                     >
@@ -1691,7 +1717,7 @@ export function App() {
                             setIsHeaderOAuthBusy(false);
                           });
                       }}
-                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/18 px-2 text-[10.5px] font-semibold text-sky-200 transition hover:bg-sky-500/28 disabled:opacity-50"
+                      className="jam-btn-secondary inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition disabled:opacity-50"
                       title="1-click Sign in with Sorare OAuth for cross-device Cloud Sync"
                       aria-label="Sign in with Sorare"
                     >
@@ -1700,7 +1726,7 @@ export function App() {
                       ) : (
                         <LogIn className="h-3 w-3 shrink-0" />
                       )}
-                      <span>{isHeaderOAuthBusy ? "..." : "Sign in"}</span>
+                      <span className="hidden min-[400px]:inline">{isHeaderOAuthBusy ? "..." : "Sign in"}</span>
                     </button>
                   )}
                 </>
@@ -1719,7 +1745,7 @@ export function App() {
                     placeholder="Sorare username..."
                     aria-label="Sorare username or slug"
                     autoFocus={editingUsername}
-                    className="glass-pill h-7 w-full min-w-0 rounded-lg px-2.5 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-400/70 focus:outline-none"
+                    className="glass-pill h-7 w-full min-w-0 rounded-lg px-2.5 text-[11px] text-slate-100 placeholder-slate-400 focus:border-sky-400"
                   />
                   <button
                     type="submit"
@@ -1747,10 +1773,10 @@ export function App() {
               }`}
               title={
                 settings.sorareApiKey
-                  ? "Fast Mode: your Sorare API key is active (60x limit, click for Settings)"
+                  ? `Fast Mode: your Sorare API key is active (${API_KEY_SPEEDUP}x more requests, each much bigger). Click for Settings.`
                   : settings.cloudSyncUsername
-                    ? "OAuth Mode active (3x speed / 5,000 complexity via Sorare Sign-In; add optional API key in Settings for 60x Fast Mode)"
-                    : "Public mode (500 complexity): sign in with Sorare for 3x OAuth Mode or add an API key for 60x Fast Mode"
+                    ? `Signed in with Sorare: ${SIGN_IN_SPEEDUP}x more requests than without. An API key is a little faster still. Click for Settings.`
+                    : `Slowest mode. Sign in with Sorare for ${SIGN_IN_SPEEDUP}x more requests, or add an API key for ${API_KEY_SPEEDUP}x.`
               }
               aria-label={
                 settings.sorareApiKey
@@ -1775,10 +1801,11 @@ export function App() {
               }
               onClick={handleRefreshActiveTab}
               className="jam-btn-primary inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label="Refresh"
               title="Fetch fresh live data"
             >
               <RefreshCw className={`h-3 w-3 ${anyLoading ? "animate-spin" : ""}`} />
-              Refresh
+              <span className="hidden min-[340px]:inline">Refresh</span>
             </button>
 
             <button
@@ -1791,9 +1818,10 @@ export function App() {
               <BookOpen className="h-3.5 w-3.5" />
             </button>
 
-            <div className="relative shrink-0">
+            <div ref={headerMenuRef} className="relative shrink-0">
               <button
                 type="button"
+                aria-controls="header-menu"
                 onClick={() => setShowHeaderMenu((v) => !v)}
                 className="glass-pill relative flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:border-sky-400/50 hover:text-slate-100"
                 title="Search, currency, support, pop-out, settings, What's New"
@@ -1807,15 +1835,15 @@ export function App() {
               </button>
               {showHeaderMenu && (
                 <>
-                  <div className="fixed inset-0 z-40" onClick={() => setShowHeaderMenu(false)} />
                   <div
-                    className="glass-chrome absolute right-0 top-full z-50 mt-1 w-48 rounded-xl p-1 text-[11px] text-slate-200"
+                    id="header-menu"
+                    className="jam-menu absolute right-0 top-full z-50 mt-1 w-56 rounded-xl p-1 text-[11px] text-slate-200"
                     onClick={() => setShowHeaderMenu(false)}
                   >
-                    <button type="button" onClick={() => setShowCmdPalette(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
-                      <Search className="h-3.5 w-3.5 text-slate-400" /> Search <span className="ml-auto text-[10px] text-slate-500">Ctrl+K</span>
+                    <button type="button" onClick={() => setShowCmdPalette(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
+                      <Search className="h-3.5 w-3.5 text-slate-400" /> Search <span className="ml-auto text-[11px] text-slate-400">Ctrl+K</span>
                     </button>
-                    <button type="button" onClick={() => void handleToggleCurrency()} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                    <button type="button" onClick={() => void handleToggleCurrency()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Wallet className="h-3.5 w-3.5 text-slate-400" /> Currency <span className="ml-auto font-semibold">{settings.currency}</span>
                     </button>
                     {(settings.username || usernameDraft).trim() && (
@@ -1826,20 +1854,20 @@ export function App() {
                           const targetUser = (settings.username || usernameDraft).trim();
                           if (targetUser) void loadGallery(targetUser, true, false, "all");
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8 disabled:opacity-50"
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8 disabled:opacity-50"
                       >
                         <RefreshCw className="h-3.5 w-3.5 text-sky-400" /> Full sync (Pro + Set)
                       </button>
                     )}
                     {!isDashboardMode && (
-                      <button type="button" onClick={() => void openDashboardTab(activeTab)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                      <button type="button" onClick={() => void openDashboardTab(activeTab)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                         <Maximize2 className="h-3.5 w-3.5 text-slate-400" /> Pop out dashboard
                       </button>
                     )}
-                    <button type="button" onClick={() => setShowSupport(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                    <button type="button" onClick={() => setShowSupport(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Heart className="h-3.5 w-3.5 text-amber-400" /> Support
                     </button>
-                    <button type="button" onClick={() => setShowSettings(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8">
+                    <button type="button" onClick={() => setShowSettings(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Settings className="h-3.5 w-3.5 text-slate-400" /> Settings &amp; themes
                     </button>
                     <div className="my-1 border-t border-white/8" />
@@ -1854,12 +1882,12 @@ export function App() {
                           // Ignore
                         }
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/8"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8"
                     >
                       <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                      <span>What&apos;s New</span>
+                      <span className="whitespace-nowrap">What&apos;s New</span>
                       <span
-                        className={`ml-auto inline-flex items-center gap-1 rounded px-1 py-px font-mono text-[10px] font-medium ${
+                        className={`ml-auto inline-flex items-center gap-1 rounded px-1 py-px font-mono text-[11px] font-medium ${
                           isExperimentalBuild
                             ? "border border-rose-400/50 bg-rose-500/15 text-rose-300"
                             : "bg-white/8 text-amber-300"
@@ -1887,7 +1915,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void handleUseDetected()}
-                  className="rounded-lg bg-sky-400/25 px-2 py-0.5 text-[10px] font-semibold text-sky-50 hover:bg-sky-400/40"
+                  className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                 >
                   Use
                 </button>
@@ -1896,14 +1924,15 @@ export function App() {
 
           {/* Mode bar on every tab: Set (Common) | Limited | Rare | Super Rare | Unique | Essence */}
           <div className="mt-1.5 space-y-1">
-            <div className="grid grid-cols-6 gap-1">
+            <div className="flex gap-1">
               <button
                 type="button"
                 onClick={() => selectPlayMode("set")}
                 data-active={playMode === "set" ? "true" : undefined}
                 data-rarity="set"
                 title="Set (Common cards): Set lineups, packs, Squad, Set gallery and duplicates"
-                className={`jam-mode-pill h-7 truncate rounded-lg border px-1 text-[10.5px] font-medium transition ${
+                aria-pressed={playMode === "set"}
+                className={`jam-mode-pill h-7 flex-auto whitespace-nowrap rounded-lg border px-1 text-[11px] font-medium transition ${
                   playMode === "set"
                     ? "border-set-400/60 bg-set-500/25 font-semibold text-set-200"
                     : "border-white/8 bg-white/[0.03] text-slate-400 hover:text-slate-200"
@@ -1911,7 +1940,7 @@ export function App() {
               >
                 Set
                 {playMode !== "set" && essenceGainByRarity.set && (
-                  <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[10px] font-bold text-emerald-300">
+                  <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[11px] font-bold text-emerald-300">
                     +{essenceGainByRarity.set.delta}
                   </span>
                 )}
@@ -1925,12 +1954,13 @@ export function App() {
                     key={rarity}
                     type="button"
                     data-active={active ? "true" : undefined}
+                    aria-pressed={active}
                     data-rarity={rarity}
                     onClick={() => {
                       selectPlayMode("pro");
                       void handleSelectRarity(rarity);
                     }}
-                    className={`jam-mode-pill h-7 truncate rounded-lg border px-1 text-[10.5px] font-medium transition ${
+                    className={`jam-mode-pill h-7 flex-auto whitespace-nowrap rounded-lg border px-1 text-[11px] font-medium transition ${
                       active ? `${meta.badgeClass} font-semibold` : "border-white/8 bg-white/[0.03] text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -1943,7 +1973,7 @@ export function App() {
                       meta.label
                     )}
                     {pillGain && (
-                      <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[10px] font-bold text-emerald-300">
+                      <span className="ml-0.5 rounded bg-emerald-500/25 px-1 text-[11px] font-bold text-emerald-300">
                         +{pillGain.delta}
                       </span>
                     )}
@@ -1952,7 +1982,7 @@ export function App() {
               })}
               {playMode === "set" ? (
                 <div
-                  className="glass-pill flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5"
+                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
@@ -1965,7 +1995,7 @@ export function App() {
                     value={
                       essenceInputFocused
                         ? (typeof settings.commonEssence === "number" ? settings.commonEssence : "")
-                        : animatedEssence
+                        : essenceKnown ? animatedEssence : ""
                     }
                     onFocus={() => setEssenceInputFocused(true)}
                     onBlur={() => setEssenceInputFocused(false)}
@@ -1976,7 +2006,7 @@ export function App() {
                 </div>
               ) : (
                 <div
-                  className="glass-pill flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5"
+                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title={`${RARITY_META[activeRarity].label} Essence (auto-syncs from sorare.com sidebar, or click to type)`}
                 >
                   <Sparkles className={`h-3 w-3 shrink-0 ${RARITY_META[activeRarity].accentClass}`} />
@@ -1985,7 +2015,8 @@ export function App() {
                     min={0}
                     max={1000000}
                     step={1}
-                    value={essenceInputFocused ? activeEssence : animatedEssence}
+                    placeholder="--"
+                    value={!essenceKnown ? "" : essenceInputFocused ? activeEssence : animatedEssence}
                     onFocus={() => setEssenceInputFocused(true)}
                     onBlur={() => setEssenceInputFocused(false)}
                     onChange={(e) => handleEssenceChange(e.target.value)}
@@ -1995,7 +2026,7 @@ export function App() {
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[10px]">
+            <div className="flex items-center gap-2 text-[11px]">
               <EssenceTubeBar
                 rarity={barRarity}
                 pct={barPct}
@@ -2027,11 +2058,11 @@ export function App() {
                     </button>
                   ) : (
                     <span className="shrink-0 tabular-nums text-slate-400">
-                      {setEssenceGap.toLocaleString()} Essence to {setPackTarget.label}
+                      {essenceKnown ? `${setEssenceGap.toLocaleString()} Essence to ${setPackTarget.label}` : "Essence not read yet"}
                     </span>
                   )}
                   <div
-                    className="flex h-5 shrink-0 items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5"
+                    className="flex h-5 shrink-0 items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 focus-within:border-sky-400"
                     title="Set Gems (auto-syncs from sorare.com Set header/Apollo cache, or click to type)"
                   >
                     <Gem className="h-3 w-3 shrink-0 text-emerald-400" />
@@ -2058,7 +2089,7 @@ export function App() {
                           },
                         });
                       }}
-                      className="w-12 min-w-0 bg-transparent text-[10px] font-semibold tabular-nums text-emerald-100 placeholder-emerald-200/50 focus:outline-none"
+                      className="w-12 min-w-0 bg-transparent text-[11px] font-semibold tabular-nums text-emerald-100 placeholder-emerald-200/50 focus:outline-none"
                       aria-label="Current Set Gems balance"
                     />
                   </div>
@@ -2076,13 +2107,13 @@ export function App() {
                     </button>
                   ) : (
                     <span className="shrink-0 tabular-nums text-slate-400">
-                      {essenceGap.toLocaleString()} Essence to craft
+                      {essenceKnown ? `${essenceGap.toLocaleString()} Essence to craft` : "Essence not read yet"}
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={() => navigateTab("lineups", "pro", "upgrades")}
-                    className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[10px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
+                    className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[11px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
                     title="Live Pro XP Reserve synced from sorare.com (click to open XP Boost & ROI)"
                   >
                     <Zap className="h-2.5 w-2.5 shrink-0 text-amber-400" />
@@ -2094,7 +2125,7 @@ export function App() {
                     {xpDelta && xpDelta.delta !== 0 && (
                       <span
                         key={xpDelta.key}
-                        className={`rounded px-1 py-0 text-[10px] font-bold ${
+                        className={`rounded px-1 py-0 text-[11px] font-bold ${
                           xpDelta.delta > 0
                             ? "bg-emerald-500/25 text-emerald-200"
                             : "bg-rose-500/25 text-rose-200"
@@ -2204,7 +2235,7 @@ export function App() {
                 <TrendingDown className="hidden h-3 w-3 min-[480px]:block" />
                 Deals
                 {(settings.watchlistAlerts?.length ?? 0) > 0 && (
-                  <span className="rounded-full bg-amber-400 px-1 text-[10px] font-bold leading-tight text-slate-950">
+                  <span className="rounded-full bg-amber-400 px-1 text-[11px] font-bold leading-tight text-slate-950">
                     {settings.watchlistAlerts!.length}
                   </span>
                 )}
@@ -2227,7 +2258,7 @@ export function App() {
             <div className="flex shrink-0 items-center gap-1.5 pr-1">
               {autoActivityNotice && (
                 <span
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
                   role="status"
                 >
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -2240,7 +2271,7 @@ export function App() {
                   type="button"
                   onClick={() => navigateTab("lineups", "pro", "overview")}
                   title={`Live Game Week (${liveLineupBadge.count} lineup${liveLineupBadge.count === 1 ? "" : "s"}): open Current Pro Progress`}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
                 >
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
                   {liveLineupBadge.rank ? `#${liveLineupBadge.rank.toLocaleString()}` : "LIVE"}
@@ -2248,7 +2279,7 @@ export function App() {
                 </button>
               )}
               {scanResult && activeTab === "collections" && (
-                <span className="text-[10px] text-slate-400">
+                <span className="text-[11px] text-slate-400">
                   {formatRelativeAge(scanResult.fetchedAt)}
                 </span>
               )}
@@ -2271,7 +2302,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void openInActiveTab(updateState.releaseUrl!)}
-                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 hover:bg-emerald-500/30"
+                  className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                 >
                   Download
                 </button>
@@ -2311,7 +2342,7 @@ export function App() {
                   setSettingsInitialTab("account");
                   setShowSettings(true);
                 }}
-                className="rounded-lg border border-amber-400/50 bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/30"
+                className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
               >
                 Reconnect Sorare
               </button>
@@ -2334,53 +2365,33 @@ export function App() {
           !settings.cloudSyncUsername &&
           !settings.sorareApiKey &&
           !settings.apiKeyPromptDismissed && (
-            <div className="mb-3 rounded-xl border border-amber-400/25 bg-[#111726] p-2.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <div>
-                    <div className="font-semibold text-slate-100">
-                      Unlock Near-Instant Scans (Optional)
-                    </div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
-                      Add your own Sorare API Key (stored{" "}
-                      <strong>locally on your device only</strong>) to boost
-                      query limits 60× and avoid rate limits.
-                    </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFocusApiKeyInSettings(true);
-                          setShowSettings(true);
-                        }}
-                        className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-300"
-                      >
-                        Add API Key
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateSettings({ apiKeyPromptDismissed: true })
-                        }
-                        className="text-[11px] text-slate-400 hover:text-slate-200"
-                      >
-                        Use Safe Mode
-                      </button>
-                    </div>
-                  </div>
-                </div>
+            <div className="mb-3 flex items-start gap-2 rounded-xl border border-white/10 bg-card p-2.5 text-xs">
+              <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-slate-100">Loading feels slow?</div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
+                  Sign in with Sorare above for {SIGN_IN_SPEEDUP}x more requests, or add your own API key for{" "}
+                  {API_KEY_SPEEDUP}x. The key stays on this device.
+                </p>
                 <button
                   type="button"
-                  onClick={() =>
-                    void updateSettings({ apiKeyPromptDismissed: true })
-                  }
-                  className="rounded p-0.5 text-slate-500 hover:text-slate-200"
-                  aria-label="Dismiss API key prompt"
+                  onClick={() => {
+                    setFocusApiKeyInSettings(true);
+                    setShowSettings(true);
+                  }}
+                  className="jam-btn-secondary mt-2 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  Add API key
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => void updateSettings({ apiKeyPromptDismissed: true })}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-white/10 hover:text-slate-100"
+                aria-label="Dismiss API key tip"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -2415,14 +2426,14 @@ export function App() {
                         setSettingsInitialTab("account");
                         setShowSettings(true);
                       }}
-                      className="shrink-0 cursor-pointer rounded-lg border border-amber-400/45 bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/30"
+                      className="jam-btn-secondary shrink-0 cursor-pointer rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                     >
-                      Sign in for 4x speed
+                      Sign in for {SIGN_IN_SPEEDUP}x speed
                     </button>
                   )}
                   {progress && progress.total > 0 && (
                     <span
-                      className={`tabular-nums text-[10.5px] font-semibold ${
+                      className={`tabular-nums text-[11px] font-semibold ${
                         isThrottled ? "text-amber-200" : "text-sky-200"
                       }`}
                     >
@@ -2432,7 +2443,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => void handleCancelScan()}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
                   >
                     <X className="h-3 w-3" />
                     Cancel
@@ -2874,7 +2885,7 @@ export function App() {
       </Suspense>
       </ChunkErrorBoundary>
 
-      <footer className="px-3 pb-4 pt-1 text-center text-[10px] text-slate-500">
+      <footer className="px-3 pb-4 pt-1 text-center text-[11px] text-slate-400">
         <button
           type="button"
           onClick={() => {
@@ -2886,7 +2897,7 @@ export function App() {
               // Ignore
             }
           }}
-          className={`mr-1.5 inline-flex items-center rounded px-1 py-px font-mono text-[10px] font-medium transition ${
+          className={`mr-1.5 inline-flex items-center rounded px-1 py-px font-mono text-[11px] font-medium transition ${
             isExperimentalBuild
               ? "border border-rose-400/40 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20"
               : "bg-white/8 text-amber-300 hover:bg-amber-400/20"
@@ -2896,8 +2907,8 @@ export function App() {
           {versionBadgeLabel}
         </button>
         Use at own risk • Estimates only (not financial advice) • Unofficial
-        companion by pjampjam (not affiliated with Sorare or NBA) • Local-only
-        storage • MIT License
+        companion by pjampjam (not affiliated with Sorare or NBA) • Your data stays
+        on this device unless you sign in to sync • MIT License
       </footer>
       </div>
     </div>

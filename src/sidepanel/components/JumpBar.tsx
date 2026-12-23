@@ -42,10 +42,11 @@ export function JumpBar({ items }: { items: JumpItem[] }) {
           key={it.id}
           type="button"
           onClick={() => jump(it.id)}
-          className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium transition ${
+          aria-pressed={active === it.id}
+          className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
             active === it.id
-              ? "border-sky-400/60 bg-sky-500/15 text-sky-100"
-              : "border-white/10 bg-[#111726] text-slate-300 hover:border-white/25 hover:text-slate-100"
+              ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+              : "border-white/10 bg-card text-slate-300 hover:border-white/25 hover:text-slate-100"
           }`}
         >
           {it.label}

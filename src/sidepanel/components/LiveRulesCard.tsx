@@ -40,7 +40,7 @@ export function LiveRulesCard({
   const log = (data?.log ?? []).slice(0, 6);
 
   return (
-    <details id="sec-live-rules" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
+    <details id="sec-live-rules" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
       <summary className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
         <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
           <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-400" />
@@ -51,7 +51,7 @@ export function LiveRulesCard({
           {rules?.source === "live" ? `from Sorare, ${ago(rules.checkedAt)}` : "saved copy, not checked yet"}
         </span>
       </summary>
-      <div className="space-y-3 border-t border-white/8 bg-[#0b101b] p-3 text-[11px] text-slate-300">
+      <div className="space-y-3 border-t border-white/8 bg-inset p-3 text-[11px] text-slate-300">
         {unknown.length > 0 && (
           <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-2 text-amber-100">
             <div className="font-semibold">New on Sorare, not in the lineup builder yet</div>
@@ -140,7 +140,7 @@ export function LiveRulesCard({
           type="button"
           onClick={onRefresh}
           disabled={isRefreshing}
-          className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 font-semibold text-sky-100 hover:bg-sky-500/25 disabled:opacity-60"
+          className="jam-btn-secondary rounded-lg px-2.5 py-1 font-semibold disabled:opacity-60"
         >
           {isRefreshing ? "Checking..." : "Check Sorare now"}
         </button>

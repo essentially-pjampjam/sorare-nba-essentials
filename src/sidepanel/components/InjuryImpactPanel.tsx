@@ -17,7 +17,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
     <details
       id="sec-injury-impact"
       open
-      className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+      className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
     >
       <summary className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-semibold text-slate-100 hover:bg-white/3">
         <span className="flex items-center gap-1.5">
@@ -28,7 +28,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
       </summary>
 
       <div className="space-y-2 border-t border-white/6 p-2.5">
-        <p className="text-[10px] text-slate-400">
+        <p className="text-[11px] text-slate-400">
           Healthy teammates ranked by position overlap with OUT/DOUBTFUL starters. Exact position matches (G/F/C) absorb the biggest usage bump.
         </p>
 
@@ -37,16 +37,16 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
           return (
             <div
               key={team.teamSlug}
-              className="rounded-xl border border-white/8 bg-[#0b101b] p-2"
+              className="rounded-xl border border-white/8 bg-inset p-2"
               style={{
                 borderLeftWidth: "3px",
                 borderLeftColor: meta?.color ?? "#f43f5e",
               }}
             >
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[10.5px]">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px]">
                 <span className="font-semibold text-slate-100">
                   {team.teamName}{" "}
-                  <span className="text-[10px] font-normal text-slate-400">
+                  <span className="text-[11px] font-normal text-slate-400">
                     ({team.gamesInSlate}G)
                   </span>
                 </span>
@@ -54,7 +54,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                   {team.injuredPlayers.map((inj) => (
                     <span
                       key={inj.normalizedName}
-                      className="inline-flex items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200"
+                      className="inline-flex items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-rose-200"
                       title={inj.comment || `${inj.playerName} ${inj.status}`}
                     >
                       <UserMinus className="h-2.5 w-2.5" />
@@ -71,7 +71,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                 {team.beneficiaries.map((b) => (
                   <div
                     key={b.card.slug}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-white/[0.025] px-2 py-1 text-[10.5px]"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-white/[0.025] px-2 py-1 text-[11px]"
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
                       {b.card.pictureUrl ? (
@@ -83,7 +83,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                           className="h-6 w-6 shrink-0 rounded-md object-cover object-top border border-white/10"
                         />
                       ) : (
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/8 text-[10px] font-bold text-slate-300">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/8 text-[11px] font-bold text-slate-300">
                           {b.card.positions[0] ? NBA_POSITION_LABELS[b.card.positions[0]] : "F"}
                         </span>
                       )}
@@ -93,12 +93,12 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                             {b.card.playerName}
                           </span>
                           {b.isOwned && (
-                            <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[10px] font-semibold text-emerald-300">
+                            <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[11px] font-semibold text-emerald-300">
                               OWNED
                             </span>
                           )}
                           <span
-                            className={`rounded px-1 py-0.2 text-[10px] font-semibold ${
+                            className={`rounded px-1 py-0.2 text-[11px] font-semibold ${
                               b.positionMatch === "EXACT"
                                 ? "bg-sky-500/20 text-sky-200"
                                 : b.positionMatch === "ADJACENT"
@@ -114,7 +114,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                                 : "Team"}
                           </span>
                         </div>
-                        <div className="truncate text-[10px] text-slate-400">
+                        <div className="truncate text-[11px] text-slate-400">
                           {b.reason}
                         </div>
                       </div>
@@ -124,7 +124,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                       <div className="inline-flex items-center gap-0.5 font-bold text-emerald-300">
                         <ArrowUpRight className="h-3 w-3" />+{b.estimatedBoostPts.toFixed(1)}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="text-[11px] text-slate-400">
                         {b.boostedProjPts.toFixed(1)} est
                       </div>
                     </div>

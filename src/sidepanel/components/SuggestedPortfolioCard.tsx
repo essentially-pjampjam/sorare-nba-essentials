@@ -77,7 +77,7 @@ export function SuggestedPortfolioCard({
 
     return (
       <div
-        className={`rounded-lg border px-2 py-1.5 text-[10px] ${toneBorder} ${
+        className={`rounded-lg border px-2 py-1.5 text-[11px] ${toneBorder} ${
           compact ? "mt-1.5" : "mt-2"
         }`}
       >
@@ -97,7 +97,7 @@ export function SuggestedPortfolioCard({
           </span>
           {delta !== null && delta !== 0 && (
             <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+              className={`rounded px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
                 delta > 0
                   ? "bg-emerald-500/20 text-emerald-200"
                   : "bg-white/10 text-slate-200"
@@ -110,7 +110,7 @@ export function SuggestedPortfolioCard({
         </div>
 
         {(replacementAdvice.cardsOut.length > 0 || replacementAdvice.cardsIn.length > 0) && (
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-200">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-200">
             {swapPairsCount > 0 ? (
               <>
                 {Array.from({ length: Math.min(2, swapPairsCount) }).map((_, idx) => {
@@ -153,11 +153,11 @@ export function SuggestedPortfolioCard({
         )}
 
         {replacementAdvice.reasons.length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+          <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
             {replacementAdvice.reasons.slice(0, 3).map((reason) => (
               <span
                 key={reason}
-                className="rounded border border-white/10 bg-[#0b0f17]/75 px-1.5 py-0.5 text-slate-200"
+                className="rounded border border-white/10 bg-inset/75 px-1.5 py-0.5 text-slate-200"
               >
                 {reason}
               </span>
@@ -193,43 +193,43 @@ export function SuggestedPortfolioCard({
       ? "rounded-xl border border-rose-400/45 bg-rose-500/[0.06] px-2.5 py-2"
       : isUpgradeReplace
         ? "rounded-xl border border-sky-400/40 bg-sky-500/[0.05] px-2.5 py-2"
-        : "rounded-xl border border-white/8 bg-[#101624] px-2.5 py-2";
+        : "rounded-xl border border-white/8 bg-card px-2.5 py-2";
     return (
       <div className={compactShellClass}>
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${scopeBadgeClass(entry.seasonScope)}`}
+              className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${scopeBadgeClass(entry.seasonScope)}`}
             >
               {entry.label}
               {entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""}
             </span>
-            <span className="text-[10.5px] font-bold tabular-nums text-slate-100">
+            <span className="text-[11px] font-bold tabular-nums text-slate-100">
               {pl.totalScore.toFixed(1)} pts
             </span>
-            <span className="text-[10px] tabular-nums text-slate-400">
+            <span className="text-[11px] tabular-nums text-slate-400">
               {starCap ? `${pl.capUsed}/${starCap}★` : `${pl.totalStars}★`}
             </span>
             <span
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
+              className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
             >
               {entry.cashProb}% Rew
             </span>
             {entry.energyCost === 0 && (
-              <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300">
+              <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] text-slate-300">
                 Free · XP
               </span>
             )}
             {isInSync && (
               <span
-                className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
                 title={replacementAdvice?.headline}
               >
                 Matches Submitted
               </span>
             )}
             {isNewEntry && (
-              <span className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200">
+              <span className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] text-sky-200">
                 New Entry
               </span>
             )}
@@ -243,7 +243,7 @@ export function SuggestedPortfolioCard({
                   ? `Auto-fill replacement for ${replacementAdvice.matchedSubmittedName}`
                   : "Auto-fill this lineup on Sorare"
               }
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-semibold ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
                 isUrgentReplace
                   ? "bg-rose-500/25 text-rose-100 hover:bg-rose-500/35"
                   : isUpgradeReplace
@@ -258,7 +258,7 @@ export function SuggestedPortfolioCard({
           </div>
         </div>
         {renderReplacementCallout(true)}
-        <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] text-slate-300">
+        <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] text-slate-300">
           {pl.slots.map((s) => (
             <span
               key={s.evaluated.card.slug}
@@ -278,7 +278,7 @@ export function SuggestedPortfolioCard({
     ? "rounded-xl border border-rose-400/45 bg-rose-500/[0.05] p-2.5 shadow-sm"
     : isUpgradeReplace
       ? "rounded-xl border border-sky-400/40 bg-sky-500/[0.04] p-2.5 shadow-sm"
-      : "rounded-xl border border-white/10 bg-[#111726]/95 p-2.5 shadow-sm";
+      : "rounded-xl border border-white/10 bg-card/95 p-2.5 shadow-sm";
 
   return (
     <div className={cardShellClass}>
@@ -286,57 +286,57 @@ export function SuggestedPortfolioCard({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${scopeBadgeClass(entry.seasonScope)}`}
+              className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${scopeBadgeClass(entry.seasonScope)}`}
             >
               {entry.label}
               {entry.entryIndex > 1 ? ` #${entry.entryIndex}` : ""}
             </span>
             {entry.energyCost > 0 && (
-              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200">
                 {entry.energyCost}E
               </span>
             )}
             {isPromotedFallback && (
-              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200">
                 Best Available · Long-Shot
               </span>
             )}
             {!isPromotedFallback && entry.isFreeFill && (
-              <span className="rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300">
+              <span className="rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[11px] text-slate-300">
                 Free · XP + upside
               </span>
             )}
             {isInSync && (
               <span
-                className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
                 title={replacementAdvice?.headline}
               >
                 Matches Submitted
               </span>
             )}
             {isNewEntry && (
-              <span className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200">
+              <span className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] text-sky-200">
                 New Entry
               </span>
             )}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-slate-300">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums text-slate-300">
             <span className="font-bold text-slate-100">{pl.totalScore.toFixed(1)} pts</span>
-            <span className="text-slate-500">·</span>
+            <span className="text-slate-400">·</span>
             <span>{starCap ? `${pl.capUsed}/${starCap}★` : `${pl.totalStars}★`}</span>
-            <span className="text-slate-500">·</span>
+            <span className="text-slate-400">·</span>
             <span className="text-slate-400">{pl.inSeasonCount}/5 In-Season</span>
           </div>
         </div>
 
         <div className="flex shrink-0 flex-col items-end gap-1">
           <span
-            className={`rounded-lg border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
+            className={`rounded-lg border px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
           >
             {entry.cashProb}% Reward
           </span>
           {entry.moneyProb !== null && (
-            <span className="text-[10px] tabular-nums text-emerald-300">
+            <span className="text-[11px] tabular-nums text-emerald-300">
               {entry.moneyProb}% Cash $
             </span>
           )}
@@ -389,11 +389,11 @@ export function SuggestedPortfolioCard({
 
       <div className="mt-2 flex items-center justify-between gap-2">
         <details className="min-w-0 flex-1">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[10px] font-semibold text-slate-300 hover:text-white">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white">
             <ChevronRight className="h-3 w-3 text-slate-400" />
             Details &amp; Skip Card
           </summary>
-          <div className="mt-1.5 divide-y divide-white/5 rounded-lg border border-white/8 bg-[#0b0f17] px-2 py-1 text-[10px]">
+          <div className="mt-1.5 divide-y divide-white/5 rounded-lg border border-white/8 bg-inset px-2 py-1 text-[11px]">
             {pl.slots.map((s) => {
               const ev = s.evaluated;
               const boostPct =
@@ -417,7 +417,7 @@ export function SuggestedPortfolioCard({
                       type="button"
                       onClick={() => onExcludeCard(ev.card.slug)}
                       title={`Skip ${ev.card.playerName} and rebuild plan`}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
                     >
                       <Ban className="h-2.5 w-2.5" />
                       Skip
@@ -434,7 +434,7 @@ export function SuggestedPortfolioCard({
             type="button"
             onClick={copyLineupText}
             title="Copy lineup to clipboard"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:border-white/20 hover:text-white"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:border-white/20 hover:text-white"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             {copied ? "Copied" : "Copy"}
@@ -447,7 +447,7 @@ export function SuggestedPortfolioCard({
                 ? `Auto-fill replacement for ${replacementAdvice.matchedSubmittedName}`
                 : "Auto-fill this lineup on Sorare"
             }
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[10.5px] font-semibold ${
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
               isUrgentReplace
                 ? "bg-rose-500/25 text-rose-100 hover:bg-rose-500/35"
                 : isUpgradeReplace

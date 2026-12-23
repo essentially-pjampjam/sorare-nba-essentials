@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Runs the BUILT extension (dist/) in your installed Chrome with a throwaway profile and clicks through all of it.
 // Finds what unit tests cannot: real service worker errors, crashes, cut-off text, unnamed buttons.
-//   npm run build && npm run test:browser [-- --user=<public manager>] [--width=420] [--show]
+//   npm run build && npm run test:browser [-- --user=<public manager>] [--width=420] [--show] [--overlay]
+// The overlays on Sorare's pages run on a stand-in page (--overlay runs only that part, about 30 seconds).
 // Your own Chrome profile is never touched, and there is no login: it reads one public manager. Screenshots go to .browser-test/.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +15,7 @@ const arg = (name, fallback) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] ?? fallback;
 const USER = arg("user", "sorare");
 const WIDTH = Number(arg("width", "420"));
-const OUT = join(ROOT, ".browser-test");
+const OUT = join(ROOT, WIDTH === 420 ? ".browser-test" : `.browser-test/width-${WIDTH}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const CHROME_PATHS = [
@@ -34,7 +35,8 @@ if (!existsSync(join(ROOT, "dist/manifest.json"))) {
   console.error("No build found. Run: npm run build");
   process.exit(2);
 }
-rmSync(OUT, { recursive: true, force: true });
+// Only the pictures of this width, so two widths can run at the same time.
+if (existsSync(OUT)) for (const f of readdirSync(OUT)) if (f.endsWith(".png")) rmSync(join(OUT, f));
 mkdirSync(OUT, { recursive: true });
 const profile = mkdtempSync(join(tmpdir(), "sorare-ext-test-"));
 // Chrome only lets a test load an extension over a private pipe, so there is no open debugging port.
@@ -66,6 +68,7 @@ const waiting = new Map();
 const names = new Map();
 const problems = [];
 const seenProblems = new Set();
+let fakePage = "";
 const note = (where, what) => {
   // The same problem on ten screens is one problem.
   if (seenProblems.has(what)) return;
@@ -78,6 +81,20 @@ function onMessage(msg) {
     waiting.delete(msg.id);
     if (msg.error) w?.reject(new Error(msg.error.message));
     else w?.resolve(msg.result);
+    return;
+  }
+  if (msg.method === "Fetch.requestPaused") {
+    const isPage = msg.params.resourceType === "Document";
+    void send(
+      "Fetch.fulfillRequest",
+      {
+        requestId: msg.params.requestId,
+        responseCode: isPage ? 200 : 404,
+        responseHeaders: [{ name: "content-type", value: "text/html; charset=utf-8" }],
+        body: Buffer.from(isPage ? fakePage : "").toString("base64"),
+      },
+      msg.sessionId,
+    ).catch(() => {});
     return;
   }
   const where = names.get(msg.sessionId);
@@ -134,11 +151,12 @@ const CHECK = `
     const st = getComputedStyle(e);
     if (r.right > W + 1 && !e.closest('[class*=overflow-x]')) bad.add('off screen: ' + label(e));
     if (!e.children.length && st.display !== 'inline' && e.scrollWidth > e.clientWidth + 2 && e.clientWidth && !/truncate|line-clamp/.test(e.className) && !/INPUT|SELECT|TEXTAREA|PROGRESS/.test(e.tagName)) bad.add('cut off: ' + label(e));
+    if (e.closest('header') && /truncate/.test(e.className) && e.clientWidth < 30 && e.scrollWidth > e.clientWidth + 2) bad.add('squeezed header text: ' + label(e));
     if (/truncate/.test(e.className) && e.scrollWidth > e.clientWidth + 2 && e.closest('button,[role=tab]') && !e.closest('[title]')) bad.add('shortened button text: ' + label(e));
     if (e.matches('button,a[href],[role=tab]') && !(e.getAttribute('aria-label') || e.title || e.textContent.trim())) bad.add('unnamed button: ' + e.outerHTML.slice(0, 90));
     if (e.matches('input:not([type=hidden]),select') && !(e.getAttribute('aria-label') || e.title || e.labels?.length || e.getAttribute('aria-labelledby'))) bad.add('unnamed field: ' + (e.placeholder || e.outerHTML.slice(0, 80)));
     if ([...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !e.closest('[disabled],[aria-disabled=true]')) {
-      if (parseFloat(st.fontSize) < 9) bad.add('tiny text ' + st.fontSize + ': ' + label(e));
+      if (parseFloat(st.fontSize) < 11) bad.add('tiny text ' + st.fontSize + ': ' + label(e));
       const t = e.textContent; if (/\\bNaN\\b|undefined|\\[object |Infinity/.test(t)) bad.add('broken value: ' + t.trim().slice(0, 60));
     }
   }
@@ -146,6 +164,23 @@ const CHECK = `
     const seen = new Set(); for (const e of document.querySelectorAll('[id]')) { if (seen.has(e.id) && !e.closest('svg')) bad.add('duplicate id: ' + e.id); seen.add(e.id) }
   }
   return [...bad].slice(0, 15);`;
+
+/** The same for one overlay; `root` is its shadow root. */
+const OVERLAY_CHECK = `
+  const bad = new Set();
+  const label = (e) => (e.getAttribute('aria-label') || e.textContent || e.className || e.tagName).toString().trim().slice(0, 50);
+  for (const e of root.querySelectorAll('*')) {
+    const r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || e.tagName === 'STYLE' || !e.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue;
+    const st = getComputedStyle(e);
+    if (st.position === 'fixed' && (r.top < 0 || r.left < 0 || r.right > innerWidth || r.bottom > innerHeight)) bad.add('runs off the window: ' + e.className);
+    if ([...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && parseFloat(st.fontSize) < 11) bad.add('text ' + st.fontSize + ': ' + e.className);
+    if (e.matches('button')) {
+      if (!/[a-z]/i.test(e.getAttribute('aria-label') || e.textContent)) bad.add('unnamed button: ' + e.className);
+      if (Math.min(r.width, r.height) < 23.5) bad.add('small click area ' + Math.round(r.width) + 'x' + Math.round(r.height) + ': ' + label(e));
+    }
+  }
+  return [...bad].slice(0, 25);`;
 
 const timings = {};
 if (!process.argv.includes("--show")) {
@@ -180,7 +215,29 @@ try {
     for (const p of await run(panel, CHECK)) note(name, p);
   };
   await check("first run");
+  // The extra menu must close with a click beside it and with Escape.
+  const menuOpen = "return document.querySelector('[aria-label=\"More options\"]').getAttribute('aria-expanded') === 'true'";
+  const openMenu = () => run(panel, "document.querySelector('[aria-label=\"More options\"]').click(); await new Promise(r => setTimeout(r, 200))");
+  await openMenu();
+  await shot(panel, "00-menu");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await send("Input.dispatchMouseEvent", { type, x: 60, y: 700, button: "left", clickCount: 1 }, panel);
+  }
+  await sleep(200);
+  if (await run(panel, menuOpen)) {
+    note("menu", "a click beside it does not close it");
+    await openMenu();
+  }
+  await openMenu();
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, panel);
+  await sleep(200);
+  if (await run(panel, menuOpen)) {
+    note("menu", "Escape does not close the menu");
+    await openMenu();
+  }
 
+  const overlayOnly = process.argv.includes("--overlay");
+  if (!overlayOnly) {
   // First use: type a manager and scan, watching the progress bar.
   const steps = [];
   await run(panel, `
@@ -229,6 +286,12 @@ try {
     }
   }
 
+  // Another theme must reach every surface, not only the page background.
+  await run(panel, "document.querySelectorAll('[data-theme]').forEach(e => { e.dataset.theme = 'court_emerald' })");
+  await click("document.getElementById('tab-lineups')");
+  await shot(panel, "70-theme-emerald");
+  await run(panel, "document.querySelectorAll('[data-theme]').forEach(e => { e.dataset.theme = 'obsidian_gray' })");
+
   // Dialogs
   for (const [name, opener] of [
     ["guides", `document.querySelector('[aria-label="Open Guides & Strategy Hub"]')`],
@@ -251,6 +314,64 @@ try {
     }
   }
 
+  }
+
+  // Everything the extension draws on Sorare's own pages, on a stand-in page served inside this browser.
+  const fake = await openPage("about:blank", "overlay", 1300, 900);
+  await send("Fetch.enable", { patterns: [{ urlPattern: "https://sorare.com/*" }] }, fake);
+  const card = (i) => `<a class="card" href="/nba/cards/player-${i}-2026-limited-${i}"><img alt="Player ${i}" src="data:,"></a>`;
+  fakePage = `<!doctype html><title>Stand-in</title><style>body{margin:0;background:#101010;color:#eee;font:14px sans-serif}
+    main{padding:80px 40px;display:flex;gap:16px;flex-wrap:wrap}.card{display:block;width:170px;height:260px;background:#5a4a12;border-radius:12px}</style>
+    <main>${[1, 2, 3, 4, 5, 6].map(card).join("")}</main>`;
+  const goFake = async (path) => {
+    await send("Page.navigate", { url: `https://sorare.com${path}` }, fake);
+    await sleep(2500);
+  };
+  const tell = (msg) =>
+    run(worker, `const t = await chrome.tabs.query({ url: "https://sorare.com/*" }); for (const x of t) await chrome.tabs.sendMessage(x.id, ${JSON.stringify(msg)}).catch(() => {}); return t.length`);
+  const inOverlay = (host, body) => run(fake, `const root = document.getElementById(${JSON.stringify(host)})?.shadowRoot; if (!root) return null; ${body}`);
+  const checkOverlay = async (host, name) => {
+    const bad = await inOverlay(host, OVERLAY_CHECK);
+    if (bad === null) note(name, "did not appear");
+    else for (const p of bad) note(name, p);
+    await shot(fake, `80-overlay-${name.replace(/[^a-z0-9]+/gi, "-")}`);
+  };
+  const escape = async () => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, fake);
+    await sleep(200);
+  };
+  const DOCK = "jamassist-sorare-root";
+  const dailiesOpen = "return !root.querySelector('.daily-popover').classList.contains('hidden')";
+  await goFake("/nba/play");
+  await checkOverlay(DOCK, "dock");
+  await inOverlay(DOCK, "root.querySelector('.daily-pill').click(); await new Promise(r => setTimeout(r, 400))");
+  await checkOverlay(DOCK, "dailies");
+  await escape();
+  if (await inOverlay(DOCK, dailiesOpen)) note("dailies", "Escape does not close the dailies");
+  // A small window must not cut the list off.
+  await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 420, deviceScaleFactor: 1, mobile: false }, fake);
+  await inOverlay(DOCK, "root.querySelector('.daily-pill').click(); await new Promise(r => setTimeout(r, 400))");
+  await checkOverlay(DOCK, "dailies-small-window");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false }, fake);
+  await tell({
+    type: "SHOW_LINEUP_CHECKLIST",
+    formatLabel: "Arena Contender",
+    projectedTotal: 212.4,
+    playerNames: [1, 2, 3, 4, 5].map((i) => `Test Player ${i}`),
+    slots: [1, 2, 3, 4, 5].map((i) => ({ slotLabel: `S${i}`, cardSlug: `test-${i}`, playerName: `Test Player With A Long Name ${i}`, rarity: "limited", seasonYear: 2026, isCaptain: false, starCost: 3, projectedPts: 40 + i })),
+  });
+  await sleep(500);
+  await checkOverlay("jamassist-lineup-hud", "lineup-helper");
+  await goFake("/nba/club/test/cards");
+  await tell({ type: "SHOW_SCRAP_HELPER", totalCards: 14, totalEssence: 140, hasEstimates: true, targets: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ playerName: `Test Player ${i}`, count: 2, cardSlugs: [`a-${i}`, `b-${i}`], estimatedEssence: 20, hasEstimates: true })) });
+  await sleep(500);
+  await checkOverlay("jamassist-scrap-hud", "scrap-helper");
+  await goFake("/nba/craft/limited");
+  await sleep(4000);
+  await checkOverlay("jamassist-craft-hud", "live-craft");
+  await send("Page.navigate", { url: "about:blank" }, fake);
+
+  if (!overlayOnly) {
   // Sorare pages, signed out: the page script must start on NBA pages only and stay cheap.
   const site = await openPage("https://sorare.com/nba/play", "sorare page");
   await sleep(9000);
@@ -262,6 +383,7 @@ try {
   await sleep(6000);
   if (!/\/nba/.test(await run(site, "return location.pathname")) && (await run(site, dock))) note("sorare page", "dock shows on a football page");
 
+  }
   timings.panelMemoryMb = Math.round((await run(panel, "return performance.memory?.usedJSHeapSize ?? 0")) / 1e6);
 } catch (err) {
   note("test run", err.stack ?? String(err));

@@ -213,6 +213,13 @@ const FORMAT_OPTIONS: Array<{ id: LineupFormat; label: string; sub: string }> = 
   { id: "uncapped", label: "Uncapped", sub: "Raw Best" },
 ];
 
+/** Full contest name for headings; the short labels are for the five narrow buttons. */
+function formatName(id: LineupFormat): string {
+  if (id === "arena_champion_15") return "Arena Champion";
+  if (id === "arena_contender_12") return "Arena Contender";
+  return FORMAT_OPTIONS.find((f) => f.id === id)?.label ?? id;
+}
+
 const SOURCE_OPTIONS: Array<{ id: ProjectionSource; label: string }> = [
   { id: "pjampjam_ref", label: "pjampjam Pro (Floor + Matchups)" },
   { id: "blended_smart", label: "Smart Consensus (Inj-Adj)" },
@@ -1485,7 +1492,7 @@ export function LineupsTab({
 
   if (!gallery && !isLoading) {
     return (
-      <div className="rounded-2xl border border-white/8 bg-[#111726] p-6 text-center">
+      <div className="rounded-2xl border border-white/8 bg-card p-6 text-center">
         <Wand2 className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
         <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
           Lineup Builder &amp; Auto-Optimizer
@@ -1507,7 +1514,7 @@ export function LineupsTab({
             <button
               type="button"
               onClick={onTryDemo}
-              className="rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-1.5 text-xs font-semibold text-sky-200 hover:border-sky-300 hover:bg-sky-500/25"
+              className="jam-btn-secondary rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             >
               Try Demo (@pjampjam)
             </button>
@@ -1527,7 +1534,7 @@ export function LineupsTab({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] font-medium text-sky-100"
+          className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-100"
         >
           <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-300" />
           <span className="truncate">
@@ -1538,7 +1545,7 @@ export function LineupsTab({
       {!isSyncing && galleryUpdateNote && (
         <div
           role="status"
-          className="flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[10.5px] font-semibold text-emerald-200"
+          className="flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200"
         >
           <Check className="h-3 w-3 shrink-0 text-emerald-300" />
           <span className="truncate">{galleryUpdateNote}</span>
@@ -1560,13 +1567,14 @@ export function LineupsTab({
 
       {/* Pro vs Set/Common Mode Switcher (only when the top bar does not drive it) */}
       {mode === undefined && (
-      <div className="grid grid-cols-2 gap-1 rounded-2xl border border-white/8 bg-[#111726] p-1.5">
+      <div className="grid grid-cols-2 gap-1 rounded-2xl border border-white/8 bg-card p-1.5">
         <button
           type="button"
           onClick={() => setArenaMode("pro")}
+          aria-pressed={arenaMode === "pro"}
           className={`rounded-xl py-1.5 text-[11px] font-semibold transition ${
             arenaMode === "pro"
-              ? "bg-sky-500/15 text-sky-100 ring-1 ring-sky-400/40"
+              ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
@@ -1575,9 +1583,10 @@ export function LineupsTab({
         <button
           type="button"
           onClick={() => setArenaMode("set_common")}
+          aria-pressed={arenaMode === "set_common"}
           className={`rounded-xl py-1.5 text-[11px] font-semibold transition ${
             arenaMode === "set_common"
-              ? "bg-set-500/20 text-set-200 ring-1 ring-set-400/40"
+              ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
@@ -1611,12 +1620,12 @@ export function LineupsTab({
             >
               {t.label}
               {t.id === "overview" && currentLineupComparisons.length > 0 && (
-                <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[10px] font-bold text-emerald-200">
+                <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[11px] font-bold text-emerald-200">
                   {currentLineupComparisons.length}
                 </span>
               )}
               {t.id === "upgrades" && injuryImpacts.length > 0 && (
-                <span className="rounded-full bg-rose-500/25 px-1.5 py-0.2 text-[10px] font-bold text-rose-200">
+                <span className="rounded-full bg-rose-500/25 px-1.5 py-0.2 text-[11px] font-bold text-rose-200">
                   {injuryImpacts.length}
                 </span>
               )}
@@ -1664,7 +1673,7 @@ export function LineupsTab({
 
           {/* Quick XP Reserve Strip so Reserve Balance & Cooldowns are never buried */}
           {gallery && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-[#111726] px-3 py-2 text-[10.5px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-card px-3 py-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2">
                 <Zap className="h-3.5 w-3.5 text-amber-400" />
                 <span className="font-semibold text-amber-100">
@@ -1676,7 +1685,7 @@ export function LineupsTab({
                   </strong>
                 </span>
                 {typeof effectiveRarityXp === "number" && (
-                  <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[10px] font-semibold text-emerald-200">
+                  <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[11px] font-semibold text-emerald-200">
                     Live
                   </span>
                 )}
@@ -1691,7 +1700,7 @@ export function LineupsTab({
                       .finally(() => setXpSyncBusy(false));
                   }}
                   title="Sync XP Reserve, Gems, Cooldowns & Credits from open Sorare tab"
-                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-[#0b101b] text-slate-400 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
+                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-inset text-slate-400 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
                   aria-label="Sync XP Reserve from Sorare tab"
                 >
                   <RefreshCw className={`h-2.5 w-2.5 ${xpSyncBusy ? "animate-spin" : ""}`} />
@@ -1702,7 +1711,7 @@ export function LineupsTab({
                     isValidBoostCooldownExpiry(c.boostCooldownUntilMs, now),
                   ).length;
                   return cdCount > 0 ? (
-                    <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-px text-[10px] font-semibold text-sky-200">
+                    <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-px text-[11px] font-semibold text-sky-200">
                       {cdCount} on cooldown
                     </span>
                   ) : null;
@@ -1711,7 +1720,7 @@ export function LineupsTab({
               <button
                 type="button"
                 onClick={() => selectProSubTab("upgrades")}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-400/25"
+                className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-0.5 text-[11px] font-semibold"
               >
                 XP Boost &amp; ROI
                 <ArrowRight className="h-2.5 w-2.5" />
@@ -1720,7 +1729,7 @@ export function LineupsTab({
           )}
 
           {savedRosters.some((p) => !/^Set\s/i.test(p.formatLabel)) && (
-            <div className="rounded-2xl border border-white/8 bg-[#111726] p-3">
+            <div className="rounded-2xl border border-white/8 bg-card p-3">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Bookmark className="h-3.5 w-3.5 text-amber-300" />
@@ -1733,19 +1742,19 @@ export function LineupsTab({
                 {savedRosters.filter((p) => !/^Set\s/i.test(p.formatLabel)).map((preset) => (
                   <div
                     key={preset.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2.5 py-1.5 text-[10.5px]"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-inset px-2.5 py-1.5 text-[11px]"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate font-semibold text-slate-100">{preset.name}</span>
-                        <span className="rounded border border-white/10 bg-white/5 px-1 text-[10px] text-slate-400">
+                        <span className="rounded border border-white/10 bg-white/5 px-1 text-[11px] text-slate-400">
                           {preset.formatLabel}
                         </span>
                         <span className="font-semibold text-emerald-300">
                           {preset.projectedTotal.toFixed(1)} pts
                         </span>
                       </div>
-                      <div className="truncate text-[10px] text-slate-400">
+                      <div className="truncate text-[11px] text-slate-400">
                         {preset.playerNames.join(", ")}
                       </div>
                     </div>
@@ -1759,7 +1768,7 @@ export function LineupsTab({
                             preset.projectedTotal,
                           )
                         }
-                        className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                        className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                       >
                         Load
                       </button>
@@ -1784,7 +1793,7 @@ export function LineupsTab({
       {gallery && (
         <details id="sec-swaps"
           open={currentLineupComparisons.length > 0}
-          className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+          className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
         >
           <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
@@ -1792,12 +1801,12 @@ export function LineupsTab({
               <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
               Upcoming Lineups &amp; Upgrade Swaps
             </span>
-            <span className="text-[10px] text-slate-400">
+            <span className="text-[11px] text-slate-400">
               {currentLineupComparisons.length} submitted
             </span>
           </summary>
 
-          <div className="space-y-2 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
+          <div className="space-y-2 border-t border-white/8 bg-inset p-3 text-[11px]">
             {currentLineupComparisons.length === 0 ? (
               <div className="space-y-2 text-slate-400">
                 <p className="leading-relaxed">
@@ -1814,7 +1823,7 @@ export function LineupsTab({
                         ),
                       )
                     }
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1.5 text-[10px] font-bold text-slate-950 shadow-sm"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-2.5 py-1.5 text-[11px] font-bold text-slate-950 shadow-sm"
                   >
                     Open Sorare Arena to Sync
                     <ExternalLink className="h-3 w-3" />
@@ -1824,7 +1833,7 @@ export function LineupsTab({
                     onClick={() =>
                       void openInActiveTab(buildProPlayUrl())
                     }
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-[#111726] px-2.5 py-1.5 text-[10px] font-semibold text-slate-200 hover:border-white/30"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-card px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-white/30"
                   >
                     Open Pro Play
                     <ExternalLink className="h-3 w-3" />
@@ -1843,7 +1852,7 @@ export function LineupsTab({
                 const ageText = ageMin < 60 ? `${ageMin}m` : `${Math.round(ageMin / 60)}h`;
                 return (
                   <div
-                    className={`flex flex-wrap items-center justify-between gap-1 rounded-lg px-2 py-1 text-[10px] ${
+                    className={`flex flex-wrap items-center justify-between gap-1 rounded-lg px-2 py-1 text-[11px] ${
                       stale ? "border border-amber-400/30 bg-amber-500/10 text-amber-200" : "text-slate-400"
                     }`}
                   >
@@ -1867,12 +1876,12 @@ export function LineupsTab({
                   </div>
                 );
               })()}
-              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-[#111726] p-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-card p-1.5">
                 <select
                   value={projectionSource}
                   onChange={(e) => onUpdateProjectionSource(e.target.value as ProjectionSource)}
                   aria-label="Overview projection source"
-                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-1 text-[10px] font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-inset px-2 py-1 text-[11px] font-medium text-slate-100 focus:border-sky-400"
                 >
                   {SOURCE_OPTIONS.map((src) => (
                     <option key={src.id} value={src.id}>
@@ -1880,10 +1889,11 @@ export function LineupsTab({
                     </option>
                   ))}
                 </select>
-                <div className="inline-flex shrink-0 items-center rounded-lg border border-white/10 bg-[#0b101b] p-0.5 text-[10px]">
+                <div className="inline-flex shrink-0 items-center rounded-lg border border-white/10 bg-inset p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setSwapPoolMode("bench_only")}
+                    aria-pressed={swapPoolMode === "bench_only"}
                     className={`rounded-md px-2 py-0.5 font-semibold transition ${
                       swapPoolMode === "bench_only"
                         ? "bg-sky-500/20 text-sky-100"
@@ -1896,9 +1906,10 @@ export function LineupsTab({
                   <button
                     type="button"
                     onClick={() => setSwapPoolMode("all")}
+                    aria-pressed={swapPoolMode === "all"}
                     className={`rounded-md px-2 py-0.5 font-semibold transition ${
                       swapPoolMode === "all"
-                        ? "bg-amber-400/20 text-amber-200"
+                        ? "bg-sky-500/20 text-sky-100"
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                     title="Allow recommending cards currently in your other submitted lineups"
@@ -1908,19 +1919,19 @@ export function LineupsTab({
                 </div>
               </div>
               {swapPoolMode === "bench_only" && mutualCrossLineupSwaps.length > 0 && (
-                <div className="space-y-1.5 rounded-xl border border-sky-400/25 bg-[#111726] p-2.5 text-[10px]">
+                <div className="space-y-1.5 rounded-xl border border-sky-400/25 bg-card p-2.5 text-[11px]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1 font-semibold text-sky-200">
                       <ArrowLeftRight className="h-3 w-3 text-sky-400" />
                       Cross-Lineup Mutual Swaps
                     </span>
-                    <span className="text-[10px] text-slate-400">2-way legal trades</span>
+                    <span className="text-[11px] text-slate-400">2-way legal trades</span>
                   </div>
                   {mutualCrossLineupSwaps.map((m) => (
                     <div
                       key={`${m.cardFromA.card.slug}-${m.cardFromB.card.slug}`}
                       title={m.reason}
-                      className="rounded-lg border border-white/8 bg-[#0b101b] px-2 py-1.5"
+                      className="rounded-lg border border-white/8 bg-inset px-2 py-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="min-w-0 truncate text-slate-200">
@@ -1934,7 +1945,7 @@ export function LineupsTab({
                           +{m.netGain.toFixed(1)} net pts
                         </span>
                       </div>
-                      <div className="mt-0.5 text-[10px] text-slate-400">
+                      <div className="mt-0.5 text-[11px] text-slate-400">
                         {m.lineupAName}: {m.lineupADelta >= 0 ? "+" : ""}
                         {m.lineupADelta.toFixed(1)} pts • {m.lineupBName}:{" "}
                         {m.lineupBDelta >= 0 ? "+" : ""}
@@ -1997,28 +2008,28 @@ export function LineupsTab({
                 return (
                 <div
                   key={cmp.entry.id}
-                  className="rounded-xl border border-white/8 bg-[#111726] p-2.5"
+                  className="rounded-xl border border-white/8 bg-card p-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1 font-semibold text-slate-100">
                       <span>{cmp.entry.leaderboardName}</span>
                       {cmp.entry.source === "dom" && (
-                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-200">
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-200">
                           Live Synced
                         </span>
                       )}
                       {cmp.entry.rank && cmp.entry.rank > 0 ? (
-                        <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-bold tabular-nums text-sky-200">
+                        <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-bold tabular-nums text-sky-200">
                           #{cmp.entry.rank.toLocaleString()}
                         </span>
                       ) : null}
                       {typeof cmp.entry.score === "number" && cmp.entry.score > 0 ? (
-                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold tabular-nums text-emerald-200">
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-bold tabular-nums text-emerald-200">
                           {cmp.entry.score.toFixed(1)} pts
                         </span>
                       ) : null}
                       {cmp.entry.draft && (
-                        <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-300">
+                        <span className="rounded bg-amber-500/20 px-1 text-[11px] text-amber-300">
                           DRAFT
                         </span>
                       )}
@@ -2069,7 +2080,7 @@ export function LineupsTab({
                       />
                     </div>
                   )}
-                  <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
+                  <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
                     <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/50">
                       <div
                         className="h-full bg-emerald-400"
@@ -2108,13 +2119,13 @@ export function LineupsTab({
                     </span>
                   </div>
                   {submittedCards.length > 0 && (
-                    <div className="mt-1 truncate text-[10px] text-slate-400">
+                    <div className="mt-1 truncate text-[11px] text-slate-400">
                       Lineup ({submittedCards.length}/5):{" "}
                       {submittedCards.map((sc) => sc.playerName).join(" • ")}
                     </div>
                   )}
                   {cmp.overlaySummary && submittedCards.length > 0 && (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
                       <span title="10th to 90th percentile of the lineup score (variance model)">
                         Floor/Ceiling:{" "}
                         <strong className="text-slate-200">
@@ -2137,13 +2148,13 @@ export function LineupsTab({
                     </div>
                   )}
                   {(cmp.editFocusPoints ?? []).filter((p) => p.kind !== "swap").length > 0 && (
-                    <ul className="mt-1 space-y-0.5 text-[10px] text-slate-300">
+                    <ul className="mt-1 space-y-0.5 text-[11px] text-slate-300">
                       {(cmp.editFocusPoints ?? [])
                         .filter((p) => p.kind !== "swap")
                         .slice(0, 4)
                         .map((p, i) => (
                           <li key={`${p.kind}-${i}`} className="flex gap-1">
-                            <span className="shrink-0 rounded bg-white/5 px-1 text-[10px] uppercase text-slate-400">
+                            <span className="shrink-0 rounded bg-white/5 px-1 text-[11px] uppercase text-slate-400">
                               {p.kind}
                             </span>
                             <span>{p.text}</span>
@@ -2152,7 +2163,7 @@ export function LineupsTab({
                     </ul>
                   )}
                   {totalSlateGames > 0 && (
-                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
                       <span>
                         GW Sweat: {completedSlateGames}/{totalSlateGames}G played •{" "}
                         {liveSlateGames > 0 && (
@@ -2174,15 +2185,15 @@ export function LineupsTab({
                           <div
                             key={idx}
                             title={sw.reason}
-                            className="space-y-1 rounded-lg border border-emerald-400/25 bg-[#0b101b] px-2 py-1.5 text-[10px]"
+                            className="space-y-1 rounded-lg border border-emerald-400/25 bg-inset px-2 py-1.5 text-[11px]"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-                                <span className="rounded bg-emerald-500/20 px-1 text-[10px]">
+                                <span className="rounded bg-emerald-500/20 px-1 text-[11px]">
                                   2-Step Cap Swap
                                 </span>
                                 {typeof sw.finalStars === "number" && cmp.starCap ? (
-                                  <span className="text-[10px] font-normal text-slate-400">
+                                  <span className="text-[11px] font-normal text-slate-400">
                                     {sw.finalStars}★ / {cmp.starCap}★
                                   </span>
                                 ) : null}
@@ -2192,7 +2203,7 @@ export function LineupsTab({
                                   +{sw.deltaPts.toFixed(1)} pts
                                 </span>
                                 <Info
-                                  className="h-3 w-3 cursor-help text-slate-500 hover:text-slate-300"
+                                  className="h-3 w-3 cursor-help text-slate-400 hover:text-slate-300"
                                   aria-label={sw.reason}
                                 />
                               </span>
@@ -2200,21 +2211,21 @@ export function LineupsTab({
                             {sw.steps.map((st, sIdx) => (
                               <div
                                 key={sIdx}
-                                className="flex items-center justify-between gap-2 text-[10px]"
+                                className="flex items-center justify-between gap-2 text-[11px]"
                               >
                                 <span className="flex min-w-0 items-center gap-1 text-slate-300">
-                                  <span className="shrink-0 text-slate-500">
+                                  <span className="shrink-0 text-slate-400">
                                     {sIdx === 0 ? "1. Free cap:" : "2. Upgrade:"}
                                   </span>
                                   <span className="truncate text-rose-300">
                                     {st.outPlayer} ({st.outStars}★)
                                   </span>
-                                  <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                                  <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
                                   <span className="truncate text-emerald-300">
                                     {st.inPlayer} ({st.inStars}★)
                                   </span>
                                   {st.usedInOtherLineup && (
-                                    <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[10px] text-sky-300">
+                                    <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[11px] text-sky-300">
                                       in other lineup
                                     </span>
                                   )}
@@ -2234,23 +2245,23 @@ export function LineupsTab({
                           <div
                             key={idx}
                             title={sw.reason}
-                            className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[10px] ${
+                            className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] ${
                               sw.kind === "cap_fix"
                                 ? "border border-amber-400/25 bg-amber-500/5"
-                                : "bg-[#0b101b]"
+                                : "bg-inset"
                             }`}
                           >
                             <span className="flex min-w-0 items-center gap-1 text-slate-300">
                               {sw.kind === "cap_fix" && (
-                                <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[10px] font-semibold text-amber-300">
+                                <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[11px] font-semibold text-amber-300">
                                   Cap fix
                                 </span>
                               )}
                               <span className="truncate text-rose-300">{sw.outPlayer}</span>
-                              <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                              <ArrowRight className="h-2.5 w-2.5 shrink-0 text-slate-400" />
                               <span className="truncate text-emerald-300">{sw.inPlayer}</span>
                               {sw.usedInOtherLineup && (
-                                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[10px] text-sky-300">
+                                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[11px] text-sky-300">
                                   in other lineup
                                 </span>
                               )}
@@ -2265,7 +2276,7 @@ export function LineupsTab({
                                 {sw.deltaPts.toFixed(1)} pts
                               </span>
                               <Info
-                                className="h-3 w-3 cursor-help text-slate-500 hover:text-slate-300"
+                                className="h-3 w-3 cursor-help text-slate-400 hover:text-slate-300"
                                 aria-label={sw.reason}
                               />
                             </span>
@@ -2274,7 +2285,7 @@ export function LineupsTab({
                       )}
                     </div>
                   ) : (
-                    <div className="mt-1 text-[10px] text-emerald-300">
+                    <div className="mt-1 text-[11px] text-emerald-300">
                       {cmp.optimalProjected !== null &&
                       cmp.optimalProjected < cmp.currentProjected
                         ? `Your lineup already beats the calculated optimum (${cmp.currentStars}★${cmp.starCap ? ` / ${cmp.starCap}★` : ""}).`
@@ -2282,7 +2293,7 @@ export function LineupsTab({
                     </div>
                   )}
                   {cmp.betterCaptainName && (
-                    <div className="mt-1 text-[10px] text-amber-300">
+                    <div className="mt-1 text-[11px] text-amber-300">
                       MVP Slot Tip: Assign Cap-Free MVP to{" "}
                       <strong>{cmp.betterCaptainName}</strong>.
                     </div>
@@ -2301,7 +2312,7 @@ export function LineupsTab({
         <details
           id="sec-entry-detail"
           open={currentLineupComparisons.length === 0}
-          className="cascade-section rounded-2xl border border-white/8 bg-[#101829] p-3"
+          className="cascade-section rounded-2xl border border-white/8 bg-raised p-3"
         >
           <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
             <div className="flex items-start gap-2">
@@ -2312,15 +2323,13 @@ export function LineupsTab({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-semibold text-sky-200">
-                    Recommended Entry:{" "}
-                    {FORMAT_OPTIONS.find((f) => f.id === formatRec.recommendedFormat)
-                      ?.label ?? formatRec.recommendedFormat}
+                    Recommended Entry: {formatName(formatRec.recommendedFormat)}
                   </span>
-                  <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-bold uppercase text-sky-200">
+                  <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-bold uppercase text-sky-200">
                     Optimal EV
                   </span>
                   {formatRec.fieldPaidPct !== undefined && (
-                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-200">
+                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-semibold text-emerald-200">
                       {formatRec.fieldPaidPct}% rewarded
                       {formatRec.paidCutoffScore
                         ? ` • Cut ~${Math.round(formatRec.paidCutoffScore)}`
@@ -2332,7 +2341,7 @@ export function LineupsTab({
                   {formatRec.reason}
                 </p>
                 {formatRec.inSeasonVsClassicTip && (
-                  <p className="mt-1 text-[10px] font-medium text-amber-300">
+                  <p className="mt-1 text-[11px] font-medium text-amber-300">
                     {formatRec.inSeasonVsClassicTip}
                   </p>
                 )}
@@ -2348,7 +2357,7 @@ export function LineupsTab({
                   selectProSubTab("suggested");
                   setSuggestedMode("custom");
                 }}
-                className="shrink-0 rounded-lg bg-sky-400 px-2.5 py-1 text-[10px] font-semibold text-slate-950 hover:bg-sky-300"
+                className="jam-btn-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
               >
                 Build in Custom
               </button>
@@ -2356,9 +2365,9 @@ export function LineupsTab({
           </summary>
           {formatRec.candidates.length > 1 && (
             <div className="mt-2 overflow-x-auto">
-              <table className="w-full text-[10px] tabular-nums text-slate-300">
+              <table className="w-full text-[11px] tabular-nums text-slate-300">
                 <thead>
-                  <tr className="text-left text-slate-500">
+                  <tr className="text-left text-slate-400">
                     <th className="font-medium">Contest</th>
                     <th className="text-right font-medium">Top</th>
                     <th
@@ -2377,7 +2386,7 @@ export function LineupsTab({
                   {formatRec.candidates.slice(0, 5).map((c, i) => (
                     <tr
                       key={`${c.format}-${c.seasonScope}`}
-                      className={i === 0 ? "text-sky-200" : c.viable ? "" : "text-slate-500"}
+                      className={i === 0 ? "text-sky-200" : c.viable ? "" : "text-slate-400"}
                     >
                       <td className="truncate pr-1">{c.label}</td>
                       <td className="text-right">{c.topScore !== null ? c.topScore.toFixed(0) : "--"}</td>
@@ -2409,7 +2418,7 @@ export function LineupsTab({
                 }
                 return (
                   <div className="mt-2 space-y-1 border-t border-white/6 pt-2">
-                    <div className="text-[10px] font-medium text-slate-400">
+                    <div className="text-[11px] font-medium text-slate-400">
                       Live Reward Preview ({topCand.label}, last GW):
                     </div>
                     <RewardPreviewStrip
@@ -2434,13 +2443,14 @@ export function LineupsTab({
           hidden={proSubTab !== "suggested"}
           className={proSubTab === "suggested" ? "jam-panel-enter space-y-3" : "hidden"}
         >
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-[#111726] p-1 text-[11px]">
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-card p-1 text-[11px]">
             <button
               type="button"
               onClick={() => setSuggestedMode("plan")}
+              aria-pressed={suggestedMode === "plan"}
               className={`cursor-pointer rounded-lg py-1 font-semibold transition ${
                 suggestedMode === "plan"
-                  ? "bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400/40"
+                  ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -2449,6 +2459,7 @@ export function LineupsTab({
             <button
               type="button"
               onClick={() => setSuggestedMode("custom")}
+              aria-pressed={suggestedMode === "custom"}
               className={`cursor-pointer rounded-lg py-1 font-semibold transition ${
                 suggestedMode === "custom"
                   ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40"
@@ -2544,7 +2555,7 @@ export function LineupsTab({
                         value={projectionSource}
                         onChange={(e) => onUpdateProjectionSource(e.target.value as ProjectionSource)}
                         aria-label="Gameweek plan projection source"
-                        className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2.5 py-1.5 text-[11px] font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+                        className="w-full rounded-xl border border-white/10 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-100 focus:border-sky-400"
                       >
                         {SOURCE_OPTIONS.map((src) => (
                           <option key={src.id} value={src.id}>
@@ -2566,7 +2577,7 @@ export function LineupsTab({
                           }
                         }}
                         aria-label="Gameweek plan rarity scope"
-                        className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2 py-1.5 text-[11px] font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+                        className="w-full rounded-xl border border-white/10 bg-inset px-2 py-1.5 text-[11px] font-medium text-slate-100 focus:border-sky-400"
                       >
                         <option value="ALL">All Rarities</option>
                         <option value="limited">Limited</option>
@@ -2576,7 +2587,7 @@ export function LineupsTab({
                       </select>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-[#0b101b] px-2 py-1 text-[10px]">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px]">
                     <span className="font-medium text-slate-400">Age Room:</span>
                     <div className="flex items-center gap-1">
                       {(
@@ -2590,9 +2601,10 @@ export function LineupsTab({
                           key={opt.id}
                           type="button"
                           onClick={() => setAgeFilter(opt.id)}
+                          aria-pressed={ageFilter === opt.id}
                           className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition ${
                             ageFilter === opt.id
-                              ? "bg-sky-500/25 text-sky-200"
+                              ? "bg-sky-500/20 text-sky-100"
                               : "text-slate-400 hover:text-slate-200"
                           }`}
                         >
@@ -2605,10 +2617,10 @@ export function LineupsTab({
               }
               benchmarksContent={
                 formatRec && formatRec.candidates.length > 0 ? (
-                  <div className="space-y-2 text-[10px]">
+                  <div className="space-y-2 text-[11px]">
                     <table className="w-full tabular-nums text-slate-300">
                       <thead>
-                        <tr className="text-left text-slate-500">
+                        <tr className="text-left text-slate-400">
                           <th className="font-medium">Contest</th>
                           <th className="text-right font-medium">Top</th>
                           <th className="text-right font-medium">Reward</th>
@@ -2620,7 +2632,7 @@ export function LineupsTab({
                         {formatRec.candidates.slice(0, 5).map((c, i) => (
                           <tr
                             key={`${c.format}-${c.seasonScope}`}
-                            className={i === 0 ? "text-sky-200" : c.viable ? "" : "text-slate-500"}
+                            className={i === 0 ? "text-sky-200" : c.viable ? "" : "text-slate-400"}
                           >
                             <td className="truncate pr-1">{c.label}</td>
                             <td className="text-right">{c.topScore !== null ? c.topScore.toFixed(0) : "--"}</td>
@@ -2687,16 +2699,17 @@ export function LineupsTab({
             <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
 
           {/* Configurable N Teams Auto-Builder for Solo / Squad (16★ Common Set Rules) */}
-          <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-set-400/20 bg-[#111726] p-3">
+          <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-set-400/20 bg-card p-3">
             {/* Mode Switcher + Go */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-[#0b101b] p-0.5">
+              <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-inset p-0.5">
                 <button
                   type="button"
                   onClick={() => setSetBuildMode("solo")}
+                  aria-pressed={setBuildMode === "solo"}
                   className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                     setBuildMode === "solo"
-                      ? "bg-set-500/25 text-set-100 ring-1 ring-set-400/40"
+                      ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -2705,9 +2718,10 @@ export function LineupsTab({
                 <button
                   type="button"
                   onClick={() => setSetBuildMode("squad")}
+                  aria-pressed={setBuildMode === "squad"}
                   className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                     setBuildMode === "squad"
-                      ? "bg-set-500/25 text-set-100 ring-1 ring-set-400/40"
+                      ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -2717,16 +2731,17 @@ export function LineupsTab({
 
               <div className="flex items-center gap-1.5">
                 {setBuildMode === "solo" ? (
-                  <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/8 bg-[#0b101b] p-0.5 text-[10.5px]">
+                  <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/8 bg-inset p-0.5 text-[11px]">
                     <span className="px-1.5 text-slate-400">Teams:</span>
                     {([1, 2, 3, 4] as const).map((n) => (
                       <button
                         key={n}
                         type="button"
                         onClick={() => setSetTeamCount(Math.min(SET_SOLO_MAX_TEAMS, n))}
+                        aria-pressed={effectiveSetTeams === n}
                         className={`cursor-pointer rounded-lg px-2 py-0.5 font-semibold transition ${
                           effectiveSetTeams === n
-                            ? "bg-set-500/30 text-set-100"
+                            ? "bg-sky-500/20 text-sky-100"
                             : "text-slate-400 hover:text-slate-200"
                         }`}
                       >
@@ -2735,7 +2750,7 @@ export function LineupsTab({
                     ))}
                   </div>
                 ) : (
-                  <span className="rounded-xl border border-set-400/25 bg-set-500/10 px-2 py-1 text-[10px] font-semibold text-set-200">
+                  <span className="rounded-xl border border-set-400/25 bg-set-500/10 px-2 py-1 text-[11px] font-semibold text-set-200">
                     1 Team • Top 3 Squad Scores Count
                   </span>
                 )}
@@ -2747,14 +2762,14 @@ export function LineupsTab({
             </div>
 
             {/* Live Daily Slate Status Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#0b101b] px-2.5 py-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-inset px-2.5 py-1.5 text-[11px]">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-300">
                 <span className="font-semibold text-set-200">
                   {dailyPool?.window.games.length
                     ? `${dailyPool.window.rolledToNext ? "Next" : "Today's"} slate: ${dailyPool.window.games.length} NBA games (${dailyPool.window.teamSlugs.length} teams)`
                     : "Daily slate not loaded"}
                 </span>
-                <span className="text-slate-500">•</span>
+                <span className="text-slate-400">•</span>
                 <span className="text-slate-400">
                   {setAutoBuilt?.activePoolCount ?? 0} eligible Common cards
                 </span>
@@ -2763,7 +2778,7 @@ export function LineupsTab({
                 type="button"
                 disabled={dailyPoolLoading}
                 onClick={() => loadDailyPool(true)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-set-400/40 hover:text-set-200 disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-set-400/40 hover:text-set-200 disabled:opacity-50"
               >
                 <RefreshCw className={`h-2.5 w-2.5 ${dailyPoolLoading ? "animate-spin" : ""}`} />
                 {dailyPoolLoading ? "Syncing..." : "Refresh Slate"}
@@ -2777,7 +2792,7 @@ export function LineupsTab({
                   value={projectionSource}
                   onChange={(e) => onUpdateProjectionSource(e.target.value as ProjectionSource)}
                   aria-label="Set projection source"
-                  className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2 py-1.5 text-[10.5px] font-medium text-slate-100 focus:border-set-400 focus:outline-none"
+                  className="w-full rounded-xl border border-white/10 bg-inset px-2 py-1.5 text-[11px] font-medium text-slate-100 focus:border-sky-400"
                 >
                   <option value="pjampjam_ref">pjampjam Pro (Floor + Matchups)</option>
                   <option value="blended_smart">Smart Consensus (RW + L5 + L10)</option>
@@ -2786,7 +2801,7 @@ export function LineupsTab({
                   <option value="sorare_l5">Sorare L5 Recent Form</option>
                 </select>
               </div>
-              <div className="col-span-6 grid grid-cols-3 gap-0.5 rounded-xl border border-white/10 bg-[#0b101b] p-0.5 text-[10px]">
+              <div className="col-span-6 grid grid-cols-3 gap-0.5 rounded-xl border border-white/10 bg-inset p-0.5 text-[11px]">
                 {(
                   [
                     ["proj", "Max Proj"],
@@ -2798,9 +2813,10 @@ export function LineupsTab({
                     key={id}
                     type="button"
                     onClick={() => setSetStrategy(id)}
+                    aria-pressed={setStrategy === id}
                     className={`cursor-pointer rounded-lg py-1 font-semibold transition ${
                       setStrategy === id
-                        ? "bg-set-500/25 text-set-100"
+                        ? "bg-sky-500/20 text-sky-100"
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -2812,14 +2828,15 @@ export function LineupsTab({
 
             {/* Set Collection Filter (auto-shown when owning 2+ distinct Sets) */}
             {availableSets.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1 text-[11px]">
                 <span className="text-slate-400">Set:</span>
                 <button
                   type="button"
                   onClick={() => setSetSlugFilter("all")}
+                  aria-pressed={effectiveSetSlugFilter === "all"}
                   className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
                     effectiveSetSlugFilter === "all"
-                      ? "border-set-400/50 bg-set-500/20 text-set-100"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                       : "border-white/10 text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -2830,9 +2847,10 @@ export function LineupsTab({
                     key={s.slug}
                     type="button"
                     onClick={() => setSetSlugFilter(s.slug)}
+                    aria-pressed={effectiveSetSlugFilter === s.slug}
                     className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
                       effectiveSetSlugFilter === s.slug
-                        ? "border-set-400/50 bg-set-500/20 text-set-100"
+                        ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                         : "border-white/10 text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -2843,7 +2861,7 @@ export function LineupsTab({
             )}
 
             {/* Game Days (Solo only; Squad locks to 1 game day) & Solo Stage Target */}
-            <div className="space-y-1.5 rounded-xl border border-white/6 bg-[#0b101b]/70 p-2 text-[10px]">
+            <div className="space-y-1.5 rounded-xl border border-white/6 bg-inset/70 p-2 text-[11px]">
               {setBuildMode === "solo" ? (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-slate-400">Game days:</span>
@@ -2867,9 +2885,10 @@ export function LineupsTab({
                       type="button"
                       title={hint}
                       onClick={() => chooseSoloTiming(id)}
+                      aria-pressed={soloTiming === id}
                       className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
                         soloTiming === id
-                          ? "border-set-400/50 bg-set-500/20 text-set-100"
+                          ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                           : "border-white/10 text-slate-400 hover:text-slate-200"
                       }`}
                     >
@@ -2881,7 +2900,7 @@ export function LineupsTab({
                   )}
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5 text-[10px] text-sky-200">
+                <div className="flex items-center gap-1.5 text-[11px] text-sky-200">
                   <Lock className="h-3 w-3 text-sky-300" />
                   <span>Squad rule: locked to 1 game day (Today&apos;s NBA slate only)</span>
                 </div>
@@ -2895,9 +2914,10 @@ export function LineupsTab({
                       key={step}
                       type="button"
                       onClick={() => setSetStageTarget(step)}
+                      aria-pressed={setStageTarget === step}
                       className={`cursor-pointer rounded-md border px-1.5 py-0.5 font-semibold tabular-nums ${
                         setStageTarget === step
-                          ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                          ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                           : "border-white/10 text-slate-400 hover:text-slate-200"
                       }`}
                     >
@@ -2909,13 +2929,13 @@ export function LineupsTab({
             </div>
 
             {/* Toggles & Active Lock/Exclude Chips */}
-            <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
               <label className="inline-flex cursor-pointer items-center gap-1">
                 <input
                   type="checkbox"
                   checked={excludeOut}
                   onChange={(e) => setExcludeOut(e.target.checked)}
-                  className="accent-set-400"
+                  className="accent-sky-400"
                 />
                 Skip OUT
               </label>
@@ -2924,7 +2944,7 @@ export function LineupsTab({
                   type="checkbox"
                   checked={setSkipGtd}
                   onChange={(e) => setSetSkipGtd(e.target.checked)}
-                  className="accent-set-400"
+                  className="accent-sky-400"
                 />
                 Skip GTD
               </label>
@@ -2934,7 +2954,7 @@ export function LineupsTab({
                     type="checkbox"
                     checked={disjointLineups}
                     onChange={(e) => setDisjointLineups(e.target.checked)}
-                    className="accent-set-400"
+                    className="accent-sky-400"
                   />
                   Unique players across teams
                 </label>
@@ -2946,7 +2966,7 @@ export function LineupsTab({
                     setSetLockedSlugs([]);
                     setSetExcludedSlugs([]);
                   }}
-                  className="ml-auto cursor-pointer rounded-md border border-amber-400/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                  className="jam-btn-secondary ml-auto cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
                 >
                   Clear {setLockedSlugs.length}🔒 / {setExcludedSlugs.length}✕
                 </button>
@@ -2999,7 +3019,7 @@ export function LineupsTab({
             {setModeRebuildNotice && (
               <div
                 role="status"
-                className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[10.5px] font-semibold text-emerald-200"
+                className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[11px] font-semibold text-emerald-200"
               >
                 {setModeRebuildNotice}
               </div>
@@ -3007,8 +3027,8 @@ export function LineupsTab({
 
             {/* Saved Set Roster Presets */}
             {savedRosters.some((p) => /^Set\s/i.test(p.formatLabel)) && (
-              <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
-                <div className="flex items-center gap-1 text-[10px] font-semibold text-amber-200">
+              <div className="space-y-1 rounded-xl border border-white/8 bg-inset p-2">
+                <div className="flex items-center gap-1 text-[11px] font-semibold text-amber-200">
                   <Bookmark className="h-3 w-3" />
                   Saved Set Presets
                 </div>
@@ -3017,12 +3037,12 @@ export function LineupsTab({
                   .map((preset) => (
                     <div
                       key={preset.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#111726] px-2 py-1 text-[10px]"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-card px-2 py-1 text-[11px]"
                     >
                       <div className="min-w-0">
                         <span className="font-semibold text-slate-100">{preset.name}</span>{" "}
                         <span className="text-emerald-300">{preset.projectedTotal.toFixed(1)} pts</span>
-                        <div className="truncate text-[10px] text-slate-400">{preset.playerNames.join(", ")}</div>
+                        <div className="truncate text-[11px] text-slate-400">{preset.playerNames.join(", ")}</div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <button
@@ -3034,7 +3054,7 @@ export function LineupsTab({
                               preset.projectedTotal,
                             )
                           }
-                          className="cursor-pointer rounded-md border border-set-400/35 bg-set-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-set-200"
+                          className="jam-btn-secondary cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
                         >
                           Load
                         </button>
@@ -3103,22 +3123,22 @@ export function LineupsTab({
                   return (
                     <div
                       key={lu.rank}
-                      className="rounded-xl border border-white/10 bg-[#0b101b] p-2.5 shadow-sm"
+                      className="rounded-xl border border-white/10 bg-inset p-2.5 shadow-sm"
                     >
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-bold text-emerald-300">{label}</span>
-                          <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-200 tabular-nums">
+                          <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200 tabular-nums">
                             {team.projectedTotal.toFixed(1)} pts
                           </span>
                           <span
                             title={team.capSlackNote ?? undefined}
-                            className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums"
+                            className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200 tabular-nums"
                           >
                             {lu.capLimit ? `${lu.capUsed}/${lu.capLimit}★` : `${lu.totalStars}★`}
                           </span>
                           {team.avgBoostPct > 0 && (
-                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-set-200">
+                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-set-200">
                               +{team.avgBoostPct}% boost
                             </span>
                           )}
@@ -3138,7 +3158,7 @@ export function LineupsTab({
                                   createdAtMs: Date.now(),
                                 })
                               }
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
                               title="Save Set Solo roster preset"
                             >
                               <Bookmark className="h-2.5 w-2.5 text-amber-300" />
@@ -3177,7 +3197,7 @@ export function LineupsTab({
                                 })),
                               });
                             }}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
                             title="Copy or save a shareable 16:9 PNG lineup card"
                             aria-label="Share Set Solo lineup card PNG"
                           >
@@ -3218,7 +3238,7 @@ export function LineupsTab({
                                 })),
                               )
                             }
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                            className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                           >
                             <Send className="h-2.5 w-2.5" />
                             Apply
@@ -3268,8 +3288,8 @@ export function LineupsTab({
                       </div>
 
                       {/* 3-Column Stage Odds Strip (matches Pro visual hierarchy) */}
-                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+                        <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">Stage ≥{setStageTarget}</div>
                           <div
                             className={`font-bold ${
@@ -3283,7 +3303,7 @@ export function LineupsTab({
                             {activeStepOdd?.hitPct ?? 0}%
                           </div>
                         </div>
-                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                        <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">
                             {soloTiming !== "today_only"
                               ? `Finish Today (${team.todayPlayers}/5)`
@@ -3299,7 +3319,7 @@ export function LineupsTab({
                                 : `${team.p10Floor.toFixed(0)} pts`}
                           </div>
                         </div>
-                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                        <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">Range (p10-p90)</div>
                           <div className="font-bold text-slate-100 tabular-nums">
                             {team.p10Floor.toFixed(0)}-{team.p90Ceiling.toFixed(0)}
@@ -3308,11 +3328,11 @@ export function LineupsTab({
                       </div>
 
                       {/* Expandable Slot Breakdown + Lock / Exclude Controls */}
-                      <details className="mt-2 rounded-lg border border-white/6 bg-[#111726]/70">
-                        <summary className="cursor-pointer px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white">
+                      <details className="mt-2 rounded-lg border border-white/6 bg-card/70">
+                        <summary className="cursor-pointer px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white">
                           Slot breakdown, edition &amp; Lock / Exclude
                         </summary>
-                        <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[10px]">
+                        <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[11px]">
                           {unweightedSlots.map(({ sl, isToday, realScore, edition, avgMin }) => {
                             const slug = sl.evaluated.card.slug;
                             const locked = setLockedSlugs.includes(slug);
@@ -3327,31 +3347,31 @@ export function LineupsTab({
                                     <span className="truncate font-semibold text-slate-100">
                                       {sl.evaluated.card.playerName}
                                     </span>
-                                    <span className="text-[10px] font-semibold text-amber-300">
+                                    <span className="text-[11px] font-semibold text-amber-300">
                                       {sl.evaluated.card.starCost}★
                                     </span>
                                     {edition !== "standard" && (
                                       <span
-                                        className={`rounded px-1 text-[10px] font-bold uppercase ${setTierPillClass(edition)}`}
+                                        className={`rounded px-1 text-[11px] font-bold uppercase ${setTierPillClass(edition)}`}
                                       >
                                         {sl.evaluated.card.skinEdition?.variantName ?? edition}
                                       </span>
                                     )}
                                     {boostPct > 0 && (
-                                      <span className="text-[10px] font-semibold text-sky-300">+{boostPct}%</span>
+                                      <span className="text-[11px] font-semibold text-sky-300">+{boostPct}%</span>
                                     )}
                                     {soloTiming !== "today_only" && (
-                                      <span className="text-[10px] text-slate-400">
+                                      <span className="text-[11px] text-slate-400">
                                         {isToday ? "Today" : "Tomorrow"}
                                       </span>
                                     )}
                                     {sl.evaluated.staleZeroProjActiveForm && (
-                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200">
+                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[11px] font-semibold text-amber-200">
                                         RW 0 · Active L5?
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-[10px] text-slate-400">
+                                  <div className="text-[11px] text-slate-400">
                                     Proj {realScore.toFixed(1)} • L10 {sl.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
                                     {sl.evaluated.card.l5?.toFixed(1) ?? "-"}
                                     {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
@@ -3363,9 +3383,10 @@ export function LineupsTab({
                                     type="button"
                                     onClick={() => toggleSetLock(slug)}
                                     title={locked ? "Unlock card" : "Lock (must-start) in Set builder"}
+                                    aria-pressed={locked}
                                     className={`cursor-pointer rounded-md border p-1 ${
                                       locked
-                                        ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                                        ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                                         : "border-white/10 bg-white/5 text-slate-400 hover:text-amber-200"
                                     }`}
                                   >
@@ -3415,7 +3436,7 @@ export function LineupsTab({
                         });
                         if (omitted.length === 0) return null;
                         return (
-                          <details className="mt-1.5 rounded-lg border border-white/6 bg-[#111726]/70 text-[10px]">
+                          <details className="mt-1.5 rounded-lg border border-white/6 bg-card/70 text-[11px]">
                             <summary className="cursor-pointer px-2 py-1 font-semibold text-slate-300 hover:text-white">
                               Why weren&apos;t other players picked? ({omitted.length})
                             </summary>
@@ -3424,9 +3445,9 @@ export function LineupsTab({
                                 <div key={o.playerSlug} className="flex items-center justify-between gap-2">
                                   <span className="truncate font-medium text-slate-200">
                                     {o.playerName}{" "}
-                                    <span className="text-[10px] text-amber-300">{o.starCost}★</span>
+                                    <span className="text-[11px] text-amber-300">{o.starCost}★</span>
                                   </span>
-                                  <span className="shrink-0 text-[10px] text-slate-400">{o.reason}</span>
+                                  <span className="shrink-0 text-[11px] text-slate-400">{o.reason}</span>
                                 </div>
                               ))}
                             </div>
@@ -3455,22 +3476,22 @@ export function LineupsTab({
                   return (
                     <div
                       key={team.rank}
-                      className="rounded-xl border border-white/10 bg-[#0b101b] p-2.5 shadow-sm"
+                      className="rounded-xl border border-white/10 bg-inset p-2.5 shadow-sm"
                     >
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-bold text-emerald-300">{squadLabel}</span>
-                          <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-200 tabular-nums">
+                          <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200 tabular-nums">
                             {squadTeam.projectedTotal.toFixed(1)} pts
                           </span>
                           <span
                             title={squadTeam.capSlackNote ?? undefined}
-                            className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 tabular-nums"
+                            className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200 tabular-nums"
                           >
                             {team.capLimit ? `${team.capUsed}/${team.capLimit}★` : `${team.totalStars}★`}
                           </span>
                           {squadTeam.avgBoostPct > 0 && (
-                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-set-200">
+                            <span className="rounded-md border border-set-400/30 bg-set-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-set-200">
                               +{squadTeam.avgBoostPct}% boost
                             </span>
                           )}
@@ -3490,7 +3511,7 @@ export function LineupsTab({
                                   createdAtMs: Date.now(),
                                 })
                               }
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
                               title="Save Set Squad roster preset"
                             >
                               <Bookmark className="h-2.5 w-2.5 text-amber-300" />
@@ -3529,7 +3550,7 @@ export function LineupsTab({
                                 ],
                               });
                             }}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
                             title="Copy or save a shareable 16:9 PNG lineup card"
                             aria-label="Share Set Squad lineup card PNG"
                           >
@@ -3570,7 +3591,7 @@ export function LineupsTab({
                                 })),
                               )
                             }
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                            className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                           >
                             <Send className="h-2.5 w-2.5" />
                             Apply
@@ -3615,26 +3636,26 @@ export function LineupsTab({
                         />
                       </div>
 
-                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+                        <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">Floor (p10)</div>
                           <div className="font-bold text-slate-100">{squadTeam.p10Floor.toFixed(0)} pts</div>
                         </div>
-                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                        <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">195+ Pace</div>
                           <div className="font-bold text-emerald-300">{bench195?.hitPct ?? 0}%</div>
                         </div>
-                        <div className="rounded-lg border border-white/6 bg-[#111726] px-1.5 py-1">
+                        <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">Ceiling (p90)</div>
                           <div className="font-bold text-sky-300">{squadTeam.p90Ceiling.toFixed(0)} pts</div>
                         </div>
                       </div>
 
-                      <details className="mt-2 rounded-lg border border-white/6 bg-[#111726]/70">
-                        <summary className="cursor-pointer px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white">
+                      <details className="mt-2 rounded-lg border border-white/6 bg-card/70">
+                        <summary className="cursor-pointer px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white">
                           Slot breakdown, edition &amp; Lock / Exclude
                         </summary>
-                        <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[10px]">
+                        <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[11px]">
                           {team.slots.map((s) => {
                             const slug = s.evaluated.card.slug;
                             const locked = setLockedSlugs.includes(slug);
@@ -3653,26 +3674,26 @@ export function LineupsTab({
                                     <span className="truncate font-semibold text-slate-100">
                                       {s.evaluated.card.playerName}
                                     </span>
-                                    <span className="text-[10px] font-semibold text-amber-300">
+                                    <span className="text-[11px] font-semibold text-amber-300">
                                       {s.evaluated.card.starCost}★
                                     </span>
                                     {edition !== "standard" && (
                                       <span
-                                        className={`rounded px-1 text-[10px] font-bold uppercase ${setTierPillClass(edition)}`}
+                                        className={`rounded px-1 text-[11px] font-bold uppercase ${setTierPillClass(edition)}`}
                                       >
                                         {s.evaluated.card.skinEdition?.variantName ?? edition}
                                       </span>
                                     )}
                                     {boostPct > 0 && (
-                                      <span className="text-[10px] font-semibold text-sky-300">+{boostPct}%</span>
+                                      <span className="text-[11px] font-semibold text-sky-300">+{boostPct}%</span>
                                     )}
                                     {s.evaluated.staleZeroProjActiveForm && (
-                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200">
+                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1 text-[11px] font-semibold text-amber-200">
                                         RW 0 · Active L5?
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-[10px] text-slate-400">
+                                  <div className="text-[11px] text-slate-400">
                                     Proj {s.slotScore.toFixed(1)} • L10 {s.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
                                     {s.evaluated.card.l5?.toFixed(1) ?? "-"}
                                     {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
@@ -3684,9 +3705,10 @@ export function LineupsTab({
                                     type="button"
                                     onClick={() => toggleSetLock(slug)}
                                     title={locked ? "Unlock card" : "Lock (must-start)"}
+                                    aria-pressed={locked}
                                     className={`cursor-pointer rounded-md border p-1 ${
                                       locked
-                                        ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                                        ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                                         : "border-white/10 bg-white/5 text-slate-400 hover:text-amber-200"
                                     }`}
                                   >
@@ -3734,7 +3756,7 @@ export function LineupsTab({
                         });
                         if (omitted.length === 0) return null;
                         return (
-                          <details className="mt-1.5 rounded-lg border border-white/6 bg-[#111726]/70 text-[10px]">
+                          <details className="mt-1.5 rounded-lg border border-white/6 bg-card/70 text-[11px]">
                             <summary className="cursor-pointer px-2 py-1 font-semibold text-slate-300 hover:text-white">
                               Why weren&apos;t other players picked? ({omitted.length})
                             </summary>
@@ -3743,9 +3765,9 @@ export function LineupsTab({
                                 <div key={o.playerSlug} className="flex items-center justify-between gap-2">
                                   <span className="truncate font-medium text-slate-200">
                                     {o.playerName}{" "}
-                                    <span className="text-[10px] text-amber-300">{o.starCost}★</span>
+                                    <span className="text-[11px] text-amber-300">{o.starCost}★</span>
                                   </span>
-                                  <span className="shrink-0 text-[10px] text-slate-400">{o.reason}</span>
+                                  <span className="shrink-0 text-[11px] text-slate-400">{o.reason}</span>
                                 </div>
                               ))}
                             </div>
@@ -3771,16 +3793,16 @@ export function LineupsTab({
               <div id="sec-set-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} onRefreshPool={() => loadDailyPool(true)} missions={["set_daily"]} /></div>
 
               {/* Set Quests & Arcade Guide */}
-              <details id="sec-set-guide" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
+              <details id="sec-set-guide" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
             <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
                 <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-set-400" />
                 <Sparkles className="h-3.5 w-3.5 text-set-400" />
                 Set Daily Quests, Solo &amp; Squad Rules Guide
               </span>
-              <span className="text-[10px] text-slate-400">Common 16★</span>
+              <span className="text-[11px] text-slate-400">Common 16★</span>
             </summary>
-            <div className="space-y-1.5 border-t border-white/8 bg-[#0b101b] p-3 text-[10px] text-slate-300">
+            <div className="space-y-1.5 border-t border-white/8 bg-inset p-3 text-[11px] text-slate-300">
               <div>
                 <strong className="text-emerald-300">1. Daily Reset (07:00 UTC):</strong>{" "}
                 Claim Free Daily Pack, play Daily Picker, and submit Solo/Squad teams on today&apos;s NBA slate before tip-off.
@@ -3820,7 +3842,7 @@ export function LineupsTab({
                 : "hidden"
             }
           >
-          <div id="sec-builder" className="space-y-2 rounded-2xl border border-white/8 bg-[#111726] p-3">
+          <div id="sec-builder" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
         <div className="grid grid-cols-3 gap-1 sm:grid-cols-5">
           {FORMAT_OPTIONS.map((opt) => {
             const active = format === opt.id;
@@ -3829,23 +3851,24 @@ export function LineupsTab({
                 key={opt.id}
                 type="button"
                 onClick={() => setFormat(opt.id)}
+                aria-pressed={active}
                 className={`cursor-pointer rounded-xl border px-1.5 py-1.5 text-center transition ${
                   active
-                    ? "border-sky-400/50 bg-sky-500/15 text-sky-100"
-                    : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
                 }`}
               >
-                <div className="text-[10px] font-semibold leading-tight">
+                <div className="text-[11px] font-semibold leading-tight">
                   {opt.label}
                 </div>
-                <div className="text-[10px] opacity-80">{opt.sub}</div>
+                <div className="text-[11px] opacity-80">{opt.sub}</div>
               </button>
             );
           })}
         </div>
 
         {/* Arena Sub-Room Age Eligibility Filter */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-[#0b101b] px-2 py-1 text-[10px]">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px]">
           <span className="font-medium text-slate-400">Arena Sub-Room:</span>
           <div className="flex items-center gap-1">
             {(
@@ -3859,9 +3882,10 @@ export function LineupsTab({
                 key={opt.id}
                 type="button"
                 onClick={() => setAgeFilter(opt.id)}
+                aria-pressed={ageFilter === opt.id}
                 className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition ${
                   ageFilter === opt.id
-                    ? "bg-sky-500/25 text-sky-200"
+                    ? "bg-sky-500/20 text-sky-100"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
@@ -3878,7 +3902,7 @@ export function LineupsTab({
               onChange={(e) =>
                 onUpdateProjectionSource(e.target.value as ProjectionSource)
               }
-              className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2.5 py-1.5 text-[11px] font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-100 focus:border-sky-400"
               aria-label="Projection source"
             >
               {SOURCE_OPTIONS.map((src) => (
@@ -3900,7 +3924,7 @@ export function LineupsTab({
                   setRarityEligibilityMode("lobby_rules");
                 }
               }}
-              className="w-full rounded-xl border border-white/10 bg-[#0b101b] px-2 py-1.5 text-[11px] font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-inset px-2 py-1.5 text-[11px] font-medium text-slate-100 focus:border-sky-400"
               aria-label="Gallery rarity scope"
             >
               <option value="ALL">All Rarities</option>
@@ -3917,8 +3941,8 @@ export function LineupsTab({
           const ownedUniqueCount =
             gallery?.cards.filter((c) => !c.sealed && c.rarity === "unique").length ?? 0;
           return (
-            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-[#0b101b] px-2 py-1 text-[10px]">
-              <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-[#111726] p-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px]">
+              <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-card p-0.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -3926,9 +3950,10 @@ export function LineupsTab({
                     setRarityEligibilityMode("lobby_rules");
                   }}
                   title="Use Sorare's live lobby rarity rules (e.g. Super Rare allows Unique cards; Limited/Rare/Unique stay 5/5 exclusive)"
+                  aria-pressed={rarityEligibilityMode === "lobby_rules"}
                   className={`rounded px-1.5 py-0.5 font-semibold transition ${
                     rarityEligibilityMode === "lobby_rules"
-                      ? "bg-sky-500/20 text-sky-200"
+                      ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -3941,9 +3966,10 @@ export function LineupsTab({
                     setRarityEligibilityMode("exclusive");
                   }}
                   title="Strictly use cards matching only the selected rarity"
+                  aria-pressed={rarityEligibilityMode === "exclusive"}
                   className={`rounded px-1.5 py-0.5 font-semibold transition ${
                     rarityEligibilityMode === "exclusive"
-                      ? "bg-amber-500/20 text-amber-200"
+                      ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -3953,16 +3979,17 @@ export function LineupsTab({
                   type="button"
                   onClick={() => setRarityEligibilityMode("all_pro")}
                   title="Sandbox planning across all owned Pro rarities combined"
+                  aria-pressed={rarityEligibilityMode === "all_pro"}
                   className={`rounded px-1.5 py-0.5 font-semibold transition ${
                     rarityEligibilityMode === "all_pro"
-                      ? "bg-violet-500/20 text-violet-200"
+                      ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   All Pro Mix
                 </button>
               </div>
-              <span className="truncate text-[10px] text-slate-400">
+              <span className="truncate text-[11px] text-slate-400">
                 {rarityEligibilityMode === "all_pro" || rarityScope === "ALL"
                   ? "Sandbox mix: all Pro rarities combined"
                   : rarityEligibilityMode === "exclusive"
@@ -3973,13 +4000,14 @@ export function LineupsTab({
           );
         })()}
 
-        <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-[#0b101b] p-0.5 text-[10px]">
+        <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-inset p-0.5 text-[11px]">
           <button
             type="button"
             onClick={() => setSeasonRule("4_in_1_classic")}
+            aria-pressed={seasonRule === "4_in_1_classic"}
             className={`rounded-lg px-2 py-1 font-semibold transition ${
               seasonRule === "4_in_1_classic"
-                ? "bg-sky-500/15 text-sky-100"
+                ? "bg-sky-500/20 text-sky-100"
                 : "text-slate-400 hover:text-slate-200"
             }`}
             title="Allows 1 Out-of-Season Classic card alongside 4 In-Season (26-27) cards"
@@ -3989,9 +4017,10 @@ export function LineupsTab({
           <button
             type="button"
             onClick={() => setSeasonRule("5_in_season")}
+            aria-pressed={seasonRule === "5_in_season"}
             className={`rounded-lg px-2 py-1 font-semibold transition ${
               seasonRule === "5_in_season"
-                ? "bg-sky-500/20 text-sky-200"
+                ? "bg-sky-500/20 text-sky-100"
                 : "text-slate-400 hover:text-slate-200"
             }`}
             title={`Strictly 5/5 current ${activeSeasonLabel()} In-Season cards`}
@@ -4001,9 +4030,10 @@ export function LineupsTab({
           <button
             type="button"
             onClick={() => setSeasonRule("any_season")}
+            aria-pressed={seasonRule === "any_season"}
             className={`rounded-lg px-2 py-1 font-semibold transition ${
               seasonRule === "any_season"
-                ? "bg-violet-500/20 text-violet-200"
+                ? "bg-sky-500/20 text-sky-100"
                 : "text-slate-400 hover:text-slate-200"
             }`}
             title="No In-Season minimum (unlimited Classic prior-season cards)"
@@ -4017,10 +4047,11 @@ export function LineupsTab({
             <button
               type="button"
               onClick={() => setExcludeOut((v) => !v)}
+              aria-pressed={excludeOut}
               className={`rounded-lg border px-2 py-0.5 transition ${
                 excludeOut
-                  ? "border-rose-400/40 bg-rose-500/15 text-rose-200"
-                  : "border-white/8 bg-[#0b101b] text-slate-400"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-400"
               }`}
             >
               Hide OUT
@@ -4028,10 +4059,11 @@ export function LineupsTab({
             <button
               type="button"
               onClick={() => setExcludeQuestionable((v) => !v)}
+              aria-pressed={excludeQuestionable}
               className={`rounded-lg border px-2 py-0.5 transition ${
                 excludeQuestionable
-                  ? "border-sky-400/50 bg-sky-500/15 text-sky-100"
-                  : "border-white/8 bg-[#0b101b] text-slate-400"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-400"
               }`}
             >
               Hide GTD
@@ -4039,10 +4071,11 @@ export function LineupsTab({
             <button
               type="button"
               onClick={() => setDisjointLineups((v) => !v)}
+              aria-pressed={disjointLineups}
               className={`rounded-lg border px-2 py-0.5 transition ${
                 disjointLineups
-                  ? "border-sky-400/50 bg-sky-500/15 text-sky-100"
-                  : "border-white/8 bg-[#0b101b] text-slate-400"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-400"
               }`}
               title="Prevent reusing the same card across Lineup #1, #2, #3"
             >
@@ -4052,10 +4085,11 @@ export function LineupsTab({
               <button
                 type="button"
                 onClick={() => setExcludeSubmittedCards((v) => !v)}
+                aria-pressed={excludeSubmittedCards}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
                   excludeSubmittedCards
-                    ? "border-violet-400/45 bg-violet-500/15 text-violet-200"
-                    : "border-white/8 bg-[#0b101b] text-slate-400"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/8 bg-inset text-slate-400"
                 }`}
                 title="Exclude cards already locked inside open Sorare Pro lineups"
               >
@@ -4067,7 +4101,7 @@ export function LineupsTab({
               <button
                 type="button"
                 onClick={() => setLockedCardSlugs([])}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-sky-200 hover:bg-sky-500/25"
+                className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-0.5"
                 title="Clear all manually locked (must-start) cards"
               >
                 <Lock className="h-2.5 w-2.5" />
@@ -4088,7 +4122,7 @@ export function LineupsTab({
           <button
             type="button"
             onClick={() => setShowCustomEditor((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-0.5 text-[10px] text-slate-300 hover:border-amber-400/40"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-inset px-2 py-0.5 text-[11px] text-slate-300 hover:border-amber-400/40"
           >
             <FileSpreadsheet className="h-3 w-3 text-amber-400" />
             Import CSV
@@ -4096,8 +4130,8 @@ export function LineupsTab({
         </div>
 
         {showCustomEditor && (
-          <div className="rounded-xl border border-white/10 bg-[#0b101b] p-2.5 text-xs">
-            <div className="mb-1 text-[10px] text-slate-400">
+          <div className="rounded-xl border border-white/10 bg-inset p-2.5 text-xs">
+            <div className="mb-1 text-[11px] text-slate-400">
               Paste external projections (<code>Player Name, Score</code> per
               line from RotoWire / Hashtag Basketball / SorareNBAJet):
             </div>
@@ -4107,7 +4141,7 @@ export function LineupsTab({
               aria-label="Custom external player projections CSV"
               onChange={(e) => setCustomDraft(e.target.value)}
               placeholder={"Victor Wembanyama, 64.5\nLuka Doncic, 68.0"}
-              className="w-full rounded-lg border border-white/10 bg-[#141c2f] p-2 font-mono text-[11px] text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-lg border border-white/10 bg-raised p-2 font-mono text-[11px] text-slate-100 placeholder-slate-400 focus:border-sky-400"
             />
             <div className="mt-1.5 flex justify-end gap-2">
               <button
@@ -4124,7 +4158,7 @@ export function LineupsTab({
                   onUpdateProjectionSource("custom_csv");
                   setShowCustomEditor(false);
                 }}
-                className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-300"
+                className="jam-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold"
               >
                 Apply External Projections
               </button>
@@ -4165,7 +4199,7 @@ export function LineupsTab({
           {isRebuildingPro ? "Rebuilding..." : "Auto-Build Best Pro Lineups"}
         </button>
         {rebuildNotice && (
-          <div className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[10.5px] font-semibold text-emerald-200">
+          <div className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[11px] font-semibold text-emerald-200">
             {rebuildNotice}
           </div>
         )}
@@ -4189,7 +4223,7 @@ export function LineupsTab({
         className={`space-y-3 transition-opacity ${isSyncing || isRebuildingPro ? "opacity-75" : ""}`}
       >
       {built && built.lineups.length > 0 && (
-        <div className="px-1 text-[10px] text-slate-400">
+        <div className="px-1 text-[11px] text-slate-400">
           <div className="flex flex-wrap items-center gap-1">
             <span>
               Showing {shownLineups.length} / {entryLimit} lineups (up to {entryLimit} entries for this
@@ -4207,9 +4241,10 @@ export function LineupsTab({
                 type="button"
                 title={o.hint}
                 onClick={() => setLineupStrategy(o.id)}
-                className={`rounded-lg border px-1.5 py-0.5 text-[10px] font-semibold ${
+                aria-pressed={lineupStrategy === o.id}
+                className={`rounded-lg border px-1.5 py-0.5 text-[11px] font-semibold ${
                   lineupStrategy === o.id
-                    ? "border-sky-300/60 bg-sky-500/20 text-sky-100"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                     : "border-white/10 text-slate-400 hover:text-slate-200"
                 }`}
               >
@@ -4221,14 +4256,14 @@ export function LineupsTab({
       )}
       {arenaMode === "pro" && gallery && (
         <details
-          className="rounded-xl border border-white/8 bg-[#111726] px-3 py-2 text-[11px]"
+          className="rounded-xl border border-white/8 bg-card px-3 py-2 text-[11px]"
           onToggle={(e) => setFocusOpen((e.currentTarget as HTMLDetailsElement).open)}
         >
           <summary className="cursor-pointer font-semibold text-slate-200">
             Focus strength grade ({FORMAT_OPTIONS.find((f) => f.id === format)?.label ?? format})
           </summary>
           {focusAnalysis && (
-            <div className="mt-1.5 space-y-1 text-[10px] text-slate-300">
+            <div className="mt-1.5 space-y-1 text-[11px] text-slate-300">
               <div className="flex items-center gap-2">
                 <span className="rounded-md border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-sm font-bold text-sky-100">
                   {focusAnalysis.grade}
@@ -4263,7 +4298,7 @@ export function LineupsTab({
         </details>
       )}
       {built && built.lineups.length === 0 ? (
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-4 text-center text-xs text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-4 text-center text-xs text-slate-400">
           {lockedCardSlugs.length > 0 ? (
             <div className="space-y-2">
               <div>
@@ -4273,7 +4308,7 @@ export function LineupsTab({
               <button
                 type="button"
                 onClick={() => setLockedCardSlugs([])}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
               >
                 <Lock className="h-3 w-3" />
                 Clear {lockedCardSlugs.length} locked card{lockedCardSlugs.length > 1 ? "s" : ""}
@@ -4297,12 +4332,12 @@ export function LineupsTab({
           return (
             <div
               key={lineup.rank}
-              className="rounded-2xl border border-white/8 bg-[#111726] p-3"
+              className="rounded-2xl border border-white/8 bg-card p-3"
             >
               <div className="mb-2 flex items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                    <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
                       #{shownIdx + 1}
                     </span>
                     <span className="text-sm font-bold text-slate-100">
@@ -4315,7 +4350,7 @@ export function LineupsTab({
                       </span>
                     </span>
                   </div>
-                  <div className="mt-0.5 text-[10px] text-slate-400">
+                  <div className="mt-0.5 text-[11px] text-slate-400">
                     {lineup.format === "daily_120_mvp"
                       ? `Cap: ${lineup.capUsed}/120 + MVP`
                       : lineup.capLimit
@@ -4333,7 +4368,7 @@ export function LineupsTab({
                       setCopiedRank(lineup.rank);
                       window.setTimeout(() => setCopiedRank(null), 1500);
                     }}
-                    className="rounded-lg border border-white/10 bg-[#0b101b] p-1.5 text-slate-300 hover:border-amber-400/40"
+                    className="rounded-lg border border-white/10 bg-inset p-1.5 text-slate-300 hover:border-amber-400/40"
                     title="Copy 5 players"
                     aria-label="Copy 5 players"
                   >
@@ -4406,7 +4441,7 @@ export function LineupsTab({
                         ],
                       });
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-1 text-[10px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-inset px-1.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
                     title="Copy or save a shareable 16:9 PNG lineup card"
                     aria-label="Share lineup card PNG"
                   >
@@ -4436,7 +4471,7 @@ export function LineupsTab({
                           createdAtMs: Date.now(),
                         });
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-1 text-[10px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-inset px-1.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
                       title="Save this 5-card lineup as a reusable roster preset"
                       aria-label={`Save roster preset ${fmtLabel} #${lineup.rank}`}
                     >
@@ -4469,7 +4504,7 @@ export function LineupsTab({
                         })),
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                    className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold"
                     title="Launch Assisted / Semi-Auto Lineup Helper on sorare.com"
                   >
                     <Send className="h-3 w-3" />
@@ -4550,8 +4585,8 @@ export function LineupsTab({
                 );
                 return (
                   <>
-                    <div className="mb-1.5 grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                      <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
+                    <div className="mb-1.5 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+                      <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
                         <div className="truncate text-slate-400">
                           {lineup.odds.paidLabel ?? "Essence"} (≥{lineup.odds.essenceTarget})
                         </div>
@@ -4559,7 +4594,7 @@ export function LineupsTab({
                           {lineup.odds.essencePct}%
                         </div>
                       </div>
-                      <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
+                      <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
                         <div className="truncate text-slate-400">
                           {lineup.odds.tierLabel ?? "Tier 1"} (≥{lineup.odds.tier1Target})
                         </div>
@@ -4567,7 +4602,7 @@ export function LineupsTab({
                           {lineup.odds.tier1Pct}%
                         </div>
                       </div>
-                      <div className="rounded-lg border border-white/6 bg-[#0b101b] px-1 py-1">
+                      <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
                         <div className="truncate text-slate-400">
                           {lineup.odds.estRank && lineup.odds.totalEntries
                             ? `Est. Rank (${lineup.odds.benchmarkFixture ?? "Last GW"})`
@@ -4581,7 +4616,7 @@ export function LineupsTab({
                       </div>
                     </div>
                     <div
-                      className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg border border-indigo-400/20 bg-indigo-500/8 px-2 py-1 text-[10px] text-slate-300"
+                      className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg border border-indigo-400/20 bg-indigo-500/8 px-2 py-1 text-[11px] text-slate-300"
                       title="Reference only (does not alter lineup ranking): 2,000-sample Peak-Game Monte Carlo simulating best-of-N NBA games with log-normal upside skew and teammate correlation"
                     >
                       <span className="font-semibold text-indigo-200">
@@ -4656,7 +4691,7 @@ export function LineupsTab({
                       pictureUrl={c.pictureUrl}
                       leftBadge={
                         <span
-                          className={`inline-flex w-9 items-center justify-center gap-0.5 rounded-md border py-0.5 text-[10px] font-bold ${slotBadgeClass(slot.slotLabel)}`}
+                          className={`inline-flex w-9 items-center justify-center gap-0.5 rounded-md border py-0.5 text-[11px] font-bold ${slotBadgeClass(slot.slotLabel)}`}
                         >
                           {slot.isCaptainOrMvp && (
                             <Crown className="h-2.5 w-2.5" />
@@ -4669,7 +4704,7 @@ export function LineupsTab({
                           {(effectiveRarityFilter === "ALL" || c.rarity !== effectiveLobbyRarity) &&
                             c.rarity !== "common" && (
                               <span
-                                className={`shrink-0 rounded border px-1 text-[10px] font-bold uppercase ${
+                                className={`shrink-0 rounded border px-1 text-[11px] font-bold uppercase ${
                                   c.rarity === "unique"
                                     ? "border-violet-400/45 bg-violet-500/20 text-violet-200"
                                     : c.rarity === "super_rare"
@@ -4684,7 +4719,7 @@ export function LineupsTab({
                               </span>
                             )}
                           {isLockedCard && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-400/45 bg-sky-500/20 px-1 text-[10px] font-semibold text-sky-200">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-400/45 bg-sky-500/20 px-1 text-[11px] font-semibold text-sky-200">
                               <Lock className="h-2 w-2" />
                               Locked
                             </span>
@@ -4693,8 +4728,8 @@ export function LineupsTab({
                             <span
                               className={
                                 avgMinutes < 20
-                                  ? "shrink-0 rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200"
-                                  : "shrink-0 rounded border border-white/10 bg-white/5 px-1 text-[10px] font-medium text-slate-300"
+                                  ? "shrink-0 rounded border border-amber-400/35 bg-amber-500/15 px-1 text-[11px] font-semibold text-amber-200"
+                                  : "shrink-0 rounded border border-white/10 bg-white/5 px-1 text-[11px] font-medium text-slate-300"
                               }
                               title={
                                 avgMinutes < 20
@@ -4707,7 +4742,7 @@ export function LineupsTab({
                           )}
                           {inj && (
                             <span
-                              className={`shrink-0 rounded border px-1 text-[10px] font-semibold ${inj.cls}`}
+                              className={`shrink-0 rounded border px-1 text-[11px] font-semibold ${inj.cls}`}
                             >
                               {inj.label}
                             </span>
@@ -4716,8 +4751,8 @@ export function LineupsTab({
                             <span
                               className={
                                 ev.staleZeroProjActiveForm
-                                  ? "shrink-0 rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-200"
-                                  : "shrink-0 rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[10px] font-semibold text-rose-200"
+                                  ? "shrink-0 rounded border border-amber-400/45 bg-amber-500/15 px-1 text-[11px] font-semibold text-amber-200"
+                                  : "shrink-0 rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[11px] font-semibold text-rose-200"
                               }
                               title={
                                 ev.staleZeroProjActiveForm
@@ -4734,26 +4769,26 @@ export function LineupsTab({
                             ev.starSurplus >= 4 &&
                             ev.effectiveScore >= 18 && (
                               <span
-                                className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-semibold text-sky-200"
+                                className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-200"
                                 title="High value-per-star starter (+star surplus): frees star cap in Main lineups so you can pair higher-star anchors."
                               >
                                 Cap-Saver
                               </span>
                             )}
                           {isOnFire && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200">
                               <Flame className="h-2.5 w-2.5" />
                               +{formDelta}
                             </span>
                           )}
                           {isCold && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-rose-400/35 bg-rose-500/15 px-1 text-[10px] font-semibold text-rose-200">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-rose-400/35 bg-rose-500/15 px-1 text-[11px] font-semibold text-rose-200">
                               <Snowflake className="h-2.5 w-2.5" />
                               {formDelta}
                             </span>
                           )}
                           {!inj && usageBoost && (
-                            <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-300">
+                            <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-semibold text-emerald-300">
                               {usageBoost}
                             </span>
                           )}
@@ -4810,10 +4845,11 @@ export function LineupsTab({
                         <button
                           type="button"
                           onClick={() => toggleCompareCard(c.slug)}
+                          aria-pressed={compareSlugs.includes(c.slug)}
                           className={`rounded-lg border p-1 transition ${
                             compareSlugs.includes(c.slug)
-                              ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
-                              : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
+                              ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                              : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
                           }`}
                           title="Pin card to Head-to-Head Compare"
                           aria-label={`Compare ${c.playerName}`}
@@ -4853,7 +4889,8 @@ export function LineupsTab({
                                 type="button"
                                 onClick={() => toggleLockCard(c.slug, c.playerSlug)}
                                 disabled={!isLockedCard && lockedCardSlugs.length >= 5}
-                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition disabled:opacity-40 ${
+                                aria-pressed={isLockedCard}
+                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-40 ${
                                   isLockedCard
                                     ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
                                     : "border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
@@ -4877,7 +4914,7 @@ export function LineupsTab({
                                       : [...prev, c.slug],
                                   );
                                 }}
-                                className="rounded border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                                className="rounded border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
                               >
                                 Skip Card
                               </button>
@@ -4920,7 +4957,7 @@ export function LineupsTab({
                 });
                 if (omitted.length === 0) return null;
                 return (
-                  <details className="mt-2 rounded-lg border border-white/6 bg-[#0b101b] text-[10px]">
+                  <details className="mt-2 rounded-lg border border-white/6 bg-inset text-[11px]">
                     <summary className="cursor-pointer px-2.5 py-1.5 font-semibold text-slate-300 hover:text-white">
                       Why weren&apos;t other players picked? ({omitted.length})
                     </summary>
@@ -4929,9 +4966,9 @@ export function LineupsTab({
                         <div key={o.playerSlug} className="flex items-center justify-between gap-2">
                           <span className="truncate font-medium text-slate-200">
                             {o.playerName}{" "}
-                            <span className="text-[10px] text-amber-300">{o.starCost}★</span>
+                            <span className="text-[11px] text-amber-300">{o.starCost}★</span>
                           </span>
-                          <span className="shrink-0 text-[10px] text-slate-400">{o.reason}</span>
+                          <span className="shrink-0 text-[11px] text-slate-400">{o.reason}</span>
                         </div>
                       ))}
                     </div>
@@ -4967,7 +5004,7 @@ export function LineupsTab({
       {/* Dual Lineup Market Buy Advisor (Out-of-Season 1-Slot Classic vs. In-Season) */}
       <details id="sec-market"
         open={Boolean(dualBuyAdvisor)}
-        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
       >
         <summary className="flex w-full items-center justify-between px-3 py-2.5 text-left text-xs hover:bg-white/[0.03]">
           <span className="inline-flex items-center gap-1.5 font-semibold text-sky-200">
@@ -4975,16 +5012,16 @@ export function LineupsTab({
             <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
             Lineup Buy Advisor (1 Classic vs. In-Season)
           </span>
-          <span className="text-[10px] text-slate-400">
+          <span className="text-[11px] text-slate-400">
             {dualBuyAdvisor
               ? `${dualBuyAdvisor.classicSlotBuys.length} Classic • ${dualBuyAdvisor.inSeasonSlotBuys.length} In-S`
               : "Scan market"}
           </span>
         </summary>
 
-        <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
+        <div className="space-y-2.5 border-t border-white/8 bg-inset p-3 text-[11px]">
           {activeBuyTarget && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#111726] px-2.5 py-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-card px-2.5 py-1.5 text-[11px]">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <span className="shrink-0 font-semibold text-slate-400">Target:</span>
                 {buyAdvisorTargets.length > 1 ? (
@@ -4992,7 +5029,7 @@ export function LineupsTab({
                     value={activeBuyTarget.id}
                     onChange={(e) => setSelectedBuyTargetId(e.target.value)}
                     aria-label="Lineup target for Buy Advisor"
-                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-0.5 text-[10px] font-semibold text-sky-200 focus:border-sky-400/50 focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-inset px-2 py-0.5 text-[11px] font-semibold text-sky-200 focus:border-sky-400"
                   >
                     {buyAdvisorTargets.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -5016,7 +5053,7 @@ export function LineupsTab({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
@@ -5029,10 +5066,11 @@ export function LineupsTab({
                   key={m.id}
                   type="button"
                   onClick={() => setBuyRankMode(m.id)}
+                  aria-pressed={buyRankMode === m.id}
                   className={`rounded-lg border px-2 py-1 font-semibold transition ${
                     buyRankMode === m.id
-                      ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
-                      : "border-white/8 bg-[#111726] text-slate-300 hover:border-white/25"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                      : "border-white/8 bg-card text-slate-300 hover:border-white/25"
                   }`}
                 >
                   {m.label}
@@ -5049,14 +5087,14 @@ export function LineupsTab({
                 onChange={(e) => setBuyMaxPriceEuros(e.target.value)}
                 placeholder="Max €"
                 aria-label="Maximum buy advisor price"
-                className="w-16 rounded-lg border border-white/10 bg-[#111726] px-2 py-1 text-right text-[10px] font-semibold text-amber-300 placeholder-slate-500 focus:outline-none"
+                className="w-16 rounded-lg border border-white/10 bg-card px-2 py-1 text-right text-[11px] font-semibold text-amber-300 placeholder-slate-400"
               />
               {onScanMarketForBudget && (
                 <button
                   type="button"
                   disabled={isMarketLoading}
                   onClick={onScanMarketForBudget}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-3 py-1.5 text-[10.5px] font-bold text-slate-950 shadow-sm transition disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg jam-btn-primary px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-sm transition disabled:opacity-50"
                 >
                   {isMarketLoading ? "Scanning Market..." : "Scan Market Buys"}
                 </button>
@@ -5066,7 +5104,7 @@ export function LineupsTab({
 
           {(!dualBuyAdvisor || dualBuyAdvisor.topOverallBuys.length === 0) &&
             comboSwaps.length === 0 && (
-              <div className="rounded-xl border border-white/6 bg-[#111726] p-3 text-center text-[11px] text-slate-400">
+              <div className="rounded-xl border border-white/6 bg-card p-3 text-center text-[11px] text-slate-400">
                 {effectiveMarketListings.length === 0
                   ? "Click Scan Market Buys above to scan live Sorare NBA Instant Buys (best value + lowest price) for 1-for-1 and 2-Card upgrades."
                   : `Checked ${effectiveMarketListings.length} live market listings - no 1-for-1 or 2-Card market upgrades beat ${
@@ -5080,13 +5118,14 @@ export function LineupsTab({
 
           {dualBuyAdvisor && dualBuyAdvisor.topOverallBuys.length > 0 && (
             <>
-              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-[#111726] p-0.5 text-[10px]">
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-card p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setBuySlotFilter("split")}
+                  aria-pressed={buySlotFilter === "split"}
                   className={`rounded-lg py-1 font-semibold transition ${
                     buySlotFilter === "split"
-                      ? "bg-sky-500/15 text-sky-100"
+                      ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400"
                   }`}
                 >
@@ -5095,9 +5134,10 @@ export function LineupsTab({
                 <button
                   type="button"
                   onClick={() => setBuySlotFilter("classic")}
+                  aria-pressed={buySlotFilter === "classic"}
                   className={`rounded-lg py-1 font-semibold transition ${
                     buySlotFilter === "classic"
-                      ? "bg-violet-500/20 text-violet-200"
+                      ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400"
                   }`}
                 >
@@ -5106,9 +5146,10 @@ export function LineupsTab({
                 <button
                   type="button"
                   onClick={() => setBuySlotFilter("in_season")}
+                  aria-pressed={buySlotFilter === "in_season"}
                   className={`rounded-lg py-1 font-semibold transition ${
                     buySlotFilter === "in_season"
-                      ? "bg-sky-500/20 text-sky-200"
+                      ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400"
                   }`}
                 >
@@ -5149,55 +5190,55 @@ export function LineupsTab({
                 }>
               ).map((group) => (
                 <div key={group.key} className="space-y-1">
-                  <div className={`text-[10px] font-semibold ${group.tone}`}>
+                  <div className={`text-[11px] font-semibold ${group.tone}`}>
                     {group.title}
                   </div>
                   {group.rows.length === 0 ? (
-                    <div className="rounded-lg border border-white/6 bg-[#111726] px-2.5 py-1.5 text-[10px] text-slate-400">
+                    <div className="rounded-lg border border-white/6 bg-card px-2.5 py-1.5 text-[11px] text-slate-400">
                       No qualifying market upgrades in this bucket.
                     </div>
                   ) : (
                     group.rows.slice(0, 4).map((rec) => (
                       <div
                         key={rec.listing.cardSlug}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-white/6 bg-[#111726] px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-white/6 bg-card px-2.5 py-1.5"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="truncate font-semibold text-slate-100">
                               {rec.listing.playerName}
                             </span>
-                            <span className="rounded border border-white/10 bg-white/5 px-1 text-[10px] font-semibold text-slate-300">
+                            <span className="rounded border border-white/10 bg-white/5 px-1 text-[11px] font-semibold text-slate-300">
                               {rec.listing.inSeasonEligible ? "26-27" : rec.listing.seasonYear}
                             </span>
                             {rec.listing.isPrimaryOffer && (
-                              <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-300">
+                              <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-300">
                                 1ST
                               </span>
                             )}
                             {(rec.listing.injuryStatus === "QUESTIONABLE" ||
                               rec.listing.injuryStatus === "DAY_TO_DAY") && (
                               <span
-                                className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200"
+                                className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200"
                                 title={rec.listing.injuryDetail ?? "Questionable / Day-to-day"}
                               >
                                 GTD
                               </span>
                             )}
                             {rec.advancesCollection && (
-                              <span className="inline-flex items-center gap-0.5 rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[10px] font-bold text-violet-200">
+                              <span className="inline-flex items-center gap-0.5 rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[11px] font-bold text-violet-200">
                                 <Trophy className="h-2 w-2" />
                                 Need
                               </span>
                             )}
                           </div>
-                          <div className="truncate text-[10px] tabular-nums text-slate-400">
+                          <div className="truncate text-[11px] tabular-nums text-slate-400">
                             {rec.listing.starCost}★ • Replaces {rec.replacesPlayerName} ({rec.replacesSlotLabel}) •{" "}
                             <strong className="text-emerald-300">
                               +{rec.deltaLineupPts} pts
                             </strong>
                             {typeof rec.deltaRewardPct === "number" && rec.deltaRewardPct > 0 && (
-                              <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-200">
+                              <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-200">
                                 +{rec.deltaRewardPct}% Rew
                               </span>
                             )}{" "}
@@ -5209,7 +5250,7 @@ export function LineupsTab({
                         <button
                           type="button"
                           onClick={() => void openInActiveTab(rec.listing.marketUrl)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-1 text-[10px] font-semibold tabular-nums text-amber-200 hover:bg-amber-400/25"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-1 text-[11px] font-semibold tabular-nums text-amber-200 hover:bg-amber-400/25"
                         >
                           {formatMoney(rec.listing.priceCents, currency)}
                           <ExternalLink className="h-2.5 w-2.5" />
@@ -5224,13 +5265,13 @@ export function LineupsTab({
 
           {comboSwaps.length > 0 && (
                 <div className="mt-2 space-y-1.5 border-t border-white/8 pt-2">
-                  <div className="text-[10px] font-semibold text-amber-300">
+                  <div className="text-[11px] font-semibold text-amber-300">
                     2-Card Cap Re-Allocator Combos (Downgrade 1 + Buy Star)
                   </div>
                   {comboSwaps.map((combo, idx) => (
                     <div
                       key={idx}
-                      className="rounded-xl border border-amber-400/20 bg-[#111726] p-2 text-[10px]"
+                      className="rounded-xl border border-amber-400/20 bg-card p-2 text-[11px]"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 font-semibold text-slate-100">
@@ -5240,7 +5281,7 @@ export function LineupsTab({
                         <span className="shrink-0 font-bold text-emerald-300">
                           +{combo.deltaLineupPts} pts
                           {typeof combo.deltaRewardPct === "number" && combo.deltaRewardPct > 0 && (
-                            <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-200">
+                            <span className="ml-1 rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-200">
                               +{combo.deltaRewardPct}% Rew
                             </span>
                           )}{" "}
@@ -5292,7 +5333,7 @@ export function LineupsTab({
       {/* Hybrid Budget Lineup Builder (Owned Cards + Market Buys) */}
       <details
         open
-        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+        className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
       >
         <summary className="flex w-full items-center justify-between px-3 py-2.5 text-left text-xs hover:bg-white/[0.03]">
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
@@ -5300,24 +5341,25 @@ export function LineupsTab({
             <Wallet className="h-3.5 w-3.5 text-emerald-400" />
             Hybrid Budget Lineup Builder ({formatMoney(budgetCents, currency)})
           </span>
-          <span className="text-[10px] text-slate-400">
+          <span className="text-[11px] text-slate-400">
             {effectiveMarketListings.length > 0
               ? `${effectiveMarketListings.length} deals ready`
               : "Scan market"}
           </span>
         </summary>
 
-        <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-3">
-          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+        <div className="space-y-2.5 border-t border-white/8 bg-inset p-3">
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
             {[300, 500, 1000, 2500, 5000].map((cents) => (
               <button
                 key={cents}
                 type="button"
                 onClick={() => setBudgetCents(cents)}
+                aria-pressed={budgetCents === cents}
                 className={`rounded-lg border px-2 py-1 font-semibold transition ${
                   budgetCents === cents
-                    ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                    : "border-white/8 bg-[#111726] text-slate-300 hover:border-white/25"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/8 bg-card text-slate-300 hover:border-white/25"
                 }`}
               >
                 {formatMoney(cents, currency)}
@@ -5331,7 +5373,7 @@ export function LineupsTab({
                   onClick={() =>
                     setBudgetCents(Math.round(walletBalance.cashAmount! * 100))
                   }
-                  className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-2 py-1 font-semibold text-amber-200"
+                  className="jam-btn-secondary rounded-lg px-2 py-1 font-semibold"
                 >
                   Wallet ({formatMoney(Math.round(walletBalance.cashAmount * 100), currency)})
                 </button>
@@ -5344,7 +5386,7 @@ export function LineupsTab({
                 type="checkbox"
                 checked={includeOwnedInBudget}
                 onChange={(e) => setIncludeOwnedInBudget(e.target.checked)}
-                className="h-3.5 w-3.5 accent-emerald-400"
+                className="h-3.5 w-3.5 accent-sky-400"
               />
               Include my owned cards (€0)
             </label>
@@ -5359,14 +5401,14 @@ export function LineupsTab({
                   setBudgetCents(Math.max(100, (Number(e.target.value) || 1) * 100))
                 }
                 aria-label="Custom cash budget"
-                className="w-14 rounded-lg border border-white/10 bg-[#111726] px-2 py-0.5 text-right text-xs font-semibold text-amber-300 focus:outline-none"
+                className="w-14 rounded-lg border border-white/10 bg-card px-2 py-0.5 text-right text-xs font-semibold text-amber-300"
               />
               {onScanMarketForBudget && (
                 <button
                   type="button"
                   disabled={isMarketLoading}
                   onClick={onScanMarketForBudget}
-                  className="jam-btn-secondary rounded-lg px-2.5 py-1 text-[10px] font-semibold disabled:opacity-50"
+                  className="jam-btn-secondary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                 >
                   {isMarketLoading ? "Loading..." : "Load Market Deals"}
                 </button>
@@ -5375,7 +5417,7 @@ export function LineupsTab({
           </div>
 
           {budgetLineups.length === 0 ? (
-            <div className="rounded-xl border border-white/6 bg-[#111726] p-3 text-center text-[11px] text-slate-400">
+            <div className="rounded-xl border border-white/6 bg-card p-3 text-center text-[11px] text-slate-400">
               Click <strong>Load Market Deals</strong> above (or scan in the
               Deals tab) to generate optimal hybrid lineups within your{" "}
               {formatMoney(budgetCents, currency)} budget.
@@ -5385,17 +5427,17 @@ export function LineupsTab({
               {budgetLineups.map((pick) => (
                 <div
                   key={pick.rank}
-                  className="rounded-xl border border-white/8 bg-[#111726] p-2.5"
+                  className="rounded-xl border border-white/8 bg-card p-2.5"
                 >
                   <div className="mb-2 flex items-center justify-between text-xs">
                     <div>
-                      <span className="mr-1.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                      <span className="mr-1.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
                         Budget #{pick.rank}
                       </span>
                       <strong className="text-slate-100">
                         {pick.totalScore.toFixed(1)} pts
                       </strong>{" "}
-                      <span className="text-[10px] text-slate-400">
+                      <span className="text-[11px] text-slate-400">
                         ({pick.capUsed}/{pick.capLimit ?? "∞"}★ •{" "}
                         {pick.marketBuysCount} buy{pick.marketBuysCount === 1 ? "" : "s"})
                       </span>
@@ -5420,22 +5462,22 @@ export function LineupsTab({
                           pictureUrl={c.pictureUrl}
                           leftBadge={
                             <span
-                              className={`inline-flex w-9 items-center justify-center rounded-md border py-0.5 text-[10px] font-bold ${slotBadgeClass(slot.slotLabel)}`}
+                              className={`inline-flex w-9 items-center justify-center rounded-md border py-0.5 text-[11px] font-bold ${slotBadgeClass(slot.slotLabel)}`}
                             >
                               {slot.slotLabel}
                             </span>
                           }
                           statusBadge={
                             meta?.isOwned ? (
-                              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-bold text-sky-200">
+                              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-bold text-sky-200">
                                 OWNED
                               </span>
                             ) : meta?.isPrimaryOffer ? (
-                              <span className="rounded border border-emerald-400/40 bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-200">
+                              <span className="rounded border border-emerald-400/40 bg-emerald-500/20 px-1 text-[11px] font-bold text-emerald-200">
                                 1ST BUY
                               </span>
                             ) : (
-                              <span className="rounded border border-amber-400/35 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
+                              <span className="rounded border border-amber-400/35 bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200">
                                 MARKET
                               </span>
                             )
@@ -5474,7 +5516,7 @@ export function LineupsTab({
                                 onClick={() =>
                                   void openInActiveTab(meta.marketUrl)
                                 }
-                                className="inline-flex items-center gap-0.5 rounded-lg bg-amber-400/15 px-1.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-400/25"
+                                className="jam-btn-secondary inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-[11px] font-semibold"
                               >
                                 Buy
                                 <ExternalLink className="h-2.5 w-2.5" />
@@ -5498,28 +5540,28 @@ export function LineupsTab({
       {/* 4-Day Gameweek Schedule & Matchups */}
       {arenaMode === "pro" && sortedSchedule.length > 0 && (
         <div hidden={proSubTab !== "upgrades"} className={proSubTab === "upgrades" ? "jam-panel-enter" : "hidden"}>
-        <details id="sec-schedule" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
+        <details id="sec-schedule" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
           <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
               <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-emerald-400" />
               <Calendar className="h-3.5 w-3.5 text-emerald-400" />
               4-Day Gameweek Schedule &amp; Matchups
             </span>
-            <span className="text-[10px] text-slate-400">
+            <span className="text-[11px] text-slate-400">
               {sortedSchedule.length} teams
             </span>
           </summary>
-          <div className="grid grid-cols-1 gap-1.5 border-t border-white/8 bg-[#0b101b] p-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-1.5 border-t border-white/8 bg-inset p-3 sm:grid-cols-2">
             {sortedSchedule.map((tm) => (
               <div
                 key={tm.teamSlug}
-                className="flex items-center justify-between gap-2 rounded-xl border border-white/6 bg-[#111726] px-2.5 py-1.5 text-[10px]"
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/6 bg-card px-2.5 py-1.5 text-[11px]"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold text-slate-100">{tm.abbr}</span>
                     <span
-                      className={`rounded px-1 text-[10px] font-bold ${
+                      className={`rounded px-1 text-[11px] font-bold ${
                         tm.games >= 3
                           ? "bg-emerald-500/20 text-emerald-300"
                           : tm.games === 2
@@ -5530,16 +5572,16 @@ export function LineupsTab({
                       {tm.games}G
                     </span>
                     {tm.hasBackToBack && (
-                      <span className="rounded bg-amber-400/15 px-1 text-[10px] font-semibold text-amber-300">
+                      <span className="rounded bg-amber-400/15 px-1 text-[11px] font-semibold text-amber-300">
                         B2B
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                  <div className="mt-0.5 truncate text-[11px] text-slate-400">
                     {tm.matchups.join(" • ")}
                   </div>
                   {tm.dvpByPos && (
-                    <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+                    <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
                       {(["G", "F", "C"] as const).map((pos) => (
                         <span
                           key={pos}
@@ -5552,7 +5594,7 @@ export function LineupsTab({
                   )}
                 </div>
                 <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold ${
                     tm.difficultyTag === "EASY"
                       ? "border border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
                       : tm.difficultyTag === "TOUGH"
@@ -5574,32 +5616,32 @@ export function LineupsTab({
         hidden={arenaMode === "pro" && proSubTab !== "upgrades"}
         className={arenaMode !== "pro" || proSubTab === "upgrades" ? "space-y-3" : "hidden"}
       >
-      <details id="sec-guides" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
+      <details id="sec-guides" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
         <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
             <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-400" />
             <Flame className="h-3.5 w-3.5 text-amber-400" />
             Best Boosting, Stars &amp; Multiplier Guide
           </span>
-          <span className="text-[10px] text-slate-400">
+          <span className="text-[11px] text-slate-400">
             {BOOSTING_GUIDE_RULES.length} rules
           </span>
         </summary>
-        <div className="space-y-1.5 border-t border-white/8 bg-[#0b101b] p-3 text-[11px]">
+        <div className="space-y-1.5 border-t border-white/8 bg-inset p-3 text-[11px]">
           {BOOSTING_GUIDE_RULES.map((rule) => (
             <div
               key={rule.id}
-              className="rounded-xl border border-white/8 bg-[#111726] p-2"
+              className="rounded-xl border border-white/8 bg-card p-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-amber-200">
                   {rule.title}
                 </span>
-                <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300">
                   {rule.tag}
                 </span>
               </div>
-              <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
                 {rule.detail}
               </p>
             </div>

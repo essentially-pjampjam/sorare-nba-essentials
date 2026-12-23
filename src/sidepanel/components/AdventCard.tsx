@@ -20,7 +20,7 @@ export function AdventCard({ mode, status }: { mode: AdventMode; status: AdventC
   const label = mode === "set" ? "Set" : "Pro";
   return (
     <div
-      className={`flex items-center justify-between gap-2 rounded-2xl border bg-[#111726] px-3 py-2 ${
+      className={`flex items-center justify-between gap-2 rounded-2xl border bg-card px-3 py-2 ${
         state.kind === "ready" ? "border-emerald-400/45" : "border-white/10"
       }`}
     >
@@ -30,7 +30,7 @@ export function AdventCard({ mode, status }: { mode: AdventMode; status: AdventC
           {label} Advent Calendar
         </div>
         <div
-          className={`mt-0.5 text-[10.5px] tabular-nums ${state.kind === "ready" ? "font-semibold text-emerald-300" : "text-slate-400"}`}
+          className={`mt-0.5 text-[11px] tabular-nums ${state.kind === "ready" ? "font-semibold text-emerald-300" : "text-slate-400"}`}
           title={state.nextOpenAtMs ? `Next door: ${new Date(state.nextOpenAtMs).toLocaleString()}` : undefined}
         >
           {adventStateText(state, now)}

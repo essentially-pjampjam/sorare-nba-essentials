@@ -328,7 +328,7 @@ export function CommandPaletteModal({
           }}
           placeholder="Search tabs, players, deals, or teams (Ctrl+K)..."
           aria-label="Quick command search"
-          className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+          className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-400 focus:outline-none"
         />
         <button
           type="button"
@@ -357,7 +357,7 @@ export function CommandPaletteModal({
                   onMouseEnter={() => setActiveIndex(idx)}
                   className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition ${
                     selected
-                      ? "bg-amber-400/15 text-slate-50 ring-1 ring-amber-400/40"
+                      ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40"
                       : "text-slate-200 hover:bg-white/[0.04]"
                   }`}
                 >
@@ -369,17 +369,17 @@ export function CommandPaletteModal({
                           {item.title}
                         </span>
                         {item.badge && (
-                          <span className="rounded bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-300">
+                          <span className="rounded bg-emerald-500/20 px-1 text-[11px] font-bold text-emerald-300">
                             {item.badge}
                           </span>
                         )}
                       </div>
-                      <div className="truncate text-[10px] text-slate-400">
+                      <div className="truncate text-[11px] text-slate-400">
                         {item.subtitle}
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+                  <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-slate-400">
                     <span className="rounded border border-white/10 bg-black/30 px-1.5 py-0.5">
                       {item.group}
                     </span>

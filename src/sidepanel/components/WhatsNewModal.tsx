@@ -20,6 +20,17 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp11",
+    title: "v3.1.2-exp11: Cleaner, calmer look in the panel and on Sorare",
+    items: [
+      "Anything you switch on is now blue everywhere. Green, amber and red only mean good, attention and stop.",
+      "Larger text and buttons, and your theme now colors every card.",
+      "The dock, dailies, lineup helper, scrap helper and live craft share one look and always fit the window.",
+      "The dock stays minimized when you open another page, and Escape closes the dailies and menus.",
+      "Essence shows -- until it was read from Sorare, instead of 0.",
+    ],
+  },
+  {
     version: "3.1.2-exp10",
     title: "v3.1.2-exp10: Advent timer, one-shot gains and a much better first start",
     items: [
@@ -414,10 +425,10 @@ export function WhatsNewModal({ version, onClose }: WhatsNewModalProps) {
         {RELEASE_HIGHLIGHTS.map((rel) => (
           <div
             key={rel.version}
-            className="rounded-xl border border-white/10 bg-[#0b101b] p-3"
+            className="rounded-xl border border-white/10 bg-inset p-3"
           >
             <div className="mb-1.5 flex items-center gap-2">
-              <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+              <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300">
                 v{rel.version}
               </span>
               <span className="text-xs font-semibold text-slate-100">
@@ -452,7 +463,7 @@ export function WhatsNewModal({ version, onClose }: WhatsNewModalProps) {
               void openInActiveTab(SUPPORT_DONATION_INFO.feedbackUrl);
               dialogRef.current?.close();
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-300"
+            className="jam-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
           >
             <MessageSquare className="h-3.5 w-3.5" />
             Send Feedback / Bug
@@ -464,7 +475,7 @@ export function WhatsNewModal({ version, onClose }: WhatsNewModalProps) {
               void openInActiveTab(SUPPORT_DONATION_INFO.githubUrl);
               dialogRef.current?.close();
             }}
-            className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-[#0b101b] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40"
+            className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40"
           >
             View on GitHub
             <ExternalLink className="h-3 w-3" />

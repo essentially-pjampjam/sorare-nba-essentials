@@ -231,11 +231,11 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
       ref={dialogRef}
       {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby="guides-hub-title"
-      className="m-auto w-[min(95vw,440px)] max-h-[88vh] overflow-hidden rounded-2xl border border-white/12 bg-[#0d111a] p-0 text-slate-100 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
+      className="m-auto w-[min(95vw,440px)] max-h-[88vh] overflow-hidden rounded-2xl border border-white/12 bg-inset p-0 text-slate-100 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
     >
       <div className="flex max-h-[88vh] flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 bg-[#121723] px-3.5 py-2.5">
+        <div className="flex items-center justify-between border-b border-white/10 bg-card px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-sky-400" />
             <h2 id="guides-hub-title" className="text-xs font-bold tracking-tight text-slate-100">
@@ -253,7 +253,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
         </div>
 
         {/* Section Tabs */}
-        <div className="flex flex-wrap gap-1 border-b border-white/8 bg-[#0f1420] px-3 py-2" role="tablist">
+        <div className="flex flex-wrap gap-1 border-b border-white/8 bg-inset px-3 py-2" role="tablist">
           {GUIDE_TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -264,7 +264,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px] font-semibold transition ${
                   active
                     ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                     : "border-white/8 bg-white/[0.03] text-slate-400 hover:border-white/15 hover:text-slate-200"
@@ -281,55 +281,55 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
         <div className="flex-1 space-y-3 overflow-y-auto p-3.5 text-[11px] leading-relaxed text-slate-300">
           {activeTab === "scoring" && (
             <div className="space-y-3">
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5">
                 <div className="mb-1.5 text-[11px] font-bold text-slate-100">
                   Sorare NBA Scoring Matrix
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">PTS</span>{" "}
                     <span className="float-right font-bold text-emerald-300">+{SORARE_NBA_SCORING_WEIGHTS.points}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">REB</span>{" "}
                     <span className="float-right font-bold text-emerald-300">+{SORARE_NBA_SCORING_WEIGHTS.rebounds}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">AST</span>{" "}
                     <span className="float-right font-bold text-emerald-300">+{SORARE_NBA_SCORING_WEIGHTS.assists}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">STL</span>{" "}
                     <span className="float-right font-bold text-sky-300">+{SORARE_NBA_SCORING_WEIGHTS.steals}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">BLK</span>{" "}
                     <span className="float-right font-bold text-sky-300">+{SORARE_NBA_SCORING_WEIGHTS.blocks}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">TO</span>{" "}
                     <span className="float-right font-bold text-rose-300">{SORARE_NBA_SCORING_WEIGHTS.turnovers}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">3PM</span>{" "}
                     <span className="float-right font-bold text-emerald-300">+{SORARE_NBA_SCORING_WEIGHTS.threePointersMade}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">DD</span>{" "}
                     <span className="float-right font-bold text-amber-300">+{SORARE_NBA_SCORING_WEIGHTS.doubleDouble}</span>
                   </div>
-                  <div className="rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1">
+                  <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
                     <span className="text-slate-400">TD</span>{" "}
                     <span className="float-right font-bold text-amber-300">+1 (+2 tot)</span>
                   </div>
                 </div>
-                <p className="mt-1.5 text-[10px] text-slate-400">
+                <p className="mt-1.5 text-[11px] text-slate-400">
                   Stocks (STL + BLK = +3 each) and low turnovers (-2) drive outsized Sorare edges.
                   A Triple-Double earns +1 DD plus +1 TD (+2 cumulative).
                 </p>
               </div>
 
-              <div className="rounded-xl border border-sky-400/20 bg-[#101727] p-2.5 space-y-2">
+              <div className="rounded-xl border border-sky-400/20 bg-card p-2.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="text-[11px] font-bold text-sky-200">Interactive Box-Score Calculator</span>
                   <div className="flex flex-wrap gap-1">
@@ -338,7 +338,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                         key={preset.label}
                         type="button"
                         onClick={() => setBoxScore(preset.stats)}
-                        className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:border-sky-400/40 hover:text-white"
+                        className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[11px] font-medium text-slate-300 hover:border-sky-400/40 hover:text-white"
                       >
                         {preset.label}
                       </button>
@@ -358,7 +358,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                       ["threePointersMade", "3PM"],
                     ] as Array<[keyof NbaBoxScoreInput, string]>
                   ).map(([field, label]) => (
-                    <label key={field} className="flex flex-col gap-0.5 text-[10px] text-slate-400">
+                    <label key={field} className="flex flex-col gap-0.5 text-[11px] text-slate-400">
                       <span>{label}</span>
                       <input
                         type="number"
@@ -367,11 +367,11 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                         value={boxScore[field]}
                         onChange={(e) => updateStat(field, e.target.value)}
                         aria-label={`Box score ${label}`}
-                        className="rounded-lg border border-white/10 bg-[#0a0f1a] px-2 py-1 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none"
+                        className="rounded-lg border border-white/10 bg-inset px-2 py-1 text-xs font-semibold text-slate-100 focus:border-sky-400"
                       />
                     </label>
                   ))}
-                  <label className="flex flex-col gap-0.5 text-[10px] text-slate-400">
+                  <label className="flex flex-col gap-0.5 text-[11px] text-slate-400">
                     <span>Bonus %</span>
                     <input
                       type="number"
@@ -380,17 +380,17 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                       value={bonusPct}
                       onChange={(e) => setBonusPct(Math.max(0, Math.min(40, Number(e.target.value) || 0)))}
                       aria-label="Card bonus percentage"
-                      className="rounded-lg border border-white/10 bg-[#0a0f1a] px-2 py-1 text-xs font-semibold text-amber-200 focus:border-amber-400 focus:outline-none"
+                      className="rounded-lg border border-white/10 bg-inset px-2 py-1 text-xs font-semibold text-amber-200 focus:border-sky-400"
                     />
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0b101b] px-2.5 py-2">
+                <div className="flex items-center justify-between rounded-lg border border-white/8 bg-inset px-2.5 py-2">
                   <div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[11px] text-slate-400">
                       Base Score
                       {calc.doubleDoubleBonus > 0 && (
-                        <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-semibold text-amber-200">
+                        <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[11px] font-semibold text-amber-200">
                           {calc.tripleDoubleBonus > 0 ? "TD (+2)" : "DD (+1)"}
                         </span>
                       )}
@@ -398,7 +398,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                     <div className="text-base font-extrabold text-slate-100">{calc.totalScore.toFixed(1)} pts</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[10px] text-slate-400">With +{bonusPct}% Bonus</div>
+                    <div className="text-[11px] text-slate-400">With +{bonusPct}% Bonus</div>
                     <div className="text-base font-extrabold text-emerald-300">{boostedTotal.toFixed(1)} pts</div>
                   </div>
                 </div>
@@ -408,9 +408,9 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
 
           {activeTab === "competitions" && (
             <div className="space-y-2.5">
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5 space-y-1.5">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
                 <div className="font-bold text-slate-100">{activeSeasonLabel()} Pro &amp; Arena Caps</div>
-                <ul className="list-disc space-y-1 pl-4 text-[10.5px] text-slate-300">
+                <ul className="list-disc space-y-1 pl-4 text-[11px] text-slate-300">
                   <li>
                     <strong className="text-slate-100">Champion ({guideRules().champion}★ Cap):</strong> 5 cards, max {guideRules().perTeam} per NBA team, no position locks, no Captain multiplier. In-Season requires 4+ {activeSeasonLabel()} cards (up to 1 Classic card allowed). Up to {guideRules().inSeasonEntries} entries.
                   </li>
@@ -425,12 +425,12 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                   </li>
                 </ul>
               </div>
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5 space-y-1">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1">
                 <div className="font-bold text-slate-100">Multi-Game Peak-Score Strategy</div>
-                <p className="text-[10.5px] text-slate-300">
+                <p className="text-[11px] text-slate-300">
                   Sorare NBA counts each player&apos;s <strong className="text-slate-100">single highest game</strong> during the Game Week (not the average). A player with 3 or 4 games in a GW gets multiple rolls at a ceiling game (~1.19x to 1.24x expected peak vs 1.0x for a 1-game slate).
                 </p>
-                <p className="text-[10.5px] text-slate-400">
+                <p className="text-[11px] text-slate-400">
                   Use <strong className="text-slate-200">Safe floor (p10)</strong> for 50%-paid Arena pods and <strong className="text-slate-200">High ceiling (p90)</strong> for top-heavy Pro leaderboards.
                 </p>
               </div>
@@ -439,13 +439,13 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
 
           {activeTab === "stars" && (
             <div className="space-y-2.5">
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5">
                 <div className="mb-1.5 font-bold text-slate-100">Star Rating Brackets (Rolling L10)</div>
-                <div className="space-y-1 text-[10.5px]">
+                <div className="space-y-1 text-[11px]">
                   {STAR_BRACKETS.map((row) => (
                     <div
                       key={row.stars}
-                      className="flex items-center justify-between rounded-md border border-white/6 bg-[#0b101b] px-2 py-1"
+                      className="flex items-center justify-between rounded-md border border-white/6 bg-inset px-2 py-1"
                     >
                       <span className="w-10 font-bold text-amber-300">{row.stars}</span>
                       <span className="w-20 text-slate-200">L10 {row.l10}</span>
@@ -454,9 +454,9 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                   ))}
                 </div>
               </div>
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5 space-y-1.5">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
                 <div className="font-bold text-slate-100">L10 Shifts &amp; Bonus Stacking</div>
-                <ul className="list-disc space-y-1 pl-4 text-[10.5px]">
+                <ul className="list-disc space-y-1 pl-4 text-[11px]">
                   <li>
                     <strong className="text-emerald-300">Value Lock (Form):</strong> When L5 is well above L10, you lock in a cheaper star cost before the rolling L10 rises.
                   </li>
@@ -473,13 +473,13 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
 
           {activeTab === "vault" && (
             <div className="space-y-2.5">
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5 space-y-1.5">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
                 <div className="font-bold text-slate-100">Vault &amp; Sealing Points Tiers</div>
-                <div className="space-y-1 text-[10.5px]">
+                <div className="space-y-1 text-[11px]">
                   {SEALING_TIERS.map((t) => (
                     <div
                       key={t.sp}
-                      className="flex items-center justify-between rounded-md border border-white/6 bg-[#0b101b] px-2 py-1"
+                      className="flex items-center justify-between rounded-md border border-white/6 bg-inset px-2 py-1"
                     >
                       <span className="font-semibold text-slate-200">{t.tier}</span>
                       <span className="font-bold text-violet-300">{t.sp}</span>
@@ -489,7 +489,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
               </div>
               <div className="rounded-xl border border-amber-400/20 bg-amber-500/5 p-2.5 space-y-1">
                 <div className="font-bold text-amber-200">Key Rules &amp; Cooldown</div>
-                <ul className="list-disc space-y-1 pl-4 text-[10.5px] text-slate-300">
+                <ul className="list-disc space-y-1 pl-4 text-[11px] text-slate-300">
                   <li>
                     <strong className="text-slate-100">14-Day Unseal Cooldown:</strong> Max 1 unseal per scarcity every 14 days. Sealed cards cannot be played or sold until unsealed.
                   </li>
@@ -509,9 +509,9 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
 
           {activeTab === "set" && (
             <div className="space-y-2.5">
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5 space-y-1.5">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
                 <div className="font-bold text-slate-100">Set (Common) F2P-to-Pro Roadmap</div>
-                <ol className="list-decimal space-y-1 pl-4 text-[10.5px]">
+                <ol className="list-decimal space-y-1 pl-4 text-[11px]">
                   <li>
                     <strong className="text-slate-100">Daily Routine (07:00 UTC reset):</strong> Claim your free Daily Pack, submit Daily Picker / stat pickers, and finish Bronze+ shop pack missions.
                   </li>
@@ -541,7 +541,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 <button
                   type="button"
                   onClick={resetChecklist}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:border-sky-400/40 hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:border-sky-400/40 hover:text-white"
                 >
                   <RotateCcw className="h-3 w-3" />
                   Reset GW
@@ -566,20 +566,20 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                       className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2 transition ${
                         done
                           ? "border-emerald-400/30 bg-emerald-500/10"
-                          : "border-white/8 bg-[#121826] hover:border-white/15"
+                          : "border-white/8 bg-card hover:border-white/15"
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={done}
                         onChange={() => toggleChecklist(item.id)}
-                        className="mt-0.5 h-3.5 w-3.5 accent-emerald-400"
+                        className="mt-0.5 h-3.5 w-3.5 accent-sky-400"
                       />
                       <div className="min-w-0">
                         <div className={`font-semibold ${done ? "text-emerald-200 line-through" : "text-slate-100"}`}>
                           {item.title}
                         </div>
-                        <div className="text-[10px] text-slate-400">{item.detail}</div>
+                        <div className="text-[11px] text-slate-400">{item.detail}</div>
                       </div>
                     </label>
                   );
@@ -590,9 +590,9 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
 
           {activeTab === "math" && (
             <div className="space-y-2.5">
-              <div className="rounded-xl border border-white/8 bg-[#121826] p-2.5 space-y-1.5">
+              <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
                 <div className="font-bold text-slate-100">Math Transparency</div>
-                <ul className="list-disc space-y-1 pl-4 text-[10.5px]">
+                <ul className="list-disc space-y-1 pl-4 text-[11px]">
                   <li>
                     <strong className="text-slate-100">Projections and spread:</strong> {Math.round(MODEL.blend.sorare * 100)}% Sorare projection, {Math.round(MODEL.blend.l5 * 100)}% last 5 and {Math.round(MODEL.blend.l10 * 100)}% last 10 games. One game usually lands within {MODEL.spread.base} points plus {Math.round(MODEL.spread.slope * 100)}% of the projection, measured on 890 real games.
                   </li>
@@ -615,7 +615,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
               </div>
               <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-2.5 space-y-1">
                 <div className="font-bold text-emerald-200">Local-First Privacy FAQ</div>
-                <p className="text-[10.5px] text-slate-300">
+                <p className="text-[11px] text-slate-300">
                   Local-first by default with zero analytics or tracking pixels. Core data flows directly between your browser and Sorare GraphQL, ESPN public endpoints, and a read-only GitHub release check. Only if you explicitly click Sign in with Sorare (OAuth2) do your card tags, preferences, saved rosters, and GW history sync via the Cloudflare Worker; personal Sorare API keys are encrypted on your device and never leave it.
                 </p>
               </div>

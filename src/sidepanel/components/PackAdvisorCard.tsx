@@ -60,7 +60,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
   const hasOdds = analyses.some((a) => a.pack.slots.length > 0);
 
   return (
-    <div className="rounded-2xl border border-white/8 jam-attn-set bg-[#111726] p-3">
+    <div className="rounded-2xl border border-white/8 jam-attn-set bg-card p-3">
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <Package className="h-3.5 w-3.5 text-set-300" />
@@ -72,7 +72,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
             disabled={busy}
             onClick={scanShop}
             title="Reads your Daily Pack (from Daily Solo) and Bronze+ progress (from Set Shop) from your open Sorare Set tab"
-            className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-semibold disabled:opacity-50"
+            className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${busy ? "animate-spin" : ""}`} />
             Scan shop
@@ -80,18 +80,18 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
           <GoButton url={SHOP_URL} title="Open the Set Shop on Sorare" />
         </div>
       </div>
-      {scanError && <div className="mb-1 text-[10px] text-rose-300">{scanError}</div>}
-      {data?.error && <div className="mb-1 text-[10px] text-rose-300">Packs failed to load: {data.error.slice(0, 120)}</div>}
+      {scanError && <div className="mb-1 text-[11px] text-rose-300">{scanError}</div>}
+      {data?.error && <div className="mb-1 text-[11px] text-rose-300">Packs failed to load: {data.error.slice(0, 120)}</div>}
 
       {advice.length > 0 && (
-        <ul className="mb-2 space-y-0.5 text-[10.5px] text-slate-200">
+        <ul className="mb-2 space-y-0.5 text-[11px] text-slate-200">
           {advice.map((a) => (
             <li key={a.text}>• {a.text}</li>
           ))}
         </ul>
       )}
       {!data?.shopStatus && (
-        <div className="mb-1.5 text-[10px] text-slate-400">
+        <div className="mb-1.5 text-[11px] text-slate-400">
           Open Set Daily Solo or Set Shop on Sorare and press Scan shop to sync your Daily Pack and Bronze+ progress.
         </div>
       )}
@@ -99,7 +99,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
       {analyses
         .filter((a) => a.pack.special)
         .map((a) => (
-          <div key={`sp-${a.pack.slug}`} className="mb-1.5 rounded-lg border border-set-400/35 bg-set-500/10 px-2 py-1.5 text-[10.5px] text-slate-200">
+          <div key={`sp-${a.pack.slug}`} className="mb-1.5 rounded-lg border border-set-400/35 bg-set-500/10 px-2 py-1.5 text-[11px] text-slate-200">
             <span className="font-semibold text-set-200">{isNewPack(a.pack.firstSeen) ? "New special pack: " : "Special pack: "}</span>
             {a.pack.title} • {a.pack.price} {currencyLabel(a.pack.currency)} • {a.pack.cardsCount} cards
             {a.pack.endDate ? ` • ends in ${formatTimeLeft(a.pack.endDate)}` : ""}
@@ -109,9 +109,9 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
           </div>
         ))}
       {analyses.length > 0 && (
-        <table className="w-full text-[10px]">
+        <table className="w-full text-[11px]">
           <thead>
-            <tr className="text-left text-slate-500">
+            <tr className="text-left text-slate-400">
               <th className="font-medium">Pack</th>
               <th className="font-medium">Price</th>
               <th className="font-medium" title="Chance of at least one 3★+ card from this pack">
@@ -125,11 +125,11 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
           </thead>
           <tbody>
             {analyses.map((a) => (
-              <tr key={a.pack.slug} className={`border-t border-white/5 ${a.affordable === false ? "text-slate-500" : "text-slate-200"}`}>
+              <tr key={a.pack.slug} className={`border-t border-white/5 ${a.affordable === false ? "text-slate-400" : "text-slate-200"}`}>
                 <td className="py-0.5">
                   {a.pack.title}
                   {a.pack.special && (
-                    <span className="ml-1 rounded border border-set-400/40 bg-set-500/15 px-1 text-[10px] font-bold text-set-200">
+                    <span className="ml-1 rounded border border-set-400/40 bg-set-500/15 px-1 text-[11px] font-bold text-set-200">
                       {isNewPack(a.pack.firstSeen) ? "NEW" : "SPECIAL"}
                     </span>
                   )}
@@ -151,7 +151,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
         </table>
       )}
       {analyses.length > 0 && !hasOdds && (
-        <div className="mt-1 text-[10px] text-slate-400">
+        <div className="mt-1 text-[11px] text-slate-400">
           {hasKey
             ? "Pack odds did not load from Sorare this time. Press Refresh in a minute."
             : "Sign in with Sorare or add an API key to load pack odds (Sorare's public cap is too low)."}

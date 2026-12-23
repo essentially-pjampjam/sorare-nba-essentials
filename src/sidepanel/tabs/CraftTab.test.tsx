@@ -157,7 +157,7 @@ describe("CraftTab", () => {
     expect(html).toContain("50/50: 5/25");
     expect(html).toContain("Best Team Odds");
     expect(html).toContain("Victor Wembanyama");
-    expect(html).toContain("Won&#x27;t Be For Sure (0%): 29 / 30 NBA Teams");
+    expect(html).toContain("Ruled out: 29 of 30 teams");
     expect(html).toContain("DEN");
     expect(html).toContain("Sync Craft");
   });
@@ -268,7 +268,7 @@ describe("CraftTab", () => {
     expect(html).toContain("Victor Wembanyama");
     expect(html).toContain("Nikola Jokic");
     expect(html).toContain("PICKED");
-    expect(html).not.toContain("Won&#x27;t Be For Sure (0%): 30 / 30 NBA Teams");
+    expect(html).not.toContain("Ruled out: 30 of 30 teams");
     expect(html).toContain("Open Craft");
   });
 

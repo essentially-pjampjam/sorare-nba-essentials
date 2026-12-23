@@ -208,11 +208,11 @@ export function StarRatingBadge({
         title={hoverTitle}
         style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
         className={`inline-flex items-center font-bold leading-none tabular-nums ${pillChrome} ${
-          variant === "card_corner" ? "text-[10px]" : "text-[10px]"
+          variant === "card_corner" ? "text-[11px]" : "text-[11px]"
         } ${visual.textColor} ${visual.className}`}
       >
         {label}
-        {est && <span className="ml-0.5 text-[9px] font-normal opacity-70">e</span>}
+        {est && <span className="ml-0.5 text-[11px] font-normal opacity-70">e</span>}
       </span>
     );
   }
@@ -223,11 +223,11 @@ export function StarRatingBadge({
         title={hoverTitle}
         style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
         className={`inline-flex items-center gap-0.5 font-bold leading-none tabular-nums ${pillChrome} ${
-          variant === "card_corner" ? "text-[10px]" : "text-[10px]"
+          variant === "card_corner" ? "text-[11px]" : "text-[11px]"
         } ${visual.textColor} ${visual.className}`}
       >
         <span>{label}★</span>
-        {est && <span className="text-[9px] font-normal opacity-70">est.</span>}
+        {est && <span className="text-[11px] font-normal opacity-70">est.</span>}
       </span>
     );
   }
@@ -238,7 +238,7 @@ export function StarRatingBadge({
         title={hoverTitle}
         style={visual.filterStyle ? { filter: visual.filterStyle } : undefined}
         className={`inline-flex items-center gap-1 font-bold leading-none tabular-nums ${
-          variant === "card_corner" ? "rounded bg-black/65 px-1 py-0.5 text-[10px]" : "text-[10px]"
+          variant === "card_corner" ? "rounded bg-black/65 px-1 py-0.5 text-[11px]" : "text-[11px]"
         } ${visual.textColor} ${visual.className}`}
       >
         <ConstellationCluster

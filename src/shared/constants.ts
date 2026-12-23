@@ -113,6 +113,9 @@ export const OAUTH_MODE_REQUESTS_PER_MINUTE = 45; // Authenticated OAuth Bearer 
 export const OAUTH_MODE_SPACING_MS = 220;
 export const FAST_MODE_REQUESTS_PER_MINUTE = 60; // Unlocked when user supplies their own Sorare APIKEY
 export const FAST_MODE_SPACING_MS = 150;
+/** How much faster each way to connect is, from the real request limits above. */
+export const SIGN_IN_SPEEDUP = Math.round(OAUTH_MODE_REQUESTS_PER_MINUTE / MAX_REQUESTS_PER_MINUTE);
+export const API_KEY_SPEEDUP = Math.round(FAST_MODE_REQUESTS_PER_MINUTE / MAX_REQUESTS_PER_MINUTE);
 export const COOLDOWN_429_MS = 65_000;
 export const CRAFT_THRESHOLD_DEFAULT = 1000;
 export const AUTO_PRICE_TOP_N = 0;

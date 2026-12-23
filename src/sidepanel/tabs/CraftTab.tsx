@@ -385,7 +385,7 @@ export function CraftTab({
     return (
       <div className="space-y-1">
         {matchingEvents.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-1 text-[11px] tabular-nums">
             <span className="text-slate-400">Events:</span>
             {matchingEvents.map((ev) => {
               const cd = formatCraftEventCountdown(ev, nowMs);
@@ -404,7 +404,7 @@ export function CraftTab({
           </div>
         )}
         {otherRarityHighlights.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-1 text-[11px] tabular-nums">
             <span className="text-slate-400">Other Essences:</span>
             {otherRarityHighlights.map((h) => {
               const parts = [
@@ -420,7 +420,7 @@ export function CraftTab({
                   className={`rounded border px-1.5 py-px font-semibold ${
                     hasEvent
                       ? "border-amber-400/30 bg-amber-400/10 text-amber-200"
-                      : "border-white/10 bg-[#0b101b] text-slate-300"
+                      : "border-white/10 bg-inset text-slate-300"
                   }`}
                 >
                   {parts.join(" • ")}
@@ -490,11 +490,11 @@ export function CraftTab({
         : null;
 
     return (
-      <div className="space-y-2 rounded-2xl border border-amber-400/25 bg-[#111726] p-2.5 text-[10.5px]">
+      <div className="space-y-2 rounded-2xl border border-amber-400/25 bg-card p-2.5 text-[11px]">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className={`rounded px-1.5 py-px text-[10px] font-bold uppercase ${
+              className={`rounded px-1.5 py-px text-[11px] font-bold uppercase ${
                 liveAnalysis.mode === "active_draw"
                   ? "bg-emerald-500/20 text-emerald-200"
                   : liveAnalysis.mode === "post_pick"
@@ -514,21 +514,21 @@ export function CraftTab({
             {liveAnalysis.activeClueLabels.map((lbl) => (
               <span
                 key={lbl}
-                className="rounded border border-amber-400/35 bg-amber-400/15 px-1.5 py-px text-[10px] font-semibold text-amber-200"
+                className="rounded border border-amber-400/35 bg-amber-400/15 px-1.5 py-px text-[11px] font-semibold text-amber-200"
               >
                 {lbl}
               </span>
             ))}
           </div>
           {liveAnalysis.mode !== "post_pick" && (
-            <span className="text-[10px] tabular-nums text-slate-400">
+            <span className="text-[11px] tabular-nums text-slate-400">
               5★ {liveAnalysis.boardGoatPct.toFixed(1)}% • 4★+ {liveAnalysis.boardStarPlusPct.toFixed(1)}%
             </span>
           )}
         </div>
 
         {actionCallout && (
-          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px]">
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px]">
             <div className="font-bold text-amber-200">{actionCallout.title}</div>
             <div className="text-slate-200">{actionCallout.detail}</div>
           </div>
@@ -536,7 +536,7 @@ export function CraftTab({
 
         {postPick && (
           <div
-            className={`space-y-1.5 rounded-xl border p-2 text-[10px] ${
+            className={`space-y-1.5 rounded-xl border p-2 text-[11px] ${
               postPick.primaryAction === "USE_SNOWGLOBE"
                 ? "border-violet-400/45 bg-gradient-to-br from-violet-500/15 to-amber-500/10 text-violet-100"
                 : postPick.primaryAction === "REFUND_ESSENCE"
@@ -547,7 +547,7 @@ export function CraftTab({
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
-                  className={`rounded px-1.5 py-px text-[10px] font-extrabold uppercase tracking-wide ${
+                  className={`rounded px-1.5 py-px text-[11px] font-extrabold uppercase tracking-wide ${
                     postPick.primaryAction === "USE_SNOWGLOBE"
                       ? "bg-amber-400/25 text-amber-200"
                       : postPick.primaryAction === "REFUND_ESSENCE"
@@ -567,21 +567,21 @@ export function CraftTab({
                       : ""}
                 </span>
               </div>
-              <span className="rounded border border-white/15 bg-black/25 px-1.5 py-px text-[10px] font-semibold tabular-nums text-slate-200">
+              <span className="rounded border border-white/15 bg-black/25 px-1.5 py-px text-[11px] font-semibold tabular-nums text-slate-200">
                 {postPick.refundPct}% Refund (+{postPick.refundEssence}E): {postPick.refundVerdict}
               </span>
             </div>
 
             {postPick.primaryActionReason && (
-              <div className="text-[10px] leading-snug text-slate-100">
+              <div className="text-[11px] leading-snug text-slate-100">
                 {postPick.primaryActionReason}
               </div>
             )}
 
             {(postPick.snowglobePoolCount ?? 0) > 0 && (
               <div className="grid grid-cols-3 gap-1.5 pt-0.5 text-center tabular-nums">
-                <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
-                  <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                <div className="rounded-lg border border-white/10 bg-inset/80 px-1.5 py-1">
+                  <div className="text-[11px] uppercase tracking-wide text-slate-400">
                     {postPick.snowglobeAlreadyUsed ? "Snowglobe" : "Upgrade Odds"}
                   </div>
                   <div
@@ -597,12 +597,12 @@ export function CraftTab({
                       ? "Used"
                       : `${(postPick.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`}
                   </div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-400">
                     {postPick.snowglobePoolCount} left ({(postPick.snowglobePerCardChancePct ?? 0).toFixed(1)}% ea)
                   </div>
                 </div>
-                <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
-                  <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                <div className="rounded-lg border border-white/10 bg-inset/80 px-1.5 py-1">
+                  <div className="text-[11px] uppercase tracking-wide text-slate-400">
                     Globe Avg
                   </div>
                   <div className="text-[11px] font-bold text-slate-100">
@@ -613,20 +613,20 @@ export function CraftTab({
                       ? ` · L${Math.round(postPick.snowglobeAvgL10)}`
                       : ""}
                   </div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-400">
                     {postPick.boardAvgFloorCents !== null
                       ? `Avg ${formatMoney(postPick.boardAvgFloorCents, currency)}`
                       : `4★+ ${(postPick.snowglobeStarPlusChancePct ?? 0).toFixed(0)}%`}
                   </div>
                 </div>
-                <div className="rounded-lg border border-white/10 bg-[#0b101b]/80 px-1.5 py-1">
-                  <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                <div className="rounded-lg border border-white/10 bg-inset/80 px-1.5 py-1">
+                  <div className="text-[11px] uppercase tracking-wide text-slate-400">
                     Top Target
                   </div>
-                  <div className="truncate text-[10.5px] font-bold text-amber-300">
+                  <div className="truncate text-[11px] font-bold text-amber-300">
                     {postPick.snowglobeBestTarget?.playerName ?? "--"}
                   </div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-400">
                     {postPick.snowglobeBestTarget
                       ? `${postPick.snowglobeBestTarget.starCost}★ · ${postPick.snowglobeBestTarget.hitChancePct.toFixed(1)}%`
                       : reshuffleDisplayName}
@@ -635,7 +635,7 @@ export function CraftTab({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-300">
               <span>
                 {reshuffleDisplayName}: <strong>{postPick.reshuffleVerdict}</strong>
                 {postPick.reshuffleNetGainCents !== null
@@ -655,8 +655,8 @@ export function CraftTab({
 
         {liveAnalysis.mode === "post_pick" ? (
           revealedSlots.length > 0 && (
-            <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
-              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            <div className="space-y-1 rounded-xl border border-white/8 bg-inset p-2">
+              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                 <span>Revealed Board Cards</span>
                 <span>{revealedSlots.length} shown</span>
               </div>
@@ -668,10 +668,10 @@ export function CraftTab({
                       t.playerName === s.revealedCard?.playerName,
                   );
                   return (
-                    <div key={s.cardId} className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <div key={s.cardId} className="flex items-center justify-between gap-1.5 text-[11px]">
                       <div className="flex min-w-0 items-center gap-1">
                         {s.gameplayTier && (
-                          <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
+                          <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200">
                             {NBA_GAMEPLAY_TIER_META[s.gameplayTier].stars}★
                           </span>
                         )}
@@ -679,18 +679,18 @@ export function CraftTab({
                           {s.revealedCard?.playerName}
                         </span>
                         {s.revealedCard?.teamName && (
-                          <span className="truncate text-[10px] text-slate-500">
+                          <span className="truncate text-[11px] text-slate-400">
                             {s.revealedCard.teamName}
                           </span>
                         )}
                         {targetMatch?.betterThanPicked && !postPick?.snowglobeAlreadyUsed && (
-                          <span className="shrink-0 rounded bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-300">
+                          <span className="shrink-0 rounded bg-emerald-500/20 px-1 text-[11px] font-bold text-emerald-300">
                             UPGRADE
                           </span>
                         )}
                       </div>
                       <span
-                        className={`shrink-0 text-[10px] font-bold tabular-nums ${
+                        className={`shrink-0 text-[11px] font-bold tabular-nums ${
                           s.status === "picked"
                             ? "text-emerald-300"
                             : targetMatch?.betterThanPicked
@@ -718,14 +718,15 @@ export function CraftTab({
         ) : (
           <>
             {liveAnalysis.mode === "active_draw" && liveAnalysis.slots.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setFocusedLiveSlot(null)}
+                  aria-pressed={focusedSlot === null}
                   className={`cursor-pointer rounded border px-1.5 py-0.5 font-semibold ${
                     focusedSlot === null
-                      ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
-                      : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                      : "border-white/10 bg-inset text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   All ({liveAnalysis.selectableSlotCount})
@@ -741,12 +742,12 @@ export function CraftTab({
                       onClick={() => setFocusedLiveSlot(s.index)}
                       className={`rounded border px-1.5 py-0.5 font-semibold ${
                         isDisabled
-                          ? "cursor-default border-white/5 bg-black/20 text-slate-600 line-through"
+                          ? "cursor-default border-white/5 bg-black/20 text-slate-400 line-through"
                           : isSel
                             ? "cursor-pointer border-sky-400/60 bg-sky-500/20 text-sky-100"
                             : s.isBestSlot && liveAnalysis.slotsDifferentiated
                               ? "cursor-pointer border-amber-400/60 bg-amber-400/15 text-amber-200"
-                              : "cursor-pointer border-white/10 bg-[#0b101b] text-slate-300 hover:text-white"
+                              : "cursor-pointer border-white/10 bg-inset text-slate-300 hover:text-white"
                       }`}
                     >
                       #{s.index + 1}
@@ -760,14 +761,14 @@ export function CraftTab({
             )}
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
-                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              <div className="space-y-1 rounded-xl border border-white/8 bg-inset p-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   <span>{focusedSlot ? `Card #${focusedSlot.index + 1} Top Teams` : "Best Team Odds"}</span>
                   <span>{teams.length} active</span>
                 </div>
                 <div className="space-y-1">
                   {teams.slice(0, 4).map((t) => (
-                    <div key={t.teamSlug} className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <div key={t.teamSlug} className="flex items-center justify-between gap-1.5 text-[11px]">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <span
                           className="h-2 w-2 shrink-0 rounded-full"
@@ -776,7 +777,7 @@ export function CraftTab({
                         <span className="truncate font-semibold text-slate-100">
                           {t.abbr}
                         </span>
-                        <span className="truncate text-[10px] text-slate-400">
+                        <span className="truncate text-[11px] text-slate-400">
                           {t.topPlayers.slice(0, 2).join(", ")}
                         </span>
                       </div>
@@ -788,23 +789,23 @@ export function CraftTab({
                 </div>
               </div>
 
-              <div className="space-y-1 rounded-xl border border-white/8 bg-[#0b101b] p-2">
-                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              <div className="space-y-1 rounded-xl border border-white/8 bg-inset p-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   <span>{focusedSlot ? `Card #${focusedSlot.index + 1} Top Hits` : "Top Best Players"}</span>
                   <span>Tier • Odds</span>
                 </div>
                 <div className="space-y-1">
                   {players.slice(0, 4).map((p) => (
-                    <div key={p.playerSlug} className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <div key={p.playerSlug} className="flex items-center justify-between gap-1.5 text-[11px]">
                       <div className="flex min-w-0 items-center gap-1">
-                        <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
+                        <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200">
                           {NBA_GAMEPLAY_TIER_META[p.gameplayTier].stars}★
                         </span>
                         <span className="truncate font-medium text-slate-100">
                           {p.playerName}
                         </span>
                         {p.teamAbbr && (
-                          <span className="shrink-0 text-[10px] text-slate-500">
+                          <span className="shrink-0 text-[11px] text-slate-400">
                             {p.teamAbbr}
                           </span>
                         )}
@@ -819,16 +820,16 @@ export function CraftTab({
 
               <details
                 open={ruledOut.length > 0 && ruledOut.length < 30}
-                className="col-span-full rounded-xl border border-rose-400/20 bg-[#0b101b] p-2"
+                className="col-span-full rounded-xl border border-rose-400/20 bg-inset p-2"
               >
-                <summary className="flex cursor-pointer items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-rose-300">
-                  <span>Won&apos;t Be For Sure (0%): {ruledOut.length} / 30 NBA Teams</span>
-                  <span className="text-[10px] text-slate-400">
-                    {ruledOut.length > 0 ? "Toggle" : "All 30 active"}
+                <summary className="flex cursor-pointer items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-rose-300">
+                  <span>Ruled out: {ruledOut.length} of 30 teams</span>
+                  <span className="text-[11px] text-slate-400">
+                    {ruledOut.length > 0 ? "Show" : "None yet"}
                   </span>
                 </summary>
                 {ruledOut.length === 0 ? (
-                  <div className="mt-1 text-[10px] text-slate-400">
+                  <div className="mt-1 text-[11px] text-slate-400">
                     All 30 NBA teams still possible. Use Division, Best Star Rank, or 50/50 on Sorare to rule teams out live.
                   </div>
                 ) : (
@@ -837,7 +838,7 @@ export function CraftTab({
                       <span
                         key={rt.teamSlug}
                         title={`${rt.teamName} (${rt.reason})`}
-                        className="rounded border border-rose-400/30 bg-rose-500/10 px-1.5 py-px text-[10px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/30 bg-rose-500/10 px-1.5 py-px text-[11px] font-bold text-rose-200"
                       >
                         {rt.abbr}
                       </span>
@@ -862,9 +863,9 @@ export function CraftTab({
     return (
       <div className="space-y-3">
         {hasSyncedHeader && (
-          <div className="space-y-1.5 rounded-2xl border border-amber-400/20 bg-[#111726] p-2.5 text-[10.5px]">
+          <div className="space-y-1.5 rounded-2xl border border-amber-400/20 bg-card p-2.5 text-[11px]">
             {liveSyncedEssence !== null && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
                 <span className="text-slate-400">{rarityMeta.label} Essence:</span>
                 <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px font-semibold text-emerald-200">
                   {liveSyncedEssence.toLocaleString()}E
@@ -875,7 +876,7 @@ export function CraftTab({
               </div>
             )}
             {(syncedClueBalances.length > 0 || syncedExtraClues.length > 0) && (
-              <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+              <div className="flex flex-wrap items-center gap-1 text-[11px] tabular-nums">
                 <span className="text-slate-400">Live Clues:</span>
                 {syncedClueBalances.map((cb) => (
                   <span
@@ -905,7 +906,7 @@ export function CraftTab({
           </div>
         )}
         {renderLiveCraftPanel()}
-        <div className="rounded-2xl border border-dashed border-white/10 bg-[#111726] p-5 text-center">
+        <div className="rounded-2xl border border-dashed border-white/10 bg-card p-5 text-center">
           <Sparkles className={`mx-auto mb-2 h-7 w-7 ${rarityMeta.accentClass}`} />
           <h3 className="text-sm font-semibold text-slate-100">
             {rarityMeta.label} Craft Reveal &amp; EV Advisor
@@ -927,7 +928,7 @@ export function CraftTab({
                 type="button"
                 disabled={isLiveCraftSyncing}
                 onClick={onSyncLiveCraft}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
+                className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${isLiveCraftSyncing ? "animate-spin" : ""}`} />
                 Sync Craft
@@ -936,7 +937,7 @@ export function CraftTab({
             <button
               type="button"
               onClick={() => void openInActiveTab(buildCraftUrl(rarity))}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/25"
+              className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
             >
               Open Craft
               <ExternalLink className="h-3 w-3" />
@@ -949,7 +950,7 @@ export function CraftTab({
 
   if (!evaluation) {
     return (
-      <div className="rounded-xl border border-white/8 bg-[#111726] p-4 text-center text-xs text-slate-400">
+      <div className="rounded-xl border border-white/8 bg-card p-4 text-center text-xs text-slate-400">
         Loading {rarityMeta.label} crafting pool...
       </div>
     );
@@ -963,7 +964,7 @@ export function CraftTab({
   return (
     <div className="space-y-3">
       {/* Craft Status & Draw Type Bar */}
-      <div className="space-y-2 rounded-2xl border border-white/8 bg-[#111726] p-2.5 text-[10.5px]">
+      <div className="space-y-2 rounded-2xl border border-white/8 bg-card p-2.5 text-[11px]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Sparkles className={`h-3.5 w-3.5 ${rarityMeta.accentClass}`} />
@@ -971,13 +972,13 @@ export function CraftTab({
               {rarityMeta.label} Card Factory
             </span>
             {typeof effectiveEssenceBalance === "number" && (
-              <span className="rounded border border-white/10 bg-[#0b101b] px-1.5 py-px text-[10px] font-semibold tabular-nums text-slate-200">
+              <span className="rounded border border-white/10 bg-inset px-1.5 py-px text-[11px] font-semibold tabular-nums text-slate-200">
                 {effectiveEssenceBalance.toLocaleString()}E
                 {craftsAvailable !== null ? ` • ${craftsAvailable} craft${craftsAvailable === 1 ? "" : "s"}` : ""}
               </span>
             )}
             {typeof cluesCount === "number" && cluesCount >= 0 && (
-              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-px text-[10px] font-semibold tabular-nums text-sky-200">
+              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-px text-[11px] font-semibold tabular-nums text-sky-200">
                 {cluesCount} Clue{cluesCount === 1 ? "" : "s"} synced
               </span>
             )}
@@ -989,7 +990,7 @@ export function CraftTab({
                 disabled={isLiveCraftSyncing}
                 onClick={onSyncLiveCraft}
                 title="Read live active craft pull & clue balances from your open Sorare craft tab"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
+                className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
               >
                 <RefreshCw className={`h-2.5 w-2.5 ${isLiveCraftSyncing ? "animate-spin" : ""}`} />
                 Sync Craft
@@ -998,7 +999,7 @@ export function CraftTab({
             <button
               type="button"
               onClick={() => void openInActiveTab(buildCraftUrl(rarity))}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-100 hover:bg-sky-500/25"
+              className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
             >
               Open Craft
               <ExternalLink className="h-2.5 w-2.5" />
@@ -1007,7 +1008,7 @@ export function CraftTab({
               type="button"
               onClick={() => void openInActiveTab(buildCraftPoolUrl(rarity))}
               title="Open Sorare live crafting pool"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-white"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-inset px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:text-white"
             >
               Pool
             </button>
@@ -1015,7 +1016,7 @@ export function CraftTab({
               type="button"
               onClick={() => void openInActiveTab(buildEssenceHistoryUrl())}
               title="Open Sorare Essence transaction history"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-white"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-inset px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:text-white"
             >
               History
             </button>
@@ -1023,7 +1024,7 @@ export function CraftTab({
         </div>
 
         {(syncedClueBalances.length > 0 || syncedExtraClues.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-1 text-[11px] tabular-nums">
             <span className="text-slate-400">Live Clues:</span>
             {syncedClueBalances.map((cb) => (
               <span
@@ -1061,7 +1062,7 @@ export function CraftTab({
 
         {renderEventsAndOtherEssences()}
 
-        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+        <div className="flex flex-wrap items-center gap-1 text-[11px]">
           <span className="text-slate-400">Draw:</span>
           {DRAW_TYPE_OPTIONS.map((dt) => (
             <button
@@ -1072,10 +1073,11 @@ export function CraftTab({
                 setClues((prev) => ({ ...prev, drawType: dt.id }));
                 setKeep5CostDraft(dt.id === "standard" ? "1000" : "2000");
               }}
+              aria-pressed={activeDrawType === dt.id}
               className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold transition ${
                 activeDrawType === dt.id
-                  ? "border-amber-400/60 bg-amber-400/20 text-amber-100"
-                  : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
             >
               {dt.label}
@@ -1089,8 +1091,8 @@ export function CraftTab({
 
       {/* KPI Probability & Value Strip */}
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wide text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-400">
             <span className="inline-flex items-center gap-1">
               <Trophy className="h-3 w-3 text-amber-400" />
               Tier 0 Odds
@@ -1109,14 +1111,14 @@ export function CraftTab({
           </div>
           <div className="mt-1 text-base font-bold text-amber-300">
             {evaluation.tier0ChancePct.toFixed(1)}%
-            <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+            <span className="ml-1.5 text-[11px] font-normal text-slate-400">
               T0+T1: {evaluation.topTwoTierChancePct.toFixed(1)}%
             </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wide text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-400">
             <span className="inline-flex items-center gap-1">
               <TrendingUp className="h-3 w-3 text-sky-400" />
               Pool Left
@@ -1141,8 +1143,8 @@ export function CraftTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">
             <DollarSign className="h-3 w-3 text-emerald-400" />
             Most Expensive
           </div>
@@ -1154,7 +1156,7 @@ export function CraftTab({
                   currency,
                 )}
               </div>
-              <div className="truncate text-[10px] text-slate-400">
+              <div className="truncate text-[11px] text-slate-400">
                 {evaluation.mostExpensivePlayer.player.playerName} (
                 {evaluation.mostExpensivePlayer.pullChancePct.toFixed(1)}%)
               </div>
@@ -1168,8 +1170,8 @@ export function CraftTab({
           )}
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-[#111726] p-2.5">
-          <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+        <div className="rounded-xl border border-white/8 bg-card p-2.5">
+          <div className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">
             <Sparkles className={`h-3 w-3 ${rarityMeta.accentClass}`} />
             Expected Value
           </div>
@@ -1178,7 +1180,7 @@ export function CraftTab({
               <div className="mt-1 text-sm font-bold text-slate-100">
                 {formatMoney(evaluation.expectedValueCents, currency)}
               </div>
-              <div className="text-[10px] text-slate-400">
+              <div className="text-[11px] text-slate-400">
                 Across {evaluation.pricedCount} priced ({evaluation.pricedSupplyCoveragePct}% supply)
               </div>
             </>
@@ -1214,7 +1216,7 @@ export function CraftTab({
               <Sparkles className="h-3.5 w-3.5 text-sky-300" />
               Best Clue to Use: {clueEvoi.bestClue.label}
             </span>
-            <div className="flex items-center gap-1.5 text-[10px] tabular-nums">
+            <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
               <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-semibold text-sky-100">
                 -{clueEvoi.bestClue.expectedPoolReductionPct}% pool
               </span>
@@ -1225,10 +1227,10 @@ export function CraftTab({
               )}
             </div>
           </div>
-          <div className="mt-1 text-[10px] text-slate-300">
+          <div className="mt-1 text-[11px] text-slate-300">
             Top outcome: <span className="text-slate-100">{clueEvoi.bestClue.bestOutcomeLabel}</span>
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] tabular-nums">
+          <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] tabular-nums">
             {clueEvoi.rankedClues
               .filter((c) => !c.alreadyUsed)
               .slice(0, 4)
@@ -1251,20 +1253,20 @@ export function CraftTab({
       {/* Collapsible Manual Clue Reveal Controls & Pool Filters */}
       <details
         open={liveAnalysis?.mode !== "post_pick"}
-        className="cascade-section rounded-xl border border-white/8 bg-[#111726]"
+        className="cascade-section rounded-xl border border-white/8 bg-card"
       >
-        <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-[10.5px] hover:bg-white/[0.03]">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-[11px] hover:bg-white/[0.03]">
           <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-300">
             <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-300" />
             Revealed Clues &amp; Manual Filters
           </span>
-          <span className="text-[10px] tabular-nums text-slate-400">
+          <span className="text-[11px] tabular-nums text-slate-400">
             {evaluation.filteredCount} / {evaluation.totalPoolCount} players
           </span>
         </summary>
         <div className="space-y-2 border-t border-white/8 p-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Filter by Clue or Attribute
             </span>
             <div className="flex items-center gap-1.5">
@@ -1273,7 +1275,7 @@ export function CraftTab({
                   type="button"
                   disabled={isPricing}
                   onClick={() => onPriceTopCandidates(topUnpricedSlugs)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                  className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
                 >
                   {isPricing ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -1286,7 +1288,7 @@ export function CraftTab({
               <button
                 type="button"
                 onClick={() => setClues(DEFAULT_CRAFT_CLUES)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:text-white"
               >
                 <RotateCcw className="h-2.5 w-2.5" />
                 Reset
@@ -1304,10 +1306,10 @@ export function CraftTab({
                 key={tier}
                 type="button"
                 onClick={() => toggleTier(tier)}
-                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
                   active
                     ? meta.badgeClass
-                    : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                    : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
                 }`}
               >
                 {meta.shortLabel}
@@ -1322,10 +1324,11 @@ export function CraftTab({
                 key={pos}
                 type="button"
                 onClick={() => togglePosition(pos)}
-                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${
+                aria-pressed={active}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
                   active
-                    ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
-                    : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
                 }`}
               >
                 {NBA_POSITION_LABELS[pos]}
@@ -1345,7 +1348,7 @@ export function CraftTab({
                 division: e.target.value as NbaDivision | "ALL",
               }))
             }
-            className="col-span-4 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+            className="col-span-4 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
           >
             <option value="ALL">All Divisions</option>
             {NBA_DIVISIONS.map((d) => (
@@ -1364,7 +1367,7 @@ export function CraftTab({
                 conference: e.target.value as CraftClueFilter["conference"],
               }))
             }
-            className="col-span-3 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+            className="col-span-3 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
           >
             <option value="ALL">All Conf</option>
             <option value="EAST">East</option>
@@ -1377,7 +1380,7 @@ export function CraftTab({
             onChange={(e) =>
               setClues((prev) => ({ ...prev, teamSlug: e.target.value }))
             }
-            className="col-span-5 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+            className="col-span-5 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
           >
             <option value="">All Teams</option>
             {teamsInPool.map((t) => (
@@ -1396,7 +1399,7 @@ export function CraftTab({
                 nationalityScope: e.target.value as CraftClueFilter["nationalityScope"],
               }))
             }
-            className="col-span-4 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+            className="col-span-4 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
           >
             <option value="ALL">All Nations</option>
             <option value="USA">USA Only</option>
@@ -1412,7 +1415,7 @@ export function CraftTab({
                 minStars: e.target.value ? Number(e.target.value) : null,
               }))
             }
-            className="col-span-4 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 focus:border-amber-400 focus:outline-none"
+            className="col-span-4 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
           >
             <option value="">Any Stars</option>
             <option value="2.5">2.5★+</option>
@@ -1433,7 +1436,7 @@ export function CraftTab({
                 minL10: Math.max(0, Number(e.target.value) || 0),
               }))
             }
-            className="col-span-2 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+            className="col-span-2 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 placeholder-slate-400 focus:border-sky-400"
             title="Minimum L10 average score"
           />
 
@@ -1450,7 +1453,7 @@ export function CraftTab({
                 ageMax: e.target.value ? Number(e.target.value) : null,
               }))
             }
-            className="col-span-2 rounded-lg border border-white/8 bg-[#0b101b] px-1.5 py-1 text-slate-200 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+            className="col-span-2 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 placeholder-slate-400 focus:border-sky-400"
             title="Maximum player age"
           />
         </div>
@@ -1464,17 +1467,17 @@ export function CraftTab({
               setClues((prev) => ({ ...prev, searchQuery: e.target.value }))
             }
             placeholder="Search player or team in pool..."
-            className="flex-1 rounded-lg border border-white/8 bg-[#0b101b] px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+            className="flex-1 rounded-lg border border-white/8 bg-inset px-2.5 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-400"
           />
           {clues.excludedPlayerSlugs.length > 0 && (
-            <span className="rounded-md bg-rose-500/15 px-2 py-1 text-[10px] text-rose-200">
+            <span className="rounded-md bg-rose-500/15 px-2 py-1 text-[11px] text-rose-200">
               {clues.excludedPlayerSlugs.length} excluded
             </span>
           )}
         </div>
 
         {excludedEntries.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[11px]">
             <span className="text-slate-400">Excluded:</span>
             {excludedEntries.map((ex) => (
               <button
@@ -1495,25 +1498,25 @@ export function CraftTab({
 
       {/* Draw Decisions: Keep Best 5, Dynamic Refund Break-Even & Shuffle EV */}
       {drawDecisions && (
-        <details className="cascade-section rounded-2xl border border-white/8 bg-[#111726]">
+        <details className="cascade-section rounded-2xl border border-white/8 bg-card">
           <summary className="flex cursor-pointer items-center justify-between px-3 py-2 text-[11px] hover:bg-white/[0.03]">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
               <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-300" />
               <Shuffle className="h-3.5 w-3.5 text-amber-300" />
               Draw Decisions: Keep Best 5, {drawDecisions.refund.refundPct}% Refund &amp; Shuffle EV
             </span>
-            <span className="text-[10px] text-slate-400">
+            <span className="text-[11px] text-slate-400">
               T0: {drawDecisions.keep5.baseTier0Pct}% -&gt; {drawDecisions.keep5.keep5Tier0Pct}%
             </span>
           </summary>
-          <div className="space-y-2.5 border-t border-white/8 bg-[#0b101b] p-2.5 text-[10.5px]">
+          <div className="space-y-2.5 border-t border-white/8 bg-inset p-2.5 text-[11px]">
             {/* Keep Best 5 + Dynamic Refund */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1 rounded-xl border border-white/8 bg-[#111726] p-2">
+              <div className="space-y-1 rounded-xl border border-white/8 bg-card p-2">
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-semibold text-sky-200">Keep Best 5 (10 -&gt; 5)</span>
                   <span
-                    className={`rounded px-1.5 py-px text-[10px] font-bold ${
+                    className={`rounded px-1.5 py-px text-[11px] font-bold ${
                       drawDecisions.keep5.verdict === "USE_CLUE"
                         ? "bg-emerald-500/20 text-emerald-200"
                         : drawDecisions.keep5.verdict === "FREE_CLUE_ONLY"
@@ -1528,13 +1531,13 @@ export function CraftTab({
                         : "Hold Essence"}
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-300">
+                <div className="text-[11px] text-slate-300">
                   T0: {drawDecisions.keep5.baseTier0Pct}% -&gt;{" "}
                   <strong className="text-amber-300">{drawDecisions.keep5.keep5Tier0Pct}%</strong> • T0+T1:{" "}
                   {drawDecisions.keep5.baseTopTwoPct}% -&gt;{" "}
                   <strong className="text-emerald-300">{drawDecisions.keep5.keep5TopTwoPct}%</strong>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
                   <label className="inline-flex items-center gap-1">
                     <span>Cost (E):</span>
                     <input
@@ -1543,7 +1546,7 @@ export function CraftTab({
                       step={250}
                       value={keep5CostDraft}
                       onChange={(e) => setKeep5CostDraft(e.target.value)}
-                      className="w-14 rounded border border-white/10 bg-[#0b101b] px-1 py-0.5 text-right text-[10px] font-semibold text-slate-100"
+                      className="w-14 rounded border border-white/10 bg-inset px-1 py-0.5 text-right text-[11px] font-semibold text-slate-100"
                       aria-label="Keep Best 5 Essence cost"
                     />
                   </label>
@@ -1560,16 +1563,16 @@ export function CraftTab({
                 </div>
               </div>
 
-              <div className="space-y-1 rounded-xl border border-white/8 bg-[#111726] p-2">
+              <div className="space-y-1 rounded-xl border border-white/8 bg-card p-2">
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-semibold text-amber-200">
                     {drawDecisions.refund.refundPct}% Essence Refund Rule
                   </span>
-                  <span className="rounded bg-white/10 px-1.5 py-px text-[10px] font-semibold text-slate-200">
+                  <span className="rounded bg-white/10 px-1.5 py-px text-[11px] font-semibold text-slate-200">
                     +{drawDecisions.refund.refundEssence}E back
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-300">
+                <div className="text-[11px] text-slate-300">
                   {drawDecisions.refund.breakEvenFloorCents !== null ? (
                     <>
                       Refund any card worth under{" "}
@@ -1586,13 +1589,13 @@ export function CraftTab({
             </div>
 
             {/* Post-Pick Event Reshuffle Calculator */}
-            <div className="space-y-1.5 rounded-xl border border-white/8 bg-[#111726] p-2">
+            <div className="space-y-1.5 rounded-xl border border-white/8 bg-card p-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-200">
                   Post-Pick {reshuffleDisplayName} EV
                 </span>
                 <span
-                  className={`rounded px-1.5 py-px text-[10px] font-bold ${
+                  className={`rounded px-1.5 py-px text-[11px] font-bold ${
                     shuffleEval.verdict === "SHUFFLE"
                       ? "bg-emerald-500/20 text-emerald-200"
                       : "bg-slate-700 text-slate-300"
@@ -1602,7 +1605,7 @@ export function CraftTab({
                   {formatMoney(shuffleEval.netGainCents, currency)})
                 </span>
               </div>
-              <div className="grid grid-cols-12 gap-1.5 text-[10px]">
+              <div className="grid grid-cols-12 gap-1.5 text-[11px]">
                 <label className="col-span-3 space-y-0.5 text-slate-400">
                   <span>Pulled ({currency})</span>
                   <input
@@ -1611,7 +1614,7 @@ export function CraftTab({
                     step={0.5}
                     value={pulledFloorDraft}
                     onChange={(e) => setPulledFloorDraft(e.target.value)}
-                    className="w-full rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-slate-100"
+                    className="w-full rounded border border-white/10 bg-inset px-1.5 py-0.5 text-slate-100"
                     aria-label="Pulled card floor"
                   />
                 </label>
@@ -1621,7 +1624,7 @@ export function CraftTab({
                     type="text"
                     value={missedFloorsDraft}
                     onChange={(e) => setMissedFloorsDraft(e.target.value)}
-                    className="w-full rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-slate-100"
+                    className="w-full rounded border border-white/10 bg-inset px-1.5 py-0.5 text-slate-100"
                     aria-label="Revealed missed board card floors"
                   />
                 </label>
@@ -1633,12 +1636,12 @@ export function CraftTab({
                     step={250}
                     value={shuffleCostDraft}
                     onChange={(e) => setShuffleCostDraft(e.target.value)}
-                    className="w-full rounded border border-white/10 bg-[#0b101b] px-1.5 py-0.5 text-slate-100"
+                    className="w-full rounded border border-white/10 bg-inset px-1.5 py-0.5 text-slate-100"
                     aria-label="Shuffle Essence cost"
                   />
                 </label>
               </div>
-              <div className="text-[10px] text-slate-400">
+              <div className="text-[11px] text-slate-400">
                 Board ({shuffleEval.boardSize} cards) avg{" "}
                 <strong className="text-slate-200">
                   {formatMoney(shuffleEval.avgBoardFloorCents, currency)}
@@ -1653,8 +1656,8 @@ export function CraftTab({
       )}
 
       {/* Sortable Candidate Table */}
-      <div className="overflow-hidden rounded-2xl border border-white/8 bg-[#111726]">
-        <div className="grid grid-cols-12 items-center gap-1 border-b border-white/8 bg-[#0e1422] px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+      <div className="overflow-hidden rounded-2xl border border-white/8 bg-card">
+        <div className="grid grid-cols-12 items-center gap-1 border-b border-white/8 bg-raised px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           <button
             type="button"
             onClick={() => handleSort("name")}
@@ -1711,7 +1714,7 @@ export function CraftTab({
                   <div className="col-span-5 min-w-0 pr-1">
                     <div className="flex items-center gap-1">
                       <span
-                        className={`shrink-0 rounded border px-1 text-[10px] font-bold ${tierMeta.badgeClass}`}
+                        className={`shrink-0 rounded border px-1 text-[11px] font-bold ${tierMeta.badgeClass}`}
                       >
                         {tierMeta.shortLabel}
                       </span>
@@ -1721,21 +1724,21 @@ export function CraftTab({
                         className="inline-flex min-w-0 items-center gap-0.5 truncate font-medium text-slate-100 hover:text-amber-300 hover:underline"
                       >
                         <span className="truncate">{c.player.playerName}</span>
-                        <ExternalLink className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+                        <ExternalLink className="h-2.5 w-2.5 shrink-0 text-slate-400" />
                       </button>
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-400">
                       <span>
                         {posText || "NBA"} • {c.starCost}★ • {c.player.age}y
                       </span>
                       {c.division && (
-                        <span className="rounded bg-white/5 px-1 text-[10px] text-slate-300">
+                        <span className="rounded bg-white/5 px-1 text-[11px] text-slate-300">
                           {NBA_DIVISION_LABELS[c.division]}
                         </span>
                       )}
                       {inj && inj.status !== "ACTIVE" && (
                         <span
-                          className={`rounded border px-1 text-[10px] font-semibold ${
+                          className={`rounded border px-1 text-[11px] font-semibold ${
                             inj.status === "OUT" || inj.status === "DOUBTFUL"
                               ? "border-rose-400/45 bg-rose-500/15 text-rose-200"
                               : "border-amber-400/45 bg-amber-500/15 text-amber-200"
@@ -1746,14 +1749,14 @@ export function CraftTab({
                         </span>
                       )}
                       {c.advancesCollection && (
-                        <span className="rounded border border-violet-500/40 bg-violet-500/15 px-1 text-[10px] font-semibold text-violet-300">
+                        <span className="rounded border border-violet-500/40 bg-violet-500/15 px-1 text-[11px] font-semibold text-violet-300">
                           Need
                         </span>
                       )}
                       {c.questLabels.slice(0, 1).map((ql) => (
                         <span
                           key={ql}
-                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-200"
+                          className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-semibold text-emerald-200"
                           title="Crafting mints 1st-Owner cards eligible for this League Quest"
                         >
                           +{ql}
@@ -1771,7 +1774,7 @@ export function CraftTab({
                       {c.pullChancePct.toFixed(1)}%
                     </div>
                     {c.oddsMultiplier > 1.05 && (
-                      <div className="text-[10px] text-emerald-300">
+                      <div className="text-[11px] text-emerald-300">
                         {c.oddsMultiplier.toFixed(1)}x
                       </div>
                     )}
@@ -1794,7 +1797,7 @@ export function CraftTab({
                     <button
                       type="button"
                       onClick={() => excludePlayer(c.player.playerSlug)}
-                      className="rounded p-0.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300"
+                      className="rounded p-0.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
                       title="Exclude player (already seen in draw)"
                     >
                       <X className="h-3 w-3" />

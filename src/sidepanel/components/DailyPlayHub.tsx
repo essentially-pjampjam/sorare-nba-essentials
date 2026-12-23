@@ -1,5 +1,5 @@
 import { RefreshCw, Target } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   DAILY_MISSIONS,
   buildDailyPickIdeas,
@@ -56,12 +56,23 @@ function Chip({ active, label, title, onClick }: { active: boolean; label: strin
       type="button"
       title={title}
       onClick={onClick}
-      className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
-        active ? "border-sky-300/60 bg-sky-500/20 text-sky-100" : "border-white/10 text-slate-400 hover:text-slate-200"
+      aria-pressed={active}
+      className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+        active ? "border-sky-400/50 bg-sky-500/20 text-sky-100" : "border-white/10 text-slate-400 hover:text-slate-200"
       }`}
     >
       {label}
     </button>
+  );
+}
+
+/** One named row of choices, so three groups never run into each other. */
+function ChipRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex items-start gap-2">
+      <span className="w-12 shrink-0 pt-1 text-[11px] text-slate-400">{label}</span>
+      <div className="flex min-w-0 flex-wrap gap-1">{children}</div>
+    </div>
   );
 }
 
@@ -185,13 +196,13 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
   }, [gallery, info, ownership, pool, strategy]);
 
   return (
-    <div className="rounded-2xl border border-white/8 bg-[#111726] p-3">
+    <div className="rounded-2xl border border-white/8 bg-card p-3">
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <Target className="h-3.5 w-3.5 text-slate-300" />
           <span className="text-xs font-semibold text-slate-100">Daily Play: {info.title}</span>
           <span
-            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+            className={`rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${
               info.unrecognizedTheme || info.kind === "unsupported"
                 ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
                 : "border-sky-400/35 bg-sky-500/15 text-sky-200"
@@ -202,7 +213,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
         </div>
         <GoButton url={missionUrl(info)} title={`Open ${info.title} on Sorare`} />
       </div>
-      <div className="mb-1 text-[10px] text-slate-400">
+      <div className="mb-1 text-[11px] text-slate-400">
         {info.rule}
         {info.maxStars != null && (
           <span className="ml-1 inline-flex items-center rounded bg-amber-400/15 px-1 py-px font-semibold text-amber-200">
@@ -211,7 +222,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
         )}{" "}
         • {info.reward} • {info.picks} pick{info.picks > 1 ? "s" : ""} • only your own {info.rarity} cards can be picked
       </div>
-      <div className="mb-1 flex flex-wrap items-center gap-2 text-[10px]">
+      <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px]">
         {snapshot && fresh ? (
           <span className="text-slate-300">
             ✓ Today's pickers synced from Sorare ({new Date(snapshot.scannedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})
@@ -234,7 +245,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
         {scanError && <span className="text-rose-300">{scanError}</span>}
       </div>
       {pool && pool.window.rolledToNext && (
-        <details className="mb-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100">
+        <details className="mb-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-100">
           <summary className="cursor-pointer truncate">
             Showing the <strong>next</strong> Daily Picker (opens {fmtDay(pool.window.startIso)}) <span className="text-amber-300/70">more</span>
           </summary>
@@ -242,23 +253,23 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
         </details>
       )}
       {pool && (
-        <div className="mb-1.5 text-[10px] text-slate-400">
+        <div className="mb-1.5 text-[11px] text-slate-400">
           {pool.window.games.length > 0
             ? `${pool.window.rolledToNext ? "Next" : "Today's"} slate until ${fmtDay(pool.window.endIso)}: ${pool.window.games
                 .map((g) => `${g.awayAbbr}@${g.homeAbbr} ${fmtTime(g.tipOffIso)}`)
                 .join(" • ")}`
             : pool.slateUnavailable
-              ? "Today's NBA games could not be loaded. Press refresh to try again."
+              ? "Today's NBA games could not be loaded."
               : "No NBA games before the next daily reset."}
-          <span className="ml-1 text-slate-500">(updated {fmtTime(new Date(pool.fetchedAt).toISOString())})</span>
+          <span className="ml-1 text-slate-400">(updated {fmtTime(new Date(pool.fetchedAt).toISOString())})</span>
         </div>
       )}
       {pool && (pool.window.games.length > 0 || pool.slateUnavailable) && (
-        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
-          <span>
+        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+          {pool.window.games.length > 0 && <span>
             Not-owned players: {pool.rosterCards.length} from {pool.rosterTeamsLoaded ?? 0}/{pool.rosterTeamsRequested ?? pool.window.teamSlugs.length} teams
             {pool.rosterError ? ` (scan failed: ${pool.rosterError.slice(0, 90)})` : ""}
-          </span>
+          </span>}
           {onRefreshPool && (
             <button
               type="button"
@@ -268,28 +279,33 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
               className="inline-flex items-center gap-1 rounded-lg border border-sky-300/40 px-2 py-0.5 font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${poolLoading ? "animate-spin" : ""}`} />
-              {poolLoading ? "Scanning..." : "Scan not-owned / refresh slate"}
+              {poolLoading ? "Loading..." : pool.window.games.length > 0 ? "Scan not-owned" : "Load games again"}
             </button>
           )}
         </div>
       )}
 
-      <div className="mb-2 flex flex-wrap items-center gap-1">
-        {specs.length > 1 &&
-          specs.map((m) => (
-            <Chip key={m.id} active={info.id === m.id} label={m.title} onClick={() => setMissionId(m.id)} />
+      <div className="mb-2 space-y-1.5">
+        {specs.length > 1 && (
+          <ChipRow label="Mission">
+            {specs.map((m) => (
+              <Chip key={m.id} active={info.id === m.id} label={m.title} onClick={() => setMissionId(m.id)} />
+            ))}
+          </ChipRow>
+        )}
+        <ChipRow label="Picks">
+          {STRATEGIES.map((s) => (
+            <Chip key={s.id} active={strategy === s.id} label={s.label} title={s.hint} onClick={() => setStrategy(s.id)} />
           ))}
-        {specs.length > 1 && <span className="mx-1 h-3 w-px bg-white/10" />}
-        {STRATEGIES.map((s) => (
-          <Chip key={s.id} active={strategy === s.id} label={s.label} title={s.hint} onClick={() => setStrategy(s.id)} />
-        ))}
-        <span className="mx-1 h-3 w-px bg-white/10" />
-        {OWNERSHIP.map((o) => (
-          <Chip key={o.id} active={ownership === o.id} label={o.label} onClick={() => setOwnership(o.id)} />
-        ))}
+        </ChipRow>
+        <ChipRow label="Players">
+          {OWNERSHIP.map((o) => (
+            <Chip key={o.id} active={ownership === o.id} label={o.label} onClick={() => setOwnership(o.id)} />
+          ))}
+        </ChipRow>
       </div>
       {gallery && ownership === "owned" && ideas.length < info.picks && (
-        <div className="mb-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] text-emerald-200">
+        <div className="mb-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-200">
           {ideas.length === 0
             ? `0 owned cards eligible for this ${info.title} slate (auto-marked complete in Dailies when no more picks can be placed).`
             : `Only ${ideas.length} of ${info.picks} slots fillable from your current cards today; once placed, Dailies treats it as complete.`}
@@ -310,7 +326,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
             <li
               key={`${idea.card.slug}-${idea.mission}`}
               title={idea.owned ? idea.reason : `You don't own a ${info.rarity} card of this player. ${idea.reason}`}
-              className={`flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#0b101b] px-2 py-1.5 text-[11px] ${
+              className={`flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-inset px-2 py-1.5 text-[11px] ${
                 idea.owned ? "" : "opacity-50 grayscale"
               }`}
             >
@@ -318,15 +334,15 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
                 <div className="flex flex-wrap items-center gap-1 font-semibold text-slate-100">
                   <span className="truncate">{idea.card.playerName}</span>
                   {!idea.owned && (
-                    <span className="rounded bg-slate-600/40 px-1 text-[10px] font-semibold text-slate-200">Not owned</span>
+                    <span className="rounded bg-slate-600/40 px-1 text-[11px] font-semibold text-slate-200">Not owned</span>
                   )}
-                  <span className="text-[10px] font-normal text-slate-400">{idea.card.teamName ?? ""}</span>
+                  <span className="text-[11px] font-normal text-slate-400">{idea.card.teamName ?? ""}</span>
                 </div>
-                <div className="truncate text-[10px] text-slate-400">
+                <div className="truncate text-[11px] text-slate-400">
                   Exp {idea.expected} • need {idea.targetLabel} • {idea.reason}
                 </div>
                 {(idea.upsideTags.length > 0 || idea.riskTags.length > 0) && (
-                  <div className="flex flex-wrap gap-1 text-[10px]">
+                  <div className="flex flex-wrap gap-1 text-[11px]">
                     {idea.upsideTags.map((t) => (
                       <span key={t} className="text-emerald-300">
                         ▲ {t}
@@ -363,7 +379,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
                       },
                     ])
                   }
-                  className="rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40"
+                  className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
                 >
                   Pin
                 </button>

@@ -53,7 +53,7 @@ export function LoadingStage({
             <button
               type="button"
               onClick={onCancel}
-              className="glass-pill inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[10.5px] font-medium text-slate-200 hover:border-sky-400/50 hover:text-white"
+              className="glass-pill inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:text-white"
             >
               <X className="h-3 w-3" />
               Cancel
@@ -77,7 +77,7 @@ export function LoadingStage({
               aria-label={title}
             />
           )}
-          <div className="flex items-center justify-between text-[10.5px] tabular-nums text-slate-400">
+          <div className="flex items-center justify-between text-[11px] tabular-nums text-slate-400">
             <span>
               {hasDeterminate ? `Step ${completed} of ${total}` : "Preparing live data..."}
             </span>
@@ -90,7 +90,7 @@ export function LoadingStage({
 
       {/* Subtle layout preview placeholders so the canvas feels grounded while data loads */}
       <div aria-hidden="true" className="space-y-2 opacity-60">
-        <div className="rounded-xl border border-white/6 bg-[#111726] p-3">
+        <div className="rounded-xl border border-white/6 bg-card p-3">
           <div className="jam-skeleton-bar h-3 w-2/5 rounded-md" />
           <div className="mt-2.5 grid grid-cols-3 gap-2">
             <div className="jam-skeleton-bar h-8 rounded-lg" />
@@ -98,7 +98,7 @@ export function LoadingStage({
             <div className="jam-skeleton-bar h-8 rounded-lg" />
           </div>
         </div>
-        <div className="rounded-xl border border-white/6 bg-[#111726] p-3">
+        <div className="rounded-xl border border-white/6 bg-card p-3">
           <div className="jam-skeleton-bar h-3 w-1/3 rounded-md" />
           <div className="mt-2.5 space-y-2">
             <div className="jam-skeleton-bar h-10 w-full rounded-lg" />

@@ -319,7 +319,7 @@ export function BargainsTab({
   const sniperWatchlistPanel = (
     <details
       open={combinedAlerts.length > 0 || watchlist.length > 0}
-      className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-[#111726]"
+      className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
     >
       <summary className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
         <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
@@ -327,18 +327,18 @@ export function BargainsTab({
           <Bell className="h-3.5 w-3.5 text-amber-400" />
           Quest &amp; Auction Sniper Watchlist ({watchlist.length})
         </span>
-        <span className="text-[10px] font-semibold text-emerald-300">
+        <span className="text-[11px] font-semibold text-emerald-300">
           {combinedAlerts.length > 0
             ? `${combinedAlerts.length} live hit${combinedAlerts.length === 1 ? "" : "s"}`
-            : "10m Auto-Check"}
+            : "Checks every 10 min"}
         </span>
       </summary>
-      <div className="space-y-2 border-t border-white/8 bg-[#0b101b] p-3 text-[10px]">
+      <div className="space-y-2 border-t border-white/8 bg-inset p-3 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => addPresetRule("quest_draft_26", `${QUEST_LABEL.draft} 1ST`, 200)}
-            className="rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-1 font-semibold text-amber-200 hover:bg-amber-400/25"
+            className="jam-btn-secondary rounded-lg px-2 py-1 font-semibold"
           >
             + {QUEST_LABEL.draft} ≤ {formatMoney(200, currency)}
           </button>
@@ -347,7 +347,7 @@ export function BargainsTab({
             onClick={() =>
               addPresetRule("quest_non_playoffs", `${QUEST_LABEL.nonPlayoffsDashed} 1ST`, 150)
             }
-            className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/25"
+            className="jam-btn-secondary rounded-lg px-2 py-1 font-semibold"
           >
             + Non-Playoffs ≤ {formatMoney(150, currency)}
           </button>
@@ -356,14 +356,14 @@ export function BargainsTab({
             onClick={() =>
               addPresetRule("quest_conf_finals", `${QUEST_LABEL.confFinalsShort} 1ST`, 150)
             }
-            className="rounded-lg border border-violet-400/35 bg-violet-500/15 px-2 py-1 font-semibold text-violet-200 hover:bg-violet-500/25"
+            className="jam-btn-secondary rounded-lg px-2 py-1 font-semibold"
           >
             + Conf Finals ≤ {formatMoney(150, currency)}
           </button>
           <button
             type="button"
             onClick={() => addPresetRule("any_first_owner", "Any 1ST Deal", 100)}
-            className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-1 font-semibold text-sky-200 hover:bg-sky-500/25"
+            className="jam-btn-secondary rounded-lg px-2 py-1 font-semibold"
           >
             + Any 1ST ≤ {formatMoney(100, currency)}
           </button>
@@ -372,10 +372,10 @@ export function BargainsTab({
               type="button"
               disabled={isLoading}
               onClick={onRunWatchlistCheck}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+              className="jam-btn-primary ml-auto inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold disabled:opacity-50"
             >
               <Zap className="h-3 w-3" />
-              Check Now
+              Check now
             </button>
           )}
         </div>
@@ -385,7 +385,7 @@ export function BargainsTab({
             {watchlist.map((rule) => (
               <span
                 key={rule.id}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#111726] px-2 py-0.5 text-slate-200"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-card px-2 py-0.5 text-slate-200"
               >
                 <span>
                   {rule.label} ≤{" "}
@@ -412,7 +412,7 @@ export function BargainsTab({
 
         {combinedAlerts.length > 0 && (
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
               <span>Sniper Hits ({combinedAlerts.length})</span>
               {watchlistAlerts.length > 0 && onClearWatchlistAlerts && (
                 <button
@@ -427,16 +427,16 @@ export function BargainsTab({
             {combinedAlerts.slice(0, 6).map((hit) => (
               <div
                 key={hit.cardSlug}
-                className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-[#111726] px-2 py-1"
+                className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-card px-2 py-1"
               >
                 <div className="min-w-0">
                   <div className="truncate font-semibold text-slate-100">
                     {hit.playerName}{" "}
-                    <span className="text-[10px] text-emerald-300">
+                    <span className="text-[11px] text-emerald-300">
                       ({hit.ruleLabel})
                     </span>
                   </div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-400">
                     {hit.isPrimaryOffer
                       ? "1ST Instant"
                       : hit.saleType === "auction"
@@ -447,7 +447,7 @@ export function BargainsTab({
                 <button
                   type="button"
                   onClick={() => void openInActiveTab(hit.marketUrl)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                  className="jam-btn-secondary inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold"
                 >
                   Snipe {formatMoney(hit.priceCents, currency)}
                   <ExternalLink className="h-2.5 w-2.5" />
@@ -465,7 +465,7 @@ export function BargainsTab({
       <div className="space-y-3">
         {sniperWatchlistPanel}
         {detectedTotalCents > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[10.5px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px]">
             <div className="text-amber-100">
               <strong className="font-semibold">
                 {formatMoney(detectedTotalCents, currency)} in Primary Market Credits synced.
@@ -480,20 +480,20 @@ export function BargainsTab({
                 setUseCreditsHelper(true);
                 onScanBargains("primary_instant", false);
               }}
-              className="rounded-lg border border-amber-300/60 bg-amber-400/20 px-2.5 py-1 text-[10px] font-bold text-amber-100 hover:bg-amber-400/30"
+              className="jam-btn-secondary rounded-lg px-2.5 py-1 text-[11px] font-bold"
             >
               Scan 1ST &amp; Apply Credits
             </button>
           </div>
         )}
-        <div className="rounded-2xl border border-white/8 bg-[#111726] p-6 text-center">
+        <div className="rounded-2xl border border-white/8 bg-card p-6 text-center">
           <TrendingDown className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
           <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
             NBA Bargain &amp; Auction Hunter ({rarityMeta.label})
           </h2>
           <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
             Scans live {rarityMeta.label} Instant Buys and ending-soon auctions
-            in 1 GraphQL query and ranks underpriced fantasy value by $/L10
+            and ranks underpriced fantasy value by $/L10
             point.
           </p>
           <div className="mt-3.5 flex justify-center gap-2">
@@ -524,13 +524,13 @@ export function BargainsTab({
       {/* Market Credits Helper (Primary Market Only: Auctions & 1ST Instant) */}
       <div
         id="sec-credits"
-        className="space-y-2 rounded-2xl border border-amber-400/25 bg-[#111726] p-3 text-[10.5px]"
+        className="space-y-2 rounded-2xl border border-amber-400/25 bg-card p-3 text-[11px]"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Zap className="h-3.5 w-3.5 text-amber-300" />
             <span className="font-semibold text-amber-100">Market Credits Helper</span>
-            <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[10px] font-semibold text-emerald-200">
+            <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[11px] font-semibold text-emerald-200">
               Primary Only (1ST &amp; Auctions)
             </span>
           </div>
@@ -544,18 +544,19 @@ export function BargainsTab({
                 onScanBargains("primary_instant", false);
               }
             }}
-            className={`rounded-lg border px-2.5 py-0.5 text-[10px] font-bold transition ${
+            aria-pressed={useCreditsHelper}
+            className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-bold transition ${
               useCreditsHelper
-                ? "border-amber-300/70 bg-amber-400/20 text-amber-100"
-                : "border-white/10 bg-[#0b101b] text-slate-300 hover:border-amber-400/40"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/10 bg-inset text-slate-300 hover:border-amber-400/40"
             }`}
           >
-            {useCreditsHelper ? "Credits Filter ON" : "Use Market Credits"}
+            Use Market Credits
           </button>
         </div>
 
         {detectedCredits.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-emerald-200">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-emerald-200">
             <span>Synced from Sorare:</span>
             {detectedCredits.slice(0, 3).map((c) => (
               <button
@@ -568,7 +569,7 @@ export function BargainsTab({
                   setCreditDiscountPct(c.discountPct);
                   setUseCreditsHelper(true);
                 }}
-                className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 font-semibold hover:bg-emerald-500/20"
+                className="jam-btn-secondary rounded px-1.5 py-0.5 font-semibold"
               >
                 {c.label}: {formatMoney(c.amountCents, c.currency)} ({c.discountPct}%)
               </button>
@@ -576,8 +577,8 @@ export function BargainsTab({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-          <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b101b] px-2 py-0.5 text-slate-300">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-inset px-2 py-0.5 text-slate-300">
             <span>Credit ({currency}):</span>
             <input
               type="number"
@@ -588,7 +589,7 @@ export function BargainsTab({
                 creditManuallyEdited.current = true;
                 setCreditBalanceDraft(e.target.value);
               }}
-              className="w-14 bg-transparent text-right font-semibold tabular-nums text-amber-300 focus:outline-none"
+              className="w-14 bg-transparent text-right font-semibold tabular-nums text-amber-300"
               aria-label="Market Credit balance"
             />
           </label>
@@ -600,10 +601,11 @@ export function BargainsTab({
                 creditManuallyEdited.current = true;
                 setCreditDiscountPct(pct);
               }}
+              aria-pressed={creditDiscountPct === pct}
               className={`rounded-lg border px-2 py-0.5 font-semibold ${
                 creditDiscountPct === pct
-                  ? "border-amber-400/60 bg-amber-400/20 text-amber-200"
-                  : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/10 bg-inset text-slate-400 hover:text-slate-200"
               }`}
             >
               {pct}% off
@@ -623,10 +625,11 @@ export function BargainsTab({
                 setCreditGoal(id);
                 setUseCreditsHelper(true);
               }}
+              aria-pressed={creditGoal === id && useCreditsHelper}
               className={`rounded-lg border px-2 py-0.5 font-semibold ${
                 creditGoal === id && useCreditsHelper
-                  ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
-                  : "border-white/10 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/10 bg-inset text-slate-400 hover:text-slate-200"
               }`}
             >
               {label}
@@ -634,13 +637,13 @@ export function BargainsTab({
           ))}
         </div>
 
-        <div className="text-[10px] text-slate-400">
+        <div className="text-[11px] text-slate-400">
           Credits only discount Sorare Primary Market purchases (Auctions &amp; 1ST Instant; cannot be used on manager-to-manager Secondary sales). Bought cards carry a 14-day resale lock (45d for Welcome credits); resale profit models Sorare&apos;s 5% selling fee.
         </div>
       </div>
 
       {/* Mode & Filters */}
-      <div id="sec-deals" className="space-y-2 rounded-2xl border border-white/8 bg-[#111726] p-3">
+      <div id="sec-deals" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="grid flex-1 grid-cols-3 gap-1">
             <button
@@ -650,10 +653,11 @@ export function BargainsTab({
                 setSortBy("price_asc");
                 onScanBargains("primary_instant", false);
               }}
-              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10.5px] font-medium transition ${
+              aria-pressed={mode === "primary_instant"}
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-medium transition ${
                 mode === "primary_instant"
-                  ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
-                  : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
               title="Direct Sorare Primary Instant Buys - counts as 1st-Owner for Quests (+20 Collection pts)"
             >
@@ -667,10 +671,11 @@ export function BargainsTab({
                 setSortBy("ending_soon");
                 onScanBargains("ending_auctions", false);
               }}
-              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10.5px] font-medium transition ${
+              aria-pressed={mode === "ending_auctions"}
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-medium transition ${
                 mode === "ending_auctions"
-                  ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                  : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
               title="Live NBA auctions ending within 1 hour (filters out unrealistic early 0-bid starting prices)"
             >
@@ -684,10 +689,11 @@ export function BargainsTab({
                 if (sortBy === "ending_soon") setSortBy("value_score");
                 onScanBargains("instant_value", false);
               }}
-              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10.5px] font-medium transition ${
+              aria-pressed={mode === "instant_value"}
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-medium transition ${
                 mode === "instant_value"
-                  ? "border-sky-400/50 bg-sky-500/15 text-sky-200"
-                  : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                  : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
               title="Cheapest $/L10 market deals (includes secondary & primary Instant Buys)"
             >
@@ -699,7 +705,7 @@ export function BargainsTab({
             type="button"
             disabled={isLoading}
             onClick={() => onScanBargains(mode, true)}
-            className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b101b] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40 disabled:opacity-50"
             title="Refresh live bargains"
           >
             <RefreshCw className={`h-3 w-3 ${isLoading ? "animate-spin" : ""}`} />
@@ -713,9 +719,9 @@ export function BargainsTab({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter player or team..."
             aria-label="Filter deals by player or team"
-            className="min-w-[110px] flex-1 rounded-xl border border-white/8 bg-[#0b101b] px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
+            className="min-w-[110px] flex-1 rounded-xl border border-white/8 bg-inset px-2.5 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-400"
           />
-          <label className="inline-flex items-center gap-1 rounded-xl border border-white/8 bg-[#0b101b] px-2 py-1 text-[10px] text-slate-300">
+          <label className="inline-flex items-center gap-1 rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] text-slate-300">
             Min L10
             <input
               type="number"
@@ -723,14 +729,14 @@ export function BargainsTab({
               max={60}
               value={minL10}
               onChange={(e) => setMinL10(Math.max(0, Number(e.target.value) || 0))}
-              className="w-9 bg-transparent text-right font-semibold text-amber-300 focus:outline-none"
+              className="w-9 bg-transparent text-right font-semibold text-amber-300"
             />
           </label>
           <select
             value={sortBy}
             aria-label="Sort deals by"
             onChange={(e) => setSortBy(e.target.value as BargainSortBy)}
-            className="rounded-xl border border-white/8 bg-[#0b101b] px-2 py-1 text-[10px] font-medium text-amber-200 focus:border-amber-400/60 focus:outline-none"
+            className="rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] font-medium text-amber-200 focus:border-sky-400"
           >
             {SORT_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -741,10 +747,11 @@ export function BargainsTab({
           <button
             type="button"
             onClick={() => setInSeasonOnly((v) => !v)}
-            className={`rounded-xl border px-2.5 py-1 text-[10px] font-medium transition ${
+            aria-pressed={inSeasonOnly}
+            className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
               inSeasonOnly
-                ? "border-sky-400/50 bg-sky-500/15 text-sky-200"
-                : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
             }`}
           >
             IN-S Only
@@ -760,10 +767,11 @@ export function BargainsTab({
                 onScanBargains("primary_instant", false);
               }
             }}
-            className={`rounded-xl border px-2.5 py-1 text-[10px] font-medium transition ${
+            aria-pressed={firstOwnerEligibleOnly}
+            className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
               firstOwnerEligibleOnly
-                ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
-                : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
             }`}
             title="Show live 1st-Owner Sorare listings (Primary Instant Buys & Primary Auctions) for League Quests (+20 Collection pts)"
           >
@@ -772,10 +780,11 @@ export function BargainsTab({
           <button
             type="button"
             onClick={() => setHideInactiveOrOut((v) => !v)}
-            className={`rounded-xl border px-2.5 py-1 text-[10px] font-medium transition ${
+            aria-pressed={hideInactiveOrOut}
+            className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
               hideInactiveOrOut
-                ? "border-rose-400/45 bg-rose-500/15 text-rose-200"
-                : "border-white/8 bg-[#0b101b] text-slate-400 hover:text-slate-200"
+                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
             }`}
             title="Hide inactive/hiatus players (0 games played this season with stale L10), OUT, DOUBTFUL, and Proj-0 DNP cards"
           >
@@ -784,7 +793,7 @@ export function BargainsTab({
           </button>
         </div>
 
-        <div className="flex items-center justify-between text-[10px] text-slate-400">
+        <div className="flex items-center justify-between text-[11px] text-slate-400">
           <span>
             {displayListings.length} matches (
             {useCreditsHelper && creditSummary
@@ -805,7 +814,7 @@ export function BargainsTab({
       {/* Results List */}
       <div className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
         {displayListings.length === 0 ? (
-          <div className="rounded-2xl border border-white/8 bg-[#111726] p-5 text-center text-xs text-slate-400">
+          <div className="rounded-2xl border border-white/8 bg-card p-5 text-center text-xs text-slate-400">
             {isLoading
               ? "Scanning live Sorare NBA marketplace..."
               : useCreditsHelper
@@ -833,71 +842,71 @@ export function BargainsTab({
                   <div className="flex flex-wrap items-center gap-1">
                     {item.seasonGamesPlayed === 0 ? (
                       <span
-                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[10px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[11px] font-bold text-rose-200"
                         title="0 NBA games played this season (hiatus, retired, or out all year); L10 is from a prior season"
                       >
                         INACTIVE 0G
                       </span>
                     ) : item.injuryStatus === "OUT" ? (
                       <span
-                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[10px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/50 bg-rose-500/20 px-1 text-[11px] font-bold text-rose-200"
                         title={item.injuryDetail ?? "Listed OUT on ESPN injury report"}
                       >
                         OUT
                       </span>
                     ) : item.injuryStatus === "DOUBTFUL" ? (
                       <span
-                        className="rounded border border-orange-400/45 bg-orange-500/20 px-1 text-[10px] font-bold text-orange-200"
+                        className="rounded border border-orange-400/45 bg-orange-500/20 px-1 text-[11px] font-bold text-orange-200"
                         title={item.injuryDetail ?? "Listed DOUBTFUL on ESPN injury report"}
                       >
                         DOUBTFUL
                       </span>
                     ) : item.injuryStatus === "QUESTIONABLE" || item.injuryStatus === "DAY_TO_DAY" ? (
                       <span
-                        className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200"
+                        className="rounded border border-amber-400/45 bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200"
                         title={item.injuryDetail ?? "Questionable / Day-to-day on ESPN injury report"}
                       >
                         GTD
                       </span>
                     ) : item.projected === 0 && (item.l5 === null || item.l5 <= 0) ? (
                       <span
-                        className="rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[10px] font-bold text-rose-200"
+                        className="rounded border border-rose-400/45 bg-rose-500/15 px-1 text-[11px] font-bold text-rose-200"
                         title="Projected 0 pts with no recent L5 score (likely DNP)"
                       >
                         DNP (Proj 0)
                       </span>
                     ) : null}
                     {item.isPrimaryOffer ? (
-                      <span className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-200">
+                      <span className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1 text-[11px] font-bold text-emerald-200">
                         1ST INSTANT (+20)
                       </span>
                     ) : item.isFirstOwnerEligible ? (
-                      <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[10px] font-bold text-emerald-300">
+                      <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-300">
                         1ST AUCTION (+20)
                       </span>
                     ) : null}
                     {tierShift.direction === "value_lock" && tierShift.label && (
-                      <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-semibold text-amber-200">
+                      <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[11px] font-semibold text-amber-200">
                         {tierShift.label}
                       </span>
                     )}
                     {isNeeded && (
-                      <span className="rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[10px] font-bold text-violet-200">
+                      <span className="rounded border border-violet-400/40 bg-violet-500/15 px-1 text-[11px] font-bold text-violet-200">
                         Need
                       </span>
                     )}
                     {item.cardEditionName === "rookie" && (
-                      <span className="rounded border border-fuchsia-400/40 bg-fuchsia-500/15 px-1 text-[10px] font-semibold text-fuchsia-200">
-                        Draft 26&apos;
+                      <span className="rounded border border-fuchsia-400/40 bg-fuchsia-500/15 px-1 text-[11px] font-semibold text-fuchsia-200">
+                        {QUEST_LABEL.draft}
                       </span>
                     )}
                     {isHot ? (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-bold text-amber-200">
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200">
                         <Flame className="h-2.5 w-2.5" />
                         HOT
                       </span>
                     ) : item.inSeasonEligible ? (
-                      <span className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[10px] font-semibold text-sky-300">
+                      <span className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-300">
                         26-27
                       </span>
                     ) : null}
@@ -966,10 +975,11 @@ export function BargainsTab({
                             item.isFirstOwnerEligible,
                           )
                         }
+                        aria-pressed={activePlayerRuleSlugs.has(item.playerSlug)}
                         className={`rounded-lg border p-1 transition ${
                           activePlayerRuleSlugs.has(item.playerSlug)
-                            ? "border-amber-400/50 bg-amber-400/20 text-amber-200"
-                            : "border-white/10 bg-[#111726] text-slate-400 hover:text-slate-200"
+                            ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                            : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
                         }`}
                         title={
                           activePlayerRuleSlugs.has(item.playerSlug)
@@ -984,7 +994,7 @@ export function BargainsTab({
                     <button
                       type="button"
                       onClick={() => void openInActiveTab(item.marketUrl)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-amber-400/15 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-400/25"
+                      className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold"
                       aria-label={`Open ${item.playerName} on Sorare`}
                     >
                       Open
