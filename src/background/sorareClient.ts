@@ -37,6 +37,7 @@ import type {
   CardRarity,
   CollectionRaw,
   CraftPoolPlayer,
+  CraftRules,
   Currency,
   CurrentLineupEntry,
   GalleryCard,
@@ -1024,6 +1025,49 @@ export class SorareClient {
 
     onTier?.(QUALITY_TIERS.length, QUALITY_TIERS.length, "TIER_5");
     return { computedAt, players: Array.from(bySlug.values()) };
+  }
+
+  /** Clue costs and the refund share per draw type (public, no key). Null when Sorare does not answer. */
+  async fetchCraftRules(rarity: Rarity, signal?: AbortSignal): Promise<CraftRules | null> {
+    interface Resp {
+      cardPullConfigs: Array<{
+        name: string;
+        ratioRefundedShardsBasisPoints: number;
+        revealCosts: Array<{ propertyName: string; amountInShards: number; amountInCurrency: number }>;
+      }>;
+    }
+    try {
+      const data = await this.postGraphQL<Resp>(
+        `query CraftRules($rarity: Rarity!) {
+          cardPullConfigs(rarity: $rarity, sport: NBA) {
+            name
+            ratioRefundedShardsBasisPoints
+            revealCosts { propertyName amountInShards amountInCurrency }
+          }
+        }`,
+        { rarity },
+        `craft_rules:${rarity}`,
+        signal,
+      );
+      const configs = data.cardPullConfigs ?? [];
+      const ratio = configs.find((c) => c.name === "standard")?.ratioRefundedShardsBasisPoints;
+      if (typeof ratio !== "number") return null;
+      const draws = ["standard", "full_roster", "full_key", "special_star"] as const;
+      const clues = ["DIVISION", "POSITION", "FIFTY_FIFTY", "BEST_STAR_RANK", "RESHUFFLE"] as const;
+      const revealCosts: CraftRules["revealCosts"] = {};
+      for (const cfg of configs) {
+        const draw = draws.find((d) => d === cfg.name);
+        if (!draw) continue;
+        revealCosts[draw] = {};
+        for (const cost of cfg.revealCosts) {
+          const clue = clues.find((x) => x === cost.propertyName);
+          if (clue) revealCosts[draw]![clue] = { essenceCost: cost.amountInShards, clueCost: cost.amountInCurrency };
+        }
+      }
+      return { refundRatio: ratio / 10_000, revealCosts };
+    } catch {
+      return null;
+    }
   }
 
   /**

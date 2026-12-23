@@ -52,6 +52,7 @@ import {
   type DomDetectedLineup,
   type RectBoxLike,
 } from "./sorareDomParser";
+import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
 import {
   buildDailyChecklistItems,
@@ -67,6 +68,7 @@ import type {
   PickerMissionsByMode,
   Rarity,
   ScrapTargetPlayer,
+  SetPlayCalls,
   SetShopStatus,
 } from "../shared/types";
 
@@ -1087,9 +1089,9 @@ import type {
       launcherWrapEl.classList.remove(...posClasses);
       launcherWrapEl.classList.add(`pos-${pos}`);
     }
-    if (dailyPopoverEl) {
-      dailyPopoverEl.classList.remove(...posClasses);
-      dailyPopoverEl.classList.add(`pos-${pos}`);
+    for (const pop of [dailyPopoverEl, callPopoverEl]) {
+      pop?.classList.remove(...posClasses);
+      pop?.classList.add(`pos-${pos}`);
     }
     const leftOffset = `${computeLeftSidebarOffset()}px`;
     const topBar = pos === "top_bar" ? computeTopBarOffset() : null;
@@ -1098,10 +1100,11 @@ import type {
       launcherWrapEl.style.top = topBar ? `${topBar.top}px` : "";
       launcherWrapEl.style.right = topBar ? `${topBar.right}px` : "";
     }
-    if (dailyPopoverEl) {
-      dailyPopoverEl.style.left = pos === "bottom_left" ? leftOffset : "";
-      dailyPopoverEl.style.top = topBar ? `${topBar.popoverTop}px` : "";
-      dailyPopoverEl.style.right = topBar ? `${topBar.popoverRight}px` : "";
+    for (const pop of [dailyPopoverEl, callPopoverEl]) {
+      if (!pop) continue;
+      pop.style.left = pos === "bottom_left" ? leftOffset : "";
+      pop.style.top = topBar ? `${topBar.popoverTop}px` : "";
+      pop.style.right = topBar ? `${topBar.popoverRight}px` : "";
     }
   }
 
@@ -1116,6 +1119,11 @@ import type {
   const DOCK_MINIMIZED_KEY = "jamassist_dock_minimized_v1";
   let dailyPillBtnEl: HTMLButtonElement | null = null;
   let dailyPopoverEl: HTMLDivElement | null = null;
+  let callPillEl: HTMLButtonElement | null = null;
+  let callPopoverEl: HTMLDivElement | null = null;
+  let callPanelOpen = false;
+  let setPlayCalls: SetPlayCalls | null = null;
+  let lastPlayCallAt = 0;
 
   const DRAFT_26_SLUGS = new Set<string>([
     "ebuka-okorie-20070410",
@@ -1434,6 +1442,9 @@ import type {
     launcherWrapEl = null;
     dailyPillBtnEl = null;
     dailyPopoverEl = null;
+    callPillEl = null;
+    callPopoverEl = null;
+    callPanelOpen = false;
     dailyPanelOpen = false;
     launcherMinimized = false;
     const hud = document.getElementById("jamassist-lineup-hud");
@@ -1455,8 +1466,52 @@ import type {
   window.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
     closeDailiesPanel();
+    if (callPanelOpen) {
+      callPanelOpen = false;
+      renderPlayCallOverlay();
+      callPillEl?.focus({ preventScroll: true });
+    }
     document.querySelectorAll(".jamassist-tag-popover").forEach((p) => p.remove());
   });
+
+  /** The play-or-skip pill, only on Sorare's Set Solo and Squad pages. */
+  function renderPlayCallOverlay(): void {
+    if (!callPillEl || !callPopoverEl) return;
+    const page = playCallPage(window.location.pathname);
+    const call = page && setPlayCalls ? setPlayCalls[page] : null;
+    if (!page || !call || !setPlayCalls || launcherMinimized) {
+      callPanelOpen = false;
+      callPillEl.classList.add("hidden");
+      callPopoverEl.classList.add("hidden");
+      return;
+    }
+    const pill = playCallPill(call, page);
+    callPillEl.textContent = pill.text;
+    callPillEl.title = call.title;
+    callPillEl.className = `daily-pill call-pill ${pill.tone}`.trim();
+    callPillEl.setAttribute("aria-expanded", String(callPanelOpen));
+    callPopoverEl.classList.toggle("hidden", !callPanelOpen);
+    if (callPanelOpen) renderPlayCalls(callPopoverEl, setPlayCalls, page);
+    applyLauncherPositionStyles();
+  }
+
+  /** Asks the background for the advice; Sorare fills its page data a moment after the route opens. */
+  function requestPlayCalls(): void {
+    if (!playCallPage(window.location.pathname) || !isContextValid()) return;
+    if (Date.now() - lastPlayCallAt < 60_000) return;
+    lastPlayCallAt = Date.now();
+    window.setTimeout(() => {
+      try {
+        chrome.runtime.sendMessage({ type: "GET_SET_PLAY_CALLS" }, (resp: { ok?: boolean; data?: SetPlayCalls | null } | undefined) => {
+          if (chrome.runtime.lastError || !resp?.ok || !resp.data) return;
+          setPlayCalls = resp.data;
+          renderPlayCallOverlay();
+        });
+      } catch {
+        // The extension was updated: the next page load starts clean.
+      }
+    }, 2500);
+  }
 
   function renderDailyChecklistOverlay(): void {
     if (!dailyPillBtnEl || !dailyPopoverEl) return;
@@ -1713,7 +1768,7 @@ import type {
     }
 
     const style = document.createElement("style");
-    style.textContent = `${OVERLAY_BASE_CSS}
+    style.textContent = `${OVERLAY_BASE_CSS}${PLAY_CALL_CSS}
       .wrap {
         position: fixed;
         z-index: 2147483647;
@@ -2163,6 +2218,7 @@ import type {
       minBtn.setAttribute("aria-label", minimized ? "Expand Sorare NBA Essentials" : "Minimize Sorare NBA Essentials");
       minBtn.setAttribute("aria-expanded", String(!minimized));
       renderDailyChecklistOverlay();
+      renderPlayCallOverlay();
       requestAnimationFrame(() => applyLauncherPositionStyles());
     };
     minBtn.addEventListener("click", (e) => {
@@ -2264,8 +2320,28 @@ import type {
         }
       }
       dailyPanelOpen = !dailyPanelOpen;
+      callPanelOpen = false;
+      renderPlayCallOverlay();
       renderDailyChecklistOverlay();
     });
+
+    const callBtn = document.createElement("button");
+    callBtn.type = "button";
+    callBtn.className = "daily-pill call-pill hidden";
+    callPillEl = callBtn;
+    callBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callPanelOpen = !callPanelOpen;
+      dailyPanelOpen = false;
+      renderDailyChecklistOverlay();
+      renderPlayCallOverlay();
+    });
+    const callPop = document.createElement("div");
+    callPop.className = "surface daily-popover hidden";
+    callPop.setAttribute("role", "region");
+    callPop.setAttribute("aria-label", "Play or skip today");
+    callPop.addEventListener("click", (e) => e.stopPropagation());
+    callPopoverEl = callPop;
 
     const dailyPop = document.createElement("div");
     dailyPop.className = "surface daily-popover hidden";
@@ -2276,12 +2352,13 @@ import type {
     });
     dailyPopoverEl = dailyPop;
 
-    wrap.append(pill, dailyBtn, dashBtn, minBtn);
-    shadow.append(style, dailyPop, wrap);
+    wrap.append(pill, callBtn, dailyBtn, dashBtn, minBtn);
+    shadow.append(style, dailyPop, callPop, wrap);
     document.body.appendChild(host);
     launcherWrapEl = wrap;
     updateOverlayUI();
     applyMinimized(false);
+    requestPlayCalls();
     try {
       // Someone who made the dock small wants it small on the next page too.
       chrome.storage.local.get(DOCK_MINIMIZED_KEY, (raw) => {
@@ -3270,6 +3347,8 @@ import type {
     reportContext();
     schedulePageDailiesSync();
     renderDailyChecklistOverlay();
+    renderPlayCallOverlay();
+    requestPlayCalls();
     applyLauncherPositionStyles();
     if (isNbaSorareUrl(window.location.href)) {
       injectCardDetailTagControl();
@@ -7718,6 +7797,12 @@ import type {
         cSum.append(csLeft, csRight);
         clueDetails.appendChild(cSum);
 
+        if (analysis.cluePlan && analysis.cluePlan.clues.length > 0) {
+          const plan = document.createElement("div");
+          plan.className = "clue-item clue-desc";
+          plan.textContent = `All your free clues on one craft (${analysis.cluePlan.clues.join(" + ")}): 4★+ chance ${analysis.cluePlan.fourStarPlusNowPct}% to ${analysis.cluePlan.fourStarPlusPlanPct}%.`;
+          clueDetails.appendChild(plan);
+        }
         for (const ca of analysis.clueAdvice) {
           const item = document.createElement("div");
           item.className = "clue-item";

@@ -3,6 +3,7 @@ import { NBA_GAMEPLAY_TIER_META } from "../shared/constants";
 import type {
   CraftPoolPlayer,
   LiveCraftCard,
+  LiveCraftClueType,
   LiveCraftSnapshot,
 } from "../shared/types";
 import {
@@ -457,6 +458,48 @@ describe("liveCraftMath", () => {
     });
     expect(reshuffledRes.postPick?.canReshuffle).toBe(false);
     expect(reshuffledRes.postPick?.reshuffleVerdict).toBe("UNAVAILABLE");
+  });
+
+  describe("clue advice", () => {
+    const clue = (clueType: LiveCraftClueType, amount: number) => ({ clueType, currencyKey: clueType, rarity: "limited" as const, amount, cap: 70 });
+    const pre = (clueBalances: LiveCraftSnapshot["clueBalances"]): LiveCraftSnapshot => ({
+      rarity: "limited",
+      pageUrl: "https://sorare.com/nba/essence/limited",
+      userSlug: null,
+      essenceBalance: 1000,
+      activePull: null,
+      clueBalances,
+      promoEvent: null,
+      scannedAt: Date.now(),
+    });
+    const verdict = (res: ReturnType<typeof evaluateLiveCraftBoard>, t: LiveCraftClueType) => res.clueAdvice.find((a) => a.clueType === t)!;
+
+    it("suggests a free 50/50 and shows what all free clues do together", () => {
+      const res = evaluateLiveCraftBoard(SAMPLE_POOL, pre([clue("FIFTY_FIFTY", 5), clue("DIVISION", 20)]));
+      expect(verdict(res, "FIFTY_FIFTY").verdict).toBe("RECOMMENDED");
+      expect(res.cluePlan!.clues).toEqual(["50/50", "Div"]);
+      expect(res.cluePlan!.fourStarPlusPlanPct).toBeGreaterThan(res.cluePlan!.fourStarPlusNowPct);
+      expect(evaluateLiveCraftBoard(SAMPLE_POOL, pre([])).cluePlan).toBeNull();
+    });
+
+    it("puts scouting before the 50/50 and keeps the shuffle for after the pick", () => {
+      const res = evaluateLiveCraftBoard(SAMPLE_POOL, pre([clue("FIFTY_FIFTY", 5), clue("BEST_STAR_RANK", 10), clue("RESHUFFLE", 20)]));
+      expect(res.clueAdvice[0].clueType).toBe("BEST_STAR_RANK");
+      expect(verdict(res, "RESHUFFLE").verdict).toBe("CAUTION");
+    });
+
+    it("does not advise paying Essence for a clue that is worth less than the Essence", () => {
+      // Every card shows the same position, so the clue cannot help.
+      const guards = SAMPLE_POOL.map((p) => ({ ...p, positions: ["basketball_guard" as const] }));
+      const res = evaluateLiveCraftBoard(guards, pre([]));
+      expect(verdict(res, "POSITION").verdict).not.toBe("RECOMMENDED");
+    });
+
+    it("uses Sorare's live costs and refund share", () => {
+      const rules = { refundRatio: 0.1, revealCosts: { standard: { FIFTY_FIFTY: { essenceCost: 700, clueCost: 3 } } } };
+      const res = evaluateLiveCraftBoard(SAMPLE_POOL, pre([clue("FIFTY_FIFTY", 3)]), { rules });
+      expect(verdict(res, "FIFTY_FIFTY")).toMatchObject({ essenceCost: 700, clueCost: 3, canUseFreeClues: true });
+    });
   });
 
   it("handles empty pool without NaN or crashes", () => {

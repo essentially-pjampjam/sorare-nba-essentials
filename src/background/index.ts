@@ -94,6 +94,7 @@ import {
   ScanCancelledError,
 } from "./rateLimitQueue";
 import { getLiveEurToUsdRate, SorareClient } from "./sorareClient";
+import { getSetPlayCalls, saveSetCardPool } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
@@ -194,6 +195,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "SYNC_ACCOUNT_STATE_FROM_TABS",
   "SORARE_PURCHASE_OR_CLAIM_DETECTED",
   "GET_LIVE_CRAFT_ANALYSIS",
+  "GET_SET_PLAY_CALLS",
   "SCAN_LIVE_CRAFT_STATE",
 ]);
 
@@ -1475,6 +1477,7 @@ async function fetchCraftPoolResult(
     });
   }
 
+  const rulesRequest = sorareClient.fetchCraftRules(rarity, controller.signal);
   const { computedAt, players } = await sorareClient.fetchCraftPool(
     rarity,
     controller.signal,
@@ -1498,6 +1501,7 @@ async function fetchCraftPoolResult(
     rarity,
     currency,
     computedAt,
+    rules: await rulesRequest,
     players,
     pricedSlugs: [],
     fetchedAt: Date.now(),
@@ -1624,6 +1628,7 @@ async function pushUpdatedLiveCraftIfCached(
   const snapshot = await getSavedLiveCraftSnapshot();
   const needs = await getCachedCollectionNeedSlugs(rarity, currency);
   const analysis = evaluateLiveCraftBoard(pool.players, snapshot, {
+    rules: pool.rules,
     rarity,
     collectionNeedSlugs: needs,
     craftCostEssence: settings.craftThreshold,
@@ -1695,6 +1700,7 @@ async function buildLiveCraftOverlayPayload(args: {
 
   if (cachedPool) {
     const analysis = evaluateLiveCraftBoard(cachedPool.value.players, snapshot, {
+      rules: cachedPool.value.rules,
       rarity,
       collectionNeedSlugs: needs,
       craftCostEssence: settings.craftThreshold,
@@ -2228,6 +2234,11 @@ async function fetchGalleryForLineups(
         await chrome.storage.local.set({ [DETECTED_LINEUPS_KEY]: [] });
       }
       await setCached(cacheKey, result);
+      await saveSetCardPool({
+        username: result.username,
+        commonCards: result.commonCards ?? [],
+        injuriesByName: result.injuriesByName,
+      });
       await saveAlertSnapshot({
         cards: result.cards,
         currentLineups: result.currentLineups,
@@ -3450,6 +3461,15 @@ async function handleMessage(
       }
       case "GET_SQUAD_SNAPSHOT": {
         return { ok: true, data: await getSavedSquadSnapshot() };
+      }
+      case "GET_SET_PLAY_CALLS": {
+        const settings = await loadSettings();
+        if (!settings.username) return { ok: true, data: null };
+        const fromSetPage = sender?.tab?.id !== undefined && isAllowedSorareUrl(sender.tab.url);
+        return {
+          ok: true,
+          data: await getSetPlayCalls(settings.username, settings.projectionSource, fromSetPage ? sender?.tab?.id : undefined),
+        };
       }
       case "GET_DAILY_PICKER_POOL": {
         // Load settings first: after a service-worker restart the API key is not applied yet.

@@ -1,13 +1,14 @@
-import type { SquadSnapshot } from "../shared/types";
+import type { SetBoardSnapshot, SquadSnapshot } from "../shared/types";
 
 const SQUAD_SNAPSHOT_KEY = "squad_snapshot_v1";
+const SET_BOARD_KEY = "set_board_snapshot_v1";
 
 /**
  * Runs inside the sorare.com page (MAIN world) and reads the Set Squad data Sorare already loaded
  * into its Apollo cache. No network request: the Squad is private, logged-in data that the public
  * API key cannot read. Must be self-contained (it is serialized by chrome.scripting).
  */
-function readSquadFromPage(): SquadSnapshot | { error: string } {
+export function readSquadFromPage(): SquadSnapshot | { error: string } {
   type Ref = { __ref?: string } | null | undefined;
   type Entity = Record<string, unknown>;
   const client = (window as unknown as { __APOLLO_CLIENT__?: { cache: { extract: () => Record<string, Entity> } } })
@@ -57,8 +58,72 @@ function readSquadFromPage(): SquadSnapshot | { error: string } {
     captainSlug: user(squad.captain)?.slug ?? null,
     members,
     steps,
+    playsCurrentMatchday: typeof squad.playsCurrentMatchday === "boolean" ? squad.playsCurrentMatchday : null,
+    nextMatchdayAt:
+      Object.entries(ex)
+        .filter(([k]) => k.startsWith("SquadBoard:"))
+        .map(([, b]) => b.nextMatchdayAt)
+        .find((d): d is string => typeof d === "string") ?? null,
     scannedAt: Date.now(),
   };
+}
+
+/** Runs inside the sorare.com page (MAIN world): the Set Solo board Sorare already loaded. No request, no click. */
+export function readSoloBoardFromPage(): SetBoardSnapshot | null {
+  type Entity = Record<string, unknown>;
+  const client = (window as unknown as { __APOLLO_CLIENT__?: { cache: { extract: () => Record<string, Entity> } } })
+    .__APOLLO_CLIENT__;
+  if (!client) return null;
+  const ex = client.cache.extract();
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const board = Object.entries(ex).find(([k, v]) => k.startsWith("CareerBoard:") && Array.isArray(v.steps))?.[1];
+  if (!board) return null;
+  const soloSteps = (board.steps as Array<{ __ref?: string }>)
+    .map((r) => (r?.__ref ? ex[r.__ref] : undefined))
+    .filter((s): s is Entity => Boolean(s) && num(s?.target) > 0)
+    .map((s, i) => ({
+      level: i + 1,
+      target: num(s.target),
+      state: String(s.state ?? ""),
+      maxLineups: num(s.maxLineupsCount) || 4,
+      pendingLineups: num(s.pendingLineupsCount),
+      lockedLineups: num(s.lockedLineupsCount),
+      remainingLineups: num(s.remainingLineupsCount),
+    }));
+  if (soloSteps.length === 0) return null;
+  const setEnd = Object.entries(ex)
+    .filter(([k]) => k.startsWith("CardSet:"))
+    .map(([, v]) => Object.entries(v).find(([f, d]) => f.startsWith("endDate") && typeof d === "string")?.[1] as string | undefined)
+    .filter((d): d is string => Boolean(d) && Date.parse(d as string) > Date.now())
+    .sort()[0];
+  return { soloSteps, setEndDate: setEnd ?? null, scannedAt: Date.now() };
+}
+
+export async function getSavedSetBoard(): Promise<SetBoardSnapshot | null> {
+  const stored = await chrome.storage.local.get(SET_BOARD_KEY);
+  return (stored[SET_BOARD_KEY] as SetBoardSnapshot | undefined) ?? null;
+}
+
+/** Reads the Solo board and the Squad from open Set pages, else returns what was read last. */
+export async function readSetBoards(tabId?: number): Promise<{ board: SetBoardSnapshot | null; squad: SquadSnapshot | null }> {
+  if (chrome.scripting) {
+    const ids = tabId !== undefined ? [tabId] : (await chrome.tabs.query({ url: ["https://sorare.com/nba/series*"] })).map((t) => t.id);
+    for (const id of ids) {
+      if (id === undefined) continue;
+      try {
+        const [solo] = await chrome.scripting.executeScript({ target: { tabId: id }, world: "MAIN", func: readSoloBoardFromPage });
+        if (solo?.result) await chrome.storage.local.set({ [SET_BOARD_KEY]: solo.result });
+        const [squad] = await chrome.scripting.executeScript({ target: { tabId: id }, world: "MAIN", func: readSquadFromPage });
+        const data = squad?.result as SquadSnapshot | { error: string } | undefined;
+        // Other Set pages only hold a stub of the Squad: keep the last full reading then.
+        if (data && !("error" in data) && data.steps.length > 0) await saveSquadSnapshot(data);
+      } catch {
+        // The tab was closed or is still loading: use the last reading.
+      }
+    }
+  }
+  const [board, squad] = await Promise.all([getSavedSetBoard(), getSavedSquadSnapshot()]);
+  return { board, squad };
 }
 
 export async function getSavedSquadSnapshot(): Promise<SquadSnapshot | null> {
@@ -76,6 +141,10 @@ export async function scanSquadFromOpenTab(): Promise<SquadSnapshot> {
   const data = result?.result as SquadSnapshot | { error: string } | undefined;
   if (!data) throw new Error("Could not read the Squad page.");
   if ("error" in data) throw new Error(data.error);
+  return saveSquadSnapshot(data);
+}
+
+async function saveSquadSnapshot(data: SquadSnapshot): Promise<SquadSnapshot> {
   const previous = await getSavedSquadSnapshot();
   // The member list loads only on the Members page: keep the last one when this scan lacks it.
   if (data.members.length === 0 && previous?.squadName === data.squadName) data.members = previous.members;

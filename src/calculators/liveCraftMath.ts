@@ -11,8 +11,8 @@ import {
   NBA_TEAM_META,
 } from "../shared/constants";
 import type {
-  CardQualityTier,
   CraftPoolPlayer,
+  CraftRules,
   LiveCraftAnalysis,
   LiveCraftCard,
   LiveCraftClueAdvice,
@@ -40,8 +40,23 @@ import {
   type OtherRarityCraftHighlight,
 } from "./countdownMath";
 import { evaluateShuffleDecision, resolveCraftPlayerDivision, resolveCraftPlayerStars } from "./craftAdvisorMath";
+import { simulateClues, type ClueCandidate } from "./craftClueMath";
+import {
+  buildPriceEstimator,
+  craftValueCents,
+  DEFAULT_DRAW_MIX,
+  gameplayTierFromStars,
+  MIN_PRICED_SHARE,
+  normalizeNbaGameplayTier,
+  playerSupplyWeight,
+  QUALITY_TO_FALLBACK_GAMEPLAY_TIER,
+  resolvePlayerGameplayTier,
+} from "./craftOdds";
+import { MODEL } from "./modelTuning";
 
 export {
+  normalizeNbaGameplayTier,
+  resolvePlayerGameplayTier,
   formatCraftEventCountdown,
   getCraftEventsForRarity,
   getOtherRarityCraftHighlights,
@@ -54,15 +69,6 @@ import { classifyListingQuestLabels } from "./questOptimizerMath";
 const CANONICAL_TEAM_BY_SLUG = new Map(
   NBA_CANONICAL_TEAMS.map((t) => [t.slug, t]),
 );
-
-const QUALITY_TO_FALLBACK_GAMEPLAY_TIER: Record<CardQualityTier, NbaGameplayTier> = {
-  TIER_0: "GOAT",
-  TIER_1: "STAR_PLUS",
-  TIER_2: "IMPACT_PLUS",
-  TIER_3: "ROSTER_PLUS",
-  TIER_4: "ROSTER",
-  TIER_5: "DNP",
-};
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
@@ -83,65 +89,6 @@ function estimateStarsFromL10(l10: number | null): number | null {
   if (l10 >= 16) return 2;
   if (l10 >= 10) return 1.5;
   return 1;
-}
-
-function gameplayTierFromStars(stars: number | null): NbaGameplayTier | null {
-  if (stars === null || !Number.isFinite(stars)) return null;
-  if (stars >= 5) return "GOAT";
-  if (stars >= 4.5) return "STAR_PLUS";
-  if (stars >= 4) return "STAR";
-  if (stars >= 3.5) return "IMPACT_PLUS";
-  if (stars >= 3) return "IMPACT";
-  if (stars >= 2.5) return "ROSTER_PLUS";
-  if (stars >= 2) return "ROSTER";
-  if (stars >= 1.5) return "DNP_PLUS";
-  return "DNP";
-}
-
-function playerSupplyWeight(player: CraftPoolPlayer): number {
-  return typeof player.availableSupply === "number" &&
-    Number.isFinite(player.availableSupply) &&
-    player.availableSupply > 0
-    ? player.availableSupply
-    : 1;
-}
-
-export function normalizeNbaGameplayTier(raw: string | null | undefined): NbaGameplayTier | null {
-  if (!raw) return null;
-  const clean = raw
-    .trim()
-    .toUpperCase()
-    .replace(/\+/g, "_PLUS")
-    .replace(/[\s-]+/g, "_")
-    .replace(/_+/g, "_");
-  if (!clean) return null;
-  if (clean === "GOAT" || clean === "ICON" || clean === "5_STAR" || clean === "5") return "GOAT";
-  if (clean === "STAR_PLUS" || clean === "4_5_STAR") return "STAR_PLUS";
-  if (clean === "STAR" || clean === "4_STAR") return "STAR";
-  if (clean === "IMPACT_PLUS" || clean === "KEY_PLUS" || clean === "3_5_STAR") return "IMPACT_PLUS";
-  if (clean === "IMPACT" || clean === "KEY" || clean === "3_STAR") return "IMPACT";
-  if (clean === "ROSTER_PLUS" || clean === "2_5_STAR") return "ROSTER_PLUS";
-  if (clean === "ROSTER" || clean === "2_STAR") return "ROSTER";
-  if (clean === "DNP_PLUS" || clean === "RESERVE_PLUS" || clean === "1_5_STAR") return "DNP_PLUS";
-  if (clean === "DNP" || clean === "RESERVE" || clean === "1_STAR") return "DNP";
-  return null;
-}
-
-export function resolvePlayerGameplayTier(player: CraftPoolPlayer): NbaGameplayTier {
-  const direct = normalizeNbaGameplayTier(player.gameplayTier);
-  if (direct) return direct;
-  if (typeof player.starCost === "number" && player.starCost > 0) {
-    if (player.starCost >= 5) return "GOAT";
-    if (player.starCost >= 4.5) return "STAR_PLUS";
-    if (player.starCost >= 4) return "STAR";
-    if (player.starCost >= 3.5) return "IMPACT_PLUS";
-    if (player.starCost >= 3) return "IMPACT";
-    if (player.starCost >= 2.5) return "ROSTER_PLUS";
-    if (player.starCost >= 2) return "ROSTER";
-    if (player.starCost >= 1.5) return "DNP_PLUS";
-    return "DNP";
-  }
-  return QUALITY_TO_FALLBACK_GAMEPLAY_TIER[player.qualityTier] ?? "DNP";
 }
 
 export function normalizeNbaDivision(raw: string | null | undefined): NbaDivision | null {
@@ -421,20 +368,6 @@ function isKeyPlusTier(tier: NbaGameplayTier): boolean {
   return isStarPlusTier(tier) || tier === "IMPACT_PLUS" || tier === "IMPACT";
 }
 
-function computeImputedFloorForTier(
-  indexed: IndexedPoolPlayer[],
-  tier: NbaGameplayTier,
-): number | null {
-  const priced = indexed.filter((p) => p.player.floorCents !== null);
-  if (priced.length === 0) return null;
-  const rank = NBA_GAMEPLAY_TIER_META[tier].rank;
-  const sameOrWorse = priced
-    .filter((p) => NBA_GAMEPLAY_TIER_META[p.gameplayTier].rank >= rank)
-    .map((p) => p.player.floorCents ?? 0);
-  if (sameOrWorse.length > 0) return Math.min(...sameOrWorse);
-  return Math.min(...priced.map((p) => p.player.floorCents ?? 0));
-}
-
 function buildRuledOutReason(args: {
   teamDivision: NbaDivision;
   activeDivisions: Set<NbaDivision>;
@@ -478,6 +411,8 @@ export interface EvaluateLiveCraftOptions {
   collectionNeedSlugs?: Set<string>;
   craftCostEssence?: number;
   fallbackDrawType?: LiveCraftDrawType;
+  /** Live clue costs and refund share from Sorare; the built-in ones without them. */
+  rules?: CraftRules | null;
   nowMs?: number;
 }
 
@@ -667,33 +602,31 @@ export function evaluateLiveCraftBoard(
     if (pricedPlayerCount === 0 || entries.length === 0) return null;
     let sum = 0;
     let pSum = 0;
+    let all = 0;
     for (const e of entries) {
       if (e.prob <= 0) continue;
-      const floor =
-        e.item.player.floorCents ?? computeImputedFloorForTier(indexed, e.item.gameplayTier);
+      all += e.prob;
+      const floor = priceOf(e.item.player);
       if (floor === null) continue;
       sum += floor * e.prob;
       pSum += e.prob;
     }
-    return pSum > 0 ? Math.round(sum / pSum) : null;
+    return all > 0 && pSum / all >= MIN_PRICED_SHARE ? Math.round(sum / pSum) : null;
   };
 
-  const baselineStdDist = computeEffectiveTierDistribution("standard");
-  const baselineStdPopSum = NBA_GAMEPLAY_TIERS.reduce(
-    (s, t) => (tierTotalSupply[t] > 0 ? s + baselineStdDist[t] : s),
-    0,
+  const priceOf = buildPriceEstimator(poolPlayers);
+  const refundRatio =
+    pull && typeof pull.refundAmountInShards === "number" && Number.isFinite(pull.refundAmountInShards)
+      ? Math.max(0, pull.refundAmountInShards) / craftCostEssence
+      : (options.rules?.refundRatio ?? 0.2);
+  const craftValue = craftValueCents(
+    poolPlayers,
+    refundRatio,
+    snapshot?.chestsByRarity?.[rarity]?.drawMix ?? DEFAULT_DRAW_MIX,
   );
-  const baselineEntries = indexed
-    .map((item) => {
-      const p =
-        baselineStdPopSum > 0 && tierTotalSupply[item.gameplayTier] > 0
-          ? (baselineStdDist[item.gameplayTier] / baselineStdPopSum) *
-            (item.supply / tierTotalSupply[item.gameplayTier])
-          : 0;
-      return { item, prob: p };
-    })
-    .filter((e) => e.prob > 0);
-  const baselineEssenceValuePer1000Cents = computeWeightedEvCents(baselineEntries);
+  const baselineEssenceValuePer1000Cents =
+    craftValue === null ? null : Math.round(craftValue * (1000 / craftCostEssence));
+  const refundCents = craftValue === null ? 0 : Math.round(craftValue * refundRatio);
 
   // Per-slot posterior distributions (for selectable cards, or 1 virtual slot in pre_craft)
   interface SlotPosterior {
@@ -1069,10 +1002,10 @@ export function evaluateLiveCraftBoard(
 
   // Determine whether clues differentiate selectable slots & pick Best Slot
   const selectableAnalyses = slotAnalyses.filter((s) => s.status === "selectable");
+  const slotsPriced = selectableAnalyses.length > 0 && selectableAnalyses.every((s) => s.expectedValueCents !== null);
   const slotScore = (s: LiveCraftSlotAnalysis): number => {
-    if (s.expectedValueCents !== null) {
-      return s.expectedValueCents + s.goatPct * 25 + s.starPlusPct * 10;
-    }
+    // In money when prices are known, else by stars. Never both: one slot without a price would win or lose by unit.
+    if (slotsPriced) return s.expectedValueCents ?? 0;
     return s.goatPct * 100 + s.starPlusPct * 25 + s.keyPlusPct * 2 + (s.expectedL10 ?? 0);
   };
 
@@ -1137,7 +1070,7 @@ export function evaluateLiveCraftBoard(
 
   const getClueCost = (clueType: LiveCraftClueType): { clueCost: number; essenceCost: number } => {
     const cfg = LIVE_CRAFT_CLUE_CONFIGS[clueType];
-    const live = revealCosts[clueType];
+    const live = revealCosts[clueType] ?? options.rules?.revealCosts[drawType]?.[clueType];
     return {
       clueCost: live?.clueCost ?? cfg.clueCost,
       essenceCost:
@@ -1145,27 +1078,71 @@ export function evaluateLiveCraftBoard(
     };
   };
 
-  // Compute simulated 50/50 lift for advice
-  const simulatedKeep5Dist = computeEffectiveTierDistribution(drawType, {
-    fiftyFiftyActive: true,
-    bestGameplayTier,
-    selectableSlots: 5,
-  });
-  const keep5StarPlusPct = round2(
-    ((simulatedKeep5Dist.GOAT ?? 0) +
-      (simulatedKeep5Dist.STAR_PLUS ?? 0) +
-      (simulatedKeep5Dist.STAR ?? 0)) *
-      100,
+  // What each clue adds to the card you end up with, measured on boards that fit everything known so far.
+  const clueUsed: Record<LiveCraftClueType, boolean> = {
+    DIVISION: hasDivisionClue,
+    POSITION: hasPositionClue,
+    FIFTY_FIFTY: fiftyFiftyActive,
+    BEST_STAR_RANK: bestGameplayTier !== null,
+    RESHUFFLE: reshuffled,
+  };
+  const clueOrder: LiveCraftClueType[] = ["FIFTY_FIFTY", "DIVISION", "POSITION", "BEST_STAR_RANK", "RESHUFFLE"];
+  const freeClues = new Set(
+    clueOrder.filter((t) => {
+      const amount = clueBalances.get(t)?.amount;
+      return !clueUsed[t] && !reshuffled && amount !== undefined && amount >= getClueCost(t).clueCost;
+    }),
   );
-  const keep5GoatPct = round2((simulatedKeep5Dist.GOAT ?? 0) * 100);
-
-  const clueOrder: LiveCraftClueType[] = [
-    "BEST_STAR_RANK",
-    "FIFTY_FIFTY",
-    "DIVISION",
-    "POSITION",
-    "RESHUFFLE",
-  ];
+  const cluesOpen = mode !== "post_pick" && !reshuffled && indexed.length > 0;
+  const preCraftDist = cluesOpen && mode === "pre_craft"
+    ? indexed.map((item) => ({ item, prob: basePlayerPrior(item, tierProbs) })).filter((e) => e.prob > 0)
+    : [];
+  const clueSlots = !cluesOpen
+    ? []
+    : mode === "pre_craft"
+      ? Array.from({ length: 10 }, () => ({ position: null as NbaPosition | null, probs: preCraftDist }))
+      : slotPosteriors
+          .filter((sp) => sp.status === "selectable")
+          .map((sp) => ({ position: sp.card.position, probs: sp.probs }));
+  const cluesPriced =
+    clueSlots.length > 0 && craftValue !== null && clueSlots.every((sl) => computeWeightedEvCents(sl.probs) !== null);
+  const simulation = simulateClues(
+    clueSlots.map((sl) =>
+      sl.probs.map(
+        ({ item, prob }): ClueCandidate => ({
+          prob,
+          value: cluesPriced ? Math.max(priceOf(item.player) ?? 0, refundCents) : MODEL.craft.worthPerStar ** item.starCost,
+          tierRank: NBA_GAMEPLAY_TIER_META[item.gameplayTier].rank,
+          isFourStarPlus: isStarPlusTier(item.gameplayTier),
+          division: item.division,
+          positions: sl.position ? [sl.position] : item.player.positions,
+        }),
+      ),
+    ),
+    freeClues,
+  );
+  const pctText = (share: number): string => `${(share * 100).toFixed(1)}%`;
+  const clueGain = (t: LiveCraftClueType): number => {
+    const after = simulation?.after[t];
+    return simulation && after ? after.value - simulation.now.value : 0;
+  };
+  const gainShare = (t: LiveCraftClueType): number =>
+    simulation && simulation.now.value > 0 ? clueGain(t) / simulation.now.value : 0;
+  const fourStarText = (t: LiveCraftClueType): string => {
+    const after = simulation?.after[t];
+    return simulation && after ? `4★+ chance ${pctText(simulation.now.fourStarPlus)} to ${pctText(after.fourStarPlus)}` : "";
+  };
+  const gainText = (t: LiveCraftClueType): string =>
+    `${Math.round(gainShare(t) * 100)}% better card value on average, ${fourStarText(t)}.`;
+  const cluePlan: LiveCraftAnalysis["cluePlan"] =
+    simulation && freeClues.size > 0
+      ? {
+          clues: clueOrder.filter((t) => freeClues.has(t) && t !== "BEST_STAR_RANK").map((t) => LIVE_CRAFT_CLUE_CONFIGS[t].shortLabel),
+          fourStarPlusNowPct: round1(simulation.now.fourStarPlus * 100),
+          fourStarPlusPlanPct: round1(simulation.plan.fourStarPlus * 100),
+          valueGainPct: simulation.now.value > 0 ? Math.round((simulation.plan.value / simulation.now.value - 1) * 100) : 0,
+        }
+      : null;
 
   const matchingPromoEvent =
     getCraftEventsForRarity(snapshot, rarity, options.nowMs ?? Date.now()).matchingEvents[0] ??
@@ -1204,85 +1181,55 @@ export function evaluateLiveCraftBoard(
     let impactLabel = cfg.description;
     let verdict: LiveCraftClueAdvice["verdict"] = "WAIT";
     let reason = "";
+    const gain = clueGain(clueType);
+    const helps = gainShare(clueType) >= MODEL.craft.minClueGain;
+    const essenceCents =
+      cluesPriced && baselineEssenceValuePer1000Cents !== null ? (baselineEssenceValuePer1000Cents * essenceCost) / 1000 : null;
 
-    if (clueType === "BEST_STAR_RANK") {
-      impactLabel = bestGameplayTier
-        ? `Max rank: ${NBA_GAMEPLAY_TIER_META[bestGameplayTier].shortLabel}`
-        : `Reveals max ★ tier (${essenceCost}E or ${clueCost} clues)`;
-      if (used) {
-        verdict = "WAIT";
-        reason = `Confirmed ceiling: ${bestGameplayTier ? NBA_GAMEPLAY_TIER_META[bestGameplayTier].label : "revealed"}.`;
-      } else if (canUseFreeClues) {
-        verdict = "RECOMMENDED";
-        reason = `Use first with free clues (${bal}/${clueCost}) before spending 50/50 to check if a Star+/GOAT is even on the board.`;
-      } else {
-        verdict = drawType === "special_star" || drawType === "full_key" ? "FREE_ONLY" : "WAIT";
-        reason = `Cheap scout (${essenceCost}E) to confirm whether a Star+/GOAT exists before spending 50/50.`;
-      }
-    } else if (clueType === "FIFTY_FIFTY") {
-      impactLabel = `4★+: ${boardSummary.starPlusPct.toFixed(1)}% -> ${keep5StarPlusPct.toFixed(1)}% (5★: ${keep5GoatPct.toFixed(1)}%)`;
-      const confirmedStarOrBetter =
-        bestGameplayTier !== null && isStarPlusTier(bestGameplayTier);
-      const confirmedLowBoard =
-        bestGameplayTier !== null &&
-        NBA_GAMEPLAY_TIER_META[bestGameplayTier].rank >= NBA_GAMEPLAY_TIER_META.ROSTER_PLUS.rank;
-
-      if (used) {
-        verdict = "WAIT";
-        reason = "50/50 active: bottom 5 cards eliminated.";
-      } else if (confirmedLowBoard) {
-        verdict = "CAUTION";
-        reason = `Best card is ${NBA_GAMEPLAY_TIER_META[bestGameplayTier].shortLabel}; save 50/50 clues & Essence for a stronger board.`;
-      } else if (confirmedStarOrBetter || drawType === "special_star") {
-        verdict = canUseFreeClues ? "RECOMMENDED" : "FREE_ONLY";
-        reason = canUseFreeClues
-          ? `Star+ confirmed on board! Use ${clueCost} free clues (${bal} ready) to double Star+ odds (10 -> 5).`
-          : `Star+ on board, but costs ${essenceCost}E without clues; compare against 1,000E new craft.`;
-      } else if (canUseFreeClues) {
-        verdict = "FREE_ONLY";
-        reason = `You have ${bal}/${clueCost} clues; scout Best Star Rank first if possible so you don't spend 50/50 on a Roster board.`;
-      } else {
-        verdict = "WAIT";
-        reason = `Costs ${essenceCost}E (same as ${essenceCost / 1000} full craft${essenceCost > 1000 ? "s" : ""}); prefer free clues or confirmed GOAT/Star+ boards.`;
-      }
-    } else if (clueType === "DIVISION") {
-      impactLabel = "Eliminates 25/30 teams (83%) per card";
-      if (used) {
-        verdict = "WAIT";
-        reason = `Revealed divisions across cards (${boardSummary.ruledOutTeams.length} teams ruled out).`;
-      } else if (canUseFreeClues) {
-        verdict = "RECOMMENDED";
-        reason = `Strongest team-narrowing clue (${bal}/${clueCost} clues ready) to target GOAT/Star divisions & isolate the best slot.`;
-      } else {
-        verdict = "FREE_ONLY";
-        reason = `Great with free clues; paying ${essenceCost}E is steep unless chasing a confirmed GOAT/Star+ slot.`;
-      }
-    } else if (clueType === "POSITION") {
-      impactLabel = "Splits G / F / C per card (~60% pool cut)";
-      if (used) {
-        verdict = "WAIT";
-        reason = "Positions revealed on every card.";
-      } else if (canUseFreeClues && hasDivisionClue) {
-        verdict = "RECOMMENDED";
-        reason = `Pairs with Division (${bal}/${clueCost} clues ready) to pinpoint exact star slots (e.g. Southwest C -> Wemby).`;
-      } else if (canUseFreeClues) {
-        verdict = "FREE_ONLY";
-        reason = `${bal}/${clueCost} clues ready; strongest when combined with Division or Best Star Rank.`;
-      } else {
-        verdict = "WAIT";
-        reason = `Costs ${essenceCost}E without clues; save for confirmed Star+/GOAT hunts with Division revealed.`;
-      }
+    if (used) {
+      reason =
+        clueType === "BEST_STAR_RANK" && bestGameplayTier
+          ? `Best card on this board: ${NBA_GAMEPLAY_TIER_META[bestGameplayTier].label}.`
+          : clueType === "FIFTY_FIFTY"
+            ? "Active: only the best 5 cards are left."
+            : clueType === "DIVISION"
+              ? `Shown on the cards (${boardSummary.ruledOutTeams.length} teams ruled out).`
+              : clueType === "POSITION"
+                ? "Shown on the cards."
+                : "Already used on this draw.";
+    } else if (disabledReason) {
+      reason = mode === "post_pick" ? "Your card is already picked." : "Not possible anymore on this draw.";
     } else if (clueType === "RESHUFFLE") {
-      impactLabel = "2nd pick after reveal (disables clues!)";
-      if (used) {
-        verdict = "WAIT";
-        reason = "Already reshuffled this draw.";
-      } else if (mode === "post_pick") {
-        verdict = canUseFreeClues ? "FREE_ONLY" : "CAUTION";
-        reason = "Check Post-Pick Shuffle EV below vs the missed revealed cards before spending.";
+      verdict = mode === "post_pick" ? (canUseFreeClues ? "FREE_ONLY" : "CAUTION") : "CAUTION";
+      impactLabel = "2nd pick after all cards are shown";
+      reason =
+        mode === "post_pick"
+          ? "See the shuffle advice for the cards you missed."
+          : `Keep it until after your pick: it blocks the other clues. Using it only on a bad pick gives ${gainText(clueType)}`;
+    } else if (!simulation) {
+      reason = "Load the crafting pool to see what this clue adds.";
+    } else if (clueType === "BEST_STAR_RANK") {
+      impactLabel = "Shows the best star tier on the board";
+      const weak = Math.round(simulation.weakBoardShare * 100);
+      const savesFifty = freeClues.has("FIFTY_FIFTY") && simulation.weakBoardShare >= MODEL.craft.scoutWeakBoards;
+      verdict = canUseFreeClues && savesFifty ? "RECOMMENDED" : canUseFreeClues ? "FREE_ONLY" : "WAIT";
+      reason = `It does not tell which card to pick. On ${weak}% of boards like this the best card has 2.5★ or less, and then you can save your 50/50.`;
+    } else if (clueType === "FIFTY_FIFTY" && bestGameplayTier && NBA_GAMEPLAY_TIER_META[bestGameplayTier].rank >= NBA_GAMEPLAY_TIER_META.ROSTER_PLUS.rank) {
+      verdict = "CAUTION";
+      reason = `The best card here is only ${NBA_GAMEPLAY_TIER_META[bestGameplayTier].shortLabel}. Save the 50/50 for a better board.`;
+    } else if (!simulation.after[clueType]) {
+      reason = "Nothing left to narrow down.";
+    } else {
+      impactLabel = fourStarText(clueType);
+      if (canUseFreeClues) {
+        verdict = helps ? "RECOMMENDED" : "WAIT";
+        reason = helps ? gainText(clueType) : `Adds almost nothing on this board. ${fourStarText(clueType)}.`;
+      } else if (essenceCents !== null && gain > essenceCents) {
+        verdict = "RECOMMENDED";
+        reason = `Worth its ${essenceCost} Essence here: ${gainText(clueType)}`;
       } else {
-        verdict = "CAUTION";
-        reason = "Warning: activating Reshuffle disables clues once used. Wait until after your 1st pick to evaluate revealed cards.";
+        verdict = helps ? "FREE_ONLY" : "WAIT";
+        reason = `${gainText(clueType)} ${essenceCents !== null ? `Not worth ${essenceCost} Essence.` : `Costs ${essenceCost} Essence without clues.`}`;
       }
     }
 
@@ -1300,6 +1247,10 @@ export function evaluateLiveCraftBoard(
       reason,
     };
   });
+  // The best next step first: scouting before a 50/50, then the clue that adds the most.
+  const adviceRank = (a: LiveCraftClueAdvice): number =>
+    a.verdict !== "RECOMMENDED" ? 1000 : a.clueType === "BEST_STAR_RANK" ? -1 : 100 - gainShare(a.clueType);
+  clueAdvice.sort((a, b) => adviceRank(a) - adviceRank(b));
 
   // Post-Pick Refund & Snowglobe Reshuffle Analysis
   let postPick: LiveCraftPostPickSummary | null = null;
@@ -1456,7 +1407,7 @@ export function evaluateLiveCraftBoard(
       const refundEssence =
         typeof pull?.refundAmountInShards === "number" && Number.isFinite(pull.refundAmountInShards)
           ? Math.max(0, Math.round(pull.refundAmountInShards))
-          : Math.round(craftCostEssence * 0.2);
+          : Math.round(craftCostEssence * refundRatio);
       const refundPct =
         craftCostEssence > 0
           ? Math.round((refundEssence / craftCostEssence) * 100)
@@ -1503,23 +1454,17 @@ export function evaluateLiveCraftBoard(
           shuffleCostEssence: reshuffleFreeCluesReady ? 0 : reshuffleCost.essenceCost,
           essenceValuePer1000Cents: baselineEssenceValuePer1000Cents,
         });
+        // All cards are hidden again, your first pick too. Whatever you hold in the end can be returned.
         const refundFloor = refundBreakEvenCents ?? 0;
-        const currentSafeVal = Math.max(pickedFloorCents, refundFloor);
-        const evWithRefundSafety =
-          missedFloors.length > 0
-            ? Math.round(
-                missedFloors.reduce((s, f) => s + Math.max(f, refundFloor), 0) /
-                  missedFloors.length,
-              ) - evalRes.shuffleCostCents
-            : evalRes.avgBoardFloorCents;
-        const safetyNetGain = evWithRefundSafety - currentSafeVal;
+        const worth = [pickedFloorCents, ...missedFloors].map((f) => Math.max(f, refundFloor));
+        const shuffleGain = Math.round(worth.reduce((t, v) => t + v, 0) / worth.length - worth[0] - evalRes.shuffleCostCents);
         boardAvgFloorCents = evalRes.avgBoardFloorCents;
         boardMaxFloorCents = evalRes.maxBoardFloorCents;
         if (
           canReshuffle &&
           (allBoardFloorsKnown || missedFloors.length >= Math.max(1, boardCards.length - 2))
         ) {
-          reshuffleNetGainCents = Math.max(evalRes.netGainCents, safetyNetGain);
+          reshuffleNetGainCents = shuffleGain;
           reshuffleBetterChancePct = evalRes.betterCardChancePct;
           reshuffleVerdict = reshuffleNetGainCents > 0 ? "SHUFFLE" : "KEEP";
         }
@@ -1662,6 +1607,7 @@ export function evaluateLiveCraftBoard(
     mostLikelyPlayers: boardSummary.mostLikelyPlayers,
     slots: slotAnalyses,
     clueAdvice,
+    cluePlan,
     postPick,
     tierProbabilities: tierProbabilitiesPct,
   };

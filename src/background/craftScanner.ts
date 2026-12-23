@@ -1092,13 +1092,20 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
       (Array.isArray(entity.cardPullConfigs) ? entity.cardPullConfigs : null);
     const thresholdCount = rawThresholds ? rawThresholds.length : null;
     const drawNames: string[] = [];
+    const mix: Record<LiveCraftDrawType, number> = { standard: 0, full_roster: 0, full_key: 0, special_star: 0 };
     if (rawThresholds) {
       for (const t of rawThresholds) {
         const td = deref(t) ?? (t && typeof t === "object" ? (t as Entity) : null);
+        // `probability` is in basis points and adds up to 10,000 over the draw types.
+        const known = str(td?.name).toLowerCase();
+        if (known in mix) mix[known as LiveCraftDrawType] = (num(td?.probability) ?? 0) / 10_000;
         const nm = str(td?.name) || str(td?.title);
         if (nm && !drawNames.includes(nm)) drawNames.push(nm);
       }
     }
+
+    const mixTotal = mix.standard + mix.full_roster + mix.full_key + mix.special_star;
+    const hasMix = Math.abs(mixTotal - 1) < 0.01;
 
     const cardSetName = str(cardSetObj?.name) || str(cardSetObj?.displayName) || null;
     const cardSetSlug = str(cardSetObj?.slug) || null;
@@ -1114,6 +1121,7 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
       balance,
       ...(thresholdCount !== null ? { thresholdCount } : {}),
       ...(drawNames.length > 0 ? { drawNames } : {}),
+      ...(hasMix ? { drawMix: mix } : {}),
       ...(cardSetName ? { cardSetName } : {}),
       ...(cardSetSlug ? { cardSetSlug } : {}),
       ...(cardSetEndDate ? { cardSetEndDate } : {}),
@@ -1179,6 +1187,7 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
     if (drawNames.length > 0 && (!existing.drawNames || existing.drawNames.length === 0 || candPriority >= prevPriority)) {
       existing.drawNames = drawNames;
     }
+    if (hasMix && !existing.drawMix) existing.drawMix = mix;
     if (cardSetName && !existing.cardSetName) existing.cardSetName = cardSetName;
     if (cardSetSlug && !existing.cardSetSlug) existing.cardSetSlug = cardSetSlug;
     if (cardSetEndDate && !existing.cardSetEndDate) existing.cardSetEndDate = cardSetEndDate;

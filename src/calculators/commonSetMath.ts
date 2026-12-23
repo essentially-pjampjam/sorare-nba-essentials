@@ -18,8 +18,8 @@ import {
 import { lineupStdDev, probabilityAtLeast } from "./entryEvMath";
 import { singleGameCv } from "./modelTuning";
 
-/** Live Set Solo (Arcade / Hot Streak) step targets, checked 2026-11-19 (CareerStep.target). */
-export const SET_SOLO_STEP_TARGETS = [150, 180, 210, 240, 270, 290] as const;
+/** Set Solo step targets, checked 2026-12-23. Fallback only: the live board (`SetBoardSnapshot`) comes first, Sorare changes them. */
+export const SET_SOLO_STEP_TARGETS: readonly number[] = [150, 180, 210, 230, 260, 290];
 /** Live: a Solo step allows up to 4 lineups (CareerStep.maxLineupsCount), 5 cards each. */
 export const SET_SOLO_MAX_TEAMS = 4;
 /** Live Squad checkpoint per-manager benchmarks (Squad targets 450/580/650/730/800 divided across best 3 managers). */
@@ -297,6 +297,7 @@ function toSoloTeam(
   lineup: SuggestedLineup,
   todayTeams: Set<string> | null,
   weights: Record<string, number> | undefined,
+  stepTargets: readonly number[],
 ): SetSoloTeam {
   const real = lineup.slots.map((s) => {
     const team = s.evaluated.card.teamSlug;
@@ -317,12 +318,12 @@ function toSoloTeam(
     p90Ceiling: Math.round((projectedTotal + 1.2816 * sd) * 10) / 10,
     todayProjected,
     todayPlayers: todayCards.length,
-    todayStepOdds: SET_SOLO_STEP_TARGETS.map((target) => ({
+    todayStepOdds: stepTargets.map((target) => ({
       target,
       hitPct: todayCards.length > 0 ? Math.round(probabilityAtLeast(todayProjected, todaySd, target)) : 0,
     })),
     avgBoostPct: boosts.length ? Math.round((boosts.reduce((a, b) => a + b, 0) / boosts.length) * 10) / 10 : 0,
-    stepOdds: SET_SOLO_STEP_TARGETS.map((target) => ({
+    stepOdds: stepTargets.map((target) => ({
       target,
       hitPct: Math.round(probabilityAtLeast(projectedTotal, sd, target)),
     })),
@@ -389,6 +390,8 @@ export function buildSetTeams(
     todayTeamSlugs?: string[];
     /** Teams with a game in the next daily window (tomorrow), for today_tomorrow / all_days. */
     laterTeamSlugs?: string[];
+    /** Live Solo step targets; the built-in list without them. */
+    stepTargets?: readonly number[];
   },
 ): SetAutoBuildResult {
   const count = Math.max(1, Math.min(8, Math.round(options.teamCount)));
@@ -508,7 +511,7 @@ export function buildSetTeams(
       squadTeams: [],
       squadTeamSummaries: [],
       soloTeams: teamsRes.lineups
-        .map((l) => toSoloTeam(l, todaySet, weights))
+        .map((l) => toSoloTeam(l, todaySet, weights, options.stepTargets ?? SET_SOLO_STEP_TARGETS))
         .sort((x, y) =>
           timing === "today_tomorrow"
             ? y.projectedTotal - x.projectedTotal || y.todayProjected - x.todayProjected

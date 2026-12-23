@@ -2,6 +2,23 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.4-exp1
+
+Added:
+- **Play or skip today** for Set Solo and Squad, in the builder and on Sorare's Set pages. Solo: how many teams to enter today and how many lives to keep for the next game day. Squad: your captain's call first, then a rough chance from your squad's past stages.
+- **What your clues can do** (Craft): every clue is measured on boards made from the real pool and Sorare's odds, with the gain for your pick. Shows what all your free clues do together.
+
+Changed:
+- One odds engine for all of Craft. The pool list used card supply only and ignored Sorare's odds per star tier.
+- Clue costs, the refund share and the draw chances come live from Sorare.
+- The worth of 1,000 Essence counts all four draw types and returned cards. Cards without a price use their own star tier, and "Get prices" loads one player of every tier first.
+- Solo step targets come from your board (now 150, 180, 210, 230, 260, 290).
+
+Fixed:
+- The shuffle advice used the better of two formulas, so it said "shuffle" too often.
+- "Best Clue" suggested clues that do not exist in Sorare NBA (team, conference, age, nationality).
+- The Set notes still mentioned the Collection Bonus, which Sorare removed.
+
 ## 3.1.3 (2026-12-23)
 
 Fixed:

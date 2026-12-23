@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.4-exp1",
+    title: "v3.1.4: Play or skip, and clues that show what they add",
+    items: [
+      "Set Solo and Squad: should you play today or wait? Shows how many teams to enter, how many lives to keep and your captain's call.",
+      "The same advice sits on Sorare's Set pages, next to the Essentials button.",
+      "Craft: every clue shows how much it improves your pick, and what all your free clues do together.",
+      "Craft odds, clue costs and refunds now follow Sorare's live numbers.",
+    ],
+  },
+  {
     version: "3.1.3",
     title: "v3.1.3: Minutes follow a player's current role",
     items: [

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { recommendBestCraftClue, DEFAULT_CRAFT_CLUES } from "./craftAdvisorMath";
 import { estimateTierRewardEv } from "./entryEvMath";
 import { evaluateInjuryBeneficiaries } from "./injuryImpactMath";
 import { evaluateCardForLineup } from "./lineupOptimizerMath";
@@ -10,7 +9,6 @@ import {
 } from "./vaultSealingMath";
 import { computePeakOrderStatistic, computePerGamePeakMultiplier } from "./vegasMath";
 import type {
-  CraftPoolPlayer,
   GalleryCard,
   InjuryReportEntry,
   TeamSlateSchedule,
@@ -193,71 +191,6 @@ describe("v2.7.5-exp4 pure calculators", () => {
       expect(impacts[0].beneficiaries[0].estimatedBoostPts).toBeGreaterThan(
         impacts[0].beneficiaries[1].estimatedBoostPts,
       );
-    });
-  });
-
-  describe("Craft Clue EVOI Advisor", () => {
-    it("ranks unused clues by EVOI and information gain and marks used clues", () => {
-      const pool: CraftPoolPlayer[] = [
-        {
-          playerSlug: "p1",
-          playerName: "Superstar",
-          teamSlug: "boston-celtics",
-          teamName: "Boston Celtics",
-          conference: "EAST",
-          positions: ["basketball_forward"],
-          age: 26,
-          averageL10: 52,
-          qualityTier: "TIER_0",
-          availableSupply: 10,
-          floorCents: 15000,
-          floorCardSlug: null,
-          marketUrl: "https://sorare.com/nba/market",
-        },
-        {
-          playerSlug: "p2",
-          playerName: "Starter",
-          teamSlug: "los-angeles-lakers",
-          teamName: "Los Angeles Lakers",
-          conference: "WEST",
-          positions: ["basketball_guard"],
-          age: 29,
-          averageL10: 34,
-          qualityTier: "TIER_2",
-          availableSupply: 40,
-          floorCents: 1200,
-          floorCardSlug: null,
-          marketUrl: "https://sorare.com/nba/market",
-        },
-        {
-          playerSlug: "p3",
-          playerName: "Bench",
-          teamSlug: "miami-heat",
-          teamName: "Miami Heat",
-          conference: "EAST",
-          positions: ["basketball_center"],
-          age: 21,
-          averageL10: 15,
-          qualityTier: "TIER_4",
-          availableSupply: 50,
-          floorCents: 200,
-          floorCardSlug: null,
-          marketUrl: "https://sorare.com/nba/market",
-        },
-      ];
-
-      const report = recommendBestCraftClue(pool, DEFAULT_CRAFT_CLUES);
-      expect(report.bestClue).not.toBeNull();
-      expect(report.rankedClues.length).toBeGreaterThan(0);
-      expect(report.bestClue!.expectedPoolReductionPct).toBeGreaterThan(0);
-      expect(report.bestClue!.evoiCents).toBeGreaterThan(0);
-
-      const withConfUsed = recommendBestCraftClue(pool, {
-        ...DEFAULT_CRAFT_CLUES,
-        conference: "EAST",
-      });
-      const confRow = withConfUsed.rankedClues.find((c) => c.id === "conference");
-      expect(confRow?.alreadyUsed).toBe(true);
     });
   });
 

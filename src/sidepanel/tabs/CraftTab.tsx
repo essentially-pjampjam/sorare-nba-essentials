@@ -20,8 +20,8 @@ import {
   evaluateCraftDrawDecisions,
   evaluateCraftPool,
   evaluateShuffleDecision,
-  recommendBestCraftClue,
 } from "../../calculators/craftAdvisorMath";
+import { pickPlayersToPrice, resolvePlayerGameplayTier } from "../../calculators/craftOdds";
 import {
   evaluateLiveCraftBoard,
   formatCraftEventCountdown,
@@ -135,7 +135,6 @@ export function CraftTab({
   const [clues, setClues] = useState<CraftClueFilter>(DEFAULT_CRAFT_CLUES);
   const [sortField, setSortField] = useState<CraftSortField>("tier");
   const [sortAsc, setSortAsc] = useState<boolean>(true);
-  const [keep5CostDraft, setKeep5CostDraft] = useState<string>("1000");
   const [pulledFloorDraft, setPulledFloorDraft] = useState<string>("2.50");
   const [missedFloorsDraft, setMissedFloorsDraft] = useState<string>("12, 8, 5, 3, 2, 1.5, 1, 1, 1");
   const [shuffleCostDraft, setShuffleCostDraft] = useState<string>("0");
@@ -211,6 +210,7 @@ export function CraftTab({
       collectionNeedSlugs,
       craftCostEssence: craftThreshold,
       fallbackDrawType: liveDrawFallback,
+      rules: craftPool.rules,
       nowMs,
     });
   }, [
@@ -252,14 +252,22 @@ export function CraftTab({
     return evaluateCraftPool(craftPool.players, clues, collectionNeedSlugs);
   }, [clues, collectionNeedSlugs, craftPool]);
 
-  const clueEvoi = useMemo(() => {
-    if (!craftPool) return null;
-    return recommendBestCraftClue(craftPool.players, clues, collectionNeedSlugs);
-  }, [clues, collectionNeedSlugs, craftPool]);
+  // By stars, like everything else on this page and on Sorare.
+  const starOdds = useMemo(() => {
+    const sum = (minStars: number) =>
+      (evaluation?.candidates ?? [])
+        .filter((c) => NBA_GAMEPLAY_TIER_META[resolvePlayerGameplayTier(c.player)].stars >= minStars)
+        .reduce((t, c) => t + c.pullChancePct, 0);
+    const base = craftPool ? evaluateCraftPool(craftPool.players, { ...DEFAULT_CRAFT_CLUES, drawType: clues.drawType }) : null;
+    const baseFour = (base?.candidates ?? [])
+      .filter((c) => NBA_GAMEPLAY_TIER_META[resolvePlayerGameplayTier(c.player)].stars >= 4)
+      .reduce((t, c) => t + c.pullChancePct, 0);
+    const four = sum(4);
+    return { five: sum(5), four, fourDelta: Math.round((four - baseFour) * 10) / 10 };
+  }, [clues.drawType, craftPool, evaluation]);
 
   const drawDecisions = useMemo(() => {
     if (!evaluation) return null;
-    const keep5Cost = Math.max(0, Math.round(Number(keep5CostDraft) || 0));
     const liveRefundShards =
       liveSnapshot?.activePull &&
       liveSnapshot.activePull.rarity === rarity &&
@@ -270,14 +278,15 @@ export function CraftTab({
     const liveRefundPct =
       liveRefundShards !== null && craftThreshold > 0
         ? Math.round((liveRefundShards / craftThreshold) * 100)
-        : undefined;
+        : craftPool?.rules
+          ? Math.round(craftPool.rules.refundRatio * 100)
+          : undefined;
     return evaluateCraftDrawDecisions(evaluation, {
       drawType: activeDrawType,
       craftCostEssence: craftThreshold,
-      keep5CostEssence: keep5Cost,
       refundPct: liveRefundPct,
     });
-  }, [activeDrawType, craftThreshold, evaluation, keep5CostDraft, liveSnapshot, rarity]);
+  }, [activeDrawType, craftPool?.rules, craftThreshold, evaluation, liveSnapshot, rarity]);
 
   const shuffleEval = useMemo(() => {
     const pulledCents = Math.max(0, Math.round((Number(pulledFloorDraft) || 0) * 100));
@@ -956,10 +965,11 @@ export function CraftTab({
     );
   }
 
-  const topUnpricedSlugs = sortedCandidates
-    .filter((c) => c.player.floorCents === null)
-    .slice(0, 15)
-    .map((c) => c.player.playerSlug);
+  // One player of every star tier first: without them the averages in money cannot be worked out.
+  const topUnpricedSlugs = pickPlayersToPrice(
+    craftPool?.players ?? [],
+    sortedCandidates.filter((c) => c.player.floorCents === null).map((c) => c.player.playerSlug),
+  );
 
   return (
     <div className="space-y-3">
@@ -1071,7 +1081,6 @@ export function CraftTab({
               title={dt.hint}
               onClick={() => {
                 setClues((prev) => ({ ...prev, drawType: dt.id }));
-                setKeep5CostDraft(dt.id === "standard" ? "1000" : "2000");
               }}
               aria-pressed={activeDrawType === dt.id}
               className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold transition ${
@@ -1095,24 +1104,24 @@ export function CraftTab({
           <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-400">
             <span className="inline-flex items-center gap-1">
               <Trophy className="h-3 w-3 text-amber-400" />
-              Tier 0 Odds
+              4★+ Odds
             </span>
-            {evaluation.tier0DeltaPct !== 0 && (
+            {starOdds.fourDelta !== 0 && (
               <span
                 className={`rounded px-1 font-semibold ${
-                  evaluation.tier0DeltaPct > 0
+                  starOdds.fourDelta > 0
                     ? "bg-emerald-500/20 text-emerald-300"
                     : "bg-rose-500/20 text-rose-300"
                 }`}
               >
-                {formatDeltaPct(evaluation.tier0DeltaPct)}
+                {formatDeltaPct(starOdds.fourDelta)}
               </span>
             )}
           </div>
           <div className="mt-1 text-base font-bold text-amber-300">
-            {evaluation.tier0ChancePct.toFixed(1)}%
+            {starOdds.four.toFixed(1)}%
             <span className="ml-1.5 text-[11px] font-normal text-slate-400">
-              T0+T1: {evaluation.topTwoTierChancePct.toFixed(1)}%
+              5★: {starOdds.five.toFixed(1)}%
             </span>
           </div>
         </div>
@@ -1208,45 +1217,54 @@ export function CraftTab({
         </div>
       )}
 
-      {/* Craft Clue EVOI Advisor ("Best Clue to Use") */}
-      {clueEvoi && clueEvoi.bestClue && (
-        <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 p-2.5 text-[11px]">
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-sky-200">
-              <Sparkles className="h-3.5 w-3.5 text-sky-300" />
-              Best Clue to Use: {clueEvoi.bestClue.label}
-            </span>
-            <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
-              <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-semibold text-sky-100">
-                -{clueEvoi.bestClue.expectedPoolReductionPct}% pool
-              </span>
-              {clueEvoi.bestClue.evoiCents !== null && clueEvoi.bestClue.evoiCents > 0 && (
-                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-200">
-                  +{formatMoney(clueEvoi.bestClue.evoiCents, currency)} EVOI
-                </span>
-              )}
-            </div>
+      {/* What each clue adds, best next step first */}
+      {liveAnalysis && liveAnalysis.mode !== "post_pick" && liveAnalysis.clueAdvice.length > 0 && (
+        <div className="rounded-xl border border-white/8 bg-card p-2.5 text-[11px]">
+          <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+            <Sparkles className="h-3.5 w-3.5 text-sky-300" />
+            What your clues can do
           </div>
-          <div className="mt-1 text-[11px] text-slate-300">
-            Top outcome: <span className="text-slate-100">{clueEvoi.bestClue.bestOutcomeLabel}</span>
-          </div>
-          <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] tabular-nums">
-            {clueEvoi.rankedClues
-              .filter((c) => !c.alreadyUsed)
-              .slice(0, 4)
-              .map((c, idx) => (
-                <span
-                  key={c.id}
-                  className={`rounded-md border px-1.5 py-0.5 ${
-                    idx === 0
-                      ? "border-sky-400/40 bg-sky-500/20 text-sky-100 font-semibold"
-                      : "border-white/10 bg-black/25 text-slate-400"
-                  }`}
-                >
-                  #{idx + 1} {c.label} (-{c.expectedPoolReductionPct}%)
-                </span>
-              ))}
-          </div>
+          {liveAnalysis.cluePlan && liveAnalysis.cluePlan.clues.length > 0 && (
+            <p className="mt-1 text-slate-300">
+              All your free clues on one craft ({liveAnalysis.cluePlan.clues.join(" + ")}): 4★+ chance{" "}
+              <strong className="text-slate-100 tabular-nums">{liveAnalysis.cluePlan.fourStarPlusNowPct}%</strong> to{" "}
+              <strong className="text-emerald-300 tabular-nums">{liveAnalysis.cluePlan.fourStarPlusPlanPct}%</strong>.
+            </p>
+          )}
+          <ul className="mt-1.5 space-y-1">
+            {liveAnalysis.clueAdvice.map((a) => (
+              <li key={a.clueType} className="rounded-lg border border-white/8 bg-inset px-2 py-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">{a.label}</span>
+                  <span
+                    className={`rounded px-1.5 py-px font-semibold ${
+                      a.used
+                        ? "bg-white/10 text-slate-300"
+                        : a.verdict === "RECOMMENDED"
+                          ? "bg-emerald-500/20 text-emerald-200"
+                          : a.verdict === "CAUTION"
+                            ? "bg-amber-500/20 text-amber-200"
+                            : "bg-white/10 text-slate-300"
+                    }`}
+                  >
+                    {a.used
+                      ? "Active"
+                      : a.verdict === "RECOMMENDED"
+                        ? "Use it"
+                        : a.verdict === "CAUTION"
+                          ? "Keep for later"
+                          : a.verdict === "FREE_ONLY"
+                            ? a.canUseFreeClues
+                              ? "Optional"
+                              : "Only with free clues"
+                            : "Skip"}
+                    {!a.used && a.clueBalance !== null ? ` (${a.clueBalance}/${a.clueCost})` : ""}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-slate-300">{a.reason}</div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -1282,7 +1300,7 @@ export function CraftTab({
                   ) : (
                     <DollarSign className="h-3 w-3" />
                   )}
-                  Price Top {topUnpricedSlugs.length}
+                  Get prices ({topUnpricedSlugs.length})
                 </button>
               )}
               <button
@@ -1503,66 +1521,11 @@ export function CraftTab({
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
               <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-300" />
               <Shuffle className="h-3.5 w-3.5 text-amber-300" />
-              Draw Decisions: Keep Best 5, {drawDecisions.refund.refundPct}% Refund &amp; Shuffle EV
-            </span>
-            <span className="text-[11px] text-slate-400">
-              T0: {drawDecisions.keep5.baseTier0Pct}% -&gt; {drawDecisions.keep5.keep5Tier0Pct}%
+              Return or shuffle
             </span>
           </summary>
           <div className="space-y-2.5 border-t border-white/8 bg-inset p-2.5 text-[11px]">
-            {/* Keep Best 5 + Dynamic Refund */}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1 rounded-xl border border-white/8 bg-card p-2">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-semibold text-sky-200">Keep Best 5 (10 -&gt; 5)</span>
-                  <span
-                    className={`rounded px-1.5 py-px text-[11px] font-bold ${
-                      drawDecisions.keep5.verdict === "USE_CLUE"
-                        ? "bg-emerald-500/20 text-emerald-200"
-                        : drawDecisions.keep5.verdict === "FREE_CLUE_ONLY"
-                          ? "bg-amber-500/20 text-amber-200"
-                          : "bg-white/10 text-slate-300"
-                    }`}
-                  >
-                    {drawDecisions.keep5.verdict === "USE_CLUE"
-                      ? "+EV Clue"
-                      : drawDecisions.keep5.verdict === "FREE_CLUE_ONLY"
-                        ? "Free Clue Only"
-                        : "Hold Essence"}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-300">
-                  T0: {drawDecisions.keep5.baseTier0Pct}% -&gt;{" "}
-                  <strong className="text-amber-300">{drawDecisions.keep5.keep5Tier0Pct}%</strong> • T0+T1:{" "}
-                  {drawDecisions.keep5.baseTopTwoPct}% -&gt;{" "}
-                  <strong className="text-emerald-300">{drawDecisions.keep5.keep5TopTwoPct}%</strong>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
-                  <label className="inline-flex items-center gap-1">
-                    <span>Cost (E):</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={250}
-                      value={keep5CostDraft}
-                      onChange={(e) => setKeep5CostDraft(e.target.value)}
-                      className="w-14 rounded border border-white/10 bg-inset px-1 py-0.5 text-right text-[11px] font-semibold text-slate-100"
-                      aria-label="Keep Best 5 Essence cost"
-                    />
-                  </label>
-                  {drawDecisions.keep5.evLiftCents !== null ? (
-                    <span className="tabular-nums text-emerald-300">
-                      EV +{formatMoney(drawDecisions.keep5.evLiftCents, currency)}
-                      {drawDecisions.keep5.netEvAfterClueCents !== null
-                        ? ` (net ${drawDecisions.keep5.netEvAfterClueCents >= 0 ? "+" : ""}${formatMoney(drawDecisions.keep5.netEvAfterClueCents, currency)})`
-                        : ""}
-                    </span>
-                  ) : (
-                    <span>Price top pulls for EV lift</span>
-                  )}
-                </div>
-              </div>
-
+            <div>
               <div className="space-y-1 rounded-xl border border-white/8 bg-card p-2">
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-semibold text-amber-200">

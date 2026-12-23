@@ -36,6 +36,7 @@ import { editableLineups } from "../../calculators/editableLineups";
 import { dailySlateState, keepKnownSlate, liveDailyPool } from "../../calculators/dailySlateMath";
 import { DailyPlayHub } from "../components/DailyPlayHub";
 import { DailySlateNotice } from "../components/DailySlateNotice";
+import { PlayCallNote, useSetPlayCalls } from "../components/PlayCallNote";
 import { SquadActivityCard } from "../components/SquadActivityCard";
 import { PackAdvisorCard } from "../components/PackAdvisorCard";
 import { ProProgressCard } from "../components/ProProgressCard";
@@ -873,7 +874,15 @@ export function LineupsTab({
   };
 
   const [setStrategy, setSetStrategy] = useState<"proj" | "floor" | "ceiling">("proj");
-  const [setStageTarget, setSetStageTarget] = useState<number>(SET_SOLO_STEP_TARGETS[1]); // 180 default
+  const playCalls = useSetPlayCalls(commonPool.length > 0, gallery?.fetchedAt);
+  const soloTargetsKey = (playCalls?.soloTargets ?? SET_SOLO_STEP_TARGETS).join(",");
+  const soloStepTargets = useMemo(() => soloTargetsKey.split(",").map(Number), [soloTargetsKey]);
+  const [pickedStageTarget, setSetStageTarget] = useState<number | null>(null);
+  // Follows the step you are on until you pick another one.
+  const setStageTarget =
+    pickedStageTarget !== null && soloStepTargets.includes(pickedStageTarget)
+      ? pickedStageTarget
+      : (playCalls?.solo?.target ?? soloStepTargets[1] ?? soloStepTargets[0]);
   const [setSlugFilter, setSetSlugFilter] = useState<string>("all");
   const [setSkipGtd, setSetSkipGtd] = useState<boolean>(false);
   const [setLockedSlugs, setSetLockedSlugs] = useState<string[]>([]);
@@ -930,8 +939,10 @@ export function LineupsTab({
       soloTiming,
       todayTeamSlugs: dailyPool?.window.teamSlugs ?? [],
       laterTeamSlugs: dailyPool?.laterTeamSlugs ?? [],
+      stepTargets: soloStepTargets,
     });
   }, [
+    soloStepTargets,
     avgMinutesByName,
     buildSeed,
     commonPool,
@@ -2768,6 +2779,7 @@ export function LineupsTab({
 
           {/* Configurable N Teams Auto-Builder for Solo / Squad (16★ Common Set Rules) */}
           <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-set-400/20 bg-card p-3">
+            <PlayCallNote calls={playCalls} mode={setBuildMode} />
             {/* Mode Switcher + Go */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-inset p-0.5">
@@ -2980,7 +2992,7 @@ export function LineupsTab({
               {setBuildMode === "solo" && (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-slate-400">Stage target:</span>
-                  {SET_SOLO_STEP_TARGETS.map((step) => (
+                  {soloStepTargets.map((step) => (
                     <button
                       key={step}
                       type="button"
@@ -3172,12 +3184,7 @@ export function LineupsTab({
                   const todayStepOdd =
                     team.todayStepOdds.find((o) => o.target === setStageTarget) ?? team.todayStepOdds[0];
                   const nextTarget =
-                    SET_SOLO_STEP_TARGETS[
-                      Math.min(
-                        SET_SOLO_STEP_TARGETS.length - 1,
-                        SET_SOLO_STEP_TARGETS.indexOf(setStageTarget as (typeof SET_SOLO_STEP_TARGETS)[number]) + 1,
-                      )
-                    ];
+                    soloStepTargets[Math.min(soloStepTargets.length - 1, soloStepTargets.indexOf(setStageTarget) + 1)];
                   const nextStepOdd = team.stepOdds.find((o) => o.target === nextTarget);
                   const unweightedSlots = lu.slots.map((sl) => {
                     const t = sl.evaluated.card.teamSlug;
@@ -3895,7 +3902,7 @@ export function LineupsTab({
               </div>
               <div>
                 <strong className="text-set-300">3. Solo Mode (16★ Cap, up to 4 teams):</strong>{" "}
-                5 Common cards under 16★ (no Captain/MVP, Collection Bonus applies). A stage completes immediately once your team reaches the step target (150-290).
+                5 Common cards under 16★ (no Captain/MVP, the card edition bonus counts). A stage completes immediately once your team reaches the step target (150-290).
               </div>
               <div>
                 <strong className="text-sky-300">4. Squad Mode (16★ Cap, 1 team/manager):</strong>{" "}

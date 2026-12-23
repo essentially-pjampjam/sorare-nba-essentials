@@ -5,6 +5,7 @@ import type {
   AdventCalendarStatus,
   BargainMode,
   DailyPickerPool,
+  SetPlayCalls,
   SquadSnapshot,
   PickerMissionsByMode,
   ProProgressRecord,
@@ -515,6 +516,11 @@ export function scanSquadActivity(): Promise<SquadSnapshot> {
 
 export function getSquadSnapshot(): Promise<SquadSnapshot | null> {
   return sendBackground<SquadSnapshot | null>({ type: "GET_SQUAD_SNAPSHOT" });
+}
+
+/** Play-or-skip advice for Set Solo and Squad; null until the Set cards were loaded once. */
+export function getSetPlayCalls(): Promise<SetPlayCalls | null> {
+  return sendBackground<SetPlayCalls | null>({ type: "GET_SET_PLAY_CALLS" });
 }
 
 /** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */

@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import type { PlayCall } from "../calculators/playOrSkipMath";
+import { playCallPage, playCallPill } from "./playCallView";
+
+const call = (over: Partial<PlayCall> = {}): PlayCall => ({
+  tone: "play",
+  title: "Play: enter 4 teams",
+  reasons: ["92% today."],
+  target: 180,
+  level: 2,
+  todayPct: 92,
+  nextPct: 40,
+  ...over,
+});
+
+describe("playCallView", () => {
+  it("knows the Set Solo and Squad pages only", () => {
+    expect(playCallPage("/nba/series/play")).toBe("solo");
+    expect(playCallPage("/nba/series/7f0e2b7e-4f60-4851-ba48-9a3ee38a2aa8/lineups")).toBe("solo");
+    expect(playCallPage("/nba/series/squad/members")).toBe("squad");
+    expect(playCallPage("/nba/series/shop")).toBeNull();
+    expect(playCallPage("/nba/essence/limited")).toBeNull();
+  });
+
+  it("labels the pill by mode and advice", () => {
+    expect(playCallPill(call({ tone: "sit_out" }), "squad")).toEqual({ text: "Squad: Sit out", tone: "hold" });
+    expect(playCallPill(call({ tone: "split" }), "solo")).toEqual({ text: "Solo: Play some", tone: "go" });
+  });
+});

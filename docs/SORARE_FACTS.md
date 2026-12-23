@@ -182,7 +182,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - Opened from `/nba/series/play?missions=play`. User-specific (needs login), so the extension rebuilds the slate from ESPN + public `team(slug).activePlayers`.
 
 ## Set Solo steps (live, 2026-11-19)
-- `CareerStep { target maxLineupsCount }`: targets 150, 180, 210, 240, 270, 290; `maxLineupsCount` 4.
+- `CareerStep { target maxLineupsCount }`: targets 150, 180, 210, 230, 260, 290 on 2026-12-23 (240 and 270 in November: read them live); `maxLineupsCount` 4.
 - Each step lineup has 5 `AppearanceRule`s (5 cards).
 - Inferred, to confirm: Set lineups use the daily slate (the Set page shows a day picker beside each day's games).
 
@@ -262,3 +262,15 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - **Game Week in competition names** (checked live 2026-12-23): every leaderboard slug starts with its Game Week's slug, e.g. `nba-25-28-dec-2026-nba_limited_in_season_champion` (GW 20: 26 of 26, GW 19: 203 of 203). One NBA Game Week is `opened` at a time, while the one before it can be `started`. `so5Leaderboards` can only be selected on one `so5Fixture(slug)`, not in the `so5Fixtures` list.
 
 - **ESPN box scores** (checked live 2026-12-23): `summary?event=<id>` gives minutes and starters per player (about 42 KB compressed). Next-game minutes over 268 games: half last 3 games + half season is best (average miss 4.41 vs 4.58 for season only; 4.91 vs 6.25 when the last 3 games differ by 6+ minutes).
+
+## Set board, Squad call and crafting rules (live, 2026-12-23)
+- `Squad.playsCurrentMatchday` = the captain's call to play the running game day (schema text: "Only visible to the squad members"). `SquadBoard.nextMatchdayAt` tells which game day it belongs to. A game day runs 07:00 to 07:00 UTC.
+- `SquadLeaderboardEntry.points` are ranking points (1st 10, 2nd 9, ... per game day), not lineup scores. They do not affect the squad's streak.
+- `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` editable teams, `lockedLineupsCount` started teams, `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
+- Rule from Sorare's Set post (WNTR Set): 4 lives per level, all lost = back to level 1. A step has no deadline of its own.
+- Not confirmed by Sorare: what exactly happens to a stage with fewer than 3 teams (`minimumLineupsToStartStep`).
+- The Collection Bonus is removed for the Divination Set (Sorare blog, 2026-10-30). Edition bonuses stay.
+- `cardPullConfigs(rarity, sport)` is public: clue costs per draw and `ratioRefundedShardsBasisPoints` (2000 = 20%). `CardShardsChest.thresholds` has the draw chances (80 / 10 / 5 / 5). The odds per star tier are not in the page data; Sorare's Rules window matches the built-in table.
+- A picked card is hidden and shuffled again with the others ("Hide the cards again, shuffle and try your luck a 2nd time").
+- Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
+- Lowest Limited prices of 54 players: about 2x per extra star.

@@ -426,13 +426,13 @@ try {
   const dailiesOpen = "return !root.querySelector('.daily-popover').classList.contains('hidden')";
   await goFake("/nba/play");
   await checkOverlay(DOCK, "dock");
-  await inOverlay(DOCK, "root.querySelector('.daily-pill').click(); await new Promise(r => setTimeout(r, 400))");
+  await inOverlay(DOCK, "root.querySelector('.daily-pill:not(.call-pill)').click(); await new Promise(r => setTimeout(r, 400))");
   await checkOverlay(DOCK, "dailies");
   await escape();
   if (await inOverlay(DOCK, dailiesOpen)) note("dailies", "Escape does not close the dailies");
   // A small window must not cut the list off.
   await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 420, deviceScaleFactor: 1, mobile: false }, fake);
-  await inOverlay(DOCK, "root.querySelector('.daily-pill').click(); await new Promise(r => setTimeout(r, 400))");
+  await inOverlay(DOCK, "root.querySelector('.daily-pill:not(.call-pill)').click(); await new Promise(r => setTimeout(r, 400))");
   await checkOverlay(DOCK, "dailies-small-window");
   await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false }, fake);
   await tell({
@@ -444,6 +444,48 @@ try {
   });
   await sleep(500);
   await checkOverlay("jamassist-lineup-hud", "lineup-helper");
+  // Play or skip on the Set pages: stand-in cards, board and games (ESPN refuses hidden browsers).
+  const reset = new Date();
+  reset.setUTCHours(7, 0, 0, 0);
+  if (reset <= new Date()) reset.setUTCDate(reset.getUTCDate() + 1);
+  await run(worker, `
+    const teams = ["atlanta-hawks","boston-celtics","brooklyn-nets","charlotte-hornets","chicago-bulls","cleveland-cavaliers","dallas-mavericks","denver-nuggets","detroit-pistons","golden-state-warriors","houston-rockets","indiana-pacers","los-angeles-clippers","los-angeles-lakers","memphis-grizzlies","miami-heat","milwaukee-bucks","minnesota-timberwolves","new-orleans-pelicans","new-york-knicks","oklahoma-city-thunder","orlando-magic","philadelphia-76ers","phoenix-suns","portland-trail-blazers","sacramento-kings","san-antonio-spurs","toronto-raptors","utah-jazz","washington-wizards"];
+    const commonCards = teams.flatMap((t, i) => [0, 1, 2].map((k) => ({
+      slug: "c-" + t + k, playerSlug: "p-" + t + k, playerName: "Test Player " + i + " " + k, rarity: "common", seasonYear: 2026, positions: ["basketball_guard"],
+      teamSlug: t, teamName: t, l5: 22 + ((i * 7 + k * 5) % 22), l10: 22 + ((i * 7 + k * 5) % 22), sorareClassicProjected: 24 + ((i * 7 + k * 5) % 22), sorareDailyProjected: null,
+      starCost: 2 + ((i + k) % 5) * 0.5, grade: 0, powerMultiplier: 1, cardEditionName: "divination_standard_base", inSeasonEligible: true, floorCents: null, pictureUrl: null,
+    })));
+    const saved = (await chrome.storage.local.get("jamassist_settings_v2"))["jamassist_settings_v2"] ?? {};
+    await chrome.storage.local.set({ jamassist_settings_v2: { ...saved, username: "test-user" }, set_card_pool_v1: { username: "test-user", commonCards, injuriesByName: {} } });
+    const now = Date.now(), reset = ${reset.getTime()};
+    const games = (list, tip) => list.filter((_, i) => i % 2 === 0).map((home, i) => ({ id: tip + home, tipOffIso: new Date(tip).toISOString(), homeTeamSlug: home, awayTeamSlug: list[i * 2 + 1], homeAbbr: "H", awayAbbr: "A", state: "pre" }));
+    const value = [...games(teams, (now + reset) / 2), ...games(teams.slice(0, 10), reset + 90e6)];
+    const day = new Date(now - 12 * 36e5).toISOString().slice(0, 10).replaceAll("-", "");
+    const slate = { value, storedAt: now, expiresAt: now + 6e5 };
+    for (const h of [0, 1]) await chrome.storage.local.set({ ["jamassist_cache:espn_daily_slate_v4:" + day + ":" + new Date(now + h * 36e5).getUTCHours()]: slate });
+  `);
+  const plainPage = fakePage;
+  const squadStep = (target, state, totalScore, totalLineups) => ({ state, target, totalLineups, minimumLineupsToStartStep: 3, totalScore, squadLeaderboardLineups: [] });
+  const apollo = {
+    "CareerBoard:1": { steps: [1, 2, 3].map((i) => ({ __ref: `CareerStep:${i}` })) },
+    ...Object.fromEntries([150, 180, 210].map((target, i) => [`CareerStep:${i + 1}`, { state: ["CLAIMED", "PLAYABLE", "LOCKED"][i], target, maxLineupsCount: 4, pendingLineupsCount: 0, lockedLineupsCount: 0, remainingLineupsCount: 4 }])),
+    "Squad:1": { name: "Test Squad", membersCount: 10, playsCurrentMatchday: true },
+    "SquadBoard:1": { nextMatchdayAt: reset.toISOString() },
+    "SquadStep:1": squadStep(450, "CLAIMED", 620, 8),
+    "SquadStep:2": squadStep(580, "PLAYABLE", 0, 4),
+  };
+  fakePage = plainPage.replace("<main>", `<script>window.__APOLLO_CLIENT__ = { cache: { extract: () => (${JSON.stringify(apollo)}) } }</script><main>`);
+  for (const [path, name, label] of [["/nba/series/squad", "play-or-skip-squad", "Squad: "], ["/nba/series/play", "play-or-skip-solo", "Solo: "]]) {
+    await goFake(path);
+    const asked = Date.now();
+    for (let i = 0; i < 30 && !(await inOverlay(DOCK, "return root.querySelector('.call-pill').textContent")); i += 1) await sleep(500);
+    timings[`${name}Sec`] = Math.round((Date.now() - asked) / 1000);
+    const text = await inOverlay(DOCK, "const b = root.querySelector('.call-pill'); b.click(); await new Promise(r => setTimeout(r, 300)); return b.textContent");
+    if (!text?.startsWith(label)) note(name, `the advice did not appear (${text})`);
+    await checkOverlay(DOCK, name);
+    await escape();
+  }
+  fakePage = plainPage;
   await goFake("/nba/club/test/cards");
   await tell({ type: "SHOW_SCRAP_HELPER", totalCards: 14, totalEssence: 140, hasEstimates: true, targets: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ playerName: `Test Player ${i}`, count: 2, cardSlugs: [`a-${i}`, `b-${i}`], estimatedEssence: 20, hasEstimates: true })) });
   await sleep(500);

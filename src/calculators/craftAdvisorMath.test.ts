@@ -4,7 +4,6 @@ import {
   evaluateCraftDrawDecisions,
   evaluateCraftPool,
   evaluateShuffleDecision,
-  recommendBestCraftClue,
 } from "./craftAdvisorMath";
 import type { CraftPoolPlayer } from "../shared/types";
 
@@ -69,22 +68,23 @@ describe("craftAdvisorMath", () => {
   ];
 
   it("computes baseline vs post-clue win probability percentage shifts and EV", () => {
-    // Baseline: 200 / 1000 = 20% T0
+    // Sorare's tier odds: 0.3% for 5 stars against 15.5% for 2 stars, however many cards each has.
     const baseline = evaluateCraftPool(pool, DEFAULT_CRAFT_CLUES);
-    expect(baseline.tier0ChancePct).toBeCloseTo(20, 4);
+    const t0 = (0.3 / 15.8) * 100;
+    expect(baseline.tier0ChancePct).toBeCloseTo(t0, 4);
     expect(baseline.tier0DeltaPct).toBeCloseTo(0, 4);
     expect(baseline.mostExpensivePlayer?.player.playerSlug).toBe("wemby");
 
-    // Reveal clue: Center position -> eliminates Bench Guard -> T0 jumps from 20% to 100% (+80%!)
+    // Reveal clue: Center position -> eliminates Bench Guard -> only 5 stars are left
     const afterCenter = evaluateCraftPool(pool, {
       ...DEFAULT_CRAFT_CLUES,
       positions: ["basketball_center"],
     });
     expect(afterCenter.filteredCount).toBe(2);
     expect(afterCenter.tier0ChancePct).toBeCloseTo(100, 4);
-    expect(afterCenter.tier0DeltaPct).toBeCloseTo(80, 4);
+    expect(afterCenter.tier0DeltaPct).toBeCloseTo(100 - t0, 4);
     expect(afterCenter.expectedValueCents).toBe(15250);
-    expect(afterCenter.candidates[0].oddsMultiplier).toBeCloseTo(5, 4);
+    expect(afterCenter.candidates[0].oddsMultiplier).toBeCloseTo(100 / t0, 4);
   });
 
   it("excludes seen players and flags incomplete collection overlaps", () => {
@@ -167,11 +167,6 @@ describe("craftAdvisorMath", () => {
     // 1ST Collect Quest label attached to rookie / playoff / non-playoff pulls
     expect(t2Plus.candidates.find((c) => c.player.playerSlug === "wemby")?.questLabels.length).toBeGreaterThan(0);
 
-    // EVOI ranking includes division & nationality dimensions
-    const evoi = recommendBestCraftClue(extendedPool, DEFAULT_CRAFT_CLUES);
-    expect(evoi.rankedClues.some((c) => c.id === "division")).toBe(true);
-    expect(evoi.rankedClues.some((c) => c.id === "nationality")).toBe(true);
-
     // Keep Best 5 EV lift + 10% Refund break-even
     const baseEval = evaluateCraftPool(extendedPool, DEFAULT_CRAFT_CLUES);
     const decisions = evaluateCraftDrawDecisions(baseEval, {
@@ -213,8 +208,8 @@ describe("craftAdvisorMath", () => {
     });
     expect(decisions.refund.refundPct).toBe(20);
     expect(decisions.refund.refundEssence).toBe(200);
-    expect(decisions.refund.breakEvenFloorCents).toBe(
-      Math.round((baseEval.expectedValueCents ?? 0) * 0.2),
-    );
+    // Worth of a craft counts all four draw types, so it is above the Standard average.
+    expect(decisions.refund.essenceValuePer1000Cents!).toBeGreaterThan(baseEval.expectedValueCents!);
+    expect(decisions.refund.breakEvenFloorCents).toBe(Math.round(decisions.refund.essenceValuePer1000Cents! * 0.2));
   });
 });

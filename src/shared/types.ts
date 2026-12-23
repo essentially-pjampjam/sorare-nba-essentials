@@ -348,6 +348,8 @@ export interface LiveCraftEssenceChest {
   balance: number | null;
   thresholdCount?: number | null;
   drawNames?: string[];
+  /** Live chance (0..1) of each draw type. */
+  drawMix?: Record<LiveCraftDrawType, number>;
   cardSetName?: string | null;
   cardSetSlug?: string | null;
   cardSetEndDate?: string | null;
@@ -527,6 +529,8 @@ export interface LiveCraftAnalysis {
   mostLikelyPlayers: LiveCraftPlayerOdds[];
   slots: LiveCraftSlotAnalysis[];
   clueAdvice: LiveCraftClueAdvice[];
+  /** Everything your free clues can do together on one craft; null without free clues. */
+  cluePlan?: { clues: string[]; fourStarPlusNowPct: number; fourStarPlusPlanPct: number; valueGainPct: number } | null;
   postPick: LiveCraftPostPickSummary | null;
   tierProbabilities: Record<NbaGameplayTier, number>;
 }
@@ -563,7 +567,15 @@ export interface CraftPoolPlayer {
   marketUrl: string;
 }
 
+/** Clue costs and refund share per draw, from Sorare's public `cardPullConfigs`. */
+export interface CraftRules {
+  refundRatio: number;
+  revealCosts: Partial<Record<LiveCraftDrawType, Partial<Record<LiveCraftClueType, LiveCraftRevealCost>>>>;
+}
+
 export interface CraftPoolResult {
+  /** Null when Sorare did not answer: the built-in costs are used. */
+  rules?: CraftRules | null;
   rarity: Rarity;
   currency: Currency;
   computedAt: string | null;
@@ -1053,7 +1065,43 @@ export interface SquadSnapshot {
   /** Empty until the Squad Members page was opened in that tab. */
   members: Array<{ slug: string; nickname: string }>;
   steps: SquadStepSnapshot[];
+  /** Captain's call for the running game day (`Squad.playsCurrentMatchday`). */
+  playsCurrentMatchday?: boolean | null;
+  /** Start of the following game day on Sorare's Squad board, which dates the captain's call. */
+  nextMatchdayAt?: string | null;
   scannedAt: number;
+}
+
+/** One step of the Set Solo board (`CareerStep`). */
+export interface SetBoardStep {
+  level: number;
+  target: number;
+  state: string;
+  /** Lives of a step (one life = one team). */
+  maxLineups: number;
+  /** Teams set that can still be edited. */
+  pendingLineups: number;
+  /** Teams with a started game. */
+  lockedLineups: number;
+  /** Lives without a team. */
+  remainingLineups: number;
+}
+
+/** Set Solo board read from an open sorare.com Set page. */
+export interface SetBoardSnapshot {
+  soloSteps: SetBoardStep[];
+  setEndDate: string | null;
+  scannedAt: number;
+}
+
+/** Play-or-skip advice for Set Solo and Squad, shown in the panel and on Sorare's Set pages. */
+export interface SetPlayCalls {
+  solo: import("../calculators/playOrSkipMath").PlayCall | null;
+  squad: import("../calculators/playOrSkipMath").PlayCall | null;
+  todayGames: number;
+  nextLabel: string | null;
+  soloTargets: number[] | null;
+  computedAt: number;
 }
 
 /** When ESPN's injury report and schedule were read; null = not available, so do not show zeros. */
@@ -1422,6 +1470,7 @@ export type BackgroundRequest =
   | { type: "GET_SET_PACK_ADVISOR"; refresh?: boolean }
   | { type: "SCAN_SET_SHOP_STATUS" }
   | { type: "GET_SQUAD_SNAPSHOT" }
+  | { type: "GET_SET_PLAY_CALLS" }
   | { type: "CLEAR_WATCHLIST_ALERTS" }
   | { type: "DETECTED_USERNAME_FROM_CONTENT"; username: string; sourceUrl: string }
   | {

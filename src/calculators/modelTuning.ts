@@ -37,6 +37,22 @@ export const MODEL = {
     minGameWeeks: 3,
     maxAdjustment: 0.3,
   },
+  craft: {
+    /** A clue must raise the average card by this share before it is suggested. */
+    minClueGain: 0.05,
+    /** Price factor per extra star, used while real prices are not loaded. */
+    worthPerStar: 2,
+    /** From this share of weak boards on, "Highest rank" is worth using before a 50/50. */
+    scoutWeakBoards: 0.25,
+  },
+  /** Set play-or-skip advice (shares, 0..1). */
+  playOrSkip: {
+    /** The two-day plan must be this much better before a life is kept for later. */
+    tieMargin: 0.01,
+    /** Squad chance gap between two days that counts as clearly better. */
+    clearGap: 0.1,
+    goodSquadChance: 0.5,
+  },
   /** Reward odds (%) from which a suggested lineup is called strong / solid. */
   confidence: { strong: 45, solidInSeason: 25, solidClassic: 15 },
 } as const;
@@ -53,6 +69,9 @@ export const MODEL_SOURCES: ReadonlyArray<{ part: string; status: ModelSourceSta
   { part: "Teammate effect", status: "measured", note: "Teammates' scores are almost unrelated." },
   { part: "Injury, back-to-back and blowout effects", status: "estimate", note: "Not tested against results yet." },
   { part: "Boost when a star is out", status: "estimate", note: "Not tested against results yet." },
+  { part: "Craft odds", status: "measured", note: "Sorare's published odds per star tier, checked 2026-12-23. Players inside a tier are weighted by supply, which is an assumption." },
+  { part: "Card worth without prices", status: "measured", note: "Lowest prices of 54 Limited players: about 2x per extra star." },
+  { part: "Squad stage chance", status: "estimate", note: "From your squad's past stage totals. Only a few stages are known, so it is rough." },
   { part: "Strong / Solid labels", status: "estimate", note: "Chosen limits, not a guarantee." },
 ];
 
