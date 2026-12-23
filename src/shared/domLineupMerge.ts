@@ -1,4 +1,25 @@
-import type { CurrentLineupEntry } from "./types";
+import type { CurrentLineupEntry, PageLineup } from "./types";
+
+/** A lineup from Sorare's own page data in the shape of the submitted lineup list. */
+export function pageLineupAsEntry(l: PageLineup, scannedAt: number): CurrentLineupEntry {
+  return {
+    id: `page:${l.id}`,
+    name: l.name,
+    leaderboardSlug: l.leaderboardSlug,
+    leaderboardName: l.leaderboardName,
+    draft: false,
+    cardSlugs: l.cardSlugs,
+    playerNames: l.playerNames,
+    ...(l.teamSlugs ? { teamSlugs: l.teamSlugs } : {}),
+    captainCardSlug: null,
+    source: "page",
+    fixtureSlug: l.fixtureSlug,
+    sorareLineupId: l.id.replace(/^So5Lineup:/, ""),
+    detectedAt: scannedAt,
+    rank: l.rank,
+    score: l.score,
+  };
+}
 
 function normalizeName(name: string): string {
   return name

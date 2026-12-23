@@ -20,6 +20,15 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp13",
+    title: "v3.1.2-exp13: No more swap advice for locked lineups",
+    items: [
+      "Lineups of a live Game Week no longer get replace, swap or buy advice. Only lineups you can still change do.",
+      "Injury and cutoff alerts follow the same rule.",
+      "Your live lineups stay visible in Current Pro Progress.",
+    ],
+  },
+  {
     version: "3.1.2-exp12",
     title: "v3.1.2-exp12: Daily pickers load faster and say what they are doing",
     items: [

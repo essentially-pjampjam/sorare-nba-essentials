@@ -257,3 +257,5 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `openedSo5Lineups` is empty without a login (98 cards of 7 active managers) but costs 31 of 70 complexity per card.
 - `/nba/series/play/arcade` is a 404; Arcade is `/nba/series/play`.
 - ESPN answers 403 to headless browsers.
+
+- **Game Week in competition names** (checked live 2026-12-23): every leaderboard slug starts with its Game Week's slug, e.g. `nba-25-28-dec-2026-nba_limited_in_season_champion` (GW 20: 26 of 26, GW 19: 203 of 203). One NBA Game Week is `opened` at a time, while the one before it can be `started`. `so5Leaderboards` can only be selected on one `so5Fixture(slug)`, not in the `so5Fixtures` list.

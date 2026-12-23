@@ -1,4 +1,6 @@
 import { evaluateAlertEvents } from "../calculators/alertTrackerMath";
+import { selectOpenGameWeek } from "../calculators/countdownMath";
+import { editableLineups } from "../calculators/editableLineups";
 import { mergeApiAndDomLineups } from "../shared/domLineupMerge";
 import type {
   AlertPreferences,
@@ -135,14 +137,17 @@ async function readSnapshot(username: string, currency: "EUR" | "USD"): Promise<
   }
 
   if (base) {
-    return {
-      ...base,
-      currentLineups:
-        pageEntries.length > 0
-          ? mergeApiAndDomLineups(base.currentLineups, pageEntries, "live")
-          : base.currentLineups,
-      fixtures: base.fixtures.length > 0 ? base.fixtures : pageFixtures,
-    };
+    // A saved Game Week that has locked since gives way to the open one seen on sorare.com.
+    const nowMs = Date.now();
+    const useSaved =
+      pageFixtures.length === 0 || (base.fixtures.length > 0 && selectOpenGameWeek(base.fixtures, nowMs) !== null);
+    const fixtures = useSaved ? base.fixtures : pageFixtures;
+    const merged =
+      pageEntries.length > 0
+        ? mergeApiAndDomLineups(base.currentLineups, pageEntries, "live")
+        : base.currentLineups;
+    // Alerts suggest swaps, so lineups of a running Game Week (locked) are left out.
+    return { ...base, currentLineups: editableLineups(merged, pageSnap, fixtures, nowMs), fixtures };
   }
 
   if (pageEntries.length > 0 || pageFixtures.length > 0) {

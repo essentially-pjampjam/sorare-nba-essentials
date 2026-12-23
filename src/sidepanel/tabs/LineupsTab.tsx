@@ -32,6 +32,7 @@ import { LiveRulesCard, describeRuleChange, importantRuleChanges } from "../comp
 import { benchmarksForRarity } from "../../calculators/cutoffForecastMath";
 import { StatusStrip } from "../components/StatusStrip";
 import { isGameWeekLocked, selectOpenGameWeek } from "../../calculators/countdownMath";
+import { editableLineups } from "../../calculators/editableLineups";
 import { dailySlateState, keepKnownSlate, liveDailyPool } from "../../calculators/dailySlateMath";
 import { DailyPlayHub } from "../components/DailyPlayHub";
 import { DailySlateNotice } from "../components/DailySlateNotice";
@@ -496,6 +497,19 @@ export function LineupsTab({
     gallery?.fixtures[0] ??
     null;
 
+  // Swap, replace and buy advice only looks at lineups that can still be changed. The key keeps the
+  // list (and everything calculated from it) stable while the clock ticks.
+  const editableNow = useMemo(
+    () =>
+      gallery
+        ? editableLineups(gallery.currentLineups ?? [], gallery.pageLineups, gallery.fixtures ?? [], clockMs)
+        : [],
+    [clockMs, gallery],
+  );
+  const editableKey = editableNow.map((l) => l.id).join("|");
+  const openLineups = useMemo(() => editableNow, [gallery, editableKey]);
+  const lockedLineupCount = Math.max(0, (gallery?.currentLineups?.length ?? 0) - openLineups.length);
+
   const teamOutBoostMap = useMemo(() => {
     if (!gallery) return {};
     return buildTeamOutStarMap(
@@ -692,8 +706,8 @@ export function LineupsTab({
   const [swapPoolMode, setSwapPoolMode] = useState<"bench_only" | "all">("bench_only");
 
   const currentLineupComparisons = useMemo(() => {
-    if (!gallery || !gallery.currentLineups?.length) return [];
-    const nonEmpty = gallery.currentLineups.filter(
+    if (!gallery || openLineups.length === 0) return [];
+    const nonEmpty = openLineups.filter(
       (l) => l.cardSlugs.length > 0 || (l.playerNames?.length ?? 0) > 0,
     );
     if (nonEmpty.length === 0) return [];
@@ -729,6 +743,7 @@ export function LineupsTab({
     excludeOut,
     excludeQuestionable,
     gallery,
+    openLineups,
     minInSeasonCards,
     projectionSource,
     effectiveRarityFilter,
@@ -739,8 +754,8 @@ export function LineupsTab({
   ]);
 
   const mutualCrossLineupSwaps = useMemo(() => {
-    if (!gallery || !gallery.currentLineups?.length || swapPoolMode !== "bench_only") return [];
-    const nonEmpty = gallery.currentLineups.filter(
+    if (!gallery || openLineups.length === 0 || swapPoolMode !== "bench_only") return [];
+    const nonEmpty = openLineups.filter(
       (l) => l.cardSlugs.length > 0 || (l.playerNames?.length ?? 0) > 0,
     );
     if (nonEmpty.length < 2) return [];
@@ -770,6 +785,7 @@ export function LineupsTab({
     excludeOut,
     excludeQuestionable,
     gallery,
+    openLineups,
     minInSeasonCards,
     projectionSource,
     effectiveRarityFilter,
@@ -1010,8 +1026,8 @@ export function LineupsTab({
   );
 
   const openLineupBoostContexts = useMemo(() => {
-    if (!gallery || !gallery.currentLineups?.length) return [];
-    return lineupContextsFromCurrentLineups(gallery.currentLineups, gallery.cards, {
+    if (!gallery || openLineups.length === 0) return [];
+    return lineupContextsFromCurrentLineups(openLineups, gallery.cards, {
       projectionSource,
       customProjectionsRaw,
       injuriesByName: gallery.injuriesByName,
@@ -1019,7 +1035,7 @@ export function LineupsTab({
       scheduleByTeam: gallery.scheduleByTeam,
       benchmarks: gallery.leaderboardBenchmarks,
     });
-  }, [customProjectionsRaw, gallery, projectionSource]);
+  }, [customProjectionsRaw, gallery, openLineups, projectionSource]);
 
   const effectiveMarketListings = useMemo(() => {
     const raw =
@@ -1062,7 +1078,7 @@ export function LineupsTab({
         benchmarkSeasonScope,
       },
       effectiveMarketListings,
-      gallery.currentLineups ?? [],
+      openLineups,
     );
   }, [
     ageFilter,
@@ -1077,6 +1093,7 @@ export function LineupsTab({
     focusOpen,
     format,
     gallery,
+    openLineups,
     minInSeasonCards,
     projectionSource,
     effectiveRarityFilter,
@@ -1184,33 +1201,6 @@ export function LineupsTab({
 
   const planReplacementReport = useMemo(() => {
     if (!gallery || arenaMode !== "pro" || !activePortfolioPlan) return null;
-    const pageById = new Map(
-      (gallery.pageLineups?.lineups ?? []).map((pl) => [pl.id, pl]),
-    );
-    const mergedSubmitted = (gallery.currentLineups ?? []).map((cl) => {
-      const matchingPage = pageById.get(cl.id);
-      return matchingPage
-        ? { ...cl, fixtureState: matchingPage.fixtureState }
-        : cl;
-    });
-    const seenIds = new Set(mergedSubmitted.map((m) => m.id));
-    for (const pl of gallery.pageLineups?.lineups ?? []) {
-      if (pl.fixtureState !== "opened" || seenIds.has(pl.id)) continue;
-      mergedSubmitted.push({
-        id: pl.id,
-        name: pl.name,
-        leaderboardSlug: pl.leaderboardSlug,
-        leaderboardName: pl.leaderboardName,
-        draft: false,
-        cardSlugs: pl.cardSlugs,
-        captainCardSlug: pl.cardSlugs[0] ?? null,
-        playerNames: pl.playerNames,
-        teamSlugs: pl.teamSlugs,
-        source: "page",
-        fixtureState: pl.fixtureState,
-      });
-    }
-
     const solid =
       activePortfolioPlan.solidEntries.length > 0
         ? activePortfolioPlan.solidEntries
@@ -1225,7 +1215,7 @@ export function LineupsTab({
     return analyzePlanReplacements({
       solidEntries: solid,
       drawerEntries: drawer,
-      currentLineups: mergedSubmitted,
+      currentLineups: openLineups,
       cards: gallery.cards,
       options: {
         rarityFilter: effectiveRarityFilter,
@@ -1248,6 +1238,7 @@ export function LineupsTab({
     effectiveRarityFilter,
     excludeSubmittedCards,
     gallery,
+    openLineups,
     projectionSource,
     resolvedAllowedRarities,
     usageBoostPctByTeam,
@@ -1353,8 +1344,8 @@ export function LineupsTab({
     }
 
     // 2. Current submitted / open lineups
-    for (let i = 0; i < (gallery.currentLineups ?? []).length; i += 1) {
-      const entry = gallery.currentLineups![i];
+    for (let i = 0; i < openLineups.length; i += 1) {
+      const entry = openLineups[i];
       const resolved = buildSuggestedLineupFromCurrentEntry(entry, gallery.cards, {
         projectionSource,
         customProjectionsRaw,
@@ -1407,6 +1398,7 @@ export function LineupsTab({
     customProjectionsRaw,
     format,
     gallery,
+    openLineups,
     projectionSource,
     seasonRule,
     usageBoostPctByTeam,
@@ -1870,6 +1862,11 @@ export function LineupsTab({
           <div className="space-y-2 border-t border-white/8 bg-inset p-3 text-[11px]">
             {currentLineupComparisons.length === 0 ? (
               <div className="space-y-2 text-slate-400">
+                {lockedLineupCount > 0 && (
+                  <p className="leading-relaxed text-slate-300">
+                    {lockedLineupCount === 1 ? "1 submitted lineup is" : `${lockedLineupCount} submitted lineups are`} locked and can no longer be changed.
+                  </p>
+                )}
                 <p className="leading-relaxed">
                   No lineups for the upcoming Game Week yet. Sorare keeps lineups private (the public API never returns them), so they are read from your logged-in Sorare tab: open the upcoming Game Week&apos;s Lineups page once and press Refresh. Live Game Week lineups show in Current Pro Progress.
                 </p>
