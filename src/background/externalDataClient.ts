@@ -14,6 +14,7 @@ import type {
   DailySlateGame,
   PlayerSeasonStats,
   InjuryReportEntry,
+  NbaFeedStatus,
   InjuryStatus,
   TeamSlateSchedule,
 } from "../shared/types";
@@ -146,6 +147,16 @@ async function fetchScoreboardDays(startMs: number, endMs: number): Promise<Espn
   return anyOk ? { events } : null;
 }
 
+const LAST_GOOD_KEY = "jamassist_espn_last_good_v1";
+const LAST_GOOD_MAX_AGE_MS = 24 * 3_600_000;
+
+interface LastGoodContext extends NbaFeedStatus {
+  windowKey: string;
+  injuriesByName: Record<string, InjuryReportEntry>;
+  gamesPerTeam: Record<string, number>;
+  scheduleByTeam: Record<string, TeamSlateSchedule>;
+}
+
 function slateRangeMs(window?: GameWeekWindow | null): [number, number] {
   const startMs = window ? Date.parse(window.startIso) : Number.NaN;
   const endMs = window ? Date.parse(window.endIso) : Number.NaN;
@@ -163,12 +174,14 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
   injuriesByName: Record<string, InjuryReportEntry>;
   gamesPerTeam: Record<string, number>;
   scheduleByTeam: Record<string, TeamSlateSchedule>;
+  nbaFeed: NbaFeedStatus;
 }> {
-  const cacheKey = `espn_nba_context_v7:${gwWindow ? `${gwWindow.startIso}_${gwWindow.endIso}` : "next4d"}`;
+  const cacheKey = `espn_nba_context_v8:${gwWindow ? `${gwWindow.startIso}_${gwWindow.endIso}` : "next4d"}`;
   const cached = await getCached<{
     injuriesByName: Record<string, InjuryReportEntry>;
     gamesPerTeam: Record<string, number>;
     scheduleByTeam: Record<string, TeamSlateSchedule>;
+    nbaFeed: NbaFeedStatus;
   }>(cacheKey);
   if (cached) {
     return cached.value;
@@ -206,10 +219,12 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
     fetchScoreboardDays(...slateRangeMs(gwWindow)),
   ]);
 
-  let anyFeedSucceeded = false;
+  const nowMs = Date.now();
+  let injuriesAt: number | null = null;
+  let scheduleAt: number | null = null;
 
   if (injRes.status === "fulfilled" && injRes.value?.injuries) {
-    anyFeedSucceeded = true;
+    injuriesAt = nowMs;
     for (const team of injRes.value.injuries) {
       const teamName = team.displayName ?? "NBA";
       for (const item of team.injuries ?? []) {
@@ -231,7 +246,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
   }
 
   if (sbRes.status === "fulfilled" && sbRes.value?.events) {
-    anyFeedSucceeded = true;
+    scheduleAt = nowMs;
     for (const ev of sbRes.value.events) {
       const eventDate = (ev.date ?? "").slice(0, 10);
       for (const comp of ev.competitions ?? []) {
@@ -370,19 +385,37 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
     };
   }
 
-  const result = { injuriesByName, gamesPerTeam, scheduleByTeam };
-  // Never poison cache for 10m if both ESPN requests failed or timed out
-  if (anyFeedSucceeded) {
-    await setCached(cacheKey, result);
+  // ESPN down: use the last good answer (up to a day old) rather than "nobody is injured".
+  const stored = (await chrome.storage.local.get(LAST_GOOD_KEY))[LAST_GOOD_KEY] as LastGoodContext | undefined;
+  const usable = (at: number | null | undefined) => typeof at === "number" && nowMs - at < LAST_GOOD_MAX_AGE_MS;
+  const useOldInjuries = injuriesAt === null && usable(stored?.injuriesAt);
+  const useOldSchedule = scheduleAt === null && stored?.windowKey === cacheKey && usable(stored.scheduleAt);
+  const result = {
+    injuriesByName: useOldInjuries ? stored!.injuriesByName : injuriesByName,
+    gamesPerTeam: useOldSchedule ? stored!.gamesPerTeam : gamesPerTeam,
+    scheduleByTeam: useOldSchedule ? stored!.scheduleByTeam : scheduleByTeam,
+    nbaFeed: {
+      injuriesAt: useOldInjuries ? stored!.injuriesAt : injuriesAt,
+      scheduleAt: useOldSchedule ? stored!.scheduleAt : scheduleAt,
+    },
+  };
+  // Only a complete answer is cached, so a failed part is asked again next time.
+  if (injuriesAt !== null && scheduleAt !== null) await setCached(cacheKey, result);
+  if (injuriesAt !== null || scheduleAt !== null) {
+    const { nbaFeed, ...data } = result;
+    await chrome.storage.local.set({
+      [LAST_GOOD_KEY]: { windowKey: cacheKey, ...data, ...nbaFeed } satisfies LastGoodContext,
+    });
   }
   return result;
 }
 
 /**
  * Today's and tomorrow's NBA games (ESPN scoreboard, cached 10 min) for the Daily Picker window.
+ * null = ESPN did not answer (not the same as "no games").
  * Independent of the Game Week window: the daily slate can fall between Game Weeks.
  */
-export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh = false): Promise<DailySlateGame[]> {
+export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh = false): Promise<DailySlateGame[] | null> {
   const start = new Date(nowMs - 12 * 3_600_000);
   // Hourly key so tip-off states (pre / in / post) never lag behind by more than the 10 min TTL.
   const cacheKey = `espn_daily_slate_v3:${formatEspnDate(start)}:${new Date(nowMs).getUTCHours()}`;
@@ -390,7 +423,7 @@ export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh =
   if (cached) return cached.value;
 
   const payload = await fetchScoreboardDays(nowMs - 12 * 3_600_000, nowMs + 36 * 3_600_000);
-  if (!payload) return [];
+  if (!payload) return null;
   const games: DailySlateGame[] = [];
   for (const ev of payload.events ?? []) {
     for (const comp of ev.competitions ?? []) {

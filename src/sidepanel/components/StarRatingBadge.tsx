@@ -212,7 +212,7 @@ export function StarRatingBadge({
         } ${visual.textColor} ${visual.className}`}
       >
         {label}
-        {est && <span className="ml-0.5 text-[7.5px] font-normal opacity-70">e</span>}
+        {est && <span className="ml-0.5 text-[9px] font-normal opacity-70">e</span>}
       </span>
     );
   }
@@ -227,7 +227,7 @@ export function StarRatingBadge({
         } ${visual.textColor} ${visual.className}`}
       >
         <span>{label}★</span>
-        {est && <span className="text-[7.5px] font-normal opacity-70">est.</span>}
+        {est && <span className="text-[9px] font-normal opacity-70">est.</span>}
       </span>
     );
   }

@@ -20,12 +20,23 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp10",
+    title: "v3.1.2-exp10: Advent timer, one-shot gains and a much better first start",
+    items: [
+      "Advent Calendar: sees which door you opened, for Set and Pro, and counts down to the next one.",
+      "Essence and XP gains show once as one total instead of many small steps.",
+      "Loading shows the real number of steps from the start, and Gems sync by themselves.",
+      "First start: typing your username now loads your lineups right away, about twice as fast without an API key.",
+      "If the NBA injury report can't be loaded, the panel says so instead of showing 0 injuries.",
+    ],
+  },
+  {
     version: "3.1.2-exp9",
     title: "v3.1.2-exp9: Private tags, lighter on Sorare pages, tidier panel",
     items: [
-      "Card tags become private with the matching server update. Until then, anyone can look up the tags of a manager who uses Cloud Sync.",
-      "New in Settings > Account: Delete cloud data (also needs the server update). It removes everything the sync server has about you.",
-      "After the server update, changing your Sorare username no longer breaks Cloud Sync sign-in.",
+      "Your card tags are private now. Before, anyone could look up the tags of a manager who used Cloud Sync.",
+      "New in Settings > Account: Delete cloud data. It removes everything the sync server has about you.",
+      "Changing your Sorare username no longer breaks Cloud Sync sign-in.",
       "Sorare pages have less work to do: the extension reads only NBA pages, and less often on busy ones.",
       "The panel's tabs fit on one row, small text is larger, and amber is kept for warnings on the plan screen.",
     ],

@@ -159,6 +159,27 @@ export class RateLimitQueue {
     this.queue.push(...keep);
   }
 
+  /**
+   * Resolves when background work may use the queue: nothing waiting, no request in the last
+   * moments (a page-by-page load leaves short gaps), and half of the minute's budget still free.
+   */
+  async whenQuiet(pollMs = 1000): Promise<void> {
+    const gapMs = this.maxPerMinute <= 20 ? 4000 : 1500;
+    for (;;) {
+      const { pending, active, windowCount } = this.getStats();
+      if (
+        pending === 0 &&
+        active === 0 &&
+        this.now() - this.lastDispatchAt >= gapMs &&
+        windowCount <= this.maxPerMinute / 2 &&
+        this.getCooldownRemainingMs() === 0
+      ) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+
   getStats(): { pending: number; active: number; windowCount: number } {
     this.pruneWindow();
     return {

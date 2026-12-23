@@ -207,7 +207,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 
 ## Market Credits & December Advent Calendars (verified 2026-12-05)
 - **Market Credits:** Discount credits (`50%` standard promo or `100%` special promo) apply ONLY to **Primary Market** purchases (Auctions and Sorare Primary Instant Buy offers). They cannot be used on manager-to-manager Secondary market listings or private trades, cannot be withdrawn as cash, and attach a **14-day resale lock** (`45 days` for Welcome/onboarding credits).
-- **December Advent Calendars:** Separate **Set (Arcade)** and **Pro** daily Advent calendars run Dec 1-24, resetting at midnight UTC. Unopened future doors are locked server-side by Sorare and cannot be queried or previewed early; missed doors cannot be claimed retroactively.
+- **December Advent Calendars:** Separate **Set (Arcade)** and **Pro** daily Advent calendars run Dec 1-24. Data: `CurrentUser.calendarTasksTrack(sport: NBA)` = Set, with `gameMode: PRO` = Pro: 24 steps, `CLAIMED` = opened, the next step has `claimableAt` (22:00 UTC on 2026-12-23, so not midnight UTC). Unopened future doors are locked server-side by Sorare and cannot be queried or previewed early; missed doors cannot be claimed retroactively.
 - **Set edition power bonuses:** Standard `+0%`, Shiny `+5%`, Holo `+10%`, Shiny Four Suits `+15%`, Holo Eclipse `+20%`, Legendary `+30%`.
 - **Injured star DNP-tier & scrap payout drop (observed 2026-12-05):** When an NBA star is injured/out over several games, Sorare can temporarily drop their live `gameplayTier` (e.g. down to `DNP` `1★` and `5E` Set scrap value) even while their `L10` remains star-level (`>= 2.5★`–`5★`); healthy star rating & Set scrap value recover once they return to action.
 
@@ -250,3 +250,10 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - Best of 2 games is really 1.17x-1.42x one game. Teammate correlation -0.006.
 - Reward line forecast: last Game Week alone misses 9.0%; mean of 8 weeks, adjusted 1% per NBA game, misses 5.2%.
 - Not measured yet: injury play chance, back-to-back, blowout, star-out boost, best of 3 or 4.
+
+## Balances and card counts (live, 2026-12-23)
+- `CurrentUser.inGameCurrencyBalances`: exact XP per rarity (`LIMITED_XP`...), `COMMON_GEM`, clues. A query for one currency has no name in the answer, only in the cache key.
+- `user.cardCounts(sport: NBA)` is public: cards per rarity.
+- `openedSo5Lineups` is empty without a login (98 cards of 7 active managers) but costs 31 of 70 complexity per card.
+- `/nba/series/play/arcade` is a 404; Arcade is `/nba/series/play`.
+- ESPN answers 403 to headless browsers.

@@ -362,7 +362,7 @@ export function GameweekSuggestorPanel({
                       : "border-white/10 bg-[#0b0f17]/70 text-slate-300 hover:text-white"
                   }`}
                 >
-                  {idx === 0 ? "Best EV" : p.lineupCount === 1 ? "Best Single" : `Alt ${idx}`}: {p.label}
+                  {idx === 0 ? `Best: ${p.label}` : p.label}
                 </button>
               );
             })}

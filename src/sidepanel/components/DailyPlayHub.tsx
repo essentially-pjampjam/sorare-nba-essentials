@@ -247,11 +247,13 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
             ? `${pool.window.rolledToNext ? "Next" : "Today's"} slate until ${fmtDay(pool.window.endIso)}: ${pool.window.games
                 .map((g) => `${g.awayAbbr}@${g.homeAbbr} ${fmtTime(g.tipOffIso)}`)
                 .join(" • ")}`
-            : "No NBA games before the next daily reset."}
+            : pool.slateUnavailable
+              ? "Today's NBA games could not be loaded. Press refresh to try again."
+              : "No NBA games before the next daily reset."}
           <span className="ml-1 text-slate-500">(updated {fmtTime(new Date(pool.fetchedAt).toISOString())})</span>
         </div>
       )}
-      {pool && pool.window.games.length > 0 && (
+      {pool && (pool.window.games.length > 0 || pool.slateUnavailable) && (
         <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
           <span>
             Not-owned players: {pool.rosterCards.length} from {pool.rosterTeamsLoaded ?? 0}/{pool.rosterTeamsRequested ?? pool.window.teamSlugs.length} teams
@@ -277,7 +279,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
           specs.map((m) => (
             <Chip key={m.id} active={info.id === m.id} label={m.title} onClick={() => setMissionId(m.id)} />
           ))}
-        <span className="mx-1 h-3 w-px bg-white/10" />
+        {specs.length > 1 && <span className="mx-1 h-3 w-px bg-white/10" />}
         {STRATEGIES.map((s) => (
           <Chip key={s.id} active={strategy === s.id} label={s.label} title={s.hint} onClick={() => setStrategy(s.id)} />
         ))}

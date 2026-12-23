@@ -7,12 +7,12 @@
  */
 import { setLiveGameRules, type GameRules } from "../shared/gameRules";
 import { QUEST_LABEL } from "../shared/seasonData";
+import { createSettleGate } from "../shared/settleGate";
 import {
   buildLiveCraftHudMetaView,
   CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
   computeTopBarDockPlacement,
-  detectAdventCooldownFromElements,
   detectPurchaseOrClaimConfirmationText,
   extractBoostBonusPctFromText,
   extractBoostPctFromPillText,
@@ -134,15 +134,19 @@ import type {
 
   let lastSentUser = "";
   let lastCraftState: boolean | null = null;
-  let lastSentEssenceSig = "";
   let lastSentCollectSig = "";
-  let lastSentWalletSig = "";
   let lastSentCooldownSig = "";
   let lastSentLineupsSig = "";
   let lastPurchaseOrClaimSig = "";
   let lastPurchaseOrClaimAt = 0;
-  let lastSentAdventSig = "";
-  let followUpEssenceSyncTimer: number | null = null;
+  const PAGE_SCAN_MIN_GAP_MS = 700;
+  const PAGE_SCAN_IDLE_MS = 3000;
+  let lastPageScanAt = 0;
+  /** A balance must stand still this long before it is reported. */
+  const BALANCE_QUIET_MS = 500;
+  const essenceGate = createSettleGate(BALANCE_QUIET_MS);
+  const walletGate = createSettleGate(BALANCE_QUIET_MS);
+  let settleTimer: number | null = null;
   let currentDetected: string | null = null;
   let currentRouteKind: "craft" | "quests" | "lineups" | "collections" | "market" | "general" = "general";
   let badgeSubEl: HTMLElement | null = null;
@@ -725,12 +729,37 @@ import type {
     }
   }
 
+  function requestAccountSync(): void {
+    if (!isNbaSorareUrl(window.location.href)) return;
+    lastAccountStateSyncAt = Date.now();
+    try {
+      chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** Looks again shortly after a balance moved, to report it once it stands still. */
+  function scheduleSettleCheck(): void {
+    if (settleTimer !== null) return;
+    settleTimer = window.setTimeout(() => {
+      settleTimer = null;
+      reportEssenceFast();
+    }, 250);
+  }
+
   function sendEssenceBalancesAndTriggerSync(): void {
     const essence = detectEssenceBalances();
     if (!essence) return;
     const sig = JSON.stringify(essence);
-    if (sig === lastSentEssenceSig) return;
-    lastSentEssenceSig = sig;
+    const gate = essenceGate.check(sig, Date.now());
+    if (gate === "same") return;
+    // Sorare's own data already holds the final balance while the number on screen still counts up.
+    if (gate === "changed") requestAccountSync();
+    if (gate !== "settled") {
+      scheduleSettleCheck();
+      return;
+    }
     try {
       chrome.runtime.sendMessage({
         type: "DETECTED_ESSENCE_FROM_CONTENT",
@@ -740,25 +769,7 @@ import type {
     } catch {
       // Ignore
     }
-    if (isNbaSorareUrl(window.location.href)) {
-      lastAccountStateSyncAt = Date.now();
-      try {
-        chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
-      } catch {
-        // Ignore
-      }
-      if (followUpEssenceSyncTimer !== null) {
-        window.clearTimeout(followUpEssenceSyncTimer);
-      }
-      followUpEssenceSyncTimer = window.setTimeout(() => {
-        followUpEssenceSyncTimer = null;
-        try {
-          chrome.runtime.sendMessage({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
-        } catch {
-          // Ignore
-        }
-      }, 950);
-    }
+    requestAccountSync();
   }
 
   function reportCollectProgressIfChanged(): void {
@@ -810,41 +821,6 @@ import type {
     }
   }
 
-  function checkAdventCooldownDom(): void {
-    if (!isNbaSorareUrl(window.location.href)) return;
-    const els = document.querySelectorAll<HTMLElement>(
-      'button, a, [role="dialog"] button, [role="dialog"] div, [data-testid*="advent" i], [href*="advent" i]',
-    );
-    const candidates: Array<{ text: string; ariaLabel?: string; href?: string; testId?: string }> = [];
-    for (let i = 0; i < els.length && candidates.length < 160; i += 1) {
-      const el = els[i];
-      const text = (el.innerText || el.textContent || "").trim();
-      if (!text || text.length > 260) continue;
-      candidates.push({
-        text,
-        ariaLabel: el.getAttribute("aria-label") || undefined,
-        href: el.getAttribute("href") || undefined,
-        testId: el.getAttribute("data-testid") || undefined,
-      });
-    }
-    const found = detectAdventCooldownFromElements(candidates);
-    if (!found) return;
-    const mode = isSetModePage() ? "set" : "pro";
-    const sig = `${mode}:${found.cooldownLabel ?? "claimed"}`;
-    if (sig === lastSentAdventSig) return;
-    lastSentAdventSig = sig;
-    try {
-      chrome.runtime.sendMessage({
-        type: "DETECTED_ADVENT_STATUS_FROM_CONTENT",
-        mode,
-        claimedToday: true,
-        cooldownLabel: found.cooldownLabel,
-      });
-    } catch {
-      // Ignore
-    }
-  }
-
   function reportContext(): void {
     const onNba = isNbaSorareUrl(window.location.href);
     const found = onNba ? detectUsername() : null;
@@ -884,46 +860,7 @@ import type {
 
     // Other sports' pages are never read.
     if (!onNba) return;
-    sendEssenceBalancesAndTriggerSync();
-    reportCollectProgressIfChanged();
-    checkPurchaseOrClaimFeedback();
-    checkAdventCooldownDom();
-
-    const wallet = detectWalletBalances();
-    if (wallet) {
-      const wSig = JSON.stringify(wallet);
-      if (wSig !== lastSentWalletSig) {
-        lastSentWalletSig = wSig;
-        const { energyApproximate, ...walletPayload } = wallet;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_WALLET_FROM_CONTENT",
-            wallet: walletPayload,
-            ...(energyApproximate ? { energyApproximate: true } : {}),
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
-
-    const cooldown = detectCardBoostCooldownFromDom();
-    if (cooldown) {
-      const cSig = `${cooldown.cardSlug}:${cooldown.cooldownLabel}`;
-      if (cSig !== lastSentCooldownSig) {
-        lastSentCooldownSig = cSig;
-        try {
-          chrome.runtime.sendMessage({
-            type: "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
-            cardSlug: cooldown.cardSlug,
-            cooldownLabel: cooldown.cooldownLabel,
-            expiresAtMs: cooldown.expiresAtMs,
-          });
-        } catch {
-          // Ignore
-        }
-      }
-    }
+    reportEssenceFast();
 
     const domLineups = detectOpenLineupsFromDom();
     if (domLineups.length > 0) {
@@ -1561,7 +1498,10 @@ import type {
     hdr.className = "daily-hdr";
     const hdrTitle = document.createElement("span");
     hdrTitle.className = "daily-title";
-    hdrTitle.textContent = `Today's Dailies (${pendingItems.length} left)`;
+    const shownPending = pendingItems.filter(
+      (it) => dailyPanelFilter === "all" || it.mode === dailyPanelFilter,
+    ).length;
+    hdrTitle.textContent = `Today's Dailies (${shownPending} left)`;
 
     const filterRow = document.createElement("div");
     filterRow.className = "daily-filters";
@@ -3376,9 +3316,6 @@ import type {
     syncLiveCraftOverlayOnRoute();
   };
 
-  const PAGE_SCAN_MIN_GAP_MS = 700;
-  const PAGE_SCAN_IDLE_MS = 3000;
-  let lastPageScanAt = 0;
 
   /** Reads balances and progress from the page. Only on Sorare NBA pages. */
   function reportEssenceFast(): void {
@@ -3387,12 +3324,13 @@ import type {
     sendEssenceBalancesAndTriggerSync();
     reportCollectProgressIfChanged();
     checkPurchaseOrClaimFeedback();
-    checkAdventCooldownDom();
     const wallet = detectWalletBalances();
     if (wallet) {
       const wSig = JSON.stringify(wallet);
-      if (wSig !== lastSentWalletSig) {
-        lastSentWalletSig = wSig;
+      const gate = walletGate.check(wSig, Date.now());
+      if (gate === "changed") requestAccountSync();
+      if (gate === "changed" || gate === "moving") scheduleSettleCheck();
+      if (gate === "settled") {
         const { energyApproximate, ...walletPayload } = wallet;
         try {
           chrome.runtime.sendMessage({
@@ -3455,6 +3393,10 @@ import type {
     );
   }
   if (typeof window.setInterval === "function") {
+    // Keeps the calendar timer right and brings a door back when it opens.
+    window.setInterval(() => {
+      if (!document.hidden) renderDailyChecklistOverlay();
+    }, 30_000);
     window.setInterval(() => {
       if (!document.hidden) {
         // Page changes already trigger a scan; this only covers quiet pages.

@@ -1,3 +1,4 @@
+import { mergeAdventStatus } from "../calculators/adventMath";
 import type {
   AdventCalendarStatus,
   CardRarity,
@@ -18,7 +19,7 @@ export interface PageAccountStateSnapshot {
   xpReserveByRarity: Partial<Record<Rarity, number>>;
   marketCredits: MarketCreditEntry[];
   cooldowns: Array<{ cardSlug: string; cooldownLabel: string; expiresAtMs: number }>;
-  advent: AdventCalendarStatus | null;
+  advent: AdventCalendarStatus;
   ownedCardSlugs?: string[];
   ownedCardCount?: number | null;
 }
@@ -263,7 +264,20 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   // 1. Inspect CurrentUser fields directly
   for (const [k, val] of Object.entries(me)) {
     const kl = k.toLowerCase();
-    if (/cardshardschest/i.test(k)) {
+    if (/^inGameCurrencyBalances\b/.test(k) && Array.isArray(val)) {
+      // Exact gems and XP per rarity. A query for one currency leaves its name only in the key.
+      if (/"sport":"(?!NBA)/.test(k)) continue;
+      const asked = k.match(/"inGameCurrencies":\["([A-Z_]+)"\]/)?.[1] ?? "";
+      for (const item of val) {
+        const node = deref(item) ?? (item as Entity | null);
+        const currency = str(node?.currency) || asked;
+        const amount = num(node?.amount);
+        if (amount === null || amount < 0 || amount > 1_000_000) continue;
+        if (currency === "COMMON_GEM") gemsAmount = Math.round(amount);
+        const xpRarity = currency.match(/^(LIMITED|RARE|SUPER_RARE|UNIQUE)_XP$/)?.[1];
+        if (xpRarity) xpReserveByRarity[xpRarity.toLowerCase() as Rarity] = Math.round(amount);
+      }
+    } else if (/cardshardschest/i.test(k)) {
       if (Array.isArray(val)) {
         val.forEach((item, idx) => {
           const resolved = deref(item) ?? (item && typeof item === "object" ? (item as Entity) : null);
@@ -335,16 +349,6 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
 
   // 2. Inspect specialized cache entities (Essence, Gems, XP Reserve, Credits, Cards, Advent)
   const onSetRoute = /\/series(\/|$)/i.test(location.pathname);
-  const nowDate = new Date(now);
-  const inDecWindow = nowDate.getUTCMonth() === 11 && nowDate.getUTCDate() <= 24;
-  let setClaimedToday: boolean | null = null;
-  let proClaimedToday: boolean | null = null;
-  let setDayLabel: string | null = null;
-  let proDayLabel: string | null = null;
-  let setCooldownLabel: string | null = null;
-  let proCooldownLabel: string | null = null;
-  let sawAdventEntity = false;
-
   for (const [key, entity] of Object.entries(ex)) {
     if (!entity || typeof entity !== "object") continue;
     const tn = str(entity.__typename).toLowerCase();
@@ -448,71 +452,6 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
       continue;
     }
 
-    // Advent calendar daily door entities (Sorare hides future doors server-side; cooldown means claimed today)
-    if (
-      kl.includes("advent") ||
-      tn.includes("advent") ||
-      /december.*calendar|calendar.*door/i.test(`${str(entity.slug)} ${str(entity.title)} ${key}`)
-    ) {
-      sawAdventEntity = true;
-      const scopeText = `${str(entity.slug)} ${str(entity.title)} ${str(entity.mode)} ${str(entity.sport)} ${key}`.toLowerCase();
-      const stateText = `${str(entity.aasmState)} ${str(entity.state)} ${str(entity.status)}`.toUpperCase();
-      const cooldownTsRaw =
-        parseTs(entity.nextClaimAt) ??
-        parseTs(entity.nextOpenAt) ??
-        parseTs(entity.nextDoorAt) ??
-        parseTs(entity.nextAvailableAt) ??
-        parseTs(entity.unlocksAt) ??
-        parseTs(entity.availableAt) ??
-        parseTs(entity.cooldownEndsAt) ??
-        parseTs(entity.cooldownUntil) ??
-        parseTs(entity.nextRewardAt) ??
-        parseTs(entity.resetsAt);
-      const validCooldownTs =
-        cooldownTsRaw !== null && cooldownTsRaw > now && cooldownTsRaw <= now + 36 * 3600_000
-          ? cooldownTsRaw
-          : null;
-      const cooldownSecs =
-        num(entity.remainingSeconds) ??
-        num(entity.cooldownSeconds) ??
-        num(entity.secondsUntilNextClaim) ??
-        num(entity.timeRemaining);
-      const validCooldownSecs =
-        cooldownSecs !== null && cooldownSecs > 0 && cooldownSecs <= 36 * 3600
-          ? cooldownSecs
-          : null;
-      const cooldownLabel =
-        validCooldownTs !== null
-          ? formatRemaining(validCooldownTs)
-          : validCooldownSecs !== null
-            ? formatRemaining(now + validCooldownSecs * 1000)
-            : null;
-      const explicitUnavailable =
-        entity.canClaim === false ||
-        entity.claimable === false ||
-        entity.isOpenable === false ||
-        entity.openable === false ||
-        entity.hasUnclaimedDoor === false ||
-        entity.hasClaimableDoor === false;
-      const isDone =
-        entity.claimed === true ||
-        entity.opened === true ||
-        entity.completed === true ||
-        /CLAIMED|OPENED|COMPLETED|FULFILLED|COOLDOWN/.test(stateText) ||
-        validCooldownTs !== null ||
-        validCooldownSecs !== null ||
-        explicitUnavailable;
-      const dayTitle = str(entity.title) || str(entity.dayLabel) || null;
-      if (/set|arcade|common|series/.test(scopeText)) {
-        setClaimedToday = Boolean(isDone);
-        if (dayTitle) setDayLabel = dayTitle;
-        if (cooldownLabel) setCooldownLabel = cooldownLabel;
-      } else {
-        proClaimedToday = Boolean(isDone);
-        if (dayTitle) proDayLabel = dayTitle;
-        if (cooldownLabel) proCooldownLabel = cooldownLabel;
-      }
-    }
   }
 
   for (const [rKey, rVal] of Object.entries(chestEssenceByRarity)) {
@@ -521,19 +460,24 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     }
   }
 
-  const advent: AdventCalendarStatus | null =
-    inDecWindow || sawAdventEntity
-      ? {
-          setClaimedToday,
-          proClaimedToday,
-          setDayLabel,
-          proDayLabel,
-          setCooldownLabel,
-          proCooldownLabel,
-          activeInDecember: inDecWindow || sawAdventEntity,
-          scannedAt: now,
-        }
-      : null;
+  // December calendars: CurrentUser.calendarTasksTrack({"sport":"NBA"}) is Set, with
+  // "gameMode":"PRO" it is Pro. The first step that is not finished is the next door.
+  const advent: AdventCalendarStatus = {};
+  for (const [k, val] of Object.entries(me)) {
+    if (!/^calendarTasksTrack\b/.test(k) || !/NBA/.test(k)) continue;
+    const track = deref(val);
+    const steps = Array.isArray(track?.steps) ? (track.steps as unknown[]).map((s) => deref(s)) : [];
+    if (!track || steps.length === 0) continue;
+    const nextIdx = steps.findIndex((s) => !/^(CLAIMED|ARCHIVED|CANCELED|FAILED)$/.test(str(s?.aasmState)));
+    const next = nextIdx >= 0 ? steps[nextIdx] : null;
+    advent[/PRO/.test(k) ? "pro" : "set"] = {
+      id: str(track.id),
+      total: steps.length,
+      nextDoor: next ? nextIdx + 1 : null,
+      nextOpenAtMs: next && !/^(READY|COMPLETED)$/.test(str(next.aasmState)) ? parseTs(next.claimableAt) : null,
+      seenAtMs: now,
+    };
+  }
 
   return {
     userSlug,
@@ -547,69 +491,6 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     ownedCardSlugs: Array.from(ownedCardSlugSet),
     ownedCardCount,
   };
-}
-
-/**
- * Merges an incoming Advent snapshot with today's saved status so navigating
- * to pages without Advent data never wipes an already-opened door.
- */
-function dailyResetMsFor(nowMs: number = Date.now()): number {
-  const d = new Date(nowMs);
-  d.setUTCHours(7, 0, 0, 0);
-  if (d.getTime() > nowMs) {
-    d.setUTCDate(d.getUTCDate() - 1);
-  }
-  return d.getTime();
-}
-
-export function mergeAdventStatusForToday(
-  prev: AdventCalendarStatus | null,
-  incoming: AdventCalendarStatus,
-  nowMs: number = Date.now(),
-): AdventCalendarStatus {
-  const resetMs = dailyResetMsFor(nowMs);
-  if (!prev || prev.scannedAt < resetMs) {
-    return incoming;
-  }
-  const setClaimedToday =
-    incoming.setClaimedToday === true || prev.setClaimedToday === true
-      ? true
-      : (incoming.setClaimedToday ?? prev.setClaimedToday);
-  const proClaimedToday =
-    incoming.proClaimedToday === true || prev.proClaimedToday === true
-      ? true
-      : (incoming.proClaimedToday ?? prev.proClaimedToday);
-  return {
-    setClaimedToday,
-    proClaimedToday,
-    setDayLabel: incoming.setDayLabel ?? prev.setDayLabel ?? null,
-    proDayLabel: incoming.proDayLabel ?? prev.proDayLabel ?? null,
-    setCooldownLabel: incoming.setCooldownLabel ?? prev.setCooldownLabel ?? null,
-    proCooldownLabel: incoming.proCooldownLabel ?? prev.proCooldownLabel ?? null,
-    activeInDecember: prev.activeInDecember || incoming.activeInDecember,
-    scannedAt: Math.max(prev.scannedAt, incoming.scannedAt),
-  };
-}
-
-export async function saveAdventStatusPatch(patch: {
-  mode: "set" | "pro";
-  claimedToday: boolean;
-  cooldownLabel?: string | null;
-  nowMs?: number;
-}): Promise<AdventCalendarStatus> {
-  const nowMs = patch.nowMs ?? Date.now();
-  const prev = await getSavedAdventStatus();
-  const incoming: AdventCalendarStatus = {
-    setClaimedToday: patch.mode === "set" ? patch.claimedToday : null,
-    proClaimedToday: patch.mode === "pro" ? patch.claimedToday : null,
-    setCooldownLabel: patch.mode === "set" ? (patch.cooldownLabel ?? null) : null,
-    proCooldownLabel: patch.mode === "pro" ? (patch.cooldownLabel ?? null) : null,
-    activeInDecember: true,
-    scannedAt: nowMs,
-  };
-  const merged = mergeAdventStatusForToday(prev, incoming, nowMs);
-  await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: merged });
-  return merged;
 }
 
 export async function getSavedAdventStatus(): Promise<AdventCalendarStatus | null> {
@@ -638,6 +519,8 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     .query({ url: ["https://sorare.com/nba/*", "https://sorare.com/*/nba/*"] })
     .catch(() => []);
   if (tabs.length === 0) return { synced: false, cooldownsUpdated: 0 };
+  // Later reads win below, so the tab used last goes last: an old tab may hold old balances.
+  tabs.sort((x, y) => (x.lastAccessed ?? 0) - (y.lastAccessed ?? 0));
 
   const mergedEssence: Partial<Record<CardRarity, number>> = {};
   const mergedXpByRarity: Partial<Record<Rarity, number>> = {};
@@ -648,16 +531,7 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
   let ownedCardCount: number | null = null;
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
-  const nextAdvent: AdventCalendarStatus = {
-    setClaimedToday: null,
-    proClaimedToday: null,
-    setDayLabel: null,
-    proDayLabel: null,
-    setCooldownLabel: null,
-    proCooldownLabel: null,
-    activeInDecember: false,
-    scannedAt: 0,
-  };
+  let nextAdvent: AdventCalendarStatus = {};
   let anySuccess = false;
 
   for (const tab of tabs) {
@@ -684,24 +558,7 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
       }
       for (const c of data.marketCredits) allCredits.set(c.id, c);
       allCooldowns.push(...data.cooldowns);
-      if (data.advent) {
-        if (data.advent.setClaimedToday === true) {
-          nextAdvent.setClaimedToday = true;
-        } else if (nextAdvent.setClaimedToday === null && data.advent.setClaimedToday !== null) {
-          nextAdvent.setClaimedToday = data.advent.setClaimedToday;
-        }
-        if (data.advent.proClaimedToday === true) {
-          nextAdvent.proClaimedToday = true;
-        } else if (nextAdvent.proClaimedToday === null && data.advent.proClaimedToday !== null) {
-          nextAdvent.proClaimedToday = data.advent.proClaimedToday;
-        }
-        if (data.advent.setDayLabel) nextAdvent.setDayLabel = data.advent.setDayLabel;
-        if (data.advent.proDayLabel) nextAdvent.proDayLabel = data.advent.proDayLabel;
-        if (data.advent.setCooldownLabel) nextAdvent.setCooldownLabel = data.advent.setCooldownLabel;
-        if (data.advent.proCooldownLabel) nextAdvent.proCooldownLabel = data.advent.proCooldownLabel;
-        nextAdvent.activeInDecember = nextAdvent.activeInDecember || data.advent.activeInDecember;
-        nextAdvent.scannedAt = Math.max(nextAdvent.scannedAt, data.advent.scannedAt);
-      }
+      nextAdvent = mergeAdventStatus(nextAdvent, data.advent);
     } catch {
       // Tab navigated or not ready
     }
@@ -711,10 +568,9 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
   if (allCooldowns.length > 0) {
     cooldownsUpdated = await saveBoostCooldownOverridesBatch(allCooldowns);
   }
-  if (nextAdvent.activeInDecember) {
-    const prevAdvent = await getSavedAdventStatus();
-    const mergedAdvent = mergeAdventStatusForToday(prevAdvent, nextAdvent);
-    await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: mergedAdvent });
+  if (nextAdvent.set || nextAdvent.pro) {
+    const saved = await getSavedAdventStatus();
+    await chrome.storage.local.set({ [ADVENT_STATUS_KEY]: mergeAdventStatus(saved, nextAdvent) });
   }
   if (anySuccess && Object.keys(mergedEssence).length > 0 && onApply?.onEssence) {
     await onApply.onEssence(mergedEssence);

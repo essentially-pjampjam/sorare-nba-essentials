@@ -1478,6 +1478,8 @@ export class SorareClient {
       cachedFixtures?: So5FixtureSummary[];
       cachedBenchmarks?: LeaderboardBenchmark[];
       cachedClosedFixtureSlug?: string | null;
+      /** Card counts from the last load, so the bar has a real total before the first answer. */
+      expectedCounts?: { pro: number; common: number } | null;
       onProgress?: (p: { completed: number; total: number; message: string }) => void;
     },
   ): Promise<{
@@ -1506,12 +1508,7 @@ export class SorareClient {
                 so5Leaderboard { slug displayName }
                 so5Rankings { ranking score }
               }`
-      : `
-              openedSo5Lineups {
-                id
-                name
-                draft
-              }`;
+      : ""; // Without a login Sorare returns no open lineups (98 cards of 7 active managers, 2026-12-23).
 
     const buildCardsQuery = (
       raritiesLiteral: string,
@@ -1520,7 +1517,7 @@ export class SorareClient {
       includeMetaRoot: boolean,
     ) => `
       query GalleryAndFixtures($slug: String!, $first: Int!, $after: String) {
-        user(slug: $slug) {
+        user(slug: $slug) {${includeMetaRoot ? "\n          cardCounts(sport: NBA) { limited rare superRare unique common }" : ""}
           cards(
             sport: NBA
             rarities: [${raritiesLiteral}]
@@ -1595,6 +1592,7 @@ export class SorareClient {
 
     interface Resp {
       user: {
+        cardCounts?: Record<"limited" | "rare" | "superRare" | "unique" | "common", number> | null;
         cards: {
           pageInfo: { hasNextPage: boolean; endCursor: string | null };
           nodes: RawCardNode[];
@@ -1606,14 +1604,41 @@ export class SorareClient {
       };
     }
 
-    // No-key limit is complexity 500: 10 cards/page measured 720, 6 fits (checked 2026-11-20).
-    const pageSize = useFast ? 50 : 6;
+    // No-key limit is complexity 500; a Pro card costs 39 and the first page adds 56
+    // (checked live 2026-12-23: 12 cards = 524, refused).
+    const pageSize = useFast ? 50 : 11;
     let tierStars = buildTierStarMap(null);
     const cards: GalleryCard[] = [];
     const commonCards: GalleryCard[] = [];
     let fixtures: So5FixtureSummary[] = options?.cachedFixtures ?? [];
     const lineupsById = new Map<string, CurrentLineupEntry>();
     let fetchedMetaRoot = false;
+
+    const commonPageSize = useFast ? 50 : 12;
+    const maxProPages = 10;
+    const maxCommonPages = 30;
+    let counts = options?.expectedCounts ?? null;
+    let pagesDone = 0;
+    /** One step per page, plus reward lines and NBA schedule at the end. Total 0 = not known yet. */
+    const report = (message: string, pagesLeftAtLeast = 0): void => {
+      const pages = (on: boolean, count: number, size: number, max: number) =>
+        on ? Math.min(max, Math.max(1, Math.ceil(count / size))) : 0;
+      const planned = counts
+        ? pages(fetchPro, counts.pro, pageSize, maxProPages) +
+          pages(fetchCommon, counts.common, commonPageSize, maxCommonPages)
+        : 0;
+      options?.onProgress?.({
+        completed: pagesDone,
+        total: counts ? Math.max(planned, pagesDone + pagesLeftAtLeast) + 2 : 0,
+        message,
+      });
+    };
+    const readCounts = (user: Resp["user"]): void => {
+      const c = user?.cardCounts;
+      if (c) counts = { pro: c.limited + c.rare + c.superRare + c.unique, common: c.common };
+    };
+    const ofTotal = (count: number | undefined) => (count ? ` of ${count.toLocaleString("en-US")}` : "");
+    report("Loading your cards...");
 
     const mapNode = (n: RawCardNode): GalleryCard =>
       this.mapRawGalleryCardNode(n, tierStars, lineupsById);
@@ -1622,7 +1647,6 @@ export class SorareClient {
     if (fetchPro) {
       let after: string | null = null;
       let pages = 0;
-      const maxProPages = 10;
       const proFirstPageQuery = buildCardsQuery(
         "limited, rare, super_rare, unique",
         true,
@@ -1648,6 +1672,7 @@ export class SorareClient {
           throw new Error(`Sorare user "${username}" not found.`);
         }
         if (needMeta) {
+          readCounts(data.user);
           fetchedMetaRoot = true;
           if (data.so5?.featuredSo5Fixtures) {
             fixtures = data.so5.featuredSo5Fixtures;
@@ -1662,11 +1687,8 @@ export class SorareClient {
         const hasMore = Boolean(
           data.user.cards?.pageInfo?.hasNextPage && data.user.cards.pageInfo.endCursor,
         );
-        options?.onProgress?.({
-          completed: hasMore ? pages : Math.max(pages, 1),
-          total: hasMore ? pages + (fetchCommon ? 3 : 1) : Math.max(pages, 1) + (fetchCommon ? 2 : 0),
-          message: `Loaded ${cards.length} Pro cards${hasMore ? "..." : ""}`,
-        });
+        pagesDone += 1;
+        report(`Loaded ${cards.length}${ofTotal(counts?.pro)} Pro cards`, (hasMore ? 1 : 0) + (fetchCommon ? 1 : 0));
         if (!hasMore) break;
         after = data.user.cards.pageInfo.endCursor;
       }
@@ -1676,10 +1698,9 @@ export class SorareClient {
     if (fetchCommon) {
       const commonFirstQuery = buildCardsQuery("common", false, true, true);
       const commonNextQuery = buildCardsQuery("common", false, true, false);
-      const commonPageSize = useFast ? 50 : 12;
       let commonAfter: string | null = null;
       let commonPages = 0;
-      while (commonPages < 30) {
+      while (commonPages < maxCommonPages) {
         commonPages += 1;
         const needMeta = !fetchedMetaRoot;
         const data: Resp = await this.postGraphQL<Resp>(
@@ -1692,6 +1713,7 @@ export class SorareClient {
           if (!data.user) {
             throw new Error(`Sorare user "${username}" not found.`);
           }
+          readCounts(data.user);
           fetchedMetaRoot = true;
           if (data.so5?.featuredSo5Fixtures) {
             fixtures = data.so5.featuredSo5Fixtures;
@@ -1706,11 +1728,8 @@ export class SorareClient {
         const hasMore = Boolean(
           data.user?.cards?.pageInfo?.hasNextPage && data.user.cards.pageInfo.endCursor,
         );
-        options?.onProgress?.({
-          completed: (fetchPro ? 1 : 0) + commonPages,
-          total: (fetchPro ? 1 : 0) + commonPages + (hasMore ? 2 : 0),
-          message: `Loaded ${commonCards.length} Set cards${hasMore ? "..." : ""}`,
-        });
+        pagesDone += 1;
+        report(`Loaded ${commonCards.length}${ofTotal(counts?.common)} Set cards`, hasMore ? 1 : 0);
         if (!hasMore) break;
         commonAfter = data.user?.cards?.pageInfo?.endCursor ?? null;
       }

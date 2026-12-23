@@ -497,7 +497,7 @@ export function GalleryTab({
       <div className="rounded-2xl border border-white/8 bg-[#111726] p-6 text-center">
         <Layers className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
         <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
-          My Gallery &amp; Sell Advisor ({rarityMeta.label})
+          My Gallery &amp; Sell Advisor ({pool === "common" ? "Set" : rarityMeta.label})
         </h2>
         <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
           Inspect your owned cards by Star tier, L10, L5, lowest live floor ask,
@@ -616,7 +616,7 @@ export function GalleryTab({
                   }
                   className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-[#0b101b] px-2 py-1 text-left hover:border-emerald-400/40"
                 >
-                  <span className="truncate font-medium text-slate-200">
+                  <span className="truncate font-medium text-slate-200" title={c.playerName}>
                     {c.playerName}
                   </span>
                   <span className="shrink-0 font-semibold text-emerald-300">
@@ -1027,7 +1027,7 @@ export function GalleryTab({
               portraitBadge={
                 poolMode === "pro" && cardTags[c.slug] ? (
                   <span
-                    className={`pointer-events-none absolute -bottom-1.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-[1px] text-[7.5px] font-extrabold uppercase leading-none tracking-wider shadow-md ring-2 ring-[#0b101b] ${CARD_TAG_META[cardTags[c.slug]].portraitClass}`}
+                    className={`pointer-events-none absolute -bottom-1.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-[1px] text-[9px] font-extrabold uppercase leading-none tracking-wider shadow-md ring-2 ring-[#0b101b] ${CARD_TAG_META[cardTags[c.slug]].portraitClass}`}
                   >
                     {CARD_TAG_META[cardTags[c.slug]].label}
                   </span>

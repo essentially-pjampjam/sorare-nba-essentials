@@ -17,6 +17,36 @@ interface StatusStripProps {
 
 const chip = "inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 tabular-nums";
 
+/** Injury count, or an honest warning when ESPN could not be read. */
+function InjuryChip({ gallery }: { gallery: GalleryResult | null }) {
+  if (!gallery) return null;
+  const feed = gallery.nbaFeed;
+  const hoursOld = feed?.injuriesAt ? Math.floor((gallery.fetchedAt - feed.injuriesAt) / 3_600_000) : 0;
+  if (feed && (feed.injuriesAt === null || feed.scheduleAt === null || hoursOld >= 1)) {
+    const text =
+      feed.injuriesAt === null
+        ? "Injuries not loaded"
+        : feed.scheduleAt === null
+          ? "NBA schedule not loaded"
+          : `Injuries ${hoursOld}h old`;
+    return (
+      <span
+        className={`${chip} border-amber-400/50 bg-amber-400/12 text-amber-200`}
+        title="ESPN did not answer. Press Refresh to try again, and check injuries before you submit."
+      >
+        <HeartPulse className="h-3 w-3" />
+        {text}
+      </span>
+    );
+  }
+  return (
+    <span className={`${chip} border-white/10 bg-[#111726] text-slate-300`} title="Players on the ESPN injury report">
+      <HeartPulse className="h-3 w-3 text-rose-300" />
+      {Object.keys(gallery.injuriesByName).length}
+    </span>
+  );
+}
+
 /** One line of what matters now: Pro GW cutoff/live status OR Set daily reset/slate status. */
 export function StatusStrip({
   gallery,
@@ -75,12 +105,7 @@ export function StatusStrip({
             {commonPoolCount} Common
           </span>
         )}
-        {gallery && (
-          <span className={`${chip} border-white/10 bg-[#111726] text-slate-300`} title="Players on the ESPN injury report">
-            <HeartPulse className="h-3 w-3 text-rose-300" />
-            {Object.keys(gallery.injuriesByName).length}
-          </span>
-        )}
+        <InjuryChip gallery={gallery} />
       </div>
     );
   }
@@ -109,12 +134,7 @@ export function StatusStrip({
       <span className={`${chip} border-white/10 bg-[#111726] text-slate-300`} title="Sorare's daily reset is 07:00 UTC">
         Daily reset <strong className="font-semibold text-slate-100">{formatCountdown(snap.dailyRemainingMs)}</strong>
       </span>
-      {gallery && (
-        <span className={`${chip} border-white/10 bg-[#111726] text-slate-300`} title="Players on the ESPN injury report">
-          <HeartPulse className="h-3 w-3 text-rose-300" />
-          {Object.keys(gallery.injuriesByName).length}
-        </span>
-      )}
+      <InjuryChip gallery={gallery} />
       <button
         type="button"
         disabled={!onToggleReminder}

@@ -3272,59 +3272,6 @@ export function detectPurchaseOrClaimConfirmationText(
   return null;
 }
 
-function normalizeAdventCooldownLabel(raw: string): string | null {
-  const clean = raw.replace(/[\u00a0\s]+/g, " ").trim();
-  const hmsMatch = clean.match(/\b(\d{1,2}):(\d{2}):(\d{2})\b/);
-  if (hmsMatch) {
-    const h = Number(hmsMatch[1]);
-    const m = Number(hmsMatch[2]);
-    if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
-    if (m > 0) return `${m}m`;
-    return `${Number(hmsMatch[3])}s`;
-  }
-  const hmMatch = clean.match(
-    /\b(\d{1,2}\s*h(?:\s*\d{1,2}\s*m)?|\d{1,2}\s*m(?:\s*\d{1,2}\s*s)?)\b/i,
-  );
-  if (hmMatch) {
-    return hmMatch[1].replace(/\s+/g, " ").toLowerCase();
-  }
-  return null;
-}
-
-/**
- * Detects an already-opened Advent Calendar door from visible cooldown timers or
- * "come back tomorrow / claimed" copy while ignoring GW cutoff / Daily Reset timers.
- */
-export function detectAdventCooldownFromElements(
-  candidates: ReadonlyArray<{
-    text: string;
-    ariaLabel?: string;
-    href?: string;
-    testId?: string;
-  }>,
-): { claimedToday: true; cooldownLabel: string | null } | null {
-  for (const cand of candidates) {
-    const text = (cand.text || "").replace(/[\u00a0\s]+/g, " ").trim();
-    const meta = `${cand.ariaLabel || ""} ${cand.href || ""} ${cand.testId || ""} ${text}`.trim();
-    if (!meta || meta.length > 400) continue;
-    if (!/\badvent\b|holiday\s*calendar|december\s*calendar|\/advent\b|daily\s*gift/i.test(meta)) {
-      continue;
-    }
-    if (/\bgw\s*\d+|cutoff|daily\s*reset|starter\s*pack|bronze\s*pack|promo\s*event|wntr\s*shuffle\b/i.test(meta)) {
-      continue;
-    }
-    const cooldownLabel = normalizeAdventCooldownLabel(text || meta);
-    const hasOpenedCopy =
-      /\b(?:come back tomorrow|next door in|opens in|already opened|door opened|claimed|on cooldown)\b/i.test(
-        meta,
-      );
-    if (cooldownLabel || hasOpenedCopy) {
-      return { claimedToday: true, cooldownLabel };
-    }
-  }
-  return null;
-}
-
 export const MAX_BOOST_COOLDOWN_MS = 35 * 24 * 3_600_000;
 
 /**

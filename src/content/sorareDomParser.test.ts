@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  detectAdventCooldownFromElements,
   detectPurchaseOrClaimConfirmationText,
   extractBoostPctFromPillText,
   extractBoostPctFromText,
@@ -347,7 +346,7 @@ describe("extractCardSamplePictureUuid & CardTile Identity Resolver", () => {
     ).toBe(false);
   });
 
-  it("parses exact and compact Essence displays, purchase/claim toasts, and Advent cooldowns", () => {
+  it("parses exact and compact Essence displays, purchase/claim toasts", () => {
     expect(parseEssenceDisplayText("937")).toEqual({ value: 937, isApproximate: false });
     expect(parseEssenceDisplayText("1,147")).toEqual({ value: 1147, isApproximate: false });
     expect(parseEssenceDisplayText("1.1K")).toEqual({ value: 1100, isApproximate: true });
@@ -368,25 +367,6 @@ describe("extractCardSamplePictureUuid & CardTile Identity Resolver", () => {
     expect(detectPurchaseOrClaimConfirmationText("Milestone completed - you earned +500 Essence!")).toBe("claim");
     expect(detectPurchaseOrClaimConfirmationText("Boost applied - level up!")).toBe("claim");
     expect(detectPurchaseOrClaimConfirmationText("Next Game Week starts in 1d 12h")).toBeNull();
-
-    expect(
-      detectAdventCooldownFromElements([
-        { text: "GW17 cutoff 1d 12h", ariaLabel: "GW cutoff" },
-        { text: "Advent Calendar · 18H 04M", href: "/nba/advent" },
-      ]),
-    ).toEqual({ claimedToday: true, cooldownLabel: "18h 04m" });
-
-    expect(
-      detectAdventCooldownFromElements([
-        { text: "December Calendar · Come back tomorrow", testId: "advent-card" },
-      ]),
-    ).toEqual({ claimedToday: true, cooldownLabel: null });
-
-    expect(
-      detectAdventCooldownFromElements([
-        { text: "Daily reset 19h 51m", ariaLabel: "Daily reset" },
-      ]),
-    ).toBeNull();
   });
 
   it("strictly parses standalone boost cooldown labels and rejects concatenated balance strings", () => {

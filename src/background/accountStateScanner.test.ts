@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mergeAdventStatusForToday, readAccountStateFromPage } from "./accountStateScanner";
+import { readAccountStateFromPage } from "./accountStateScanner";
 
 describe("readAccountStateFromPage", () => {
   afterEach(() => {
@@ -15,7 +15,16 @@ describe("readAccountStateFromPage", () => {
     const apolloCache = {
       "CurrentUser:me": {
         slug: "pjampjam",
-        gems: 640,
+        'inGameCurrencyBalances({"inGameCurrencies":["COMMON_GEM"],"sport":"NBA"})': [{ amount: 640 }],
+        'inGameCurrencyBalances({"inGameCurrencies":["SKIN_SHARD"],"sport":"NBA"})': [{ amount: 16 }],
+        'inGameCurrencyBalances({"sport":"NBA"})': [
+          { amount: 738, currency: "LIMITED_XP" },
+          { amount: 0, currency: "UNIQUE_XP" },
+          { amount: 387, currency: "COMMON_XP" },
+        ],
+        'calendarTasksTrack({"sport":"NBA"})': { __ref: "TasksTrack:set" },
+        'calendarTasksTrack({"gameMode":"PRO","sport":"NBA"})': { __ref: "TasksTrack:pro" },
+        'calendarTasksTrack({"sport":"FOOTBALL"})': { __ref: "TasksTrack:pro" },
         xpReserve: 4500,
         limitedEssenceBalance: 920,
         commonEssenceBalance: 1850,
@@ -51,18 +60,16 @@ describe("readAccountStateFromPage", () => {
         slug: "luka-doncic-2026-limited-2",
         nextXpBoostAt: new Date(nowMs - 3600_000).toISOString(),
       },
-      "AdventCalendarDoor:set-dec-5": {
-        __typename: "AdventCalendarDoor",
-        slug: "nba-set-advent-day-5",
-        title: "Day 5",
-        claimed: true,
+      "TasksTrack:set": {
+        __typename: "TasksTrack",
+        id: "set-track",
+        steps: [{ __ref: "Task:s1" }, { __ref: "Task:s2" }, { __ref: "Task:s3" }],
       },
-      "AdventCalendarDoor:pro-dec-5": {
-        __typename: "AdventCalendarDoor",
-        slug: "nba-pro-advent-day-5",
-        title: "Day 5 Pro",
-        claimed: false,
-      },
+      "Task:s1": { __typename: "Task", aasmState: "CLAIMED", claimableAt: null },
+      "Task:s2": { __typename: "Task", aasmState: "CLAIMED", claimableAt: null },
+      "Task:s3": { __typename: "Task", aasmState: "ASSIGNED", claimableAt: "2026-12-05T22:00:00Z" },
+      "TasksTrack:pro": { __typename: "TasksTrack", id: "pro-track", steps: [{ __ref: "Task:p1" }] },
+      "Task:p1": { __typename: "Task", aasmState: "READY", claimableAt: "2026-12-04T22:00:00Z" },
     };
 
     vi.stubGlobal("window", {
@@ -96,12 +103,16 @@ describe("readAccountStateFromPage", () => {
     expect(snap.cooldowns).toHaveLength(1);
     expect(snap.cooldowns[0].cardSlug).toBe("nikola-jokic-2026-limited-1");
     expect(snap.cooldowns[0].cooldownLabel).toBe("5h");
-    expect(snap.advent).toMatchObject({
-      setClaimedToday: true,
-      proClaimedToday: false,
-      setDayLabel: "Day 5",
-      proDayLabel: "Day 5 Pro",
-      activeInDecember: true,
+    expect(snap.xpReserveByRarity).toMatchObject({ limited: 738, unique: 0 });
+    expect(snap.advent).toEqual({
+      set: {
+        id: "set-track",
+        total: 3,
+        nextDoor: 3,
+        nextOpenAtMs: Date.parse("2026-12-05T22:00:00Z"),
+        seenAtMs: nowMs,
+      },
+      pro: { id: "pro-track", total: 1, nextDoor: 1, nextOpenAtMs: null, seenAtMs: nowMs },
     });
   });
 
@@ -112,7 +123,7 @@ describe("readAccountStateFromPage", () => {
     expect("error" in res).toBe(true);
   });
 
-  it("extracts exact CardShardsChest counts across all 5 rarities, Advent cooldown claims, and owned card slugs", () => {
+  it("extracts exact CardShardsChest counts across all 5 rarities and owned card slugs", () => {
     vi.useFakeTimers();
     const nowMs = Date.UTC(2026, 11, 13, 18, 0, 0);
     vi.setSystemTime(nowMs);
@@ -138,12 +149,6 @@ describe("readAccountStateFromPage", () => {
         slug: "miles-bridges-2026-limited-42",
         user: { __ref: "CurrentUser:me" },
       },
-      "AdventCalendarDoor:pro-dec-13": {
-        __typename: "AdventCalendarDoor",
-        slug: "nba-pro-advent-day-13",
-        canClaim: false,
-        nextClaimAt: new Date(nowMs + (18 * 60 + 4) * 60_000).toISOString(),
-      },
     };
 
     vi.stubGlobal("window", {
@@ -164,17 +169,6 @@ describe("readAccountStateFromPage", () => {
     });
     expect(snap.ownedCardSlugs).toContain("miles-bridges-2026-limited-42");
     expect(snap.ownedCardCount).toBe(53);
-    expect(snap.advent?.proClaimedToday).toBe(true);
-    expect(snap.advent?.proCooldownLabel).toBe("18h 4m");
-
-    // Same-day merge preserves claimedToday: true even when navigating to a tab without Advent state
-    const merged = mergeAdventStatusForToday(
-      snap.advent!,
-      { setClaimedToday: null, proClaimedToday: null, activeInDecember: true, scannedAt: nowMs + 60_000 },
-      nowMs + 60_000,
-    );
-    expect(merged.proClaimedToday).toBe(true);
-    expect(merged.proCooldownLabel).toBe("18h 4m");
   });
 
   it("extracts NBA Energy/XP from nested CurrentUser refs and ArenaEnergy/XpWallet cache entities while skipping non-NBA sports", () => {

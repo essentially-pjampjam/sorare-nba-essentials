@@ -110,7 +110,6 @@ import { getSavedPickerMissions, scanPickerMissionsFromOpenTabs, syncAllMissionT
 import { applySealedOverrides, saveBoostCooldownOverride, syncSealedStatesFromOpenTabs, watchSealedStates } from "./cardStateScanner";
 import {
   getSavedAdventStatus,
-  saveAdventStatusPatch,
   syncAccountStateFromOpenTabs,
   watchAccountStatePages,
 } from "./accountStateScanner";
@@ -194,7 +193,6 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "STAMP_DRAWER_CARD_CELLS",
   "SYNC_ACCOUNT_STATE_FROM_TABS",
   "SORARE_PURCHASE_OR_CLAIM_DETECTED",
-  "DETECTED_ADVENT_STATUS_FROM_CONTENT",
   "GET_LIVE_CRAFT_ANALYSIS",
   "SCAN_LIVE_CRAFT_STATE",
 ]);
@@ -256,6 +254,7 @@ function startDomainScan(domain: string): AbortController {
     prev.abort();
     queue.pruneAborted("Superseded by newer scan");
   }
+  lastProgress = null;
   const controller = new AbortController();
   activeScanAborts.set(domain, controller);
   return controller;
@@ -271,7 +270,10 @@ function broadcastMessage(payload: Record<string, unknown>): void {
   }
 }
 
+let lastProgress: ScanProgress | null = null;
+
 function broadcastProgress(progress: ScanProgress): void {
+  lastProgress = progress;
   broadcastMessage({ type: "SCAN_PROGRESS", progress });
 }
 
@@ -288,8 +290,9 @@ const queue = new RateLimitQueue({
     const sec = Math.max(1, Math.ceil(waitMs / 1000));
     broadcastProgress({
       phase: "collections",
-      completed: 0,
-      total: 1,
+      // A pause is not a step: keep the bar where it is.
+      completed: lastProgress?.completed ?? 0,
+      total: lastProgress?.total ?? 0,
       message:
         reason === "cooldown"
           ? `Sorare cooldown (${sec}s) - protecting your session...`
@@ -581,6 +584,8 @@ const SCOPED_PRESERVE_MAX_AGE_MS = 60 * 60 * 1000;
 
 /** Keeps Sorare's rules and the reward line forecast current for the rarities the manager owns. */
 async function refreshGameDataForUser(force = false): Promise<void> {
+  // The history needs 20+ small requests: they must never slow down what the user is waiting for.
+  const waitForTurn = force ? undefined : () => queue.whenQuiet();
   const settings = await loadSettings();
   const cached = settings.username
     ? await getCached<GalleryResult>(`${GALLERY_CACHE_PREFIX}:${settings.username.trim().toLowerCase()}`).catch(() => null)
@@ -590,6 +595,7 @@ async function refreshGameDataForUser(force = false): Promise<void> {
     raritiesToTrack(cached?.value.cards ?? []),
     (snapshot) => broadcastMessage({ type: "GAME_DATA_UPDATED", gameData: snapshot }),
     force,
+    waitForTurn,
   );
   broadcastMessage({ type: "GAME_DATA_CHECKED" });
 }
@@ -2057,7 +2063,7 @@ async function fetchGalleryForLineups(
     broadcastProgress({
       phase: "collections",
       completed: 0,
-      total: effectiveScope === "all" ? 4 : 2,
+      total: 0,
       message: `Loading ${cleanUser}'s ${scopeLabel}, live cutoffs & ESPN injuries...`,
     });
 
@@ -2072,6 +2078,7 @@ async function fetchGalleryForLineups(
         )
       : null;
 
+    let loadSteps = 0;
     // Run independent non-Sorare work (ESPN season stats + local tab readers + persisted ledger) in parallel with Sorare GraphQL.
     const [
       {
@@ -2092,7 +2099,11 @@ async function fetchGalleryForLineups(
         cachedFixtures: snapVal?.fixtures,
         cachedBenchmarks: cachedBmEntry?.value ?? snapVal?.leaderboardBenchmarks,
         cachedClosedFixtureSlug: cachedClosedFixture?.slug ?? null,
+        expectedCounts: snapVal
+          ? { pro: snapVal.cards.length, common: (snapVal.commonCards ?? []).length }
+          : null,
         onProgress: (p) => {
+          loadSteps = p.total;
           if (!controller.signal.aborted) {
             broadcastProgress({
               phase: "collections",
@@ -2131,8 +2142,8 @@ async function fetchGalleryForLineups(
     if (!controller.signal.aborted) {
       broadcastProgress({
         phase: "collections",
-        completed: 1,
-        total: 1,
+        completed: Math.max(0, loadSteps - 1),
+        total: loadSteps,
         message: "Syncing ESPN schedule & injuries...",
       });
     }
@@ -2199,6 +2210,7 @@ async function fetchGalleryForLineups(
       injuriesByName: external.injuriesByName,
       gamesPerTeam: external.gamesPerTeam,
       scheduleByTeam: external.scheduleByTeam,
+      nbaFeed: external.nbaFeed,
       ...(staleFloorSnapshot?.value.floorsCurrency
         ? { floorsCurrency: staleFloorSnapshot.value.floorsCurrency }
         : {}),
@@ -3443,7 +3455,8 @@ async function handleMessage(
         // Load settings first: after a service-worker restart the API key is not applied yet.
         await loadSettings();
         const now = Date.now();
-        const slateGames = await fetchDailySlateGames(now, Boolean(msg.refresh));
+        const slate = await fetchDailySlateGames(now, Boolean(msg.refresh));
+        const slateGames = slate ?? [];
         const window = selectDailyPickerWindow(slateGames, now);
         const laterWindow = selectDailyPickerWindow(slateGames, Date.parse(window.endIso));
         const roster = await sorareClient
@@ -3457,6 +3470,7 @@ async function handleMessage(
         const statsByName = await fetchPlayerSeasonStats().catch(() => ({}));
         const pool: DailyPickerPool = {
           window,
+          ...(slate === null ? { slateUnavailable: true } : {}),
           rosterCards: roster.cards,
           statsByName,
           fetchedAt: now,
@@ -4121,14 +4135,6 @@ async function handleMessage(
           ts: Date.now(),
         });
         return { ok: true, data: true };
-      }
-      case "DETECTED_ADVENT_STATUS_FROM_CONTENT": {
-        const updated = await saveAdventStatusPatch({
-          mode: msg.mode === "set" ? "set" : "pro",
-          claimedToday: Boolean(msg.claimedToday),
-          cooldownLabel: typeof msg.cooldownLabel === "string" ? msg.cooldownLabel : null,
-        });
-        return { ok: true, data: updated };
       }
       case "GET_LIVE_CRAFT_ANALYSIS": {
         const payload = await buildLiveCraftOverlayPayload({

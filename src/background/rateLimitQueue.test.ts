@@ -194,4 +194,21 @@ describe("RateLimitQueue", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("lets background work in only between scans and while budget is left", async () => {
+    let now = 100_000;
+    const queue = new RateLimitQueue({ maxPerMinute: 4, concurrency: 1, minSpacingMs: 0, now: () => now });
+    let quiet = false;
+    for (let i = 0; i < 3; i += 1) await queue.enqueue(async () => i);
+    const waiting = queue.whenQuiet(1).then(() => {
+      quiet = true;
+    });
+    const tick = () => new Promise((r) => setTimeout(r, 15));
+    now += 5_000;
+    await tick();
+    expect(quiet).toBe(false); // quiet moment, but 3 of 4 requests of this minute are used
+    now += 60_000;
+    await waiting;
+    expect(quiet).toBe(true);
+  });
 });

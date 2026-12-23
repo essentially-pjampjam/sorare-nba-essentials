@@ -35,6 +35,7 @@ import { DailyPlayHub } from "../components/DailyPlayHub";
 import { SquadActivityCard } from "../components/SquadActivityCard";
 import { PackAdvisorCard } from "../components/PackAdvisorCard";
 import { ProProgressCard } from "../components/ProProgressCard";
+import { AdventCard } from "../components/AdventCard";
 import { GoButton } from "../components/GoButton";
 import { LineupCardStrip } from "../components/LineupCardStrip";
 import { LineupRangeBar } from "../components/LineupRangeBar";
@@ -1546,7 +1547,7 @@ export function LineupsTab({
       <StatusStrip
         gallery={gallery}
         mode={arenaMode}
-        dailyGamesCount={dailyPool?.window.games.length}
+        dailyGamesCount={dailyPool?.slateUnavailable ? undefined : dailyPool?.window.games.length}
         commonPoolCount={commonPool.length}
         reminderEnabled={cutoffReminderEnabled}
         onToggleReminder={onToggleCutoffReminder}
@@ -2298,17 +2299,17 @@ export function LineupsTab({
       {/* Optimal Entry Disclosure + Recommended Competition Priority */}
       {formatRec && (
         <details
-          id="sec-entry"
+          id="sec-entry-detail"
           open={currentLineupComparisons.length === 0}
           className="cascade-section rounded-2xl border border-white/8 bg-[#101829] p-3"
         >
           <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
             <div className="flex items-start gap-2">
               <ChevronRight className="cascade-chevron mt-1.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <div className="mt-0.5 rounded-lg bg-sky-500/20 p-1.5 text-sky-300">
+              <div className="mt-0.5 shrink-0 rounded-lg bg-sky-500/20 p-1.5 text-sky-300">
                 <SlidersHorizontal className="h-4 w-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-semibold text-sky-200">
                     Recommended Entry:{" "}
@@ -2649,30 +2650,7 @@ export function LineupsTab({
         hidden={proSubTab !== "daily"}
         className={proSubTab === "daily" ? "jam-panel-enter space-y-3" : "hidden"}
       >
-        {(new Date().getUTCMonth() === 11 && new Date().getUTCDate() <= 24) ||
-        adventStatus?.activeInDecember ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-[#111726] px-3 py-2 text-[10.5px]">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 font-semibold text-amber-200">
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                Pro Advent Calendar
-                <span
-                  className={`rounded border px-1 py-px text-[10px] font-bold ${
-                    adventStatus?.proClaimedToday
-                      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
-                      : "border-amber-400/40 bg-amber-500/15 text-amber-200"
-                  }`}
-                >
-                  {adventStatus?.proClaimedToday ? "Opened today" : "Check today's door"}
-                </span>
-              </div>
-              <div className="mt-0.5 text-[10px] text-slate-400">
-                Pro Advent gives Essence, XP, Shuffle Clues &amp; Market Credits. Future days stay locked server-side on Sorare until midnight UTC.
-              </div>
-            </div>
-            <GoButton url={buildProPlayUrl()} title="Open Pro Advent & Daily Play on Sorare" />
-          </div>
-        ) : null}
+        <AdventCard mode="pro" status={adventStatus} />
         <div id="sec-pro-daily">
           <DailyPlayHub
             gallery={gallery}
@@ -3789,30 +3767,7 @@ export function LineupsTab({
             hidden={setSubTab !== "daily"}
             className={setSubTab === "daily" ? "jam-panel-enter space-y-3" : "hidden"}
           >
-              {(new Date().getUTCMonth() === 11 && new Date().getUTCDate() <= 24) ||
-              adventStatus?.activeInDecember ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-set-400/30 bg-[#111726] px-3 py-2 text-[10.5px]">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-semibold text-set-200">
-                      <Sparkles className="h-3.5 w-3.5 text-set-300" />
-                      Set Advent Calendar
-                      <span
-                        className={`rounded border px-1 py-px text-[10px] font-bold ${
-                          adventStatus?.setClaimedToday
-                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
-                            : "border-set-400/40 bg-set-500/15 text-set-200"
-                        }`}
-                      >
-                        {adventStatus?.setClaimedToday ? "Opened today" : "Check today's door"}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-slate-400">
-                      Set Advent rewards Packs, Essence &amp; Gems daily. Locked future doors cannot be revealed before midnight UTC.
-                    </div>
-                  </div>
-                  <GoButton url={buildSetPlayUrl("arcade")} title="Open Set Advent & Daily Play on Sorare" />
-                </div>
-              ) : null}
+              <AdventCard mode="set" status={adventStatus} />
               <div id="sec-set-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} onRefreshPool={() => loadDailyPool(true)} missions={["set_daily"]} /></div>
 
               {/* Set Quests & Arcade Guide */}

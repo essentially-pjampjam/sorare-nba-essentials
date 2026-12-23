@@ -2,9 +2,24 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp10 (2026-12-23)
+
+Fixed:
+- **Advent calendars:** read from Sorare's `calendarTasksTrack` (Set and Pro). Shows opened / ready / time to the next door and turns ready by itself. The old code looked for data that does not exist.
+- **Essence and XP gains:** a balance is reported after it stops counting up, and gains close together add up to one total. The most recently used Sorare tab wins, so an old tab cannot bring back old numbers.
+- **Loading steps:** the total comes from Sorare's card counts and stays the same until the end; waiting for the rate limit is not a step.
+- **Gems and exact XP** come from `inGameCurrencyBalances`.
+- **First start:** Scan loads what the open tab shows. It always loaded Collections, so new users waited over a minute and still saw an empty Lineups tab. Signing in now loads the gallery too.
+- **Speed without a key:** 11 cards per request instead of 6 (open lineups are never returned without a login), and the Game Week history waits until nothing else is loading.
+- **ESPN down:** uses the last good injuries for up to a day and says when they are old or missing, instead of "0 injuries".
+- Dailies count follows the Set / Pro filter.
+
+Added:
+- **`npm run test:browser`:** runs the built extension in your Chrome with a throwaway profile, clicks through every tab and dialog, and reports errors, cut-off text, unnamed buttons and broken values. Add `-- --show` to include ESPN data.
+
 ## 3.1.2-exp9 (2026-12-23)
 
-Privacy (needs the Worker deploy; do not release this build before it):
+Privacy (Worker deployed 2026-12-23):
 - **Private tags:** removed the public `GET /api/tags/:username` endpoint and the club-page lookup that sent visited managers' names to the Worker.
 - **Delete cloud data:** `DELETE /api/account` and a button in Settings > Account.
 - **Username changes:** accounts are matched by Sorare user id. A rename keeps the data (it broke sign-in before), and a new owner of an old name never sees the previous owner's data.

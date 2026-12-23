@@ -77,6 +77,7 @@ export function refreshGameData(
   rarities: Rarity[],
   onUpdated: (snapshot: GameDataSnapshot) => void,
   force = false,
+  waitForTurn: () => Promise<void> = async () => {},
 ): Promise<void> {
   if (inFlight) return inFlight;
   if (!force && Date.now() - lastFailureAt < RETRY_AFTER_MS) return Promise.resolve();
@@ -91,6 +92,7 @@ export function refreshGameData(
       rarities.every((r) => known.has(r));
     if (isFresh && !force) return;
 
+    await waitForTurn();
     const fixtures = await client.fetchRecentFixtures(MODEL.cutoff.gameWeeks + 4);
     const upcoming = fixtures.find((f) => f.aasmState === "opened") ?? null;
     if (upcoming) {
@@ -122,8 +124,10 @@ export function refreshGameData(
       };
       const missing = rarities.filter((r) => !week.rarities.includes(r));
       if (missing.length === 0 && week.games !== null) continue;
+      await waitForTurn();
       if (week.games === null) week.games = await client.fetchFixtureGameCount(f.slug);
       for (const rarity of missing) {
+        await waitForTurn();
         const rows = await client.fetchClosedLeaderboardBenchmarks(f.slug, f.displayName, rarity);
         week.benchmarks = [...week.benchmarks.filter((b) => b.rarity !== rarity), ...rows];
         week.rarities = [...week.rarities, rarity];

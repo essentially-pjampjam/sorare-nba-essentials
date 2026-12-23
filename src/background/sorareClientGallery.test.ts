@@ -109,4 +109,34 @@ describe("SorareClient gallery scoping & incremental hydration", () => {
     expect(res.cards).toHaveLength(2);
     expect(res.commonCards).toHaveLength(0);
   });
+
+  it("knows the full number of loading steps from the first answer", async () => {
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { query: string; variables: { after?: string | null } };
+      const isCommon = body.query.includes("[common]");
+      const page = Number(body.variables.after ?? 0) + 1;
+      const last = isCommon ? 3 : 2;
+      return new Response(
+        JSON.stringify({
+          data: {
+            user: {
+              ...(body.query.includes("cardCounts")
+                ? { cardCounts: { limited: 13, rare: 1, superRare: 0, unique: 0, common: 30 } }
+                : {}),
+              cards: { pageInfo: { hasNextPage: page < last, endCursor: page < last ? String(page) : null }, nodes: [] },
+            },
+            so5: { featuredSo5Fixtures: [] },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, concurrency: 1, minSpacingMs: 0 }));
+    const steps: string[] = [];
+    await client.fetchUserGalleryAndFixtures("pjampjam", undefined, {
+      onProgress: (p) => steps.push(`${p.completed}/${p.total}`),
+    });
+    // No key: 14 Pro cards at 11 per page = 2 pages, 30 Set cards at 12 per page = 3 pages, plus 2 closing steps.
+    expect(steps).toEqual(["0/0", "1/7", "2/7", "3/7", "4/7", "5/7"]);
+  });
 });

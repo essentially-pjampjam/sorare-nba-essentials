@@ -648,7 +648,11 @@ export function App() {
             const nextGains = { ...prevGains };
             for (const [keyRarity, pos] of computedDeltas) {
               gainSeqRef.current += 1;
-              nextGains[keyRarity] = { delta: pos, key: gainSeqRef.current };
+              // Gains that follow each other quickly add up to one total.
+              nextGains[keyRarity] = {
+                delta: (prevGains[keyRarity]?.delta ?? 0) + pos,
+                key: gainSeqRef.current,
+              };
               const prevTimer = gainClearTimersRef.current[keyRarity];
               if (prevTimer !== undefined) window.clearTimeout(prevTimer);
               gainClearTimersRef.current[keyRarity] = window.setTimeout(() => {
@@ -681,7 +685,9 @@ export function App() {
         if (typeof nextXp === "number") {
           if (typeof prevXp === "number" && nextXp !== prevXp) {
             xpDeltaSeqRef.current += 1;
-            setXpDelta({ delta: nextXp - prevXp, key: xpDeltaSeqRef.current });
+            const key = xpDeltaSeqRef.current;
+            // Changes that follow each other quickly add up to one total.
+            setXpDelta((prev) => ({ delta: (prev?.delta ?? 0) + nextXp - prevXp, key }));
             if (xpDeltaClearTimerRef.current !== null) {
               window.clearTimeout(xpDeltaClearTimerRef.current);
             }
@@ -1042,6 +1048,19 @@ export function App() {
     return saved;
   }, []);
 
+  /** Loads what the open tab shows. Every other tab except Collections works from the gallery. */
+  const loadForManager = async (username: string, cacheOnly = false) => {
+    if (galleryResult && galleryResult.username.toLowerCase() !== username.toLowerCase()) {
+      setGalleryResult(null);
+      setScanResult(null);
+    }
+    if (activeTab === "collections") {
+      await runScan(username, activeRarity, settings.currency, settings.inSeasonOnly, false, cacheOnly);
+    } else {
+      await loadGallery(username, false, cacheOnly);
+    }
+  };
+
   const handleSubmitUsername = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = usernameDraft.trim().toLowerCase();
@@ -1050,14 +1069,7 @@ export function App() {
       return;
     }
     await updateSettings({ username: clean, usernameLockedByUser: true });
-    await runScan(
-      clean,
-      activeRarity,
-      settings.currency,
-      settings.inSeasonOnly,
-      false,
-      false,
-    );
+    await loadForManager(clean);
   };
 
   const handleUseDetected = async () => {
@@ -1067,14 +1079,7 @@ export function App() {
       username: detectedUsername,
       usernameLockedByUser: true,
     });
-    await runScan(
-      detectedUsername,
-      activeRarity,
-      settings.currency,
-      settings.inSeasonOnly,
-      false,
-      true,
-    );
+    await loadForManager(detectedUsername);
   };
 
   const handleSelectRarity = async (rarity: Rarity) => {
@@ -1673,7 +1678,8 @@ export function App() {
                             setSettings(refreshed);
                             if (!refreshed.username && res.username) {
                               setUsernameDraft(res.username);
-                              void updateSettings({ username: res.username });
+                              await updateSettings({ username: res.username });
+                              void loadForManager(res.username);
                             }
                           })
                           .catch((err) => {
@@ -2322,6 +2328,10 @@ export function App() {
         )}
         {/* Optional local API key onboarding card */}
         {!isActiveTabInitialLoading &&
+          // First things first: the prompt only makes sense once there is something to speed up.
+          settings.username &&
+          activeTab === "lineups" &&
+          !settings.cloudSyncUsername &&
           !settings.sorareApiKey &&
           !settings.apiKeyPromptDismissed && (
             <div className="mb-3 rounded-xl border border-amber-400/25 bg-[#111726] p-2.5 text-xs">

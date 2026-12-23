@@ -112,7 +112,7 @@ export function PlayerCardRow({
           {/* 2-Line Typography */}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="truncate font-semibold text-slate-100">
+              <span className="truncate font-semibold text-slate-100" title={playerName}>
                 {playerName}
               </span>
               {statusBadge}

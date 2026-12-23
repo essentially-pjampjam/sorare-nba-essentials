@@ -5,6 +5,8 @@ import type {
   RawPickerTaskSnapshot,
   SetShopStatus,
 } from "../shared/types";
+import { buildProPlayUrl, buildSetPlayUrl } from "../shared/routes";
+import { type AdventMode, adventDoorState, adventStateText, isAdventVisible } from "./adventMath";
 
 export const DAILY_MANUAL_STORAGE_KEY = "jamassist_daily_manual_v1";
 
@@ -260,6 +262,36 @@ function applyManualOverride(
   };
 }
 
+function adventItem(
+  mode: AdventMode,
+  status: AdventCalendarStatus | null | undefined,
+  manualMap: Record<string, boolean>,
+  nowMs: number,
+): DailyChecklistItem | null {
+  const track = status?.[mode] ?? null;
+  if (!isAdventVisible(track, nowMs)) return null;
+  const state = adventDoorState(track, nowMs);
+  const label = mode === "set" ? "Set" : "Pro";
+  return applyManualOverride(
+    {
+      // One id per door: a tick for yesterday's door must not hide the next one.
+      id: `${mode}_advent_calendar${state.door === null ? "" : `_${state.door}`}`,
+      mode,
+      modeBadge: label.toUpperCase(),
+      title: `${label} Advent Calendar`,
+      sub: adventStateText(state, nowMs),
+      autoDone: state.kind === "waiting" || state.kind === "finished",
+      known: state.kind !== "unknown",
+      url: mode === "set" ? buildSetPlayUrl("arcade") : buildProPlayUrl(),
+      tab: "lineups",
+      subTab: "daily",
+      panelBtnLabel: "Advent",
+      panelBtnTitle: `Open ${label} Daily Play in the Side Panel`,
+    },
+    manualMap,
+  );
+}
+
 /**
  * Builds the unified today's dailies checklist (Set Free Daily Pack in Daily Solo,
  * Set Daily Solo Lineup, Set Daily Pickers & Missions, Pro Daily Pickers & Missions),
@@ -277,41 +309,8 @@ export function buildDailyChecklistItems(args: {
   const resetMs = lastDailyResetMs(nowMs);
   const manualMap = resolveManualCompletions(args.manualState, resetMs);
   const items: DailyChecklistItem[] = [];
-  const nowDate = new Date(nowMs);
-  const inDecWindow =
-    (nowDate.getUTCMonth() === 11 && nowDate.getUTCDate() >= 1 && nowDate.getUTCDate() <= 24) ||
-    Boolean(args.adventStatus?.activeInDecember);
-  const adventFresh = Boolean(args.adventStatus && args.adventStatus.scannedAt >= resetMs);
-
-  if (inDecWindow) {
-    const setAdvDone = adventFresh && args.adventStatus?.setClaimedToday === true;
-    const setAdvKnown = adventFresh && typeof args.adventStatus?.setClaimedToday === "boolean";
-    items.push(
-      applyManualOverride(
-        {
-          id: "set_advent_calendar",
-          mode: "set",
-          modeBadge: "SET",
-          title: "Set Advent Calendar",
-          sub: setAdvDone
-            ? args.adventStatus?.setCooldownLabel
-              ? `Door opened today · Next in ${args.adventStatus.setCooldownLabel}`
-              : "Door opened today"
-            : args.adventStatus?.setDayLabel
-              ? `${args.adventStatus.setDayLabel} • Open before midnight`
-              : "Claim today's Set Packs / Essence / Gems door (future days locked by Sorare)",
-          autoDone: setAdvDone,
-          known: setAdvKnown,
-          url: "https://sorare.com/nba/series/play",
-          tab: "lineups",
-          subTab: "daily",
-          panelBtnLabel: "Advent",
-          panelBtnTitle: "Open Set Daily Play & Advent reminder",
-        },
-        manualMap,
-      ),
-    );
-  }
+  const setAdvent = adventItem("set", args.adventStatus, manualMap, nowMs);
+  if (setAdvent) items.push(setAdvent);
 
   const setSnap = args.pickerMissions.set;
   const setFresh = Boolean(setSnap && setSnap.scannedAt >= resetMs);
@@ -474,35 +473,8 @@ export function buildDailyChecklistItems(args: {
     );
   }
 
-  if (inDecWindow) {
-    const proAdvDone = adventFresh && args.adventStatus?.proClaimedToday === true;
-    const proAdvKnown = adventFresh && typeof args.adventStatus?.proClaimedToday === "boolean";
-    items.push(
-      applyManualOverride(
-        {
-          id: "pro_advent_calendar",
-          mode: "pro",
-          modeBadge: "PRO",
-          title: "Pro Advent Calendar",
-          sub: proAdvDone
-            ? args.adventStatus?.proCooldownLabel
-              ? `Door opened today · Next in ${args.adventStatus.proCooldownLabel}`
-              : "Door opened today"
-            : args.adventStatus?.proDayLabel
-              ? `${args.adventStatus.proDayLabel} • Open before midnight`
-              : "Claim today's Pro Essence / XP / Clue / Credit door (future days locked by Sorare)",
-          autoDone: proAdvDone,
-          known: proAdvKnown,
-          url: "https://sorare.com/nba/play",
-          tab: "lineups",
-          subTab: "daily",
-          panelBtnLabel: "Advent",
-          panelBtnTitle: "Open Pro Daily Play & Advent reminder",
-        },
-        manualMap,
-      ),
-    );
-  }
+  const proAdvent = adventItem("pro", args.adventStatus, manualMap, nowMs);
+  if (proAdvent) items.push(proAdvent);
 
   // 5. Pro Daily Pickers (Limited+)
   const proSnap = args.pickerMissions.pro;

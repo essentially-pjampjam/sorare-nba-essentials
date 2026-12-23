@@ -419,12 +419,8 @@ describe("dailyChecklistMath", () => {
         },
       },
       adventStatus: {
-        setClaimedToday: true,
-        proClaimedToday: false,
-        setDayLabel: "Day 5",
-        proDayLabel: "Day 5 Pro",
-        activeInDecember: true,
-        scannedAt: DEC_5,
+        set: { id: "s", total: 24, nextDoor: 6, nextOpenAtMs: DEC_5 + 6 * 3_600_000, seenAtMs: DEC_5 },
+        pro: { id: "p", total: 24, nextDoor: 5, nextOpenAtMs: null, seenAtMs: DEC_5 },
       },
       nowMs: DEC_5,
     });
@@ -437,9 +433,10 @@ describe("dailyChecklistMath", () => {
     expect(partialCap.done).toBe(true);
     expect(partialCap.sub).toMatch(/2\/2 max owned placed/);
 
-    const setAdv = items.find((i) => i.id === "set_advent_calendar")!;
-    const proAdv = items.find((i) => i.id === "pro_advent_calendar")!;
+    const setAdv = items.find((i) => i.id === "set_advent_calendar_6")!;
+    const proAdv = items.find((i) => i.id === "pro_advent_calendar_5")!;
     expect(setAdv.done).toBe(true);
+    expect(setAdv.sub).toBe("Opened · Door 6 of 24 in 6h 00m");
     expect(proAdv.done).toBe(false);
 
     // Outside Dec 1-24 Advent items are omitted unless explicitly flagged active
@@ -450,23 +447,5 @@ describe("dailyChecklistMath", () => {
       nowMs: JAN_10,
     });
     expect(nonDec.some((i) => i.id.includes("advent"))).toBe(false);
-
-    // Advent on cooldown today displays next cooldown label and counts as done
-    const cooldownItems = buildDailyChecklistItems({
-      shopStatus: null,
-      pickerMissions: {},
-      adventStatus: {
-        setClaimedToday: true,
-        proClaimedToday: true,
-        setCooldownLabel: "18h 04m",
-        proCooldownLabel: "18h 04m",
-        activeInDecember: true,
-        scannedAt: DEC_5,
-      },
-      nowMs: DEC_5,
-    });
-    expect(cooldownItems.find((i) => i.id === "set_advent_calendar")?.done).toBe(true);
-    expect(cooldownItems.find((i) => i.id === "set_advent_calendar")?.sub).toBe("Door opened today · Next in 18h 04m");
-    expect(cooldownItems.find((i) => i.id === "pro_advent_calendar")?.done).toBe(true);
   });
 });

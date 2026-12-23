@@ -875,6 +875,8 @@ export interface PlayerSeasonStats {
 }
 
 export interface DailyPickerPool {
+  /** ESPN did not answer: the empty window does not mean "no games". */
+  slateUnavailable?: boolean;
   window: DailyPickerWindow;
   /** Active players of the teams in the window (Common stand-ins). */
   rosterCards: GalleryCard[];
@@ -1049,6 +1051,12 @@ export interface SquadSnapshot {
   scannedAt: number;
 }
 
+/** When ESPN's injury report and schedule were read; null = not available, so do not show zeros. */
+export interface NbaFeedStatus {
+  injuriesAt: number | null;
+  scheduleAt: number | null;
+}
+
 export interface GalleryResult {
   username: string;
   cards: GalleryCard[];
@@ -1059,6 +1067,8 @@ export interface GalleryResult {
   /** The manager's own lineups read from open sorare.com Lineups tabs (live + upcoming Game Weeks). */
   pageLineups?: PageLineupSnapshot | null;
   injuriesByName: Record<string, InjuryReportEntry>;
+  /** Missing on galleries saved before 3.1.2-exp10. */
+  nbaFeed?: NbaFeedStatus;
   gamesPerTeam: Record<string, number>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
   floorsCurrency?: Currency;
@@ -1154,15 +1164,20 @@ export interface MarketCreditEntry {
   lockDays: number;
 }
 
+/** One December calendar (Set or Pro) as Sorare stores it (`calendarTasksTrack`). */
+export interface AdventTrack {
+  id: string;
+  total: number;
+  /** First door not opened yet, starting at 1; null when none is left. */
+  nextDoor: number | null;
+  /** When that door opens; null = it is open now. */
+  nextOpenAtMs: number | null;
+  seenAtMs: number;
+}
+
 export interface AdventCalendarStatus {
-  setClaimedToday: boolean | null;
-  proClaimedToday: boolean | null;
-  setDayLabel?: string | null;
-  proDayLabel?: string | null;
-  setCooldownLabel?: string | null;
-  proCooldownLabel?: string | null;
-  activeInDecember: boolean;
-  scannedAt: number;
+  set?: AdventTrack | null;
+  pro?: AdventTrack | null;
 }
 
 export interface WalletBalanceInfo {
@@ -1520,12 +1535,6 @@ export type BackgroundRequest =
       type: "SORARE_PURCHASE_OR_CLAIM_DETECTED";
       kind: "purchase" | "claim";
       sourceUrl?: string;
-    }
-  | {
-      type: "DETECTED_ADVENT_STATUS_FROM_CONTENT";
-      mode: "set" | "pro";
-      claimedToday: boolean;
-      cooldownLabel?: string | null;
     }
   | {
       type: "GET_LIVE_CRAFT_ANALYSIS";

@@ -191,7 +191,7 @@ export function LineupCardStrip({
                       <span
                         className={
                           card.avgMinutes < 20
-                            ? "rounded bg-amber-500/30 px-0.5 text-[7.5px] font-semibold text-amber-200"
+                            ? "rounded bg-amber-500/30 px-0.5 text-[9px] font-semibold text-amber-200"
                             : "text-[10px] font-medium text-slate-300"
                         }
                         title={
