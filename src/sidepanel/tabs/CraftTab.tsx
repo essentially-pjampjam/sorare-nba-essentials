@@ -1167,14 +1167,14 @@ export function CraftTab({
               </div>
               <div className="truncate text-[11px] text-slate-400">
                 {evaluation.mostExpensivePlayer.player.playerName} (
-                {evaluation.mostExpensivePlayer.pullChancePct.toFixed(1)}%)
+                {evaluation.mostExpensivePlayer.pullChancePct.toFixed(2)}%)
               </div>
             </>
           ) : (
             <div className="mt-1 text-[11px] text-slate-400">
               {evaluation.bestL10Player
                 ? `Top L10: ${evaluation.bestL10Player.player.playerName}`
-                : "Click Price Top 10"}
+                : "Press Get prices"}
             </div>
           )}
         </div>
