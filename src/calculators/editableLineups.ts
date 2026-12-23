@@ -1,4 +1,4 @@
-import { pageLineupAsEntry } from "../shared/domLineupMerge";
+import { pageLineupAsEntry, sharedPlayerCount } from "../shared/domLineupMerge";
 import type { CurrentLineupEntry, PageLineup, PageLineupSnapshot, So5FixtureSummary } from "../shared/types";
 import { isGameWeekLocked, selectOpenGameWeek } from "./countdownMath";
 import { fixtureFromLeaderboard, leaderboardKind } from "./proProgressMath";
@@ -29,8 +29,15 @@ function containsAll(wanted: string[], have: string[]): boolean {
   return wanted.length > 0 && wanted.every((w) => set.has(w));
 }
 
+/** False only when both name a Sorare competition and they differ (page readings can carry a guessed name). */
+function sameCompetition(entry: CurrentLineupEntry, page: PageLineup): boolean {
+  const a = leaderboardKind(entry.leaderboardSlug);
+  const b = leaderboardKind(page.leaderboardSlug);
+  return !a.startsWith("nba_") || !b.startsWith("nba_") || a === b;
+}
+
 function sameStarters(entry: CurrentLineupEntry, page: PageLineup): boolean {
-  if (leaderboardKind(entry.leaderboardSlug) !== leaderboardKind(page.leaderboardSlug)) return false;
+  if (!sameCompetition(entry, page)) return false;
   return (
     containsAll(entry.cardSlugs, page.cardSlugs) ||
     containsAll((entry.playerNames ?? []).map(normalizeName), page.playerNames.map(normalizeName))
@@ -77,7 +84,14 @@ export function editableLineups(
     (p) =>
       pageIsEditable(p) &&
       !uuids.has(lineupUuid(p.id)) &&
-      !editable.some((e) => !e.sorareLineupId && e.source === "dom" && sameStarters(e, p)),
+      // A page reading without an id may already show a newer version of this lineup.
+      !editable.some(
+        (e) =>
+          e.source === "dom" &&
+          !e.sorareLineupId &&
+          sameCompetition(e, p) &&
+          sharedPlayerCount(e, pageLineupAsEntry(p, nowMs)) >= 3,
+      ),
   );
   return [...editable, ...missing.map((p) => pageLineupAsEntry(p, pageSnap?.scannedAt ?? nowMs))];
 }

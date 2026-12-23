@@ -95,6 +95,21 @@ describe("editableLineups", () => {
     expect(editableLineups([dom], snap(page({}), openPage()), FIXTURES, NOW)).toEqual([dom]);
   });
 
+  it("handles page readings with a guessed competition name and no id", () => {
+    const guessed = entry({
+      id: "dom-in_season_contender-1-40",
+      source: "dom",
+      leaderboardSlug: "in_season_contender",
+      cardSlugs: [],
+      fixtureSlug: null,
+      sorareLineupId: null,
+    });
+    expect(editableLineups([guessed], snap(page({})), FIXTURES, NOW)).toEqual([]);
+    expect(editableLineups([guessed], snap(openPage()), FIXTURES, NOW)).toEqual([guessed]);
+    const edited = { ...guessed, playerNames: [...players("A").slice(0, 4), "New Player"] };
+    expect(editableLineups([edited], snap(openPage()), FIXTURES, NOW)).toEqual([edited]);
+  });
+
   it("keeps lineups with an unknown Game Week when nothing says they are locked", () => {
     const unknown = entry({ leaderboardSlug: "nba_limited_champion" });
     expect(editableLineups([unknown], null, FIXTURES, NOW)).toEqual([unknown]);

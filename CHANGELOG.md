@@ -8,7 +8,7 @@ Fixed:
 - **Replace advice for locked lineups:** lineups of a running Game Week (for example GW 19 while GW 20 is open) were compared with the plan for the next one, so the panel asked to replace players that can no longer be replaced. The check for live lineups compared two different id formats and never matched. One rule (`src/calculators/editableLineups.ts`) now decides which lineups can still change, for replace advice, upgrade swaps, team boosts, buy targets and the injury / cutoff alerts.
 - An open lineup could be counted twice in the replace advice.
 - Injury and cutoff alerts keep working when the saved Game Week has locked and the next one was seen on sorare.com.
-- Cards in live lineups still count as in use for selling, sealing and Skip Locked.
+- Cards in live lineups still count as in use for selling and sealing. Skip Locked (off by default) is unchanged.
 
 ## 3.1.2-exp12 (2026-12-23)
 

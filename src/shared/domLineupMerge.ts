@@ -30,7 +30,7 @@ function normalizeName(name: string): string {
     .trim();
 }
 
-function sharedPlayerCount(a: CurrentLineupEntry, b: CurrentLineupEntry): number {
+export function sharedPlayerCount(a: CurrentLineupEntry, b: CurrentLineupEntry): number {
   const namesA = new Set((a.playerNames ?? []).map(normalizeName).filter(Boolean));
   let shared = 0;
   for (const n of b.playerNames ?? []) {
