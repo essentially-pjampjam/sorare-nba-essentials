@@ -877,6 +877,8 @@ export interface PlayerSeasonStats {
 export interface DailyPickerPool {
   /** ESPN did not answer: the empty window does not mean "no games". */
   slateUnavailable?: boolean;
+  /** Every known game around now, so the panel can drop games by the clock without a new request. */
+  slateGames?: DailySlateGame[];
   window: DailyPickerWindow;
   /** Active players of the teams in the window (Common stand-ins). */
   rosterCards: GalleryCard[];
@@ -888,6 +890,8 @@ export interface DailyPickerPool {
   /** Teams whose roster loaded / were requested (not-owned scan). */
   rosterTeamsLoaded?: number;
   rosterTeamsRequested?: number;
+  /** Games and stats are here; the slower team rosters are still loading. */
+  rosterPending?: boolean;
   /** Why the not-owned roster scan failed, if it did. */
   rosterError?: string;
 }
@@ -1406,7 +1410,7 @@ export type BackgroundRequest =
   | { type: "RUN_ALERT_CHECK" }
   | { type: "SEND_TEST_ALERT_NOTIFICATION" }
   | { type: "GET_ALERT_FEED" }
-  | { type: "GET_DAILY_PICKER_POOL"; refresh?: boolean }
+  | { type: "GET_DAILY_PICKER_POOL"; refresh?: boolean; withRosters?: boolean }
   | { type: "SCAN_SQUAD_ACTIVITY" }
   | { type: "SYNC_PAGE_LINEUPS"; username?: string }
   | { type: "GET_PICKER_MISSIONS" }

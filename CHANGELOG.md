@@ -2,6 +2,16 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.2-exp12 (2026-12-23)
+
+Fixed:
+- **Daily pickers that need stats (Block, Rebounds, Double Double...) started empty:** games and player stats waited behind up to 30 team roster requests. They now load first; the rosters follow and only the Not owned / All lists wait for them.
+- The Daily tab shows what is loading, and says when games or stats could not be loaded (with Try again) instead of "0 owned cards eligible".
+- **Outdated players:** picks and Set teams drop a game the moment it starts (checked by the clock every 30 seconds and when the computer wakes up). The list of games could be 20 minutes old or more before.
+- **No games left** (for example Dec 24) was treated as "all teams allowed". It now says so and shows the next game. The same goes for games that could not be loaded.
+- **Locked Game Week:** Pro suggestions disappear at the cutoff and the next Game Week loads once by itself.
+- Dailies could tick off such a picker because missing stats counted as "no cards fit".
+
 ## 3.1.2-exp11 (2026-12-23)
 
 Design (panel):

@@ -517,8 +517,9 @@ export function getSquadSnapshot(): Promise<SquadSnapshot | null> {
   return sendBackground<SquadSnapshot | null>({ type: "GET_SQUAD_SNAPSHOT" });
 }
 
-export function getDailyPickerPool(refresh = false): Promise<DailyPickerPool> {
-  return sendBackground<DailyPickerPool>({ type: "GET_DAILY_PICKER_POOL", refresh });
+/** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */
+export function getDailyPickerPool(refresh = false, withRosters = true): Promise<DailyPickerPool> {
+  return sendBackground<DailyPickerPool>({ type: "GET_DAILY_PICKER_POOL", refresh, withRosters });
 }
 
 export function getUpdateStatus(force = false): Promise<UpdateCheckState> {

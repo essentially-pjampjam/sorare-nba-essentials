@@ -1,10 +1,12 @@
-import { RefreshCw, Target } from "lucide-react";
+import { Loader2, RefreshCw, Target } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   DAILY_MISSIONS,
   buildDailyPickIdeas,
+  dailyPicksState,
   filterPickerTasksForMode,
   formatPickerRuleBadge,
+  missionNeedsStats,
   parsePickerMission,
   type DailyMission,
   type OwnershipFilter,
@@ -12,15 +14,19 @@ import {
   type PickStrategy,
 } from "../../calculators/dailyPicksMath";
 import { nextDailyResetMs } from "../../calculators/countdownMath";
+import { dailySlateState } from "../../calculators/dailySlateMath";
 import { buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
 import type { DailyPickerPool, GalleryResult, PickerMissionsByMode } from "../../shared/types";
 import { applyLineupHighlight, getPickerMissions, scanPickerMissions } from "../api";
+import { DailySlateNotice } from "./DailySlateNotice";
 import { GoButton } from "./GoButton";
 
 interface DailyPlayHubProps {
   gallery: GalleryResult | null;
   pool: DailyPickerPool | null;
-  poolLoading?: boolean;
+  poolLoading: boolean;
+  /** Neither the games nor the rosters could be read. */
+  poolFailed?: boolean;
   /** Re-fetch today's slate and scan the slate teams' rosters (players you don't own). */
   onRefreshPool?: () => void;
   missions: DailyMission[];
@@ -77,7 +83,7 @@ function ChipRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Daily missions guide: best, safe and risk picks from your cards (and not-owned for comparison). */
-export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missions }: DailyPlayHubProps) {
+export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, onRefreshPool, missions }: DailyPlayHubProps) {
   const mode: "pro" | "set" = missions.includes("set_daily") ? "set" : "pro";
   const [detected, setDetected] = useState<PickerMissionsByMode>({});
   const [scanBusy, setScanBusy] = useState(false);
@@ -131,14 +137,19 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
   const [ownership, setOwnership] = useState<OwnershipFilter>("owned");
 
   useEffect(() => {
-    if (!gallery || !pool || specs.length === 0) return;
+    if (!gallery || !pool || pool.slateUnavailable || specs.length === 0) return;
     if (typeof chrome === "undefined" || !chrome.storage?.local) return;
     const resetMs = lastResetMs(Date.now());
     const ownedPool = [...gallery.cards, ...gallery.commonCards];
     const countsByKey: Record<string, number> = {};
     const snapTasks = snapshot && fresh ? filterPickerTasksForMode(snapshot.tasks, mode) : [];
+    const hasStats = Object.keys(pool.statsByName ?? {}).length > 0;
     for (const spec of specs) {
-      const cnt = buildDailyPickIdeas({
+      // Without stats the count is unknown, not 0: a stored 0 would tick the task off in Dailies.
+      if (missionNeedsStats(spec) && !hasStats) continue;
+      // Once every game of this picker day has started, no pick can be placed any more.
+      const closed = pool.window.games.length === 0 || pool.window.rolledToNext;
+      const cnt = closed ? 0 : buildDailyPickIdeas({
         mission: spec,
         strategy: "best",
         ownership: "owned",
@@ -180,8 +191,10 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
       .finally(() => setScanBusy(false));
   };
 
+  const slateState = dailySlateState(pool, poolLoading, poolFailed);
   const ideas = useMemo(() => {
-    if (!gallery) return [];
+    // Without a known list of games every player would be shown, also those already playing.
+    if (!gallery || !pool || (slateState !== "today" && slateState !== "next_day")) return [];
     return buildDailyPickIdeas({
       mission: info,
       strategy,
@@ -193,7 +206,9 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
       statsByName: pool?.statsByName ?? {},
       limit: 8,
     });
-  }, [gallery, info, ownership, pool, strategy]);
+  }, [gallery, info, ownership, pool, slateState, strategy]);
+
+  const state = dailyPicksState({ mission: info, ownership, pool, poolLoading, poolFailed, ideaCount: ideas.length });
 
   return (
     <div className="rounded-2xl border border-white/8 bg-card p-3">
@@ -252,24 +267,21 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
           Today's picker games have all tipped off ({(pool.window.lockedGames ?? []).map((g) => `${g.awayAbbr}@${g.homeAbbr}`).join(", ") || "picks locked"}), so the picks below are for the next one, which opens at the reset.
         </details>
       )}
-      {pool && (
+      {pool && pool.window.games.length > 0 && (
         <div className="mb-1.5 text-[11px] text-slate-400">
-          {pool.window.games.length > 0
-            ? `${pool.window.rolledToNext ? "Next" : "Today's"} slate until ${fmtDay(pool.window.endIso)}: ${pool.window.games
-                .map((g) => `${g.awayAbbr}@${g.homeAbbr} ${fmtTime(g.tipOffIso)}`)
-                .join(" • ")}`
-            : pool.slateUnavailable
-              ? "Today's NBA games could not be loaded."
-              : "No NBA games before the next daily reset."}
+          {`${pool.window.rolledToNext ? "Next" : "Today's"} slate until ${fmtDay(pool.window.endIso)}: ${pool.window.games
+            .map((g) => `${g.awayAbbr}@${g.homeAbbr} ${fmtTime(g.tipOffIso)}`)
+            .join(" • ")}`}
           <span className="ml-1 text-slate-400">(updated {fmtTime(new Date(pool.fetchedAt).toISOString())})</span>
         </div>
       )}
-      {pool && (pool.window.games.length > 0 || pool.slateUnavailable) && (
+      {pool && pool.window.games.length > 0 && (
         <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-          {pool.window.games.length > 0 && <span>
-            Not-owned players: {pool.rosterCards.length} from {pool.rosterTeamsLoaded ?? 0}/{pool.rosterTeamsRequested ?? pool.window.teamSlugs.length} teams
+          <span>
+            {pool.rosterPending ? "Loading not-owned players... " : "Not-owned players: "}
+            {pool.rosterCards.length} from {pool.rosterTeamsLoaded ?? 0}/{pool.rosterTeamsRequested ?? pool.window.teamSlugs.length} teams
             {pool.rosterError ? ` (scan failed: ${pool.rosterError.slice(0, 90)})` : ""}
-          </span>}
+          </span>
           {onRefreshPool && (
             <button
               type="button"
@@ -279,7 +291,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
               className="inline-flex items-center gap-1 rounded-lg border border-sky-300/40 px-2 py-0.5 font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${poolLoading ? "animate-spin" : ""}`} />
-              {poolLoading ? "Loading..." : pool.window.games.length > 0 ? "Scan not-owned" : "Load games again"}
+              {poolLoading ? "Loading..." : "Scan not-owned"}
             </button>
           )}
         </div>
@@ -304,7 +316,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
           ))}
         </ChipRow>
       </div>
-      {gallery && ownership === "owned" && ideas.length < info.picks && (
+      {gallery && state === "ready" && ownership === "owned" && ideas.length < info.picks && (
         <div className="mb-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-200">
           {ideas.length === 0
             ? `0 owned cards eligible for this ${info.title} slate (auto-marked complete in Dailies when no more picks can be placed).`
@@ -314,10 +326,39 @@ export function DailyPlayHub({ gallery, pool, poolLoading, onRefreshPool, missio
 
       {!gallery ? (
         <div className="text-xs text-slate-400">Click Refresh above to load your cards for daily picks.</div>
+      ) : state === "loading" || state === "loading_rosters" ? (
+        <div role="status" className="space-y-1.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-sky-200">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {state === "loading_rosters"
+              ? "Loading players you don't own..."
+              : missionNeedsStats(info)
+                ? "Loading today's games and player stats..."
+                : "Loading today's games..."}
+          </div>
+          {[0, 1, 2].map((i) => (
+            <div key={i} aria-hidden="true" className="jam-skeleton-bar h-11 rounded-lg" />
+          ))}
+        </div>
+      ) : state === "failed" || state === "no_games" ? (
+        <DailySlateNotice state={slateState} pool={pool} busy={poolLoading} onRetry={onRefreshPool} />
+      ) : state === "stats_failed" ? (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-[11px] text-amber-200">
+          Player stats could not be loaded, so picks are unknown.
+          {onRefreshPool && (
+            <button
+              type="button"
+              disabled={poolLoading}
+              onClick={onRefreshPool}
+              className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
+            >
+              Try again
+            </button>
+          )}
+        </div>
       ) : ideas.length === 0 ? (
         <div className="text-xs text-slate-400">
           No {strategy === "risk" ? "upside " : ""}picks for this filter
-          {info.kind !== "score" && !pool?.statsByName ? " (player stats load with the daily slate)" : ""}
           {ownership !== "owned" && (pool?.rosterCards.length ?? 0) === 0 ? ": no not-owned players loaded yet, use Scan not-owned above" : ""}.
         </div>
       ) : (

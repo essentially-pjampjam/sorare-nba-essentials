@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Runs the BUILT extension (dist/) in your installed Chrome with a throwaway profile and clicks through all of it.
 // Finds what unit tests cannot: real service worker errors, crashes, cut-off text, unnamed buttons.
-//   npm run build && npm run test:browser [-- --user=<public manager>] [--width=420] [--show] [--overlay]
+//   npm run build && npm run test:browser [-- --user=<public manager>] [--width=420] [--show] [--overlay] [--daily]
+// --daily stops after the daily pickers and moves the clock forward (use it with --show).
 // The overlays on Sorare's pages run on a stand-in page (--overlay runs only that part, about 30 seconds).
 // Your own Chrome profile is never touched, and there is no login: it reads one public manager. Screenshots go to .browser-test/.
 import { spawn } from "node:child_process";
@@ -183,6 +184,8 @@ const OVERLAY_CHECK = `
   return [...bad].slice(0, 25);`;
 
 const timings = {};
+/** Ends a partial run (--daily) without a problem. */
+const DONE = Symbol("done");
 if (!process.argv.includes("--show")) {
   console.log("Hidden browser: ESPN refuses those, so injuries and schedule stay empty. Add --show for the full test.");
 }
@@ -266,6 +269,53 @@ try {
   await shot(panel, "01b-after-first-load");
   if (await run(panel, "return /Load Gallery & Injuries|Enter Username First/.test(document.body.innerText)")) {
     note("first run", "after the first load the Lineups tab is still empty");
+  }
+
+  // A picker that needs player stats, opened as early as possible: loading, then picks or a clear failure.
+  await click("[...document.querySelectorAll('main [role=tab]')].find(e => e.textContent.trim() === 'Daily')");
+  await click("[...document.querySelectorAll('main button')].find(e => /Rebounds Picker/.test(e.textContent))");
+  const pickerStart = Date.now();
+  const seen = [];
+  while (Date.now() - pickerStart < 60_000) {
+    const now = await run(panel, `const t = document.getElementById('sec-pro-daily')?.innerText ?? '';
+      return /0 owned cards eligible/.test(t) ? 'none fit' : /Loading today/.test(t) ? 'loading' : /could not be loaded, so|games could not be loaded\\.\\s*Try/.test(t) ? 'failed' : /Exp [\\d.]+/.test(t) ? 'picks' : 'other'`);
+    if (now !== seen.at(-1)) seen.push(now);
+    if (now === "loading" && seen.filter((x) => x === "loading").length === 1) await shot(panel, "01c-picker-loading");
+    if (now !== "loading") break;
+    await sleep(100);
+  }
+  timings.pickerSec = (Date.now() - pickerStart) / 1000;
+  console.log(`Stats picker: ${seen.join(" > ")}`);
+  await shot(panel, "01d-picker");
+  const rosters = await run(panel, "return document.getElementById('sec-pro-daily')?.innerText.match(/(Loading not-owned|Not-owned) players[^\\n]*/)?.[0] ?? ''");
+  if (rosters) console.log(`Rosters at that moment: ${rosters}`);
+  if (seen.at(-1) === "loading" || seen.at(-1) === "other") note("daily picker", `ended as "${seen.at(-1)}"`);
+
+  // Move only the panel's clock: started games and a locked Game Week must disappear without a request.
+  if (process.argv.includes("--daily")) {
+    await run(panel, "window.__realNow = Date.now.bind(Date)");
+    const daily = "document.getElementById('sec-pro-daily')?.innerText ?? ''";
+    const openTab = (text) => click(`[...document.querySelectorAll('main [role=tab]')].filter(e => e.checkVisibility()).find(e => e.textContent.trim() === ${JSON.stringify(text)})`);
+    for (const hours of [0, 15, 17.5, 20, 72]) {
+      await run(panel, `Date.now = () => window.__realNow() + ${hours} * 3600000; document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 900))`);
+      const t = await run(panel, `return ${daily}`);
+      const slateLine = t.match(/(Today's|Next) slate until[^\n]*|No NBA games[^\n]*|All of today[^\n]*|could not be loaded[^\n]*|Loading today[^\n]*/)?.[0] ?? "(no line)";
+      console.log(`Clock +${hours}h: ${slateLine.slice(0, 170)} | picks: ${(t.match(/Exp [\d.]+/g) ?? []).length}`);
+      await shot(panel, `50-daily-plus-${hours}h`);
+      await openTab("Suggested");
+      const plan = await run(panel, "return document.querySelector('main').innerText.match(/This Game Week has locked[^\\n]*|RECOMMENDED ENTRY[^\\n]*/i)?.[0] ?? '(none)'");
+      console.log(`   Suggested: ${plan}`);
+      await shot(panel, `51-suggested-plus-${hours}h`);
+      await openTab("Daily");
+      await click("document.querySelector('button[data-rarity=set]')");
+      await openTab("Solo & Squad");
+      const set = await run(panel, "return document.querySelector('main').innerText.match(/(Today's slate|Next slate|No games left today|Today's games not loaded|Loading today's games)[^\\n]*/)?.[0] ?? '(none)'");
+      console.log(`   Set: ${set} | teams: ${await run(panel, "return (document.querySelector('main').innerText.match(/Set Solo #/g) ?? []).length")}`);
+      await shot(panel, `52-set-plus-${hours}h`);
+      await click("document.querySelector('button[data-rarity=limited]')");
+      await openTab("Daily");
+    }
+    throw DONE;
   }
 
   let n = 2;
@@ -418,7 +468,7 @@ try {
   }
   timings.panelMemoryMb = Math.round((await run(panel, "return performance.memory?.usedJSHeapSize ?? 0")) / 1e6);
 } catch (err) {
-  note("test run", err.stack ?? String(err));
+  if (err !== DONE) note("test run", err.stack ?? String(err));
 } finally {
   await Promise.race([send("Browser.close").catch(() => {}), sleep(3000)]);
   browser.kill();

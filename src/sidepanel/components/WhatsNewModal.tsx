@@ -20,6 +20,17 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.2-exp12",
+    title: "v3.1.2-exp12: Daily pickers load faster and say what they are doing",
+    items: [
+      "Block, Rebounds and other stat pickers show your picks much sooner, without a refresh.",
+      "While games or stats load you see that, instead of a message that none of your cards fit.",
+      "Players disappear from picks and Set teams as soon as their game starts. With no games left you see when the next one is.",
+      "Pro suggestions for a locked Game Week are gone, and the next one loads by itself.",
+      "Dailies no longer ticks off a picker just because its stats were not loaded yet.",
+    ],
+  },
+  {
     version: "3.1.2-exp11",
     title: "v3.1.2-exp11: Cleaner, calmer look in the panel and on Sorare",
     items: [

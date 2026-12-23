@@ -418,11 +418,11 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
 export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh = false): Promise<DailySlateGame[] | null> {
   const start = new Date(nowMs - 12 * 3_600_000);
   // Hourly key so tip-off states (pre / in / post) never lag behind by more than the 10 min TTL.
-  const cacheKey = `espn_daily_slate_v3:${formatEspnDate(start)}:${new Date(nowMs).getUTCHours()}`;
+  const cacheKey = `espn_daily_slate_v4:${formatEspnDate(start)}:${new Date(nowMs).getUTCHours()}`;
   const cached = refresh ? null : await getCached<DailySlateGame[]>(cacheKey);
   if (cached) return cached.value;
 
-  const payload = await fetchScoreboardDays(nowMs - 12 * 3_600_000, nowMs + 36 * 3_600_000);
+  const payload = await fetchScoreboardDays(nowMs - 12 * 3_600_000, nowMs + 72 * 3_600_000);
   if (!payload) return null;
   const games: DailySlateGame[] = [];
   for (const ev of payload.events ?? []) {
@@ -513,7 +513,8 @@ export async function fetchPlayerSeasonStats(): Promise<Record<string, PlayerSea
       tripleDoubles: Number(g[iTd] ?? 0) || 0,
     };
   }
-  await setCached(cacheKey, out);
+  // An empty answer is a failure: do not keep it for 10 minutes.
+  if (Object.keys(out).length > 0) await setCached(cacheKey, out);
   return out;
 }
 

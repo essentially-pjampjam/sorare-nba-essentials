@@ -4,7 +4,7 @@ import { isValidCardTagSlug, sanitizeCardTagsMap, setCardTagInMap } from "../cal
 import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } from "../calculators/lineupOptimizerMath";
 import { convertCardPriceCents, convertCurrencyCents } from "../calculators/portfolioMath";
 import { selectOpenGameWeek } from "../calculators/countdownMath";
-import { selectDailyPickerWindow } from "../calculators/dailySlateMath";
+import { selectDailySlate } from "../calculators/dailySlateMath";
 import { loadGameData, raritiesToTrack, refreshGameData } from "./gameRulesStore";
 import { mergeProProgressHistory } from "../calculators/proProgressMath";
 import {
@@ -3455,29 +3455,33 @@ async function handleMessage(
         // Load settings first: after a service-worker restart the API key is not applied yet.
         await loadSettings();
         const now = Date.now();
-        const slate = await fetchDailySlateGames(now, Boolean(msg.refresh));
+        const [slate, statsByName] = await Promise.all([
+          fetchDailySlateGames(now, Boolean(msg.refresh)),
+          fetchPlayerSeasonStats().catch(() => ({})),
+        ]);
         const slateGames = slate ?? [];
-        const window = selectDailyPickerWindow(slateGames, now);
-        const laterWindow = selectDailyPickerWindow(slateGames, Date.parse(window.endIso));
-        const roster = await sorareClient
-          .fetchTeamRosterCards(window.teamSlugs)
-          .catch((err: unknown) => ({
-            cards: [] as GalleryCard[],
-            teamsLoaded: 0,
-            teamsRequested: window.teamSlugs.length,
-            error: err instanceof Error ? err.message : String(err),
-          }));
-        const statsByName = await fetchPlayerSeasonStats().catch(() => ({}));
+        const { window, laterTeamSlugs } = selectDailySlate(slateGames, now);
+        const rosterPending = msg.withRosters === false;
+        const roster: { cards: GalleryCard[]; teamsLoaded: number; teamsRequested: number; error?: string } = rosterPending
+          ? { cards: [], teamsLoaded: 0, teamsRequested: window.teamSlugs.length }
+          : await sorareClient.fetchTeamRosterCards(window.teamSlugs).catch((err: unknown) => ({
+              cards: [],
+              teamsLoaded: 0,
+              teamsRequested: window.teamSlugs.length,
+              error: err instanceof Error ? err.message : String(err),
+            }));
         const pool: DailyPickerPool = {
           window,
           ...(slate === null ? { slateUnavailable: true } : {}),
           rosterCards: roster.cards,
           statsByName,
           fetchedAt: now,
-          laterTeamSlugs: laterWindow.startIso === window.endIso ? laterWindow.teamSlugs : [],
+          laterTeamSlugs,
+          slateGames,
           rosterTeamsLoaded: roster.teamsLoaded,
           rosterTeamsRequested: roster.teamsRequested,
           rosterError: roster.error,
+          ...(rosterPending ? { rosterPending: true } : {}),
         };
         return { ok: true, data: pool };
       }

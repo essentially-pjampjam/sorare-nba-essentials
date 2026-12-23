@@ -31,7 +31,10 @@ import {
 import { LiveRulesCard, describeRuleChange, importantRuleChanges } from "../components/LiveRulesCard";
 import { benchmarksForRarity } from "../../calculators/cutoffForecastMath";
 import { StatusStrip } from "../components/StatusStrip";
+import { isGameWeekLocked, selectOpenGameWeek } from "../../calculators/countdownMath";
+import { dailySlateState, keepKnownSlate, liveDailyPool } from "../../calculators/dailySlateMath";
 import { DailyPlayHub } from "../components/DailyPlayHub";
+import { DailySlateNotice } from "../components/DailySlateNotice";
 import { SquadActivityCard } from "../components/SquadActivityCard";
 import { PackAdvisorCard } from "../components/PackAdvisorCard";
 import { ProProgressCard } from "../components/ProProgressCard";
@@ -212,6 +215,9 @@ const FORMAT_OPTIONS: Array<{ id: LineupFormat; label: string; sub: string }> = 
   { id: "arena_contender_12", label: "Arena Cont", sub: "11★ Cap" },
   { id: "uncapped", label: "Uncapped", sub: "Raw Best" },
 ];
+
+/** The locked Game Week that was already reloaded, so switching tabs never repeats the request. */
+let reloadedGwKey: string | null = null;
 
 /** Full contest name for headings; the short labels are for the five narrow buttons. */
 function formatName(id: LineupFormat): string {
@@ -473,8 +479,20 @@ export function LineupsTab({
     });
   };
 
+  // Started games and locked Game Weeks drop out by the clock, also right after the computer wakes up.
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => setClockMs(Date.now());
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+
   const openFixture =
-    gallery?.fixtures.find((f) => f.aasmState === "opened") ??
+    selectOpenGameWeek(gallery?.fixtures ?? [], clockMs)?.fixture ??
     gallery?.fixtures[0] ??
     null;
 
@@ -599,7 +617,8 @@ export function LineupsTab({
     seasonRule === "any_season" ? "classic" : "in_season";
 
   // Live Daily Picker slate (today's games before the next 07:00 UTC reset + their rosters).
-  const [dailyPool, setDailyPool] = useState<DailyPickerPool | null>(null);
+  const [loadedDailyPool, setDailyPool] = useState<DailyPickerPool | null>(null);
+  const dailyPool = useMemo(() => liveDailyPool(loadedDailyPool, clockMs), [loadedDailyPool, clockMs]);
 
   const avgMinutesByName = useMemo(() => {
     const out: Record<string, number> = {};
@@ -770,22 +789,56 @@ export function LineupsTab({
     });
   }, [dailyPool?.rosterCards, gallery]);
   const [dailyPoolLoading, setDailyPoolLoading] = useState(false);
-  const loadDailyPool = useCallback((refresh: boolean) => {
+  const [dailyPoolFailed, setDailyPoolFailed] = useState(false);
+  const dailyPoolRun = useRef(0);
+  const loadDailyPool = useCallback(async (refresh: boolean) => {
+    const run = ++dailyPoolRun.current;
+    const isCurrent = () => dailyPoolRun.current === run;
     setDailyPoolLoading(true);
-    getDailyPickerPool(refresh)
-      .then((pool) => {
-        if (pool?.window) setDailyPool(pool);
-      })
-      .catch(() => {})
-      .finally(() => setDailyPoolLoading(false));
+    setDailyPoolFailed(false);
+    // First games and stats (fast, enough for your own cards), then the rosters of all teams.
+    const quick = await getDailyPickerPool(refresh, false).catch(() => null);
+    if (!isCurrent()) return;
+    if (quick?.window) {
+      setDailyPool((prev) => ({
+        ...keepKnownSlate(prev, quick),
+        rosterCards: prev?.rosterCards ?? [],
+        rosterTeamsLoaded: prev?.rosterTeamsLoaded ?? quick.rosterTeamsLoaded,
+      }));
+    }
+    const full = await getDailyPickerPool(quick ? false : refresh).catch(() => null);
+    if (!isCurrent()) return;
+    if (full?.window) setDailyPool((prev) => keepKnownSlate(prev, full));
+    else {
+      setDailyPool((prev) => (prev ? { ...prev, rosterPending: false, rosterError: "no answer" } : prev));
+      setDailyPoolFailed(!quick?.window);
+    }
+    setDailyPoolLoading(false);
   }, []);
   useEffect(() => {
     if (!gallery) return;
-    loadDailyPool(false);
+    void loadDailyPool(false);
     // Re-check every 10 min so tip-offs and the 07:00 UTC reset move the slate along.
-    const timer = setInterval(() => loadDailyPool(false), 10 * 60_000);
+    const timer = setInterval(() => void loadDailyPool(false), 10 * 60_000);
     return () => clearInterval(timer);
   }, [gallery, loadDailyPool]);
+  // A new picker day has other teams: load their players and the newest games.
+  const loadedWindowEnd = loadedDailyPool?.window.endIso;
+  const liveWindowEnd = dailyPool?.window.endIso;
+  useEffect(() => {
+    if (loadedWindowEnd && liveWindowEnd && loadedWindowEnd !== liveWindowEnd) void loadDailyPool(true);
+  }, [liveWindowEnd, loadedWindowEnd, loadDailyPool]);
+  const slateState = dailySlateState(dailyPool, dailyPoolLoading, dailyPoolFailed);
+
+  // The loaded Game Week locked while the panel was open: get the next one once, and hide old lineups.
+  const gwLocked = gallery ? isGameWeekLocked(gallery.fixtures, clockMs) : false;
+  const lockedGwKey = gwLocked && gallery ? `${gallery.username}:${gallery.fixtures.map((f) => f.slug).join(",")}` : null;
+  useEffect(() => {
+    if (!lockedGwKey || isLoading || arenaMode !== "pro" || document.visibilityState !== "visible") return;
+    if (reloadedGwKey === lockedGwKey) return;
+    reloadedGwKey = lockedGwKey;
+    onLoadGallery(true);
+  }, [arenaMode, clockMs, isLoading, lockedGwKey, onLoadGallery]);
 
 
   // Game days timing applies to Set Solo & Squad: today only, today + tomorrow, or full GW slate.
@@ -832,8 +885,11 @@ export function LineupsTab({
     setSetLockedSlugs((prev) => prev.filter((s) => s !== slug));
   };
 
+  const needsDailySlate = setBuildMode === "squad" || soloTiming !== "all_days";
   const setAutoBuilt = useMemo(() => {
     if (!gallery || commonPool.length === 0) return null;
+    // "Only today", "Today + tomorrow" and Squad need today's games; without them old teams would show.
+    if (needsDailySlate && slateState !== "today" && slateState !== "next_day") return null;
     void buildSeed;
     return buildSetTeams(commonPool, {
       mode: setBuildMode,
@@ -866,6 +922,8 @@ export function LineupsTab({
     buildSeed,
     commonPool,
     dailyPool,
+    needsDailySlate,
+    slateState,
     soloTiming,
     customProjectionsRaw,
     disjointLineups,
@@ -1523,6 +1581,9 @@ export function LineupsTab({
       </div>
     );
   }
+
+  // Suggestions for a locked Game Week cannot be entered any more.
+  const showSuggested = proSubTab === "suggested" && !gwLocked;
 
   const proGoUrl = format.startsWith("arena")
     ? buildArenaLineupsUrl(openFixture?.aasmState === "opened" ? openFixture.slug : null)
@@ -2308,7 +2369,7 @@ export function LineupsTab({
       )}
 
       {/* Optimal Entry Disclosure + Recommended Competition Priority */}
-      {formatRec && (
+      {formatRec && !gwLocked && (
         <details
           id="sec-entry-detail"
           open={currentLineupComparisons.length === 0}
@@ -2435,13 +2496,29 @@ export function LineupsTab({
       )}
         </div>
 
+      {arenaMode === "pro" && gwLocked && (proSubTab === "suggested" || proSubTab === "upgrades") && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-card p-3 text-[11px] text-slate-200">
+          {isLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" /> : <Lock className="h-3.5 w-3.5 text-amber-300" />}
+          <span className="min-w-0 flex-1">
+            {isLoading
+              ? "This Game Week has locked. Loading the next one..."
+              : "This Game Week has locked and Sorare has not opened the next one yet, so there are no lineups to suggest."}
+          </span>
+          {!isLoading && (
+            <button type="button" onClick={() => onLoadGallery(true)} className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold">
+              Check again
+            </button>
+          )}
+        </div>
+      )}
+
       {/* PRO MODE: Suggested Gameweek Plan + Custom Builder */}
       {arenaMode === "pro" && (
         <div
           role="tabpanel"
           aria-label="Suggested Lineups"
-          hidden={proSubTab !== "suggested"}
-          className={proSubTab === "suggested" ? "jam-panel-enter space-y-3" : "hidden"}
+          hidden={!showSuggested}
+          className={showSuggested ? "jam-panel-enter space-y-3" : "hidden"}
         >
           <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-card p-1 text-[11px]">
             <button
@@ -2667,8 +2744,8 @@ export function LineupsTab({
           <DailyPlayHub
             gallery={gallery}
             pool={dailyPool}
-            poolLoading={dailyPoolLoading}
-            onRefreshPool={() => loadDailyPool(true)}
+            poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed}
+            onRefreshPool={() => void loadDailyPool(true)}
             missions={["pro_daily", "sharpshooter", "double_double", "rebounds", "playmaker"]}
           />
         </div>
@@ -2767,17 +2844,20 @@ export function LineupsTab({
                 <span className="font-semibold text-set-200">
                   {dailyPool?.window.games.length
                     ? `${dailyPool.window.rolledToNext ? "Next" : "Today's"} slate: ${dailyPool.window.games.length} NBA games (${dailyPool.window.teamSlugs.length} teams)`
-                    : "Daily slate not loaded"}
+                    : slateState === "loading"
+                      ? "Loading today's games..."
+                      : slateState === "no_games"
+                        ? "No games left today"
+                        : "Today's games not loaded"}
                 </span>
-                <span className="text-slate-400">•</span>
-                <span className="text-slate-400">
-                  {setAutoBuilt?.activePoolCount ?? 0} eligible Common cards
-                </span>
+                {setAutoBuilt && (
+                  <span className="text-slate-400">• {setAutoBuilt.activePoolCount} eligible Common cards</span>
+                )}
               </div>
               <button
                 type="button"
                 disabled={dailyPoolLoading}
-                onClick={() => loadDailyPool(true)}
+                onClick={() => void loadDailyPool(true)}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-set-400/40 hover:text-set-200 disabled:opacity-50"
               >
                 <RefreshCw className={`h-2.5 w-2.5 ${dailyPoolLoading ? "animate-spin" : ""}`} />
@@ -3072,6 +3152,13 @@ export function LineupsTab({
                     </div>
                   ))}
               </div>
+            )}
+
+            {needsDailySlate && (
+              <DailySlateNotice state={slateState} pool={dailyPool} busy={dailyPoolLoading} onRetry={() => void loadDailyPool(true)} />
+            )}
+            {needsDailySlate && slateState === "no_games" && setBuildMode === "solo" && (
+              <p className="text-[11px] text-slate-400">Choose &quot;All days (GW)&quot; above to plan for the coming games.</p>
             )}
 
             {/* SOLO MODE TEAM CARDS */}
@@ -3790,7 +3877,7 @@ export function LineupsTab({
             className={setSubTab === "daily" ? "jam-panel-enter space-y-3" : "hidden"}
           >
               <AdventCard mode="set" status={adventStatus} />
-              <div id="sec-set-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} onRefreshPool={() => loadDailyPool(true)} missions={["set_daily"]} /></div>
+              <div id="sec-set-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed} onRefreshPool={() => void loadDailyPool(true)} missions={["set_daily"]} /></div>
 
               {/* Set Quests & Arcade Guide */}
               <details id="sec-set-guide" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
@@ -3835,9 +3922,9 @@ export function LineupsTab({
           <div
             role="tabpanel"
             aria-label="Custom Builder"
-            hidden={proSubTab !== "suggested" || suggestedMode !== "custom"}
+            hidden={!showSuggested || suggestedMode !== "custom"}
             className={
-              proSubTab === "suggested" && suggestedMode === "custom"
+              showSuggested && suggestedMode === "custom"
                 ? "jam-panel-enter space-y-3"
                 : "hidden"
             }
@@ -5328,9 +5415,9 @@ export function LineupsTab({
       <div
         role="tabpanel"
         aria-label="Hybrid Budget"
-        hidden={proSubTab !== "suggested" || suggestedMode !== "custom"}
+        hidden={!showSuggested || suggestedMode !== "custom"}
         className={
-          proSubTab === "suggested" && suggestedMode === "custom"
+          showSuggested && suggestedMode === "custom"
             ? "jam-panel-enter space-y-3"
             : "hidden"
         }
