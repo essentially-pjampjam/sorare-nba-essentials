@@ -20,127 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.2-exp13",
-    title: "v3.1.2-exp13: No more swap advice for locked lineups",
+    version: "3.1.2",
+    title: "v3.1.2: Swap advice, live Sorare rules and a cleaner look",
     items: [
-      "Lineups of a live Game Week no longer get replace, swap or buy advice. Only lineups you can still change do.",
-      "Injury and cutoff alerts follow the same rule.",
-      "Your live lineups stay visible in Current Pro Progress.",
-    ],
-  },
-  {
-    version: "3.1.2-exp12",
-    title: "v3.1.2-exp12: Daily pickers load faster and say what they are doing",
-    items: [
-      "Block, Rebounds and other stat pickers show your picks much sooner, without a refresh.",
-      "While games or stats load you see that, instead of a message that none of your cards fit.",
-      "Players disappear from picks and Set teams as soon as their game starts. With no games left you see when the next one is.",
-      "Pro suggestions for a locked Game Week are gone, and the next one loads by itself.",
-      "Dailies no longer ticks off a picker just because its stats were not loaded yet.",
-    ],
-  },
-  {
-    version: "3.1.2-exp11",
-    title: "v3.1.2-exp11: Cleaner, calmer look in the panel and on Sorare",
-    items: [
-      "Anything you switch on is now blue everywhere. Green, amber and red only mean good, attention and stop.",
-      "Larger text and buttons, full player names, and your theme now colors every card.",
-      "The dock, dailies, lineup helper, scrap helper and live craft share one look and always fit the window.",
-      "The dock stays minimized when you open another page, and Escape closes the dailies and menus.",
-      "Essence shows -- until it was read from Sorare, instead of 0.",
-    ],
-  },
-  {
-    version: "3.1.2-exp10",
-    title: "v3.1.2-exp10: Advent timer, one-shot gains and a much better first start",
-    items: [
-      "Advent Calendar: sees which door you opened, for Set and Pro, and counts down to the next one.",
-      "Essence and XP gains show once as one total instead of many small steps.",
-      "Loading shows the real number of steps from the start, and Gems sync by themselves.",
-      "First start: typing your username now loads your lineups right away, about twice as fast without an API key.",
-      "If the NBA injury report can't be loaded, the panel says so instead of showing 0 injuries.",
-    ],
-  },
-  {
-    version: "3.1.2-exp9",
-    title: "v3.1.2-exp9: Private tags, lighter on Sorare pages, tidier panel",
-    items: [
-      "Your card tags are private now. Before, anyone could look up the tags of a manager who used Cloud Sync.",
-      "New in Settings > Account: Delete cloud data. It removes everything the sync server has about you.",
-      "Changing your Sorare username no longer breaks Cloud Sync sign-in.",
-      "Sorare pages have less work to do: the extension reads only NBA pages, and less often on busy ones.",
-      "The panel's tabs fit on one row, small text is larger, and amber is kept for warnings on the plan screen.",
-    ],
-  },
-  {
-    version: "3.1.2-exp8",
-    title: "v3.1.2-exp8: Better odds, and rules straight from Sorare",
-    items: [
-      "Reward odds now use up to 8 past Game Weeks instead of only the last one, separately for each rarity.",
-      "Players with 2 games in a Game Week are no longer valued too low, and cheap players' ups and downs are more realistic.",
-      "Star caps, entry limits and fees are read from Sorare every 6 hours. You get a notice when Sorare changes one.",
-      "Fixed the U23 and Veterans Arena star cap (11★) and the Classic entry limit (3 in every rarity).",
-    ],
-  },
-  {
-    version: "3.1.2-exp7",
-    title: "v3.1.2-exp7: Deal Finder Inactive/Injury Guard & Multi-Target Lineup Buy Advisor",
-    items: [
-      "Fixed inactive/hiatus players with stale prior-season L10 (like Kristaps Porzingis) appearing as #1 Best Deal: every scan now checks live ESPN season games played (0G -> score 0), injuries (OUT/DOUBTFUL/GTD), DNP projections, and player age, with a default-on Hide Inactive/OUT filter and clear status badges.",
-      "Hardened Market Credits Helper so inactive/OUT cards cannot rank #1 for Best for Lineups.",
-      "Upgraded Lineup Buy Advisor, 2-Card Combos, Budget Lineups, and Focus Grade to filter inactive/age-ineligible cards, match pjampjam Pro minutes & usage boosts, show +X% Reward odds gain, and let you target Suggested Plan, Submitted/Open, or Custom Builder lineups.",
-    ],
-  },
-  {
-    version: "3.1.2-exp6",
-    title: "v3.1.2-exp6: Hardened pjampjam Pro Ref Math, Unified Usage Boosts & Live Cooldown Purge",
-    items: [
-      "Hardened pjampjam Pro (Floor + Matchups): Set single-game mode prefers daily projections and deflates multi-game GW peaks, Pro recovers stale 0 classic projections when daily is positive, avoids double-counting Vegas ITT + uniform DvP proxy, and uses a smooth L5/L10 momentum ramp.",
-      "Unified teammate-OUT usage boosts across Pro + Common + daily rosters inside all lineup builders and replacement advisors.",
-      "Live-purged expired/corrupted cooldowns directly in the open Side Panel and skipped redundant auto-rescans right after an instant new-card hydration.",
-    ],
-  },
-  {
-    version: "3.1.2-exp5",
-    title: "v3.1.2-exp5: Accurate +1%/Lvl XP Math, Clean Cooldowns, Instant New Cards & Faster Scans",
-    items: [
-      "Fixed XP Boost math to match Sorare NBA's real +1% per level up to Lv 10 (+10% max, milestones Lv 3/5/10), eliminated corrupted cooldowns like 09723h 59m (auto-purges existing bad entries), and reads exact card-page Balance XP.",
-      "New cards bought, crafted, or claimed now hydrate directly into your cached gallery in under 1 second via anyCards(slugs:) instead of forcing a full rescan.",
-      "Faster scoped Pro/Set gallery refreshes with live card-count progress, per-domain scan aborts, 6-hour benchmark caching, and clearer Rebuilding / Syncing visual feedback across Lineups.",
-    ],
-  },
-  {
-    version: "3.1.2-exp4",
-    title: "v3.1.2-exp4: Apply Window Top-Layer Fix & Honest Submitted Matching",
-    items: [
-      "Fixed Apply sometimes not showing the Auto-Fill All / Fill Next window inside Sorare lineup modals by promoting the HUD to Chrome's Top Layer above dialogs and auto-injecting after extension reloads.",
-      "Fixed unsubmitted Free Fill lineups with 0 overlapping starters falsely showing Matches Submitted.",
-    ],
-  },
-  {
-    version: "3.1.2-exp3",
-    title: "v3.1.2-exp3: Persistent Compact Craft HUD, Live Snowglobe Advisor & Instant Pick Sync",
-    items: [
-      "Fixed the on-page Live Craft Advisor disappearing behind Sorare modals (Top-Layer promotion + auto-reattach) and trimmed it into a compact 296px card synced on every click and 2s poll.",
-      "Added a full Snowglobe Decision Advisor for Post-Pick & WNTR Shuffle draws: calculates your exact per-card odds (e.g. 11.1%), Upgrade Odds, Globe Avg stars/L10, Best Hit target, and 20% refund floor safety net to advise Use Snowglobe vs Claim Player vs Return & Get +200E.",
-      "Reorganized the Craft panel so the live verdict banner, Snowglobe matrix, and clue recommendations stay upfront while manual filter dropdowns tuck cleanly underneath.",
-    ],
-  },
-  {
-    version: "3.1.2-exp2",
-    title: "v3.1.2-exp2: Suggested Lineup Replacement Warnings & Instant Live XP Sync",
-    items: [
-      "Every suggested lineup in Gameweek Plan (both Solid cards and collapsed Free XP Fills) now compares against your synced upcoming submitted lineups and warns with concrete Out -> In swaps and reasons whenever a starter becomes OUT / 0G / Sealed / Sold or a better player / schedule upgrade is available.",
-      "Pro XP Reserve now auto-detects from Sorare's live sidebar & Apollo cache, avoids stale manual lockouts, rolls smoothly in a clickable header XP pill with live +N delta chips, and syncs directly into Overview and XP Boost & ROI.",
-    ],
-  },
-  {
-    version: "3.1.2-exp1",
-    title: "v3.1.2-exp1: Live Multi-Rarity Essence Gain Animations, Purchase/Collect Auto-Sync & Advent Cooldowns",
-    items: [
-      "Reads exact CardShardsChest Essence counts across Set, Limited, Rare, Super Rare, and Unique directly from Sorare tabs, handles 1.1K compact DOM numbers without overwriting exact counts, and smoothly rolls the header counter + animates floating +E gain chips on every Essence tube bar (plus subtle +N badges on inactive rarity pills).",
-      "Detects newly bought cards, purchase/milestone toasts, and live Collect modal increments automatically, clearing stale collection/gallery cache and auto-refreshing Collections & Gallery in the background.",
-      "Marks Set & Pro Advent Calendar dailies complete as soon as today's cooldown timer (e.g. next door countdown or 'Come back tomorrow') appears, keeping them checked across tabs until the next daily reset.",
+      "Swap advice for lineups you already submitted: who to replace and why, only while the lineup can still change.",
+      "Star caps, entry limits and costs now come live from Sorare, and reward lines are forecast per rarity.",
+      "Cleaner look in the panel and on Sorare: blue means on, larger text, full player names.",
+      "Daily pickers load sooner, and players disappear as soon as their game starts.",
+      "Craft: Snowglobe advice and a smaller helper on the page. Advent Calendar: a timer to the next door for Set and Pro.",
+      "Injured and inactive players no longer show up as top deals.",
+      "Your card tags are private, and Settings > Account can delete your cloud data.",
     ],
   },
   {

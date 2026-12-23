@@ -2,136 +2,33 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.2-exp13 (2026-12-23)
-
-Fixed:
-- **Replace advice for locked lineups:** lineups of a running Game Week (for example GW 19 while GW 20 is open) were compared with the plan for the next one, so the panel asked to replace players that can no longer be replaced. The check for live lineups compared two different id formats and never matched. One rule (`src/calculators/editableLineups.ts`) now decides which lineups can still change, for replace advice, upgrade swaps, team boosts, buy targets and the injury / cutoff alerts.
-- An open lineup could be counted twice in the replace advice.
-- Injury and cutoff alerts keep working when the saved Game Week has locked and the next one was seen on sorare.com.
-- Cards in live lineups still count as in use for selling and sealing. Skip Locked (off by default) is unchanged.
-
-## 3.1.2-exp12 (2026-12-23)
-
-Fixed:
-- **Daily pickers that need stats (Block, Rebounds, Double Double...) started empty:** games and player stats waited behind up to 30 team roster requests. They now load first; the rosters follow and only the Not owned / All lists wait for them.
-- The Daily tab shows what is loading, and says when games or stats could not be loaded (with Try again) instead of "0 owned cards eligible".
-- **Outdated players:** picks and Set teams drop a game the moment it starts (checked by the clock every 30 seconds and when the computer wakes up). The list of games could be 20 minutes old or more before.
-- **No games left** (for example Dec 24) was treated as "all teams allowed". It now says so and shows the next game. The same goes for games that could not be loaded.
-- **Locked Game Week:** Pro suggestions disappear at the cutoff and the next Game Week loads once by itself.
-- Dailies could tick off such a picker because missing stats counted as "no cards fit".
-
-## 3.1.2-exp11 (2026-12-23)
-
-Design (panel):
-- **One selected color:** every filter and switch turns blue when on (it was blue, green, amber, violet, gray or red). Green, amber and red now only mean good, attention and stop. About 100 buttons also tell screen readers whether they are on.
-- **Readable:** no text below 11px, no weak gray text, buttons in the page at least 24px high, a visible focus ring on every field.
-- **Themes reach everything:** surfaces use `bg-card`, `bg-inset` and `bg-raised` tokens instead of about 20 fixed colors.
-- The page no longer shifts when the scrollbar appears, and only the dialog scrolls while one is open.
-- Daily Picker choices sit in named rows; the cutoff reminder is a bell icon; contest names are written out in the Recommended Entry heading.
-
-Design (on Sorare's pages): dock, dailies, lineup helper, scrap helper and live craft share one style (`src/content/overlayStyles.ts`).
-
-Fixed:
-- The ⋯ menu was see-through and did not close with Escape.
-- The dailies list, lineup helper and scrap helper could run off a small window. The helpers now sit on the side the dock does not use.
-- The dock stays minimized on the next page.
-- Icon buttons on Sorare's pages had no name for screen readers; Escape closes the dailies list and the tag menu.
-- Essence shows "--" until it was read or typed, not 0.
-- Speed claims said 3x, 4x and 60x in different places. They now come from the real request limits (sign in 4x, API key 5x).
-- The footer said "local-only storage", which is not true when Cloud Sync is on.
-- Unpriced card groups no longer show $0.00.
-- Text scrolling behind the header no longer shines through the tabs.
-- Player names and team names are shown in full (they were cut to "De'A..."), and the team table fits the panel.
-- "No legal lineup" messages name the filter to change and no longer show an internal name.
-
-Tests: `npm run test:browser` now checks every overlay on a stand-in page, the menu, a second theme, loaded Collections, Craft, Deals and Custom Builder, and text below 11px (`-- --overlay` runs only the overlays).
-
-## 3.1.2-exp10 (2026-12-23)
-
-Fixed:
-- **Advent calendars:** read from Sorare's `calendarTasksTrack` (Set and Pro). Shows opened / ready / time to the next door and turns ready by itself. The old code looked for data that does not exist.
-- **Essence and XP gains:** a balance is reported after it stops counting up, and gains close together add up to one total. The most recently used Sorare tab wins, so an old tab cannot bring back old numbers.
-- **Loading steps:** the total comes from Sorare's card counts and stays the same until the end; waiting for the rate limit is not a step.
-- **Gems and exact XP** come from `inGameCurrencyBalances`.
-- **First start:** Scan loads what the open tab shows. It always loaded Collections, so new users waited over a minute and still saw an empty Lineups tab. Signing in now loads the gallery too.
-- **Speed without a key:** 11 cards per request instead of 6 (open lineups are never returned without a login), and the Game Week history waits until nothing else is loading.
-- **ESPN down:** uses the last good injuries for up to a day and says when they are old or missing, instead of "0 injuries".
-- Dailies count follows the Set / Pro filter.
+## 3.1.2 (2026-12-23)
 
 Added:
-- **`npm run test:browser`:** runs the built extension in your Chrome with a throwaway profile, clicks through every tab and dialog, and reports errors, cut-off text, unnamed buttons and broken values. Add `-- --show` to include ESPN data.
-
-## 3.1.2-exp9 (2026-12-23)
-
-Privacy (Worker deployed 2026-12-23):
-- **Private tags:** removed the public `GET /api/tags/:username` endpoint and the club-page lookup that sent visited managers' names to the Worker.
-- **Delete cloud data:** `DELETE /api/account` and a button in Settings > Account.
-- **Username changes:** accounts are matched by Sorare user id. A rename keeps the data (it broke sign-in before), and a new owner of an old name never sees the previous owner's data.
-- The older profile-code sign-in no longer opens an account that uses Sign in with Sorare.
-- Worker tests run on real SQLite with the shipped schema.
+- **Replacement advisor:** compares your submitted lineups with the Gameweek Plan and says who to swap and why. Only lineups that can still change get advice.
+- **Live competition rules:** star caps, entry limits, entry costs and the market fee are read from Sorare every 6 hours, with a notice when something changes.
+- **Reward line forecast** per rarity from up to 8 closed Game Weeks and the number of NBA games.
+- **Snowglobe advisor and compact craft helper** on Sorare's Essence pages.
+- **Buy Advisor targets:** find market upgrades for the plan, a submitted lineup or your own build.
+- **Advent Calendar timer** for Set and Pro.
+- **Delete cloud data** in Settings > Account.
+- Automatic check of the whole extension in a real browser (`npm run test:browser`).
 
 Changed:
-- **Lineup search:** tighter safe bounds make floor and ceiling lineups faster again after the exp8 spread change (same lineups in 450 random galleries).
-- **Page script:** scans only NBA pages, at most about once per 0.7 s on busy pages and every 3 s on quiet ones; runs on `sorare.com` only, not on subdomains.
-- **Panel:** tabs on one row, 10 px minimum text, one "Better option" box per lineup instead of two, plainer labels.
-
-## 3.1.2-exp8 (2026-12-23)
-
-Fixed:
-- **Reward lines:** forecast from up to 8 closed Game Weeks and the number of NBA games instead of last week alone, per rarity (Rare and Super Rare were judged against Limited lines). The remaining miss (about 5%) is part of the odds.
-- **2-game weeks:** Sorare's projection is for one game, so 2-game players were valued about 10% too low.
-- **Player spread:** fitted on 890 real games; cheap players swing more than the old model said. Monte Carlo no longer narrows the spread twice.
-- **Rules:** U23 and Veterans Arena rooms use 11★; Classic allows 3 entries in every rarity.
-
-Added:
-- **Live rules (`gameRules.ts`, `gameRulesStore.ts`, `LiveRulesCard.tsx`):** caps, entry limits, entry cost, team limit, market fee and unseal cooldown are read from Sorare every 6 hours, with a change log and a notice when something changes.
-- **One place per kind of number:** `gameRules.ts` (rules), `modelTuning.ts` (model), `seasonData.ts` (per-season teams, draft, missions, ladders). Season labels are calculated.
-- `npm run rules:check` compares the built-in copy with Sorare.
-
-## 3.1.2-exp7 (2026-12-20)
-
-Fixed & Improved:
-- **Deal Finder Health & Season-Activity Filtering (`bargainHunterMath.ts`, `creditOptimizerMath.ts`, `sorareClient.ts`, `background/index.ts`, `BargainsTab.tsx`, `types.ts`):** fixes inactive/hiatus/retired players (such as Kristaps Porzingis with stale prior-season L10) ranking as #1 Best Deal by enriching every bargain scan (`bargains_v7`) with live ESPN season games played/minutes (guarded at `>= 200` players), live ESPN injury status (`OUT` / `DOUBTFUL` / `GTD`), explicit DNP checks (`projected === 0` with no recent L5), and Sorare `age` (chunk size lowered safely to `9` unauthenticated). Zeroes `valueScore` for `0G` inactive players, discounts injured/DNP deals, hardens `evaluateCreditDeals` (`excludedInactiveCount` + `0x` lineup value for `0G`), and adds a default-on `Hide Inactive/OUT` filter toggle plus clear `INACTIVE 0G` / `OUT` / `DOUBTFUL` / `GTD` / `DNP (Proj 0)` badges and avg-minutes subline.
-- **Lineup Buy Advisor Parity & Multi-Target Selector (`lineupOptimizerMath.ts`, `LineupsTab.tsx`):** introduces shared `bargainToSyntheticCard` carrying `seasonGamesPlayed`, `avgMinutes`, `playerAge`, and `dailyProjected` across `buildBudgetLineups`, `recommendLineupMarketBuys`, `recommendTwoCardComboSwaps`, and `analyzeFocusStrength`; excludes `0G` inactive, `OUT`, `DOUBTFUL`, and age-ineligible listings (U23 / Veterans Arena); passes `avgMinutesByName` and `usageBoostPctByTeam` so market buys score identically to owned cards under `pjampjam_ref`; computes live Reward Cutoff odds delta (`+X% Rew`) for 1-for-1 and 2-Card combo swaps; fixes `ownedPlayerSlugs` to ignore sealed/ineligible-rarity cards; and adds a **Target Lineup Selector** so you can optimize your **Suggested Gameweek Plan**, **Submitted/Open Lineups** (`buildSuggestedLineupFromCurrentEntry`), or **Custom Builder #1**.
-
-## 3.1.2-exp6 (2026-12-20)
-
-Fixed & Improved:
-- **`pjampjam_ref` & Set/Pro Projection Hardening (`lineupOptimizerMath.ts`):** Set single-game scoring (`singleGameScoring`) now prefers `sorareDailyProjected` and deflates multi-game `sorareClassicProjected` when daily is absent; Pro recovers positive `sorareDailyProjected` when `sorareClassicProjected` is stale `0`; halves uniform G/F/C opponent-strength proxy (`+-1.75%`) when Vegas ITT is already active to prevent double-counting; replaces the discontinuous `1.15`/`0.85` momentum cliff with a smooth bounded ramp (`+-5%` deadband, capped `+-2.5%`); softens non-ACTIVE `floorEdgeMult` floor (`0.975`) and clamps combined edge to `[0.90, 1.10]`.
-- **Unified Full-Roster Usage Boosts (`LineupsTab.tsx`, `lineupReplacementMath.ts`):** computes `usageBoostPctByTeam` once across Pro + Common + live daily rosters and passes it into every optimizer (`formatRec`, `currentLineupComparisons`, `mutualCrossLineupSwaps`, `setAutoBuilt`, `built`, `portfolioPlan`, and `planReplacementReport`).
-- **Cooldown UI Consistency & Hydration Dedupe (`App.tsx`, `LineupsTab.tsx`):** filters Quick XP Strip `cdCount` with `isValidBoostCooldownExpiry`, clears purged/expired cooldowns live on `chrome.storage.onChanged`, and skips redundant `loadGallery` rescans within `8s` of an incremental `GALLERY_UPDATED` card hydration.
-
-## 3.1.2-exp5 (2026-12-20)
-
-Fixed & Improved:
-- **XP Boost Math & Card Cooldown Detection (`energyBoostMath.ts`, `sorareDomParser.ts`, `sorareDetector.ts`, `cardStateScanner.ts`, `accountStateScanner.ts`, `EnergyBoostAdvisorCard.tsx`):** aligns level progression to Sorare NBA's real **+1% per level up to Lv 10** (+10% max, milestones Lv 3 / 5 / 10); fixes concatenated balance/timer bugs (`09723h 59m`, `12523h 59m`, `3826d 23h`) with strict leaf-pill anchored parsing and a 35-day ceiling; auto-purges corrupted stored cooldowns on read/write and formats live remaining time; extracts exact card-page `Balance: 1,097` XP over rounded sidebar `1.1K`.
-- **Faster Scoped Scanning & Incremental New-Card Hydration (`constants.ts`, `sorareClient.ts`, `background/index.ts`, `api.ts`, `App.tsx`):** adds `fetchCardsBySlugs` (`anyCards(slugs:)`) to merge newly bought, crafted, or claimed cards straight into the cached gallery in <1s without wiping the cache; eliminates false-positive `onOwnedCards` rescan storms; splits `currentScanAbort` into per-domain AbortControllers; caches closed-GW benchmarks for 6 hours; omits `config`/`so5` on page 2+ and Pro-only fields on Common pages (larger public page size 12); supports scoped `pro` / `set` refreshes (plus `Full sync (Pro + Set)` in header menu); raises safe authenticated limits (`OAuth 45/min @ 220ms`, `APIKEY 60/min @ 150ms, concurrency 3`).
-- **Stable Lineups & Visual Sync / Rebuild Indicators (`App.tsx`, `LineupsTab.tsx`):** deduplicates unchanged DOM/page lineup polls and increases `ACCOUNT_ACTIVITY_DETECTED` debounce to `15s` so lineups stop shifting silently; adds live in-tab sync banners, emerald `"Added <Player> - lineups updated"` pills, amber throttle/cooldown progress bars with a 1-click sign-in shortcut, subtle dimming during refresh/rebuild, and animated spinning `"Rebuilding..."` + confirmation notices on both Set `Rebuild` and Pro `Auto-Build` buttons.
-
-## 3.1.2-exp4 (2026-12-13)
+- **One design** for the panel and the helpers on Sorare's pages: blue is on, green good, amber attention, red stop. Larger text, full player names, buttons named for screen readers.
+- **Private card tags:** the public tag lookup is gone. Accounts are matched by Sorare user id, so a new username keeps its data.
+- **Faster:** lineups load first on the first start, new cards are added without a full rescan, and the page script does less work on Sorare.
+- **Better odds:** player spread fitted on 890 real games, and 2-game players are no longer valued too low.
+- **Essence and XP** update from open Sorare tabs and show one total per gain.
+- **Skip Locked** leaves out cards entered for the open Game Week. Cards in a live Game Week stay available for the next one.
 
 Fixed:
-- **Honest Submitted-Lineup Matching (`lineupReplacementMath.ts`):** requires genuine player overlap in Pass 1 (`>= 2` shared starters, or `>= 1` in the same contest scope and star cap) and restricts `in_sync` (`Matches Submitted`) strictly to matching starters rather than pairing `0`-overlap unsubmitted / Free Fill entries with unrelated submitted lineups.
-- **Reliable `Apply` Auto-Fill HUD (`sorareDetector.ts`, `background/index.ts`):** promotes `#jamassist-lineup-hud` (and `#jamassist-scrap-hud`) into Chrome's Top Layer (`popover="manual"` + `showPopover()`) so Sorare's Lineup Composer dialogs never hide it, re-promotes/re-attaches when modals open, checks pending HUDs across SPA route changes, and automatically injects `sorareDetector.js` + retries when a Sorare tab wasn't refreshed after reloading the extension.
-
-## 3.1.2-exp3 (2026-12-13)
-
-Added & Improved:
-- **Snowglobe Decision Advisor & Compact Post-Pick Layout (`liveCraftMath.ts`, `CraftTab.tsx`, `sorareDetector.ts`, `types.ts`):** models post-pick Snowglobe/Reshuffle EV with exact per-card equal hit odds (`11.1%` on 9 cards), overall `Upgrade Odds`, `Globe Avg` (`★` & `L10`), `Top Target`, sorted upgrade/missed board cards, 20% refund floor safety net, and clear `Use Snowglobe` / `Claim <Player>` / `Return & Get +200E` recommendations even before market floor prices load; reorganizes `CraftTab` with the Hero Verdict & Snowglobe Advisor upfront and manual clue filters collapsed during post-pick reviews.
-- **Persistent Top-Layer Craft HUD & Live Pick/Snowglobe Auto-Sync (`sorareDetector.ts`, `craftScanner.ts`, `background/index.ts`, `App.tsx`):** promotes the on-page Craft Advisor HUD via Top-Layer `popover="manual"` + `isConnected` auto-reattach & `6s` stale-flight recovery so Sorare craft modals/transitions never hide it; shrinks the HUD to a compact `296px` action-first card; adds fast `280ms` click sync, `2s` live polling while viewing `Craft`, broader Apollo `pulledCards`/`card`/`pickedCard` & DOM post-pick/Snowglobe reveal fallback, and bidirectional background pushes.
-
-## 3.1.2-exp2 (2026-12-13)
-
-Added & Improved:
-- **Suggested Lineup Replacement Advisor (`lineupReplacementMath.ts`, `GameweekSuggestorPanel.tsx`, `SuggestedPortfolioCard.tsx`, `LineupsTab.tsx`):** compares every suggested Gameweek Plan lineup (both Solid cards and Free XP Fills drawer entries) 1-to-1 against synced upcoming submitted lineups; surfaces a top alert banner when >= 1 submitted lineup needs attention, per-card urgent/upgrade replacement callouts with `Out -> In` player swaps and plain-English reasons (`OUT` / `GTD` / `0G` / `SEALED` / `SOLD` alerts, `+pts` upgrades, teammate-OUT usage boosts, multi-game schedules, higher EV contest switches), `Matches Submitted` / `New Entry` status pills, and drawer alert counters.
-- **Instant XP Reserve Detection & Live Animated Sync (`sorareDomParser.ts`, `sorareDetector.ts`, `accountStateScanner.ts`, `background/index.ts`, `App.tsx`, `LineupsTab.tsx`, `EnergyBoostAdvisorCard.tsx`):** detects Pro XP / Energy directly from Sorare's sidebar Essence-sibling buttons and modal/Apollo cache entities (`extractEnergyVal` across nested `CurrentUser` & cache refs, rejecting compact-K clobbers), triggers immediate + follow-up background syncs on XP changes and level-up toasts, clears stale manual overrides automatically when live XP updates, renders a clickable live rolling XP counter (`+N` delta chip) in the Pro header bar, and fixes `EnergyBoostAdvisorCard` so live Sorare XP syncs reliably including dropping to `0`.
-
-## 3.1.2-exp1 (2026-12-13)
-
-Added & Improved:
-- **Exact Multi-Rarity Essence Sync & Animated Gain Feedback (`accountStateScanner.ts`, `sorareDomParser.ts`, `sorareDetector.ts`, `EssenceTubeBar.tsx`, `index.css`, `App.tsx`):** reads exact `CardShardsChest.cardShardsCount` across all 5 rarities (Set/Common, Limited, Rare, Super Rare, Unique) directly from Sorare's live Apollo cache, parses compact K displays (`1.1K` / `1.15K`) without clobbering exact balances, triggers immediate + follow-up `+950ms` Apollo syncs when Sorare's Essence counter animates, smoothly rolls the header Essence counter over `650ms` in sync with the liquid glass tube sweep, and displays floating `+E` gain chips & inactive-rarity `+N` pill badges across every rarity (and no false animations when switching tabs).
-- **Instant Purchase & Collect Progress Auto-Refresh (`cache.ts`, `background/index.ts`, `sorareDetector.ts`, `App.tsx`):** detects new owned NBA card slugs/counts in Apollo, purchase/reward-claim confirmation toasts/dialogs, and case-insensitive `Collect` modal quest increments; selectively invalidates stale user collection/gallery cache (`invalidateCacheMatching`) and automatically refreshes Collections/Quests & Gallery with a subtle `"New card synced"` / `"Collect synced"` status pill.
-- **Advent Calendar Cooldown Completion (`accountStateScanner.ts`, `sorareDomParser.ts`, `dailyChecklistMath.ts`):** treats future cooldown timestamps (`nextClaimAt`, `cooldownEndsAt`, `resetsAt`, `remainingSeconds`), `canClaim === false`, and visible DOM Advent countdowns / `"Come back tomorrow"` states as completed for today (showing `"Door opened today · Next in ..."` and preserving completion across navigation within the same 07:00 UTC day).
+- Daily pickers that need stats started empty; started games and locked Game Weeks now drop out by the clock, and days without games say so.
+- Injured, inactive and age-ineligible players ranked as top deals.
+- XP boost math (+1% per level up to level 10) and wrong cooldown timers.
+- The on-page lineup helper could be hidden behind Sorare's lineup window.
+- "Matches Submitted" could appear on a lineup that was not submitted.
+- If the NBA injury report cannot be loaded, the panel says so instead of showing 0 injuries.
 
 ## 3.1.1 (2026-12-13)
 

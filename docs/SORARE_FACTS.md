@@ -90,6 +90,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 | Fact | Value | Status |
 |---|---|---|
 | Same card, two lineups, same GW | **Not allowed** (maybe in rare special events) | USER |
+| Same card in a live Game Week and in the next open one | **Allowed** | USER (2026-12-23) |
 | Two cards of the same player in one lineup | **Not allowed** | USER |
 | Two different cards of the same player in separate lineups (same GW) | **Allowed** | USER |
 | Classic board note | "One of the card was listed on the marketplace" warning on a submitted lineup | LIVE (Top Lineups screenshot) |

@@ -622,10 +622,8 @@ export function LineupsTab({
 
   const submittedCardsCount = useMemo(() => {
     if (!gallery) return 0;
-    return gallery.cards.filter(
-      (c) => c.openedLineupIds && c.openedLineupIds.length > 0,
-    ).length;
-  }, [gallery]);
+    return resolveSyncedLineupCardSlugs(openLineups, gallery.cards).length;
+  }, [gallery, openLineups]);
 
   const benchmarkSeasonScope: "in_season" | "classic" =
     seasonRule === "any_season" ? "classic" : "in_season";
@@ -956,12 +954,14 @@ export function LineupsTab({
     usageBoostPctByTeam,
   ]);
 
-  // Skip Locked also covers lineups synced from sorare.com pages (names only, no card ids).
+  // Skip Locked leaves out cards already entered for the open Game Week, also from page readings (names
+  // only). Cards in a live Game Week stay available: Sorare lets them play in the next one.
+  // The builders get this list instead of `excludeSubmittedCards`, which would also leave out live cards.
   const effectiveExcludedCardSlugs = useMemo(() => {
     if (!gallery || !excludeSubmittedCards) return excludedCardSlugs;
-    const synced = resolveSyncedLineupCardSlugs(gallery.currentLineups ?? [], gallery.cards);
+    const synced = resolveSyncedLineupCardSlugs(openLineups, gallery.cards);
     return Array.from(new Set([...excludedCardSlugs, ...synced]));
-  }, [excludeSubmittedCards, excludedCardSlugs, gallery]);
+  }, [excludeSubmittedCards, excludedCardSlugs, gallery, openLineups]);
 
   // Lineup strategy: max projection, safe floor (p10) or high ceiling (p90), optimized directly in DFS.
   const [lineupStrategy, setLineupStrategy] = useState<"proj" | "floor" | "ceiling">("proj");
@@ -988,7 +988,6 @@ export function LineupsTab({
       minInSeasonCards,
       disjointAcrossLineups: disjointLineups,
       ageFilter,
-      excludeSubmittedCards,
       excludedCardSlugs: effectiveExcludedCardSlugs,
       lockedCardSlugs,
       maxLineups: entryLimit,
@@ -1007,7 +1006,6 @@ export function LineupsTab({
     excludeQuestionable,
     effectiveExcludedCardSlugs,
     entryLimit,
-    excludeSubmittedCards,
     format,
     gallery,
     lineupStrategy,
@@ -1071,7 +1069,6 @@ export function LineupsTab({
         minInSeasonCards,
         disjointAcrossLineups: false,
         ageFilter,
-        excludeSubmittedCards,
         excludedCardSlugs: effectiveExcludedCardSlugs,
         captainBonusPct: 0,
         benchmarks: gallery.leaderboardBenchmarks,
@@ -1089,7 +1086,6 @@ export function LineupsTab({
     effectiveMarketListings,
     excludeOut,
     excludeQuestionable,
-    excludeSubmittedCards,
     focusOpen,
     format,
     gallery,
@@ -1157,7 +1153,6 @@ export function LineupsTab({
       usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable,
-      excludeSubmittedCards,
       excludedCardSlugs: effectiveExcludedCardSlugs,
       ageFilter,
       captainBonusPct: 0,
@@ -1177,7 +1172,6 @@ export function LineupsTab({
     effectiveRarityFilter,
     excludeOut,
     excludeQuestionable,
-    excludeSubmittedCards,
     gallery,
     includeArenaInPlan,
     proSubTab,
@@ -4175,7 +4169,7 @@ export function LineupsTab({
                     ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                     : "border-white/8 bg-inset text-slate-400"
                 }`}
-                title="Exclude cards already locked inside open Sorare Pro lineups"
+                title="Leave out cards you already entered for the open Game Week"
               >
                 <Lock className="h-2.5 w-2.5" />
                 Skip Locked ({submittedCardsCount})
