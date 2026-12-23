@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { CraftPoolPlayer, NbaGameplayTier } from "../shared/types";
+import type { CraftDrawOdds, CraftPoolPlayer, LiveCraftSnapshot, NbaGameplayTier } from "../shared/types";
 import { simulateClues, type ClueCandidate } from "./craftClueMath";
 import { buildPriceEstimator, cardTierOdds, craftValueCents, pickPlayersToPrice, playerPullShares } from "./craftOdds";
-import { computeEffectiveTierDistribution } from "./liveCraftMath";
+import { computeEffectiveTierDistribution, evaluateLiveCraftBoard } from "./liveCraftMath";
+import { DEFAULT_CRAFT_CLUES, evaluateCraftPool } from "./craftAdvisorMath";
 import { NBA_GAMEPLAY_TIER_META, NBA_GAMEPLAY_TIERS } from "../shared/constants";
 
 const DIVISIONS = ["ATLANTIC", "CENTRAL", "SOUTHEAST", "NORTHWEST", "PACIFIC", "SOUTHWEST"];
@@ -53,6 +54,38 @@ describe("craftOdds", () => {
     const picks = pickPlayersToPrice(unpriced, ["GOAT-5", "GOAT-6"]);
     expect(new Set(picks.map((s) => s.split("-")[0])).size).toBe(9);
     expect(picks).toHaveLength(10);
+  });
+});
+
+describe("live odds table", () => {
+  // Today the live table equals the built-in one, so only a different table shows that every step uses it.
+  const onlyGoat = { tierOddsPct: { GOAT: 100 } };
+  const drawOdds: CraftDrawOdds = { standard: onlyGoat, full_roster: onlyGoat, full_key: onlyGoat, special_star: onlyGoat };
+  const snapshot = (odds: CraftDrawOdds | null): LiveCraftSnapshot => ({
+    rarity: "limited",
+    pageUrl: "",
+    userSlug: null,
+    essenceBalance: 300,
+    activePull: null,
+    clueBalances: [{ clueType: "DIVISION", currencyKey: "LIMITED_DIVISION_CRAFT_CLUE", rarity: "limited", amount: 50, cap: 50 }],
+    promoEvent: null,
+    drawOdds: odds,
+    scannedAt: 0,
+  });
+
+  it("changes the pool list, the craft value, the board and the clue advice", () => {
+    const goats = (odds: CraftDrawOdds | null) =>
+      evaluateCraftPool(pool, DEFAULT_CRAFT_CLUES, undefined, odds);
+    expect(goats(drawOdds).expectedValueCents).toBe(pool.find((p) => p.gameplayTier === "GOAT")!.floorCents);
+    expect(goats(null).expectedValueCents!).toBeLessThan(goats(drawOdds).expectedValueCents! / 2);
+    expect(craftValueCents(pool, 0.2, undefined, drawOdds)!).toBeGreaterThan(craftValueCents(pool, 0.2)! * 2);
+
+    const live = evaluateLiveCraftBoard(pool, snapshot(drawOdds));
+    const builtIn = evaluateLiveCraftBoard(pool, snapshot(null));
+    expect(live.boardGoatPct).toBeCloseTo(100, 1);
+    expect(builtIn.boardGoatPct).toBeLessThan(10);
+    expect(live.cluePlan!.fourStarPlusNowPct).toBe(100);
+    expect(builtIn.cluePlan!.fourStarPlusNowPct).toBeLessThan(20);
   });
 });
 

@@ -1218,7 +1218,14 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
 
   // 5. Odds per star tier, in the cache after "Draw and odds" was opened once.
   let drawOdds: CraftDrawOdds | null = null;
+  // Football and MLB chests use the same rarities: skip every chest the user's cache lists under another sport.
+  const otherSportRefs = Object.entries(me ?? {})
+    .filter(([k]) => /football|baseball|mlb|soccer/i.test(k) && !/nba/i.test(k))
+    .map(([, val]) => JSON.stringify(val) ?? "")
+    .join(" ");
   for (const [k, entity] of Object.entries(ex)) {
+    const sport = str(entity?.sport).toUpperCase();
+    if ((sport && sport !== "NBA") || otherSportRefs.includes(JSON.stringify(k))) continue;
     if (!k.startsWith("CardShardsChest:") || normRarity(str(entity?.rarity)) !== targetRarity || !Array.isArray(entity.thresholds)) continue;
     const table: Partial<CraftDrawOdds> = {};
     for (const raw of entity.thresholds as unknown[]) {

@@ -209,13 +209,13 @@ describe("readLiveCraftStateFromPage", () => {
         ],
       },
     ];
-    const read = (list: unknown[]) => {
+    const read = (list: unknown[], me: Record<string, unknown> = {}, sport: string | undefined = "NBA") => {
       vi.stubGlobal("window", {
         __APOLLO_CLIENT__: {
           cache: {
             extract: () => ({
-              "CurrentUser:me": { slug: "pjampjam" },
-              "CardShardsChest:lim": { __typename: "CardShardsChest", sport: "NBA", rarity: "limited", amount: 1, thresholds: list },
+              "CurrentUser:me": { slug: "pjampjam", ...me },
+              "CardShardsChest:lim": { __typename: "CardShardsChest", ...(sport ? { sport } : {}), rarity: "limited", amount: 1, thresholds: list },
             }),
           },
         },
@@ -232,6 +232,11 @@ describe("readLiveCraftStateFromPage", () => {
     expect(Object.values(table?.special_star.tierOddsPct ?? {}).sort((a, b) => a - b)).toEqual([10, 90]);
     expect(read(thresholds.slice(0, 3))).toBeNull();
     expect(read(thresholds.map((t) => ({ name: t.name })))).toBeNull();
+    // Another sport's chest has the same rarity: by its own field, or by where the user's cache lists it.
+    expect(read(thresholds, {}, "FOOTBALL")).toBeNull();
+    const listedUnder = (s: string) => ({ [`cardShardsChests({"sport":"${s}"})`]: [{ __ref: "CardShardsChest:lim" }] });
+    expect(read(thresholds, listedUnder("FOOTBALL"), "")).toBeNull();
+    expect(read(thresholds, listedUnder("NBA"), "")).not.toBeNull();
   });
 
   it("returns error cleanly when Apollo client is absent", () => {

@@ -22,8 +22,6 @@ import { singleGameCv } from "./modelTuning";
 export const SET_SOLO_STEP_TARGETS: readonly number[] = [150, 180, 210, 230, 260, 290];
 /** Live: a Solo step allows up to 4 lineups (CareerStep.maxLineupsCount), 5 cards each. */
 export const SET_SOLO_MAX_TEAMS = 4;
-/** Live Squad checkpoint per-manager benchmarks (Squad targets 450/580/650/730/800 divided across best 3 managers). */
-export const SET_SQUAD_CONTRIBUTION_TARGETS = [150, 195, 220, 245, 270] as const;
 
 export type SetEditionTier = "standard" | "shiny" | "holo" | "legendary";
 
@@ -171,7 +169,6 @@ export interface SetSquadTeam {
   p10Floor: number;
   p90Ceiling: number;
   avgBoostPct: number;
-  contributionOdds: SetTeamStepOdds[];
   capSlackNote?: string | null;
 }
 
@@ -346,10 +343,6 @@ function toSquadTeam(lineup: SuggestedLineup): SetSquadTeam {
     p10Floor: Math.max(0, Math.round((projectedTotal - 1.2816 * sd) * 10) / 10),
     p90Ceiling: Math.round((projectedTotal + 1.2816 * sd) * 10) / 10,
     avgBoostPct: boosts.length ? Math.round((boosts.reduce((a, b) => a + b, 0) / boosts.length) * 10) / 10 : 0,
-    contributionOdds: SET_SQUAD_CONTRIBUTION_TARGETS.map((target) => ({
-      target,
-      hitPct: Math.round(probabilityAtLeast(projectedTotal, sd, target)),
-    })),
     capSlackNote: buildCapSlackNote(lineup),
   };
 }
