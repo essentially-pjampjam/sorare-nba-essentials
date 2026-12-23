@@ -4107,7 +4107,7 @@ import type {
 
   /** The helpers sit in the bottom corner that the dock does not use, so neither covers the other. */
   function helperSideCss(): string {
-    return /right$/.test(autoOpenFlags.launcherPosition) ? "left: 18px;" : "right: 18px;";
+    return /right$/.test(autoOpenFlags.launcherPosition) ? `left: ${computeLeftSidebarOffset()}px;` : "right: 18px;";
   }
 
   function promoteHostToTopLayer(host: HTMLElement): void {

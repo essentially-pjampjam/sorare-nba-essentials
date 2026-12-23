@@ -661,8 +661,8 @@ export function BargainsTab({
               }`}
               title="Direct Sorare Primary Instant Buys - counts as 1st-Owner for Quests (+20 Collection pts)"
             >
-              <Tag className="h-3 w-3 shrink-0" />
-              <span className="truncate">1ST Instant</span>
+              <Tag className="hidden h-3 w-3 shrink-0 min-[440px]:block" />
+              <span>1ST Instant</span>
             </button>
             <button
               type="button"
@@ -679,8 +679,8 @@ export function BargainsTab({
               }`}
               title="Live NBA auctions ending within 1 hour (filters out unrealistic early 0-bid starting prices)"
             >
-              <Gavel className="h-3 w-3 shrink-0" />
-              <span className="truncate">1ST Auctions (&lt;1h)</span>
+              <Gavel className="hidden h-3 w-3 shrink-0 min-[440px]:block" />
+              <span>1ST Auctions</span>
             </button>
             <button
               type="button"
@@ -697,8 +697,8 @@ export function BargainsTab({
               }`}
               title="Cheapest $/L10 market deals (includes secondary & primary Instant Buys)"
             >
-              <TrendingDown className="h-3 w-3 shrink-0" />
-              <span className="truncate">Value $/L10</span>
+              <TrendingDown className="hidden h-3 w-3 shrink-0 min-[440px]:block" />
+              <span>Value $/L10</span>
             </button>
           </div>
           <button

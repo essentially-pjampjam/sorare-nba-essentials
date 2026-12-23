@@ -24,7 +24,7 @@ const RELEASE_HIGHLIGHTS: Array<{
     title: "v3.1.2-exp11: Cleaner, calmer look in the panel and on Sorare",
     items: [
       "Anything you switch on is now blue everywhere. Green, amber and red only mean good, attention and stop.",
-      "Larger text and buttons, and your theme now colors every card.",
+      "Larger text and buttons, full player names, and your theme now colors every card.",
       "The dock, dailies, lineup helper, scrap helper and live craft share one look and always fit the window.",
       "The dock stays minimized when you open another page, and Escape closes the dailies and menus.",
       "Essence shows -- until it was read from Sorare, instead of 0.",

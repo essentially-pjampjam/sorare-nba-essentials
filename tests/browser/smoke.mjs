@@ -36,7 +36,7 @@ if (!existsSync(join(ROOT, "dist/manifest.json"))) {
   process.exit(2);
 }
 // Only the pictures of this width, so two widths can run at the same time.
-if (existsSync(OUT)) for (const f of readdirSync(OUT)) if (f.endsWith(".png")) rmSync(join(OUT, f));
+if (existsSync(OUT)) for (const f of readdirSync(OUT)) if (f.endsWith(".png") && (!process.argv.includes("--overlay") || f.startsWith("80-"))) rmSync(join(OUT, f));
 mkdirSync(OUT, { recursive: true });
 const profile = mkdtempSync(join(tmpdir(), "sorare-ext-test-"));
 // Chrome only lets a test load an extension over a private pipe, so there is no open debugging port.
@@ -284,6 +284,38 @@ try {
         await shot(panel, `${String(n++).padStart(2, "0")}-${name.replace(/[^a-z0-9]+/gi, "-")}`);
       }
     }
+  }
+
+  // The screens that stay empty until something is scanned, and the builder behind a switch.
+  const press = (text) => click(`[...document.querySelectorAll('main button')].find(e => e.checkVisibility() && !e.disabled && new RegExp(${JSON.stringify(text)}).test(e.textContent))`);
+  const settled = async () => {
+    for (let i = 0, calm = 0; i < 260 && calm < 4; i += 1) {
+      calm = (await run(panel, "return !!document.querySelector('progress')")) ? 0 : calm + 1;
+      await sleep(500);
+    }
+  };
+  await click(`document.querySelector('button[data-rarity="limited"]')`);
+  for (const [name, tab, button] of [
+    ["builder", "lineups", "^Custom Builder"],
+    ["collections", "collections", "^Scan Limited"],
+    ["craft", "craft", "^Load Live"],
+    ["deals", "bargains", "^Scan Live"],
+  ]) {
+    await click(`document.getElementById('tab-${tab}')`);
+    if (tab === "lineups") await click("[...document.querySelectorAll('main [role=tab]')].find(e => e.textContent.trim() === 'Suggested')");
+    if (!(await press(button))) note(name, `no button ${button}`);
+    const began = Date.now();
+    await settled();
+    if (name !== "builder") timings[`${name}Sec`] = Math.round((Date.now() - began) / 1000);
+    if (await run(panel, "return !!document.querySelector('main progress')")) note(name, "still loading after more than two minutes");
+    await run(panel, "document.querySelectorAll('main details:not([open])').forEach(d => { if (d.checkVisibility()) d.open = true }); await new Promise(r => setTimeout(r, 300))");
+    await check(`${name} loaded`);
+    const height = await run(panel, "return document.documentElement.scrollHeight");
+    for (let y = 0, part = 1; y < height && part <= 4; y += 720, part += 1) {
+      await run(panel, `scrollTo(0, ${y}); await new Promise(r => setTimeout(r, 120))`);
+      await shot(panel, `60-${name}-${part}`);
+    }
+    await run(panel, "scrollTo(0, 0)");
   }
 
   // Another theme must reach every surface, not only the page background.

@@ -111,10 +111,9 @@ export function PlayerCardRow({
 
           {/* 2-Line Typography */}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate font-semibold text-slate-100" title={playerName}>
-                {playerName}
-              </span>
+            {/* The full name comes first; badges move to the next line when there is no room. */}
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span className="min-w-0 font-semibold text-slate-100 [overflow-wrap:anywhere]">{playerName}</span>
               {statusBadge}
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] tabular-nums text-slate-400">

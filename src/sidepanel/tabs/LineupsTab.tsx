@@ -4317,7 +4317,12 @@ export function LineupsTab({
           ) : (
             <>
               Not enough eligible cards ({built.evaluatedPool.length} available) to
-              form a 5-card lineup under current filters. Try switching to{" "}
+              form a 5-card lineup under current filters. Try{" "}
+              {seasonRule !== "any_season" && (
+                <>
+                  <strong>Any Season</strong>,{" "}
+                </>
+              )}
               <strong>All Rarities</strong> or <strong>Uncapped</strong>.
             </>
           )}

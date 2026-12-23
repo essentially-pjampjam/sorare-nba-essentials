@@ -4327,7 +4327,7 @@ export function analyzeFocusStrength(
 
   const summary = best
     ? `${grade}: best lineup ${bestOwnedScore.toFixed(1)} pts vs ~${Math.round(cutScore)} cut (${Math.round(scoreRatioToCut * 100)}%).`
-    : `${grade}: no legal 5-card lineup for ${format} yet.`;
+    : `${grade}: no legal 5-card lineup from your cards yet.`;
 
   return {
     format,

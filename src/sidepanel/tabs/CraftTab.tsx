@@ -1399,7 +1399,7 @@ export function CraftTab({
                 nationalityScope: e.target.value as CraftClueFilter["nationalityScope"],
               }))
             }
-            className="col-span-4 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
+            className="col-span-6 min-[400px]:col-span-4 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
           >
             <option value="ALL">All Nations</option>
             <option value="USA">USA Only</option>
@@ -1415,7 +1415,7 @@ export function CraftTab({
                 minStars: e.target.value ? Number(e.target.value) : null,
               }))
             }
-            className="col-span-4 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
+            className="col-span-6 min-[400px]:col-span-4 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 focus:border-sky-400"
           >
             <option value="">Any Stars</option>
             <option value="2.5">2.5★+</option>
@@ -1427,7 +1427,7 @@ export function CraftTab({
           <input
             type="number"
             min={0}
-            placeholder="Min L10"
+            placeholder="L10+"
             aria-label="Minimum L10 average score"
             value={clues.minL10 || ""}
             onChange={(e) =>
@@ -1436,7 +1436,7 @@ export function CraftTab({
                 minL10: Math.max(0, Number(e.target.value) || 0),
               }))
             }
-            className="col-span-2 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 placeholder-slate-400 focus:border-sky-400"
+            className="col-span-6 min-[400px]:col-span-2 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 placeholder-slate-400 focus:border-sky-400"
             title="Minimum L10 average score"
           />
 
@@ -1444,7 +1444,7 @@ export function CraftTab({
             type="number"
             min={18}
             max={45}
-            placeholder="Max Age"
+            placeholder="Age"
             aria-label="Maximum player age"
             value={clues.ageMax ?? ""}
             onChange={(e) =>
@@ -1453,7 +1453,7 @@ export function CraftTab({
                 ageMax: e.target.value ? Number(e.target.value) : null,
               }))
             }
-            className="col-span-2 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 placeholder-slate-400 focus:border-sky-400"
+            className="col-span-6 min-[400px]:col-span-2 rounded-lg border border-white/8 bg-inset px-1.5 py-1 text-slate-200 placeholder-slate-400 focus:border-sky-400"
             title="Maximum player age"
           />
         </div>
@@ -1647,8 +1647,11 @@ export function CraftTab({
                   {formatMoney(shuffleEval.avgBoardFloorCents, currency)}
                 </strong>{" "}
                 • Max {formatMoney(shuffleEval.maxBoardFloorCents, currency)} •{" "}
-                {shuffleEval.betterCardChancePct}% chance to beat kept card after{" "}
-                {formatMoney(shuffleEval.shuffleCostCents, currency)} E cost.
+                {shuffleEval.betterCardChancePct}% chance to beat the kept card
+                {shuffleEval.shuffleCostCents > 0
+                  ? `, after ${formatMoney(shuffleEval.shuffleCostCents, currency)} of Essence`
+                  : ""}
+                .
               </div>
             </div>
           </div>
@@ -1721,9 +1724,9 @@ export function CraftTab({
                       <button
                         type="button"
                         onClick={() => void openInActiveTab(c.player.marketUrl)}
-                        className="inline-flex min-w-0 items-center gap-0.5 truncate font-medium text-slate-100 hover:text-amber-300 hover:underline"
+                        className="inline-flex min-w-0 items-center gap-0.5 text-left font-medium text-slate-100 hover:text-amber-300 hover:underline"
                       >
-                        <span className="truncate">{c.player.playerName}</span>
+                        <span>{c.player.playerName}</span>
                         <ExternalLink className="h-2.5 w-2.5 shrink-0 text-slate-400" />
                       </button>
                     </div>

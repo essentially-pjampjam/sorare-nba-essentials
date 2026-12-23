@@ -1081,7 +1081,7 @@ describe("Feature 13: Side Panel & Dashboard UI / Green-to-Blue Outlined Button 
       ),
     );
     expect(html).toContain("Giannis Antetokounmpo-Alexander-Walker III");
-    expect(html).toContain("truncate");
+    expect(html).toContain("[overflow-wrap:anywhere]");
     expect(html).toContain("min-w-0");
   });
 });

@@ -134,12 +134,12 @@
   margin-right: auto;
 }
 
-/* Barely-see-through frosted glass top frame & native dialogs */
+/* Top frame and dialogs: practically solid, so text scrolling behind never mixes with the tabs. */
 .glass-chrome {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--jam-chrome-top) 84%, transparent) 0%,
-    color-mix(in srgb, var(--jam-chrome-bot) 88%, transparent) 100%
+    color-mix(in srgb, var(--jam-chrome-top) 97%, transparent) 0%,
+    color-mix(in srgb, var(--jam-chrome-bot) 98%, transparent) 100%
   );
   backdrop-filter: blur(14px) saturate(145%);
   -webkit-backdrop-filter: blur(14px) saturate(145%);

@@ -1775,7 +1775,7 @@ export function App() {
                 settings.sorareApiKey
                   ? `Fast Mode: your Sorare API key is active (${API_KEY_SPEEDUP}x more requests, each much bigger). Click for Settings.`
                   : settings.cloudSyncUsername
-                    ? `Signed in with Sorare: ${SIGN_IN_SPEEDUP}x more requests than without. An API key is a little faster still. Click for Settings.`
+                    ? `Signed in with Sorare: ${SIGN_IN_SPEEDUP}x more requests than without. Click for Settings.`
                     : `Slowest mode. Sign in with Sorare for ${SIGN_IN_SPEEDUP}x more requests, or add an API key for ${API_KEY_SPEEDUP}x.`
               }
               aria-label={
@@ -2279,7 +2279,7 @@ export function App() {
                 </button>
               )}
               {scanResult && activeTab === "collections" && (
-                <span className="text-[11px] text-slate-400">
+                <span className="hidden text-[11px] text-slate-400 min-[400px]:inline">
                   {formatRelativeAge(scanResult.fetchedAt)}
                 </span>
               )}

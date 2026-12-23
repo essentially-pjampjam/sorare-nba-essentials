@@ -22,8 +22,11 @@ Fixed:
 - Speed claims said 3x, 4x and 60x in different places. They now come from the real request limits (sign in 4x, API key 5x).
 - The footer said "local-only storage", which is not true when Cloud Sync is on.
 - Unpriced card groups no longer show $0.00.
+- Text scrolling behind the header no longer shines through the tabs.
+- Player names and team names are shown in full (they were cut to "De'A..."), and the team table fits the panel.
+- "No legal lineup" messages name the filter to change and no longer show an internal name.
 
-Tests: `npm run test:browser` now checks every overlay on a stand-in page, the menu, a second theme, and text below 11px (`-- --overlay` runs only the overlays).
+Tests: `npm run test:browser` now checks every overlay on a stand-in page, the menu, a second theme, loaded Collections, Craft, Deals and Custom Builder, and text below 11px (`-- --overlay` runs only the overlays).
 
 ## 3.1.2-exp10 (2026-12-23)
 

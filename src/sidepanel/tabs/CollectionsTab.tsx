@@ -1083,12 +1083,10 @@ export function CollectionsTab({
               {ESSENCE_EARNING_SOURCES.map((src) => (
                 <div
                   key={src.id}
-                  className="flex items-baseline justify-between gap-2 rounded-lg border border-white/6 bg-card px-2 py-1 text-[11px]"
+                  className="rounded-lg border border-white/6 bg-card px-2 py-1 text-[11px]"
                 >
-                  <span className="font-medium text-slate-200">
-                    {src.label}
-                  </span>
-                  <span className="truncate text-slate-400">{src.detail}</span>
+                  <div className="font-medium text-slate-200">{src.label}</div>
+                  <div className="text-slate-400">{src.detail}</div>
                 </div>
               ))}
             </div>
@@ -1136,7 +1134,7 @@ export function CollectionsTab({
             {" "}(finishing 100% of a team unlocks the <strong className="text-amber-300">+2,000E Full Collection</strong> Quest above).
           </div>
 
-          {/* Search, Season Switcher (Active 26-27 <-> All Years), and Quick Filters */}
+          {/* Search, season switch and quick filters */}
           <div className="flex flex-wrap items-center gap-1.5">
             <input
               type="text"
@@ -1149,14 +1147,15 @@ export function CollectionsTab({
             <button
               type="button"
               onClick={onToggleInSeasonOnly}
+              aria-pressed={inSeasonOnly}
               className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
-                !inSeasonOnly
+                inSeasonOnly
                   ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                  : "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                  : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
-              title={`Toggle between Active ${activeSeasonLabel()} sets only and All Seasons (to hunt cheapest any-year options)`}
+              title={`On: only ${activeSeasonLabel()} teams. Off: all seasons, to find the cheapest cards of any year.`}
             >
-              {inSeasonOnly ? "Active 26-27" : "All Years"}
+              This season
             </button>
             <button
               type="button"
@@ -1280,7 +1279,7 @@ export function CollectionsTab({
 
             {teamQuickPicks.length === 0 ? (
               <p className="mt-1.5 text-[11px] text-slate-400">
-                Switch between <strong>Active 26-27</strong> and <strong>All Years</strong> above, then click{" "}
+                Turn <strong>This season</strong> off above to include all years, then click{" "}
                 <strong>Top {Math.max(1, closestUnpricedSlugs.length)}</strong> or <strong>Load All</strong> to hunt the cheapest team cards &amp; Bonus % jumps.
               </p>
             ) : (
@@ -1477,8 +1476,9 @@ export function CollectionsTab({
                             ) : (
                               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                             )}
-                            <span className="max-w-[145px] truncate text-xs font-medium text-slate-100">
-                              {collection.name}
+                            <span className="text-xs font-medium text-slate-100">
+                              {/* Rarity and season already stand on the tab and in the tag below. */}
+                              {collection.name.replace(/ (?:Limited|Rare|Super Rare|Unique) \d{4}-\d{2}$/, "")}
                             </span>
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1 pl-5 text-[11px] text-slate-400">
@@ -1525,7 +1525,7 @@ export function CollectionsTab({
                           {target.cardsNeeded}
                         </div>
                         <div
-                          className={`text-[11px] ${
+                          className={`whitespace-nowrap text-[11px] ${
                             target.kind === "custom_essence"
                               ? "text-amber-300"
                               : target.kind === "bonus"
