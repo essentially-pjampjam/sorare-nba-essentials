@@ -185,7 +185,7 @@ export function DuplicateAdvisorSection({
           {pool === "common" ? "Extra Set copies to scrap" : "Extra copies to sell"}
         </span>
         <span className="text-[11px] text-slate-400">
-          {flagged} to {pool === "pro" ? "sell" : "scrap"} • {held} hold
+          {scrapPlan ? scrapPlan.totalCards : flagged} to {pool === "pro" ? "sell" : "scrap"} • {held} hold
           {pool === "pro" && sellValue > 0
             ? ` • ~${formatMoney(sellValue, currency)} at floor`
             : ""}

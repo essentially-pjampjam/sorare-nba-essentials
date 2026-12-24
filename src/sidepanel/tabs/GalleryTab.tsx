@@ -628,87 +628,90 @@ export function GalleryTab({
           </select>
         </div>
 
-        <details className="cascade-section text-[11px]">
-          <summary className="flex min-h-6 cursor-pointer items-center justify-between gap-2 text-slate-300">
-            <span className="inline-flex items-center gap-1 font-medium">
-              <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-400" />
-              Filters{activeFilterCount > 0 && <span className="text-sky-300"> ({activeFilterCount} on)</span>}
-            </span>
-            <span className="text-slate-400">
-              Showing {filteredAndSorted.length} of {sourceCards.length}
-            </span>
-          </summary>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {(
-              [
-                ["hot", `In form (${formCounts.hot})`],
-                ["cold", `Out of form (${formCounts.cold})`],
-                ["proj", `Predicted above average (${formCounts.proj})`],
-                ["shift", `Stars may change (${formCounts.shift})`],
-                ...(poolMode === "pro" ? [["seal", `Good to seal (${formCounts.seal})`]] : []),
-              ] as Array<[typeof formFilter, string]>
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setFormFilter((v) => (v === id ? "all" : id))}
-                aria-pressed={formFilter === id}
-                className={chipClass(formFilter === id)}
-              >
-                {label}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setInSeasonOnly((v) => !v)}
-              aria-pressed={inSeasonOnly}
-              className={chipClass(inSeasonOnly)}
-            >
-              {SEASON_SHORT} only
-            </button>
-            <button
-              type="button"
-              onClick={() => setFirstOwnerOnly((v) => !v)}
-              aria-pressed={firstOwnerOnly}
-              className={chipClass(firstOwnerOnly)}
-            >
-              First-owner only
-            </button>
-            <button
-              type="button"
-              onClick={() => setUnlockedOnly((v) => !v)}
-              aria-pressed={unlockedOnly}
-              className={chipClass(unlockedOnly)}
-            >
-              Not in a lineup
-            </button>
-            {poolMode === "pro" &&
-              CARD_TAG_VALUES.map((t) => (
+        {/* In its own box: the Cards jump link would unfold a fold that sits directly in the section. */}
+        <div>
+          <details className="cascade-section text-[11px]">
+            <summary className="flex min-h-6 cursor-pointer items-center justify-between gap-2 text-slate-300">
+              <span className="inline-flex items-center gap-1 font-medium">
+                <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-400" />
+                Filters{activeFilterCount > 0 && <span className="text-sky-300"> ({activeFilterCount} on)</span>}
+              </span>
+              <span className="text-slate-400">
+                Showing {filteredAndSorted.length} of {sourceCards.length}
+              </span>
+            </summary>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {(
+                [
+                  ["hot", `In form (${formCounts.hot})`],
+                  ["cold", `Out of form (${formCounts.cold})`],
+                  ["proj", `Predicted above average (${formCounts.proj})`],
+                  ["shift", `Stars may change (${formCounts.shift})`],
+                  ...(poolMode === "pro" ? [["seal", `Good to seal (${formCounts.seal})`]] : []),
+                ] as Array<[typeof formFilter, string]>
+              ).map(([id, label]) => (
                 <button
-                  key={t}
+                  key={id}
                   type="button"
-                  onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
-                  aria-pressed={tagFilter === t}
-                  className={
-                    tagFilter === t ? `${FILTER_CHIP} ${CARD_TAG_META[t].activeClass}` : chipClass(false)
-                  }
+                  onClick={() => setFormFilter((v) => (v === id ? "all" : id))}
+                  aria-pressed={formFilter === id}
+                  className={chipClass(formFilter === id)}
                 >
-                  Tag: {CARD_TAG_META[t].label} ({tagCounts[t]})
+                  {label}
                 </button>
               ))}
-            {sealedCount > 0 && (
-              <label className="inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-lg border border-white/8 bg-inset px-2 py-0.5 font-medium text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={hideSealed}
-                  onChange={(e) => toggleHideSealed(e.target.checked)}
-                  className="h-3 w-3 accent-sky-400"
-                />
-                Hide sealed ({sealedCount})
-              </label>
-            )}
-          </div>
-        </details>
+              <button
+                type="button"
+                onClick={() => setInSeasonOnly((v) => !v)}
+                aria-pressed={inSeasonOnly}
+                className={chipClass(inSeasonOnly)}
+              >
+                {SEASON_SHORT} only
+              </button>
+              <button
+                type="button"
+                onClick={() => setFirstOwnerOnly((v) => !v)}
+                aria-pressed={firstOwnerOnly}
+                className={chipClass(firstOwnerOnly)}
+              >
+                First-owner only
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnlockedOnly((v) => !v)}
+                aria-pressed={unlockedOnly}
+                className={chipClass(unlockedOnly)}
+              >
+                Not in a lineup
+              </button>
+              {poolMode === "pro" &&
+                CARD_TAG_VALUES.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
+                    aria-pressed={tagFilter === t}
+                    className={
+                      tagFilter === t ? `${FILTER_CHIP} ${CARD_TAG_META[t].activeClass}` : chipClass(false)
+                    }
+                  >
+                    Tag: {CARD_TAG_META[t].label} ({tagCounts[t]})
+                  </button>
+                ))}
+              {sealedCount > 0 && (
+                <label className="inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-lg border border-white/8 bg-inset px-2 py-0.5 font-medium text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={hideSealed}
+                    onChange={(e) => toggleHideSealed(e.target.checked)}
+                    className="h-3 w-3 accent-sky-400"
+                  />
+                  Hide sealed ({sealedCount})
+                </label>
+              )}
+            </div>
+          </details>
+        </div>
       </div>
 
       {/* 2-Player Head-to-Head Compare Matrix */}

@@ -536,12 +536,14 @@ export function SettingsModal({
               </div>
             </div>
 
-            <ToggleRow
-              title="Lines on the Essence bar"
-              description="Marks 25%, 50% and 75% on the bar."
-              checked={settings.showEssenceMilestones ?? false}
-              onChange={(v) => onUpdateSettings({ showEssenceMilestones: v })}
-            />
+            <div className="text-[11px]">
+              <ToggleRow
+                title="Lines on the Essence bar"
+                description="Marks 25%, 50% and 75% on the bar."
+                checked={settings.showEssenceMilestones ?? false}
+                onChange={(v) => onUpdateSettings({ showEssenceMilestones: v })}
+              />
+            </div>
           </div>
 
           <div
