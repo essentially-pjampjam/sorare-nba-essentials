@@ -21,10 +21,12 @@ interface CloudState {
 let mock: ChromeMockHandle;
 let cloud: CloudState;
 let cloudStatus = 200;
+let cloudUnreadable = false;
 let uploads = 0;
 let sorareDown = false;
 let questCardsDown = false;
 let questCardReads = 0;
+let galleryCards: unknown[] = [];
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const send = (message: unknown) =>
@@ -38,11 +40,17 @@ beforeAll(async () => {
       const url = String(input instanceof Request ? input.url : input);
       if (url === `${WORKER_URL}/api/state`) {
         if (cloudStatus !== 200) return json({ error: "Sync server problem." }, cloudStatus);
+        if (cloudUnreadable && init?.method !== "PUT") return new Response("<html>Sign in to Wi-Fi</html>");
         if (init?.method === "PUT") {
           uploads += 1;
           cloud = { ...cloud, ...(JSON.parse(String(init.body)) as object), updatedAtIso: new Date().toISOString() };
         }
         return json(cloud);
+      }
+      if (galleryCards.length > 0 && String(init?.body).includes("GalleryAndFixtures")) {
+        const nodes = String(init?.body).includes("rarities: [common]") ? [] : galleryCards;
+        const cards = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
+        return json({ data: { user: { cards }, so5: { featuredSo5Fixtures: [] } } });
       }
       if (questCardsDown && String(init?.body).includes("UserQuestCards")) {
         questCardReads += 1;
@@ -64,10 +72,12 @@ beforeEach(() => {
   for (const key of Object.keys(mock.storageData)) delete mock.storageData[key];
   cloud = { username: "pjampjam", tags: {}, preferences: {}, savedRosters: [], proProgressHistory: [], updatedAtIso: "2026-12-24T00:00:00Z" };
   cloudStatus = 200;
+  cloudUnreadable = false;
   uploads = 0;
   sorareDown = false;
   questCardsDown = false;
   questCardReads = 0;
+  galleryCards = [];
   mock.storageData.jamassist_cloud_jwt_v1 = "jwt";
 });
 
@@ -124,6 +134,41 @@ describe("background robustness", () => {
     await send({ type: "CLOUD_SYNC_NOW" });
     expect(settings().cardTags).toEqual({ "a-2026-limited-1": "keep" });
   });
+
+  it("uploads nothing when the cloud copy could not be read", async () => {
+    mock.storageData[SETTINGS_KEY] = {
+      cloudSyncWorkerUrl: WORKER_URL,
+      cloudSyncUsername: "pjampjam",
+      cardTags: { "a-2026-limited-1": "keep" },
+    };
+    cloudUnreadable = true;
+    expect((await send({ type: "CLOUD_SYNC_NOW" })).ok).toBe(false);
+    expect(uploads).toBe(0);
+    expect(settings().cardTags).toEqual({ "a-2026-limited-1": "keep" });
+  });
+
+  it("removes tags of sold cards, but never because another manager's gallery is open", async () => {
+    const tags = { "not-in-this-gallery-2026-limited-1": "keep" };
+    galleryCards = [
+      {
+        slug: "owned-2026-limited-2",
+        rarityTyped: "limited",
+        seasonYear: 2026,
+        serialNumber: 2,
+        anyPlayer: { slug: "owned", displayName: "Owned Player" },
+        anyTeam: { slug: "team", name: "Team" },
+      },
+    ];
+    const load = (cloudSyncUsername: string) => {
+      mock.storageData[SETTINGS_KEY] = { username: "friend", cloudSyncUsername, cardTags: tags };
+      return send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "friend", forceRefresh: true });
+    };
+    const res = await load("pjampjam");
+    expect((res.data as { cards: unknown[] }).cards.length).toBeGreaterThan(0);
+    expect(settings().cardTags).toEqual(tags);
+    await load("friend");
+    expect(settings().cardTags).toEqual({});
+  }, 30_000);
 
   it("does not bring a reset lineup history back from the cloud", async () => {
     mock.storageData[SETTINGS_KEY] = { cloudSyncWorkerUrl: WORKER_URL, cloudSyncUsername: "pjampjam" };

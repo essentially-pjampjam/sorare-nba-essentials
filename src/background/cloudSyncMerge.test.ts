@@ -60,6 +60,14 @@ describe("cloud merge before upload", () => {
     expect(merged.savedRosters.map((r) => r.id)).toEqual(["theirs", "mine"]);
   });
 
+  it("stops instead of dropping tags when both sides together have too many", () => {
+    const many = (prefix: string): Record<string, CardTag> =>
+      Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${prefix}-${i}`, "keep" as const]));
+    const local = { tags: many("a"), savedRosters: [], preferences: {} };
+    expect(() => mergeCloudState(null, local, remote({ tags: many("b") }), false)).toThrow(/more than 500/);
+    expect(Object.keys(mergeCloudState(null, local, remote({ tags: many("a") }), false).tags)).toHaveLength(300);
+  });
+
   it("sees equal content in another key order as unchanged", () => {
     const mine = { tags: { a: "keep" as const, b: "sell" as const }, savedRosters: [roster("x", 1)], preferences: { theme: undefined }, proProgressHistory: [] };
     const theirs = remote({ tags: { b: "sell", a: "keep" }, savedRosters: [roster("x", 1)] });

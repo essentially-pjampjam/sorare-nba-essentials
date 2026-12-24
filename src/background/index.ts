@@ -2630,6 +2630,8 @@ async function syncOverlayLookup(
       pruneStaleTags &&
       cleanScannedUser &&
       cleanScannedUser === settings.username &&
+      // Looking at another manager must not delete the signed-in manager's tags here and in the cloud.
+      (!settings.cloudSyncUsername || settings.cloudSyncUsername === cleanScannedUser) &&
       cards.length > 0 &&
       Object.keys(activeTags).length > 0
     ) {

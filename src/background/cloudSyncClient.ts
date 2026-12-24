@@ -545,6 +545,10 @@ export async function pullCloudSyncState(
   if (!res.ok) {
     throw new Error(payload.error || `Failed to pull cloud state (${res.status}).`);
   }
+  // Without this, an unreadable answer looks like an empty cloud and the upload would replace it.
+  if (typeof payload.username !== "string" || !payload.tags || typeof payload.tags !== "object") {
+    throw new Error("The sync server sent an unreadable answer. Nothing was changed.");
+  }
 
   return {
     username: payload.username ?? "",

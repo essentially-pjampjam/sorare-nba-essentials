@@ -1,4 +1,4 @@
-import { MAX_SAVED_ROSTERS } from "../calculators/cardTagsMath";
+import { MAX_SAVED_ROSTERS, MAX_TAGS_PER_USER } from "../calculators/cardTagsMath";
 import type {
   CardTag,
   CloudSyncPreferences,
@@ -81,8 +81,15 @@ export function mergeCloudState(
     !base && isSignIn
       ? mergeThreeWay(null, remotePrefs, localPrefs)
       : mergeThreeWay((base?.preferences as Record<string, unknown> | undefined) ?? null, localPrefs, remotePrefs);
+  const tags = mergeThreeWay(base?.tags ?? null, local.tags, remote.tags);
+  // Saving would cut the list, and the next upload would delete the rest from the other PC too.
+  if (Object.keys(tags).length > MAX_TAGS_PER_USER) {
+    throw new Error(
+      `This device and the cloud have more than ${MAX_TAGS_PER_USER} card tags together. Remove some and sync again.`,
+    );
+  }
   return {
-    tags: mergeThreeWay(base?.tags ?? null, local.tags, remote.tags),
+    tags,
     savedRosters: Object.values(rosters)
       .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0))
       .slice(0, MAX_SAVED_ROSTERS),
