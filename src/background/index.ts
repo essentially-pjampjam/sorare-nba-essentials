@@ -2338,6 +2338,7 @@ async function fetchGalleryForLineups(
         fixtures,
         currentLineups: fetchedCurrentLineups,
         leaderboardBenchmarks,
+        partialOf: fetchedPartialOf,
       },
       domLineups,
       pageLineups,
@@ -2461,6 +2462,10 @@ async function fetchGalleryForLineups(
         annotateSeasonActivity(commonCards, seasonStats),
         effectiveScope === "pro" && snapPoolAt ? snapPoolAt.set : startedAt,
       ),
+      partialOf: {
+        pro: effectiveScope === "set" ? snapVal?.partialOf?.pro : fetchedPartialOf.pro,
+        common: effectiveScope === "pro" ? snapVal?.partialOf?.common : fetchedPartialOf.common,
+      },
       fixtures,
       currentLineups: withPageLineups(
         mergeCurrentLineups(currentLineups, domLineups, openGw?.fixture.slug ?? null),

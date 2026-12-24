@@ -62,6 +62,7 @@ import { PlayerCardRow } from "../components/PlayerCardRow";
 import { StarRatingBadge } from "../components/StarRatingBadge";
 import { formatMoney } from "../utils/format";
 import { JumpBar } from "../components/JumpBar";
+import { PartialCardsNote } from "../components/PartialCardsNote";
 import { DuplicateAdvisorSection } from "../components/DuplicateAdvisorSection";
 
 type GallerySortBy =
@@ -611,6 +612,7 @@ export function GalleryTab({
             )}
           </p>
         )}
+        {gallery && <PartialCardsNote gallery={gallery} pool={poolMode === "common" ? "common" : "pro"} />}
 
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <input

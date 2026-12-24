@@ -13,6 +13,7 @@ import { buildSetScrapUrl } from "../../shared/routes";
 import type { Currency, GalleryResult } from "../../shared/types";
 import { getScrapEssenceCache, startSetScrapHelper } from "../api";
 import { formatMoney } from "../utils/format";
+import { PartialCardsNote } from "./PartialCardsNote";
 
 const projection = (c: { sorareClassicProjected: number | null; l10: number | null }) =>
   c.sorareClassicProjected ?? c.l10 ?? 0;
@@ -187,6 +188,7 @@ export function DuplicateAdvisorSection({
         </span>
       </summary>
       <div className="space-y-2 border-t border-white/8 bg-inset p-3 text-[11px]">
+        {gallery && <PartialCardsNote gallery={gallery} pool={pool} />}
         <div className="flex flex-wrap items-center gap-1.5">
           {forcedPool === undefined &&
             (["pro", "common"] as const).map((p) => (

@@ -1569,6 +1569,8 @@ export class SorareClient {
     fixtures: So5FixtureSummary[];
     currentLineups: CurrentLineupEntry[];
     leaderboardBenchmarks: LeaderboardBenchmark[];
+    /** Cards owned according to Sorare, only for a side that stopped at the page limit. */
+    partialOf: { pro?: number; common?: number };
   }> {
     const scope = options?.scope ?? "all";
     const fetchPro = scope === "all" || scope === "pro";
@@ -1696,8 +1698,11 @@ export class SorareClient {
     let fetchedMetaRoot = false;
 
     const commonPageSize = useFast ? 50 : 12;
-    const maxProPages = 10;
-    const maxCommonPages = 30;
+    // A signed-in load takes every card (a manager can own 1,000+ Set cards). Without a login only
+    // about 12 requests a minute are allowed, so it stops after a few minutes and says so.
+    const maxProPages = useFast ? 60 : 10;
+    const maxCommonPages = useFast ? 120 : 30;
+    const partialOf: { pro?: number; common?: number } = {};
     let counts = options?.expectedCounts ?? null;
     let pagesDone = 0;
     /** One step per page, plus reward lines and NBA schedule at the end. Total 0 = not known yet. */
@@ -1769,7 +1774,9 @@ export class SorareClient {
           data.user.cards?.pageInfo?.hasNextPage && data.user.cards.pageInfo.endCursor,
         );
         pagesDone += 1;
-        report(`Loaded ${cards.length}${ofTotal(counts?.pro)} Pro cards`, (hasMore ? 1 : 0) + (fetchCommon ? 1 : 0));
+        const moreAllowed = hasMore && pages < maxProPages;
+        if (hasMore && !moreAllowed) partialOf.pro = Math.max(counts?.pro ?? 0, cards.length + 1);
+        report(`Loaded ${cards.length}${ofTotal(counts?.pro)} Pro cards`, (moreAllowed ? 1 : 0) + (fetchCommon ? 1 : 0));
         if (!hasMore) break;
         after = data.user.cards.pageInfo.endCursor;
       }
@@ -1810,7 +1817,9 @@ export class SorareClient {
           data.user?.cards?.pageInfo?.hasNextPage && data.user.cards.pageInfo.endCursor,
         );
         pagesDone += 1;
-        report(`Loaded ${commonCards.length}${ofTotal(counts?.common)} Set cards`, hasMore ? 1 : 0);
+        const moreAllowed = hasMore && commonPages < maxCommonPages;
+        if (hasMore && !moreAllowed) partialOf.common = Math.max(counts?.common ?? 0, commonCards.length + 1);
+        report(`Loaded ${commonCards.length}${ofTotal(counts?.common)} Set cards`, moreAllowed ? 1 : 0);
         if (!hasMore) break;
         commonAfter = data.user?.cards?.pageInfo?.endCursor ?? null;
       }
@@ -1845,6 +1854,7 @@ export class SorareClient {
       fixtures,
       currentLineups: Array.from(lineupsById.values()),
       leaderboardBenchmarks,
+      partialOf,
     };
   }
 

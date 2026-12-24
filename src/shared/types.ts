@@ -1112,6 +1112,8 @@ export interface GalleryResult {
   username: string;
   cards: GalleryCard[];
   commonCards: GalleryCard[];
+  /** Cards owned according to Sorare, only for a side that could not be loaded completely. */
+  partialOf?: { pro?: number; common?: number };
   fixtures: So5FixtureSummary[];
   currentLineups: CurrentLineupEntry[];
   leaderboardBenchmarks?: LeaderboardBenchmark[];

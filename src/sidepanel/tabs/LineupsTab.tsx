@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { LiveRulesCard, describeRuleChange, importantRuleChanges } from "../components/LiveRulesCard";
 import { benchmarksForRarity } from "../../calculators/cutoffForecastMath";
+import { PartialCardsNote } from "../components/PartialCardsNote";
 import { StatusStrip } from "../components/StatusStrip";
 import { isGameWeekLocked, selectOpenGameWeek } from "../../calculators/countdownMath";
 import { editableLineups } from "../../calculators/editableLineups";
@@ -2931,6 +2932,7 @@ export function LineupsTab({
                 </button>
               )}
             </div>
+            {gallery && <PartialCardsNote gallery={gallery} pool="common" />}
 
             {setAutoBuilt && (
               <button

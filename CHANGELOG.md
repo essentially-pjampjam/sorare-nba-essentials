@@ -24,6 +24,7 @@ Fixed:
 - **Scrap helper:** works through the whole list instead of 100 players, no longer misses copies, and says what is left with a "Try the missing ones again" button. It keeps a calm pace on purpose.
 - **Lineup helper:** no longer stops at a player Sorare does not offer. It places the others and lists who was skipped.
 - "Detected on sorare.com: @star": the name is read only from Sorare's own menu.
+- **Large collections load completely when you are signed in.** Before, everything after 1,500 Set cards or 500 Pro cards was left out without a word. Without a sign-in only the first 360 Set and 110 Pro cards load, and the Gallery now says so.
 - Essence at the top could read 600 instead of 6000.
 - Cloud Sync downloads and merges before it uploads, so two computers no longer delete each other's tags and lineups.
 - Injury alerts work with the panel closed, and the watchlist alert works again.
