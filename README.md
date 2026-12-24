@@ -5,7 +5,7 @@
 <h1 align="center">pjampjam's Sorare NBA Essentials</h1>
 
 <p align="center">
-  <strong>v3.1.3</strong> - Unofficial Chrome Side Panel &amp; Dashboard for Sorare NBA
+  <strong>v3.1.4</strong> - Unofficial Chrome Side Panel &amp; Dashboard for Sorare NBA
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Hey - welcome! I originally put this Chrome extension together for myself becaus
 
 ## Install in 1 Minute (no coding)
 
-1. Download `pjampjams-sorare-nba-essentials-v3.1.3.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
+1. Download `pjampjams-sorare-nba-essentials-v3.1.4.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
 3. Click **Load unpacked** and pick the unzipped folder.
 4. Open `sorare.com/nba`, click the extension icon, type your Sorare username and press **Scan**.
@@ -74,12 +74,14 @@ Tip: the **Set | Limited | Rare | Super Rare | Unique** bar at the top switches 
 - **Set (Common) tools** (Set button in the top bar):
   - **Solo & Squad** builders: full 5-card teams under the `16★` cap with Shiny (`+5%`), Holo (`+10%`), special edition (`+15%` / `+20%`) and Legendary (`+30%`) bonuses, stage odds, and 3-way Game Days timing (`Only today`, `Today + tomorrow`, or `This week`).
   - **Squad Activity**: who has a team in the live stage, the best 3 teams that count, and the points still needed.
-  - **Pack, Gems & Mission Advisor**: green Set Gems header pill, Set Essence glass tube meter targeting your next pack, free Daily Pack, Bronze+ progress, Live Today and special packs (found automatically on your Shop tab) and each pack's chance of a 3★+ card.
+  - **Pack advisor**: a small button next to each pack in Sorare's Shop and before you open a pack, with the odds per card slot and the best use of your gems or Essence. The panel also tracks your free Daily Pack and Bronze+ progress.
+  - **Set Collections**: your progress in the running Set, the teams closest to complete, who is missing and which pack fits best.
+  - **Play or skip today** for Solo and Squad: how many teams to enter and how many lives to keep.
 - **Portfolio Tracker, Deals Sniper, Market Credits, Gallery & Cloud Sync (`Deals`, `Gallery`, `Guides`):**
   - Scans unique instant-buy deals, `1ST` Primary Offers, and realistic auctions ending within 1 hour, plus optional 10-minute watchlist alerts (`chrome.alarms`).
   - **Primary-Only Market Credits Helper** (Deals): applies synced or manual `50%` / `100%` promo discounts across Primary Auctions & Primary Instant Buys (excluding secondary sales) for Best Resale Flip (`-5%` fee & 14d/45d resale lock aware), Best for Lineups, or Best 1ST Quests.
   - **Sealing Deal Finder** (Deals): cheapest market cards ranked by Sorare's live Sealing Points per euro, with an exact 0/1 Knapsack budget planner.
-  - **Interactive Portfolio Value, Deals & Wallet Cash Flow** (Gallery): All-Rarity ("All Pro") + per-rarity zoomable charts (`24H` to `ALL`, `1H/1D/1W/1M/1Y` dot buckets, click-and-drag region zoom, top History Brush minimap scrollbar), `Live Value` vs `Account History`, `Sync Portfolio` multi-rarity floor persistence, Liquidity & Health splits (`Tradable / Vault / In-Lineups / 0G Stagnant`, Net Cash `-5%` fee), live `USD <-> EUR` FX conversion, paginated buys/auctions/sales/P2P Deals + OAuth/API-key Wallet Cash Flow (`Deposited / Withdrawn / Cash Rewards / Fees`), and CSV export.
+  - **Portfolio** (Gallery): one total with its change, a clean chart, a profit card that adds up, your deals and wallet cash flow, and CSV export. New cards do not count as profit.
   - Gallery tracks `On Fire` / `Cold` L5-vs-L10 form trends, customizable tiered gold star displays, Star Tier Shift candidates, Vault vs. Sell comparisons, clean market/collection `✅ 1ST / ✅ OWNED` overlays (kept unobtrusive on your own Gallery/Lineups pages), and a **Vault Unseal & Reseal Profit Detector** (14-day cooldown aware).
   - **Duplicate Sell & Set Scrap Advisor**: which extra copies to sell (Pro) or scrap (Set) (you choose how many copies to keep), copies from different Sets kept apart, injured/DNP-tier star 5E scrap protection, edition-aware protection (never scrapping Shiny+, Holo, Four Suits, Eclipse, Action Shot, or Legendary copies), live calibrated Essence payouts, and an optional safe semi-auto `Auto-Select` HUD on `sorare.com` (never clicks final Scrap confirmation).
   - **Opt-In Cloud Sync & Sign in with Sorare**: 1-click OAuth2 sign-in via the top-left header button to sync Pro card tags (`Keep` / `Sell` / `Core` / `Trade`), UI preferences, saved rosters, and Pro GW history across devices (personal API keys never leave your machine).

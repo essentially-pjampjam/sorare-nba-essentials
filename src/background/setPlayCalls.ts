@@ -36,7 +36,7 @@ interface ActiveSet {
 }
 
 export interface ActiveSetsResponse {
-  cardSets: { nodes: Array<{ slug: string; endDate: string | null; lastGameDate: string | null }> } | null;
+  cardSets: { nodes: Array<{ slug: string; lastGameDate: string | null }> } | null;
 }
 
 const ACTIVE_SETS_KEY = "active_sets_v1";
@@ -53,12 +53,12 @@ async function fetchActiveSets(ask: (query: string, key: string) => Promise<Acti
   if (cached) return cached.value;
   try {
     const data = await ask(
-      `query ActiveSets { cardSets(active: true, first: 3, sport: NBA) { nodes { slug endDate lastGameDate } } }`,
+      `query ActiveSets { cardSets(active: true, first: 3, sport: NBA) { nodes { slug lastGameDate } } }`,
       ACTIVE_SETS_KEY,
     );
     const sets = (data.cardSets?.nodes ?? []).map((s) => ({
       slug: s.slug.toLowerCase(),
-      endMs: timeOrNull(s.lastGameDate) ?? timeOrNull(s.endDate),
+      endMs: timeOrNull(s.lastGameDate),
     }));
     if (sets.length > 0) await setCached(ACTIVE_SETS_KEY, sets, ACTIVE_SETS_TTL_MS);
     return sets;

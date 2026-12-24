@@ -32,10 +32,12 @@ interface ListPage {
 }
 
 async function fetchList(client: Client, username: string): Promise<SetCollectionsData> {
-  const sets = await client.postGraphQL<{ cardSets: { nodes: Array<{ slug: string; name: string; endDate: string | null }> } | null }>(
-    `query ActiveSet { cardSets(active: true, first: 2, sport: NBA) { nodes { slug name endDate } } }`,
+  const sets = await client.postGraphQL<{ cardSets: { nodes: Array<{ slug: string; name: string; lastGameDate: string | null }> } | null }>(
+    // Never ask for CardSet.endDate: its outdated `sport` argument has a default value, so Sorare
+    // counts it as used and sends the key's owner a warning (2026-12-24).
+    `query ActiveSet { cardSets(active: true, first: 2, sport: NBA) { nodes { slug name lastGameDate } } }`,
     {},
-    "active_set_v1",
+    "active_set_v2",
   );
   const set = sets.cardSets?.nodes[0];
   if (!set) throw new Error("No NBA Set is running right now.");
@@ -76,7 +78,7 @@ async function fetchList(client: Client, username: string): Promise<SetCollectio
     after = conn?.pageInfo.hasNextPage ? conn.pageInfo.endCursor : null;
     if (!after) break;
   }
-  return { setName: set.name, setEndsAt: set.endDate, teams, fetchedAt: Date.now() };
+  return { setName: set.name, setEndsAt: set.lastGameDate, teams, fetchedAt: Date.now() };
 }
 
 async function fetchMissing(client: Client, username: string, team: SetTeam): Promise<NonNullable<SetTeam["missing"]>> {

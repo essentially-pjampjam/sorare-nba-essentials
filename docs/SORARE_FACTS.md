@@ -311,6 +311,9 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `cardSets(active: true, first: 2, sport: NBA) { nodes { slug name endDate } }` gave one Set: `divination`, end 2027-01-07 15:00 UTC. It fits in one query with `market.setSections`.
 - `market { cardPack(slug) }` for several packs: one unknown name gives only `PackConfig(slug=...) not found` (code `NOT_FOUND`) and no data for the other packs.
 
+- **`CardSet.endDate`, `startDate` and `active` must not be selected** (Sorare's warning mail, 2026-12-24): they carry an outdated argument `sport` with a default value, so Sorare counts it as used even when it is not sent. Use `lastGameDate`. `active` as an argument of `cardSets` is fine.
+- `TokenOfferSide` has only `amounts`, `anyCards` and `id`; the old `nfts` and `TokenCardMetadata` are gone. All other requests of 3.1.4 match the schema of that day and use nothing deprecated.
+
 ## Set Squad, account button and team picker (seen live, 2026-12-24)
 - Squad: after a stage failed overnight the squad was back at step 1 (450 points). On a day without NBA games the state is `PRE_MATCHDAY_LOCKED`, with "Available in 23h 47m", no captain's call button, `nextMatchdayAt` = the next 07:00 UTC and `scoresLockAt` null.
 - The account button is `button[aria-haspopup="dialog"]` with the username as text and `<img alt="username">`. The 4 star badge is `svg role="img" aria-label="Star"`, so labels like that are never a username.

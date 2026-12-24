@@ -20,7 +20,7 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.4-exp3",
+    version: "3.1.4",
     title: "v3.1.4: Pack advice, Set collections and a calmer look",
     items: [
       "Shop on Sorare: a small button next to each pack says if it is worth it, with the odds per card and the best use of your gems or Essence.",
@@ -31,6 +31,7 @@ const RELEASE_HIGHLIGHTS: Array<{
       "Scrap helper goes through your whole list and tries missed copies again. Lineup helper skips a player Sorare does not offer.",
       "See how a player really scores with and without an injured teammate.",
       "Set Solo and Squad: should you play today or wait? Shows how many teams to enter, how many lives to keep and your captain's call.",
+      "Signed in, large collections now load completely.",
     ],
   },
   {

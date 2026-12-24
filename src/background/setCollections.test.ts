@@ -25,7 +25,7 @@ function fakeClient(over: { owned?: (i: number) => number; failTeam?: string } =
     asked,
     hasElevatedAuth: () => false,
     postGraphQL: async (query: string, vars: { after?: string | null; first?: number; collection?: string }) => {
-      if (query.includes("ActiveSet")) return { cardSets: { nodes: [{ slug: "divination", name: "Divination", endDate: "2027-01-07T15:00:00Z" }] } };
+      if (query.includes("ActiveSet")) return { cardSets: { nodes: [{ slug: "divination", name: "Divination", lastGameDate: "2027-01-07T03:00:00Z" }] } };
       if (query.includes("SetCollections(")) {
         asked.push(`list:${vars.after ?? "first"}`);
         const from = Number(vars.after ?? 0);

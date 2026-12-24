@@ -39,7 +39,7 @@ const game = (tipOffIso: string): DailySlateGame => ({
   id: tipOffIso, tipOffIso, homeTeamSlug: "miami-heat", awayTeamSlug: "chicago-bulls", homeAbbr: "MIA", awayAbbr: "CHI", state: "pre",
 });
 const sets = (...slugs: string[]) => async (): Promise<ActiveSetsResponse> => ({
-  cardSets: { nodes: slugs.map((slug) => ({ slug, endDate: "2027-01-07T15:00:00Z", lastGameDate: "2027-01-07T03:00:00Z" })) },
+  cardSets: { nodes: slugs.map((slug) => ({ slug, lastGameDate: "2027-01-07T03:00:00Z" })) },
 });
 
 describe("getSetPlayCalls", () => {

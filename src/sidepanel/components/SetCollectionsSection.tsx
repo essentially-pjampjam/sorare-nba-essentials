@@ -64,7 +64,7 @@ export function SetCollectionsView({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[11px] text-slate-400">
-              {data ? `${data.setName} Set${data.setEndsAt ? `, ends in ${formatTimeLeft(data.setEndsAt)}` : ""}` : "Set collections"}
+              {data ? `${data.setName} Set${data.setEndsAt ? `, last games in ${formatTimeLeft(data.setEndsAt)}` : ""}` : "Set collections"}
             </div>
             {sum && sum.totalPlayers > 0 ? (
               <h2 className="text-sm font-semibold text-slate-100">

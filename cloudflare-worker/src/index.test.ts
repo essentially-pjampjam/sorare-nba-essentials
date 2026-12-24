@@ -337,6 +337,45 @@ describe("Cloudflare Worker profile verification & tag sync", () => {
     expect(pulled.proProgressHistory).toHaveLength(1);
   });
 
+  it("answers 401 to a token refresh only when Sorare refused the login, not when Sorare is down", async () => {
+    const env = makeEnv();
+    let refreshStatus = 200;
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(init?.body).includes("grant_type=refresh_token")) return reply({}, refreshStatus);
+        if (String(url).includes("/oauth/token")) return reply({ access_token: "access", refresh_token: "refresh" });
+        return reply({ data: { currentUser: { id: "User:1", slug: "pjampjam", nickname: "pjampjam" } } });
+      }),
+    );
+    const post = (path: string, body: unknown, token?: string) =>
+      worker.fetch(
+        new Request(`https://worker.example${path}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "9.9.9.9",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(body),
+        }),
+        env,
+      );
+    const signIn = await post("/api/auth/oauth/exchange", {
+      code: "auth-code-123",
+      redirectUri: "https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback",
+    });
+    const { token } = (await signIn.json()) as { token: string };
+    const answers: Record<number, number> = {};
+    for (const status of [400, 401, 403, 500, 503, 200]) {
+      refreshStatus = status; // 200 here comes without an access token
+      answers[status] = (await post("/api/auth/oauth/refresh", { refreshToken: "refresh" }, token)).status;
+    }
+    expect(answers).toEqual({ 400: 401, 401: 401, 403: 502, 500: 502, 503: 502, 200: 502 });
+  });
+
   describe("username changes and account deletion", () => {
     async function signIn(env: Env, id: string, slug: string) {
       vi.stubGlobal(
