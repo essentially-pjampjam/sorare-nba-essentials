@@ -52,6 +52,8 @@ import {
 } from "./sorareDomParser";
 import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
+import { isCraftControlText, pickFreeSpot, type Box } from "./craftOverlaySpot";
+import { craftClock } from "../calculators/craftClock";
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
@@ -174,6 +176,8 @@ import type {
   let lastCraftOverlayRarity: Rarity | null = null;
   let craftBadgeRafId: number | null = null;
   let craftMoveAnnounceTimer: number | null = null;
+  let craftClockTimer: number | null = null;
+  let craftOverlaySpot = 0;
   let craftClickPollTimer: number | null = null;
   let craftHudHostEl: HTMLDivElement | null = null;
   let craftHudShadowRoot: ShadowRoot | null = null;
@@ -6394,6 +6398,10 @@ import type {
       clearTimeout(craftMoveAnnounceTimer);
       craftMoveAnnounceTimer = null;
     }
+    if (craftClockTimer !== null) {
+      clearTimeout(craftClockTimer);
+      craftClockTimer = null;
+    }
     craftHudHostEl?.remove();
     craftHudHostEl = null;
     craftHudShadowRoot = null;
@@ -6403,9 +6411,12 @@ import type {
   }
 
   function clampCraftOverlayPositionToViewport(): void {
-    if (!craftHudShadowRoot || !craftOverlayPos) return;
-    const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
+    const panel = craftHudShadowRoot?.querySelector<HTMLElement>(".craft-hud");
     if (!panel) return;
+    if (!craftOverlayPos) {
+      placeCraftOverlayInFreeSpot(panel);
+      return;
+    }
     const width = panel.offsetWidth || 264;
     const height = panel.offsetHeight || 220;
     const maxLeft = Math.max(8, window.innerWidth - width - 8);
@@ -6417,6 +6428,64 @@ import type {
     panel.style.left = `${craftOverlayPos.left}px`;
     panel.style.top = `${craftOverlayPos.top}px`;
     panel.style.right = "auto";
+  }
+
+  /** Until you move it yourself, the helper keeps off Sorare's own buttons and cards. */
+  function placeCraftOverlayInFreeSpot(panel: HTMLElement): void {
+    const width = panel.offsetWidth || 264;
+    const height = panel.offsetHeight || 220;
+    const left = computeLeftSidebarOffset();
+    const viewHeight = window.innerHeight || 800;
+    const right = (window.innerWidth || 1280) - width - 16;
+    const spots: Box[] = [
+      { left, top: 72 },
+      { left, top: viewHeight - height - 90 },
+      { left: right, top: (viewHeight - height) / 2 },
+      { left: right, top: 72 },
+    ].map((spot) => ({ left: Math.max(8, Math.round(spot.left)), top: Math.max(8, Math.round(spot.top)), width, height }));
+    const keepFree = Array.from(
+      document.querySelectorAll<HTMLElement>('button, a, input[type="range"], [role="slider"]'),
+    )
+      .filter(
+        (el) =>
+          el.getAttribute("role") === "slider" ||
+          el.getAttribute("type") === "range" ||
+          el.getAttribute("data-revealing-card") === "true" ||
+          isCraftControlText(el.textContent || el.getAttribute("aria-label") || ""),
+      )
+      .concat(launcherWrapEl ?? [])
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0);
+    // It stays where it is while that place is free, so it does not jump around.
+    if (pickFreeSpot([spots[craftOverlaySpot], ...spots], keepFree) !== 0) craftOverlaySpot = pickFreeSpot(spots, keepFree);
+    const spot = spots[craftOverlaySpot];
+    panel.style.left = `${spot.left}px`;
+    panel.style.top = `${spot.top}px`;
+    panel.style.right = "auto";
+  }
+
+  /** Counts down every second without drawing the helper again. */
+  function updateCraftClock(): void {
+    if (craftClockTimer !== null) clearTimeout(craftClockTimer);
+    craftClockTimer = null;
+    const step = craftOverlayPayload?.analysis?.step;
+    if (!step?.clock || !craftHudShadowRoot) return;
+    const clock = craftClock(step.clock.expiresAtMs, Date.now());
+    const late = clock.level === "now";
+    const clockEl = craftHudShadowRoot.querySelector<HTMLElement>(".clock");
+    if (clockEl) {
+      clockEl.textContent = craftOverlayCollapsed ? (clock.short ?? "") : clock.text;
+      clockEl.className = `clock ${clock.level}`;
+    }
+    const headline = craftHudShadowRoot.querySelector<HTMLElement>(".headline");
+    if (headline) {
+      headline.textContent = late ? step.clock.lateTitle : step.title;
+      headline.className = `headline ${late ? "now" : step.tone}`;
+    }
+    const title = craftHudShadowRoot.querySelector<HTMLElement>(".title");
+    if (title && craftOverlayCollapsed) title.textContent = `Craft helper: ${late ? step.clock.lateTitle : step.short}`;
+    if (late) scheduleCraftCardBadgePositionUpdate();
+    if (clock.short !== null && clock.level !== "over") craftClockTimer = window.setTimeout(updateCraftClock, 1000);
   }
 
   function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
@@ -6499,7 +6568,9 @@ import type {
 
   function renderCraftCardBadges(): void {
     const analysis = craftOverlayPayload?.analysis;
-    const pickIndex = analysis?.step?.slotIndex ?? null;
+    const clock = analysis?.step?.clock;
+    const isLate = Boolean(clock) && craftClock(clock?.expiresAtMs ?? null, Date.now()).level === "now";
+    const pickIndex = analysis?.step?.slotIndex ?? (isLate ? analysis?.bestSlotIndex : null) ?? null;
     const clearBadge = () => {
       craftBadgeHostEl?.remove();
       craftBadgeHostEl = null;
@@ -6655,7 +6726,8 @@ import type {
           padding: 5px 6px;
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         }
-        .craft-hud.collapsed .hdr { border-bottom: none; }
+        .craft-hud.collapsed .hdr { border-bottom: none; gap: 8px; }
+        .craft-hud.collapsed .title { white-space: nowrap; }
         .title { flex: 1; min-width: 0; font-weight: 600; color: #cbd5e1; }
         .drag-handle { cursor: grab; touch-action: none; user-select: none; font-size: 12px; }
         .drag-handle.dragging { cursor: grabbing; color: #38bdf8; }
@@ -6676,7 +6748,10 @@ import type {
         .headline.attention { color: #fcd34d; }
         .why { color: #e2e8f0; }
         .fact { font-weight: 600; color: #f8fafc; font-variant-numeric: tabular-nums; }
-        .soon { font-weight: 600; color: #fcd34d; }
+        .headline.now { color: #fda4af; }
+        .clock { font-weight: 600; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .clock.soon { color: #fcd34d; }
+        .clock.now, .clock.over { color: #fda4af; }
         .more {
           align-self: flex-start;
           min-height: 24px;
@@ -6741,11 +6816,6 @@ import type {
     };
 
     panel.classList.toggle("collapsed", craftOverlayCollapsed);
-    // The dock at the middle right would sit below this overlay, so start on the other side then.
-    const startLeft = autoOpenFlags.launcherPosition === "middle_right";
-    panel.style.top = "72px";
-    panel.style.left = startLeft ? `${computeLeftSidebarOffset()}px` : "auto";
-    panel.style.right = startLeft ? "auto" : "16px";
     panel.replaceChildren();
 
     const payload = craftOverlayPayload;
@@ -6808,7 +6878,7 @@ import type {
 
     const title = document.createElement("div");
     title.className = "title";
-    title.textContent = `Craft helper - ${rarityName}`;
+    title.textContent = craftOverlayCollapsed && step ? `Craft helper: ${step.short}` : `Craft helper - ${rarityName}`;
 
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
@@ -6821,7 +6891,11 @@ import type {
       renderLiveCraftOverlay();
       craftHudShadowRoot?.querySelector<HTMLElement>(".toggle")?.focus();
     });
-    hdr.append(dragBtn, title, toggleBtn);
+    hdr.append(dragBtn, title);
+    const clockEl = document.createElement("div");
+    clockEl.className = "clock";
+    if (step?.clock && craftOverlayCollapsed) hdr.appendChild(clockEl);
+    hdr.appendChild(toggleBtn);
     panel.appendChild(hdr);
 
     if (!craftOverlayCollapsed) {
@@ -6858,18 +6932,20 @@ import type {
         line(`headline ${step.tone}`, step.title);
         line("why", step.why);
         for (const fact of step.facts) line("fact", fact);
-        if (step.closes?.soon) line("soon", step.closes.label);
+        if (step.clock) body.appendChild(clockEl);
       } else if (payload?.poolStatus === "error") {
         line("headline attention", "The card pool did not load");
         line("why", payload.error ?? "Sorare did not answer.");
-        button("act", "Try again", () => {
-          lastCraftPollAt = 0;
-          pollLiveCraftAnalysis(true);
-        });
       } else if (payload?.poolStatus === "ready" && payload.poolCount === 0) {
         line("headline attention", `Sorare has no ${rarityName} crafting right now`);
       } else {
         line("why", "Loading the card pool...");
+      }
+      if (payload?.poolStatus === "error") {
+        button("act", "Try again", () => {
+          lastCraftPollAt = 0;
+          pollLiveCraftAnalysis(true);
+        });
       }
 
       button("more", step?.needsPrices ? "Get prices in the panel" : "More in the panel", () => {
@@ -6881,6 +6957,7 @@ import type {
       });
       panel.appendChild(body);
     }
+    updateCraftClock();
     clampCraftOverlayPositionToViewport();
   }
 

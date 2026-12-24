@@ -150,6 +150,26 @@ describe("CraftTab", () => {
     for (const old of ["Ruled out", "Team Odds", "Expected Value", "T0", "SHUFFLE (+"]) expect(html).not.toContain(old);
   });
 
+  it("shows the time left to pick, and the card to take in the last minute", () => {
+    const at = (seconds: number | null) => {
+      const snap = snapshotOf(Array.from({ length: 10 }, (_, i) => hidden(i)));
+      snap.activePull!.expiresAt = seconds === null ? null : new Date(Date.now() + seconds * 1000).toISOString();
+      return render(PRICED, snap);
+    };
+    expect(at(492)).toMatch(/8:1[12] left to pick/);
+    expect(at(40)).toContain("Pick now: any card");
+    expect(at(null)).toContain("You have 10 minutes to pick");
+  });
+
+  it("shows how many cards are left, and no clues of other sports", () => {
+    const clue = (key: string, amount: number) => ({ key, label: key, currencyKey: null, rarity: "limited" as const, amount, cap: null, clueCost: null, essenceCost: null });
+    const html = render(PRICED, snapshotOf(null, { extraClues: [clue("Country", 0), clue("Competition", 3), clue("Season", 0), clue("Jersey", 2)] }));
+    expect(html).toContain("100 left");
+    expect(html).toContain("Jersey");
+    for (const gone of ["Country", "Competition", "Season"]) expect(html).not.toContain(gone);
+    expect(html).toContain("Reveal Highest rank");
+  });
+
   it("after the pick: real prices of the shown cards and one verdict", () => {
     const cards = [shown(0, PRICED[1], true), shown(1, PRICED[0], false)];
     const priced = render(PRICED, snapshotOf(cards));

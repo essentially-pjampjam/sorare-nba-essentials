@@ -27,7 +27,7 @@ import type {
   NbaPosition,
   Rarity,
 } from "../shared/types";
-import { formatCountdown, formatCraftEventCountdown, getCraftEventsForRarity } from "./countdownMath";
+import { formatCraftEventCountdown, getCraftEventsForRarity } from "./countdownMath";
 import { resolveCraftPlayerDivision } from "./craftAdvisorMath";
 import {
   simulateClues,
@@ -361,6 +361,9 @@ function sureCardShare(table: CraftDrawOdds, fiftyFiftyActive: boolean): number[
   return NBA_GAMEPLAY_TIERS.map((t) => (total > 0 && blend[t] > 0 ? Math.min(1, (part * (sure[t] ?? 0)) / total / blend[t]) : 0));
 }
 
+/** Sorare's rules window: a clue costs x1 for Limited, x2 Rare, x4 Super Rare, x8 Unique. The public rules list one price for all. */
+const CLUE_PRICE_FACTOR: Record<Rarity, number> = { limited: 1, rare: 2, super_rare: 4, unique: 8 };
+
 const DRAW_TYPES: readonly LiveCraftDrawType[] = ["standard", "full_roster", "full_key", "special_star"];
 
 function formatCents(cents: number, currency: Currency): string {
@@ -618,12 +621,18 @@ export function evaluateLiveCraftBoard(
   // Clues: cost, balance and what each one adds.
   const clueBalances = buildClueBalanceLookup(snapshot?.clueBalances ?? [], rarity);
   const costList = pull && Object.keys(pull.revealCosts).length > 0 ? pull.revealCosts : options.rules?.revealCosts[drawType];
-  const getClueCost = (clueType: LiveCraftClueType): { clueCost: number; essenceCost: number } => {
+  /** `safeClueCost` is the higher of the two prices Sorare names; `known` = the draw itself showed the price. */
+  const getClueCost = (clueType: LiveCraftClueType): { clueCost: number; essenceCost: number; safeClueCost: number; known: boolean } => {
     const cfg = LIVE_CRAFT_CLUE_CONFIGS[clueType];
-    const live = pull?.revealCosts[clueType] ?? options.rules?.revealCosts[drawType]?.[clueType];
+    const live = pull?.revealCosts[clueType];
+    const rule = options.rules?.revealCosts[drawType]?.[clueType];
+    const clueCost = live?.clueCost ?? rule?.clueCost ?? cfg.clueCost;
+    const known = rarity === "limited" || (live?.clueCost != null && live.essenceCost != null);
     return {
-      clueCost: live?.clueCost ?? cfg.clueCost,
-      essenceCost: live?.essenceCost ?? (drawCfg.isSpecial ? cfg.specialEssenceCost : cfg.standardEssenceCost),
+      clueCost,
+      essenceCost: live?.essenceCost ?? rule?.essenceCost ?? (drawCfg.isSpecial ? cfg.specialEssenceCost : cfg.standardEssenceCost),
+      safeClueCost: known ? clueCost : Math.max(clueCost, cfg.clueCost * CLUE_PRICE_FACTOR[rarity]),
+      known,
     };
   };
   const clueUsed: Record<LiveCraftClueType, boolean> = {
@@ -633,7 +642,9 @@ export function evaluateLiveCraftBoard(
     BEST_STAR_RANK: bestGameplayTier !== null,
     RESHUFFLE: reshuffled,
   };
-  const isFree = (t: LiveCraftClueType): boolean => (clueBalances.get(t)?.amount ?? -1) >= getClueCost(t).clueCost;
+  const isFree = (t: LiveCraftClueType): boolean => (clueBalances.get(t)?.amount ?? -1) >= getClueCost(t).safeClueCost;
+  /** Enough clues for one of the two prices, not for the other. */
+  const maybeFree = (t: LiveCraftClueType): boolean => !isFree(t) && (clueBalances.get(t)?.amount ?? -1) >= getClueCost(t).clueCost;
 
   // The shuffle belongs to an event. A missing event can also mean that the page did not show it, so it is
   // only taken away when a shuffle event is known to be over, or when Sorare's own cost list has no shuffle.
@@ -675,7 +686,7 @@ export function evaluateLiveCraftBoard(
     indexed.map((it) => [it.player.playerSlug, it.supply, it.gameplayTier, it.player.floorCents, it.division]),
   ]);
 
-  const cluesOpen = mode !== "post_pick" && !reshuffled && indexed.length > 0;
+  const cluesOpen = mode !== "post_pick" && !reshuffled;
   const usedPick = PICK_CLUES.filter((c) => clueUsed[c]);
   const openPick = cluesOpen ? PICK_CLUES.filter((c) => !clueUsed[c] && (c !== "FIFTY_FIFTY" || selectableSlotCount > 5)) : [];
   const freePick = openPick.filter(isFree);
@@ -684,8 +695,8 @@ export function evaluateLiveCraftBoard(
   const scoutFirst = scoutFree && freePick.length > 0 && drawType !== "special_star";
 
   // This board with every mix of clues that are still open.
-  const currentSlot = mode === "pre_craft" && cluesOpen ? freshPool("standard") : null;
-  const board: ClueBoard | null = !cluesOpen
+  const currentSlot = mode === "pre_craft" ? freshPool("standard") : null;
+  const board: ClueBoard | null = !cluesOpen || indexed.length === 0
     ? null
     : {
         slots: currentSlot
@@ -694,7 +705,6 @@ export function evaluateLiveCraftBoard(
         bestRank: bestIsHidden && bestGameplayTier ? NBA_GAMEPLAY_TIER_META[bestGameplayTier].rank : null,
         ...(drawType === "special_star" && mode === "active_draw" ? { sureShare: sureCardShare(table ?? LIVE_CRAFT_DRAW_CONFIGS, fiftyFiftyActive) } : {}),
       };
-  const simulate = (): ClueSimulation | null => (board ? simulateClues(board, ALL_CLUE_SETS, bestIsHidden) : null);
   // The page is read every few seconds: the same cards with the same clues give the same answer.
   const boardKey = JSON.stringify([
     mode,
@@ -702,7 +712,10 @@ export function evaluateLiveCraftBoard(
     bestGameplayTier,
     cards.map((c) => [c.fiftyFiftySelected, c.division, c.position, c.countryCode, c.quality, c.gameplayTier, c.revealedCard?.playerSlug]),
   ]);
-  const simulation = memoFresh(`now:${boardKey}:${freshKey}`, simulate);
+  // Nothing is kept for a shuffled board: its cards look the same as those of a new draw.
+  const simulation: ClueSimulation | null = board
+    ? memoFresh(`now:${boardKey}:${freshKey}`, () => simulateClues(board, ALL_CLUE_SETS, bestIsHidden))
+    : null;
   const outcomeWith = (clues: Iterable<LiveCraftClueType>): ClueOutcome | null => simulation?.outcomes[maskOf(clues)] ?? null;
   const without = (from: readonly PickClue[], group: readonly PickClue[]): PickClue[] => from.filter((c) => !group.includes(c));
 
@@ -724,7 +737,7 @@ export function evaluateLiveCraftBoard(
     const rest = maskOf(without(everything, group));
     const gains = (fresh?.byBest ?? []).map((c) => ({ share: c.share, gain: c.outcomes[full].value - c.outcomes[rest].value }));
     const average = gains.reduce((s, g) => s + g.share * g.gain, 0);
-    const cost = getClueCost("FIFTY_FIFTY").clueCost;
+    const cost = getClueCost("FIFTY_FIFTY").safeClueCost;
     const isFifty = group.includes("FIFTY_FIFTY");
     const lastFifty = isFifty && (clueBalances.get("FIFTY_FIFTY")?.amount ?? 0) < 2 * cost;
     // With one 50/50 left you can wait for a board where it helps more, once you know how good this one is.
@@ -750,9 +763,9 @@ export function evaluateLiveCraftBoard(
   }
   /** Paying Essence only makes sense when real prices say that the clue brings in more than it costs. */
   const paidGain = (c: PickClue): { gain: number; cost: number } | null => {
-    const { essenceCost } = getClueCost(c);
+    const { essenceCost, known } = getClueCost(c);
     const cost = essenceToCents(essenceCost);
-    if (cost === null || essence === null || essence < essenceCost || mode !== "active_draw") return null;
+    if (!known || cost === null || essence === null || essence < essenceCost || mode !== "active_draw") return null;
     const gain = gainHere([c], [...useNow, c]);
     return gain > cost ? { gain, cost } : null;
   };
@@ -763,12 +776,12 @@ export function evaluateLiveCraftBoard(
     if (!now || !after) return "";
     const known = bestIsHidden && bestGameplayTier ? bestGameplayTier : null;
     const [from, to] = known ? [now.best, after.best] : [now.fourStarPlus, after.fourStarPlus];
-    const names = clues.map((c) => LIVE_CRAFT_CLUE_CONFIGS[c].label).join(" + ");
-    return `${known ? `Chance to get the ${starText(NBA_GAMEPLAY_TIER_META[known].stars)} card` : "4★ or better"}: ${pct(from)} now, ${pct(to)} with ${names}`;
+    const which = clues.length === 1 ? "this clue" : `this and ${clues.length - 1} more clue${clues.length === 2 ? "" : "s"}`;
+    return `${known ? `Chance to get the ${starText(NBA_GAMEPLAY_TIER_META[known].stars)} card` : "4★ or better"}: ${pct(from)} now, ${pct(to)} with ${which}`;
   };
 
   const clueAdvice: LiveCraftClueAdvice[] = CLUE_ORDER.filter((t) => t !== "RESHUFFLE" || !shuffleIsOver).map((clueType) => {
-    const { clueCost, essenceCost } = getClueCost(clueType);
+    const { clueCost, essenceCost, known: priceKnown } = getClueCost(clueType);
     const bal = clueBalances.get(clueType);
     const canUseFreeClues = isFree(clueType);
     const base = {
@@ -776,6 +789,7 @@ export function evaluateLiveCraftBoard(
       label: LIVE_CRAFT_CLUE_CONFIGS[clueType].label,
       used: clueUsed[clueType],
       clueCost,
+      priceKnown,
       clueBalance: bal?.amount ?? null,
       clueCap: bal?.cap ?? null,
       canUseFreeClues,
@@ -795,12 +809,15 @@ export function evaluateLiveCraftBoard(
     }
     if (reshuffled) return say("WAIT", "Too late", "The shuffle ended the other clues.");
     if (mode === "post_pick") return say("WAIT", "Too late", "Your card is already picked.");
-    if (!simulation) return say("WAIT", "Not known yet", "Load the card pool to see what this clue adds.");
+    if (!canUseFreeClues && maybeFree(clueType)) {
+      return say("FREE_ONLY", "Check the price on Sorare", "You may have enough clues for it. Sorare shows the price during a draw.");
+    }
     if (clueType === "BEST_STAR_RANK") {
       const reason = "Shows the best star on the board, not the card. It tells you if your other clues are worth using.";
       if (scoutFirst) return say("RECOMMENDED", "Use it first", reason);
       return canUseFreeClues ? say("WAIT", "Not needed now", reason) : say("FREE_ONLY", "Only with free clues", reason);
     }
+    if (!simulation) return say("WAIT", "Not known yet", "Load the card pool to see what this clue adds.");
     if (!openPick.includes(clueType)) return say("WAIT", "Not needed now", "Only 5 cards are left.");
     const effect = `${effectText([clueType])}.`;
     if (canUseFreeClues) {
@@ -843,7 +860,7 @@ export function evaluateLiveCraftBoard(
         pickedFloorCents === null || refundCents === null ? "NEED_PRICES" : pickedFloorCents < refundCents ? "REFUND" : "KEEP";
 
       const canReshuffle = !reshuffled && !shuffleIsOver && pull?.canReshuffle !== false && boardCards.length > 1;
-      const shuffleIsFree = clueBalances.has("RESHUFFLE") ? isFree("RESHUFFLE") : null;
+      const shuffleIsFree = clueBalances.has("RESHUFFLE") && !maybeFree("RESHUFFLE") ? isFree("RESHUFFLE") : null;
       let shuffleGainCents: number | null = null;
       // Two missing prices are fine; with more, the average of the board is a guess.
       if (canReshuffle && pickedFloorCents !== null && boardCards.length > 1 && prices.length >= Math.max(2, boardCards.length - 2)) {
@@ -933,18 +950,20 @@ export function evaluateLiveCraftBoard(
     };
   }
 
-  const leftMs = pull?.expiresAt ? Date.parse(pull.expiresAt) - nowMs : NaN;
-  const closes = leftMs > 0
-    ? {
-        // Whole minutes: with seconds the overlay would be drawn again on every page read.
-        label: `This draw closes in ${leftMs < 3_600_000 ? `${Math.ceil(leftMs / 60_000)} min` : formatCountdown(leftMs)}`,
-        soon: leftMs < 3_600_000,
-      }
-    : null;
+  // Sorare picks a card itself when the time is up, so the time left is part of every step before the pick.
+  const expiresAtMs = pull?.expiresAt ? Date.parse(pull.expiresAt) : NaN;
+  const clock: LiveCraftStep["clock"] =
+    mode === "active_draw"
+      ? {
+          expiresAtMs: Number.isFinite(expiresAtMs) ? expiresAtMs : null,
+          lateTitle: `Pick now: ${bestSlotIndex !== null ? `card ${bestSlotIndex + 1}` : "any card"}`,
+        }
+      : null;
   const makeStep = (
     stage: LiveCraftStep["stage"],
     tone: LiveCraftStep["tone"],
     title: string,
+    short: string,
     why: string,
     facts: Array<string | null> = [],
     extra: Partial<Pick<LiveCraftStep, "slotIndex" | "needsPrices">> = {},
@@ -952,39 +971,41 @@ export function evaluateLiveCraftBoard(
     stage,
     tone,
     title,
+    short,
     why,
-    facts: facts.filter((f): f is string => Boolean(f)).slice(0, 2),
+    facts: facts.filter((f): f is string => Boolean(f)).slice(0, clock ? 1 : 2),
     slotIndex: null,
     needsPrices: false,
     ...extra,
-    closes,
+    clock,
   });
 
   const beforeStep = (b: LiveCraftBefore): LiveCraftStep => {
     const chance = `4★ or better: ${b.fourStarPct}%${b.fourStarWithCluesPct !== null ? `, with your free clues ${b.fourStarWithCluesPct}%` : ""}`;
     if (essence === null || b.craftsAffordable === null) {
-      return makeStep(0, "attention", "Essence not read yet", "Open the craft page on Sorare to read your Essence and clues.", [chance]);
+      return makeStep(0, "attention", "Essence not read yet", "Read Essence", "Open the craft page on Sorare to read your Essence and clues.", [chance]);
     }
     const firstClue = scoutFirst ? "BEST_STAR_RANK" : freePick.find((c) => useNow.has(c));
     const first = firstClue
-      ? `After the draw, use your ${LIVE_CRAFT_CLUE_CONFIGS[firstClue].label} clue first.`
+      ? `After the draw, use "${LIVE_CRAFT_CLUE_CONFIGS[firstClue].label}" first.`
       : freePick.length > 0
         ? "After the draw, look here before you use a clue."
         : "You have no free clue to help you choose, so pick any card.";
     return b.craftsAffordable > 0
-      ? makeStep(0, "do", `You can afford ${b.craftsAffordable} craft${b.craftsAffordable === 1 ? "" : "s"} (${essence.toLocaleString("en-US")} Essence)`, first, [chance])
-      : makeStep(0, "attention", "Not enough Essence yet", `You have ${essence.toLocaleString("en-US")} of the ${craftCostEssence.toLocaleString("en-US")} Essence for a craft.`, [chance]);
+      ? makeStep(0, "do", `You can afford ${b.craftsAffordable} craft${b.craftsAffordable === 1 ? "" : "s"} (${essence.toLocaleString("en-US")} Essence)`, `${b.craftsAffordable} craft${b.craftsAffordable === 1 ? "" : "s"} ready`, first, [chance])
+      : makeStep(0, "attention", "Not enough Essence yet", "Save Essence", `You have ${essence.toLocaleString("en-US")} of the ${craftCostEssence.toLocaleString("en-US")} Essence for a craft.`, [chance]);
   };
 
   const drawStep = (): LiveCraftStep => {
     if (reshuffled) {
       const n = Math.max(1, selectableSlotCount);
-      return makeStep(2, "do", "Pick any card", "The cards are shuffled. They are the same cards as before, and all are equal now.", [`Each card: 1 in ${n}`]);
+      return makeStep(2, "do", "Pick any card", "Pick any card", "The cards are shuffled. They are the same cards as before, and all are equal now.", [`Each card: 1 in ${n}`]);
     }
+    const sureStar = drawType === "special_star" && !bestIsHidden && revealedCardCount === 0 ? "One card here has 4★ or more for sure. " : "";
     const next = clueAdvice.find((a) => !a.used && a.verdict === "RECOMMENDED");
     if (next?.clueType === "BEST_STAR_RANK") {
-      return makeStep(0, "do", "Use your Best Star clue", "It shows the best star on the board. Then you know if your other clues are worth using.", [
-        `You have ${next.clueBalance} clues, it costs ${next.clueCost}`,
+      return makeStep(0, "do", `Use "${next.label}"`, "Use a clue", "It shows the best star on the board. Then you know if your other clues are worth using.", [
+        next.priceKnown ? `You have ${next.clueBalance} clues, it costs ${next.clueCost}` : `You have ${next.clueBalance} clues`,
       ]);
     }
     if (next) {
@@ -995,10 +1016,13 @@ export function evaluateLiveCraftBoard(
           ? "You cannot hold more of these clues, so saving them gains nothing."
           : bestIsHidden && bestGameplayTier
             ? `The best card here has ${starText(NBA_GAMEPLAY_TIER_META[bestGameplayTier].stars)}. This clue is worth using on this board.`
-            : "It helps you find a better card.";
-      return makeStep(1, "do", `Use your ${next.label} clue${paid ? ` for ${next.essenceCost.toLocaleString("en-US")} Essence` : ""}`, why, [
+            : `${sureStar}It helps you find a better card.`;
+      return makeStep(1, "do", `Use "${next.label}"${paid ? ` for ${next.essenceCost.toLocaleString("en-US")} Essence` : ""}`, "Use a clue", why, [
         effectText(paid ? [next.clueType] : [...useNow]),
       ]);
+    }
+    if (indexed.length === 0) {
+      return makeStep(2, "attention", "Pick any card, or wait for a tip", "Pick any card", "The card list is not loaded yet. With it you see your chances and which clue is worth using.");
     }
     const target = slotAnalyses.find((s) => s.index === bestSlotIndex) ?? slotAnalyses.find((s) => s.status === "selectable");
     const saved = freePick.length > 0 ? " Save your other clues for a better board." : "";
@@ -1008,26 +1032,27 @@ export function evaluateLiveCraftBoard(
         : `4★ or better: ${pct(target.starPlusPct / 100)}`
       : null;
     return bestSlotIndex !== null
-      ? makeStep(2, "do", `Pick card ${bestSlotIndex + 1}`, `It has the best chance with what you know now.${saved}`, [fact], { slotIndex: bestSlotIndex })
-      : makeStep(2, "do", "All cards are equal. Pick any.", `Nothing tells them apart.${saved}`, [fact]);
+      ? makeStep(2, "do", `Pick card ${bestSlotIndex + 1}`, `Pick card ${bestSlotIndex + 1}`, `${sureStar}It has the best chance with what you know now.${saved}`, [fact], { slotIndex: bestSlotIndex })
+      : makeStep(2, "do", "All cards are equal. Pick any.", "Pick any card", `${sureStar}Nothing tells them apart.${saved}`, [fact]);
   };
 
   const keepStep = (pp: LiveCraftPostPickSummary): LiveCraftStep => {
     const name = pp.pickedPlayerName;
     const refund = `${pp.refundEssence} Essence`;
     const cardPrice = pp.pickedFloorCents !== null ? `Your card: ${money(pp.pickedFloorCents)}` : null;
-    if (pp.pickedNeeded) return makeStep(3, "good", `Keep ${name}`, "You need this card for a collection.", [cardPrice]);
+    if (pp.pickedNeeded) return makeStep(3, "good", `Keep ${name}`, "Keep it", "You need this card for a collection.", [cardPrice]);
     if (pp.primaryAction === "SHUFFLE") {
       return makeStep(
         3,
         "do",
-        pp.shuffleIsFree === null ? "Shuffle, if it is free" : "Shuffle",
+        `Use "${LIVE_CRAFT_CLUE_CONFIGS.RESHUFFLE.label}"${pp.shuffleIsFree === null ? ", if it is free" : ""}`,
+        "Shuffle",
         `Your card is worth less than the average of these cards. It goes back in, and you pick 1 of ${pp.boardCount}.${pp.shuffleIsFree === null ? " Do not pay Essence for it." : ""}`,
         [cardPrice, pp.boardAvgFloorCents !== null ? `Average card: ${money(pp.boardAvgFloorCents)}` : null],
       );
     }
     if (pp.primaryAction === "RETURN" && pp.refundBreakEvenCents !== null) {
-      return makeStep(3, "attention", `Return it for ${refund}`, `${name} sells for less than that Essence is worth to you.`, [
+      return makeStep(3, "attention", `Return it for ${refund}`, "Return it", `${name} sells for less than that Essence is worth to you.`, [
         cardPrice,
         `${refund}: about ${money(pp.refundBreakEvenCents)}`,
       ]);
@@ -1040,14 +1065,14 @@ export function evaluateLiveCraftBoard(
       const asked = new Set(options.pricedSlugs ?? []);
       const stillToAsk = pickPlayersToPrice(poolPlayers, cards.flatMap((c) => c.revealedCard?.playerSlug ?? []), [...asked]).length > 0;
       if (indexed.length > 0 && !stillToAsk) {
-        return makeStep(3, "attention", "Your call: some prices are missing", `Not enough of these cards are for sale to compare. A return gives you ${refund}.`, starFacts);
+        return makeStep(3, "attention", "Your call: some prices are missing", "Your call", `Not enough of these cards are for sale to compare. A return gives you ${refund}.`, starFacts);
       }
-      return makeStep(3, "attention", "Check the prices first", `Then you see if you should keep ${name}${pp.canReshuffle ? ", shuffle" : ""} or return it for ${refund}.`, starFacts, { needsPrices: indexed.length > 0 });
+      return makeStep(3, "attention", "Check the prices first", "Check prices", `Then you see if you should keep ${name}${pp.canReshuffle ? ", shuffle" : ""} or return it for ${refund}.`, starFacts, { needsPrices: indexed.length > 0 });
     }
-    return makeStep(3, "good", `Keep ${name}`, `It is worth more than the ${refund} for a return${pp.shuffleVerdict === "KEEP" && pp.shuffleGainCents !== null && pp.shuffleGainCents <= 0 ? " and more than an average card of this board" : ""}.`, [cardPrice]);
+    return makeStep(3, "good", `Keep ${name}`, "Keep it", `It is worth more than the ${refund} for a return${pp.shuffleVerdict === "KEEP" && pp.shuffleGainCents !== null && pp.shuffleGainCents <= 0 ? " and more than an average card of this board" : ""}.`, [cardPrice]);
   };
 
-  const step = postPick ? keepStep(postPick) : indexed.length === 0 ? null : before ? beforeStep(before) : mode === "active_draw" ? drawStep() : null;
+  const step = postPick ? keepStep(postPick) : before ? beforeStep(before) : mode === "active_draw" ? drawStep() : null;
 
   return {
     mode,

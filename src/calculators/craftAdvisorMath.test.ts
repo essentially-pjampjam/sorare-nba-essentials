@@ -111,6 +111,12 @@ describe("craftAdvisorMath", () => {
     expect(stars.candidates[0].pullChancePct).toBeCloseTo(real, 8);
   });
 
+  it("points out a player with far fewer cards left than others of the same stars", () => {
+    const three = [100, 90, 40].map((availableSupply, i) => makePlayer({ playerSlug: `p${i}`, gameplayTier: "STAR", availableSupply }));
+    const flagged = evaluateCraftPool(three, DEFAULT_CRAFT_CLUES).candidates.filter((c) => c.fewLeft).map((c) => c.player.playerSlug);
+    expect(flagged).toEqual(["p2"]);
+  });
+
   it("raises the chances when a clue rules players out", () => {
     const east = evaluateCraftPool(pool, { ...DEFAULT_CRAFT_CLUES, division: "NORTHWEST" });
     expect(east.candidates.map((c) => c.player.playerSlug)).toEqual(["jokic"]);

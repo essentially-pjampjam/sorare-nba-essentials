@@ -402,6 +402,8 @@ export interface LiveCraftClueAdvice {
   label: string;
   used: boolean;
   clueCost: number;
+  /** False for Rare and Super Rare without a live draw: Sorare names two different prices. */
+  priceKnown: boolean;
   clueBalance: number | null;
   clueCap: number | null;
   canUseFreeClues: boolean;
@@ -441,13 +443,16 @@ export interface LiveCraftStep {
   stage: 0 | 1 | 2 | 3;
   tone: "do" | "good" | "attention";
   title: string;
+  /** The step in 2 or 3 words, for the folded helper on the page. */
+  short: string;
   why: string;
-  /** At most two short numbers. */
+  /** At most two short numbers; only one next to the clock. */
   facts: string[];
   /** Card to pick (0-based) when one is better than the others. */
   slotIndex: number | null;
   needsPrices: boolean;
-  closes: { label: string; soon: boolean } | null;
+  /** Only while you still have to pick. `lateTitle` replaces the title in the last minute. */
+  clock: { expiresAtMs: number | null; lateTitle: string } | null;
 }
 
 /** The short summary before a craft. */

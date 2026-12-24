@@ -95,6 +95,53 @@ describe("craft helper on the craft page", () => {
     const panel = await open({ jamassist_craft_overlay_v1: { collapsed: true, pos: null } }, payload(pool));
     expect(panel.querySelector(".headline")).toBeNull();
     expect(panel.querySelector(".toggle")?.textContent).toBe("Show");
+    expect(panel.querySelector(".title")?.textContent).toBe("Craft helper: 1 craft ready");
+  });
+
+  const draw = (secondsLeft: number | null): LiveCraftSnapshot => ({
+    ...payload(pool).snapshot!,
+    clueBalances: [],
+    activePull: {
+      id: "pull",
+      rarity: "limited",
+      drawType: "standard",
+      drawName: "Standard",
+      drawDescription: null,
+      expiresAt: secondsLeft === null ? null : new Date(Date.now() + secondsLeft * 1000).toISOString(),
+      refundAmountInShards: 200,
+      bestQuality: null,
+      bestGameplayTier: null,
+      reshuffled: false,
+      revealCosts: {},
+      cards: Array.from({ length: 10 }, (_, index) => ({
+        index, id: `c${index}`, picked: false, fiftyFiftySelected: null, division: index === 3 ? "PACIFIC" as const : "ATLANTIC" as const, divisionLabel: null,
+        position: null, countryCode: null, countryName: null, quality: null, gameplayTier: null, revealedCard: null,
+      })),
+    },
+  });
+  const drawPayload = (snapshot: LiveCraftSnapshot, players = pool) => payload(players, { snapshot, analysis: evaluateLiveCraftBoard(players, snapshot) });
+
+  it("counts down during a draw and names the card in the last minute", async () => {
+    const calm = await open({}, drawPayload(draw(492)));
+    expect(calm.querySelector(".clock")?.textContent).toMatch(/^8:1[12] left to pick$/);
+    expect(calm.querySelectorAll(".fact").length).toBeLessThanOrEqual(1);
+    const late = await open({}, drawPayload(draw(40)));
+    expect(late.querySelector(".headline")?.textContent).toMatch(/^Pick now: (card \d+|any card)$/);
+    expect(late.querySelector(".clock.now")).not.toBeNull();
+    expect((await open({}, drawPayload(draw(null)))).querySelector(".clock")?.textContent).toBe("You have 10 minutes to pick");
+  });
+
+  it("names a step while the card list still loads", async () => {
+    const snapshot = draw(300);
+    const panel = await open({}, payload([], { snapshot, analysis: evaluateLiveCraftBoard([], snapshot), poolStatus: "loading" }));
+    expect(panel.querySelector(".headline")?.textContent).toBe("Pick any card, or wait for a tip");
+    expect(panel.querySelector(".clock")).not.toBeNull();
+  });
+
+  it("shows step and time while folded", async () => {
+    const panel = await open({ jamassist_craft_overlay_v1: { collapsed: true, pos: null } }, drawPayload(draw(492)));
+    expect(panel.querySelector(".title")?.textContent).toMatch(/^Craft helper: Pick (card \d+|any card)$/);
+    expect(panel.querySelector(".clock")?.textContent).toMatch(/^8:1[12]$/);
   });
 
   it("is honest without a pool: loading, failed, or no crafting", async () => {

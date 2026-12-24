@@ -9,6 +9,8 @@ export interface CraftRankedCandidate {
   pullChancePct: number;
   oddsMultiplier: number;
   advancesCollection: boolean;
+  /** Fewer than half as many left as a usual player with the same stars. */
+  fewLeft: boolean;
 }
 
 export interface CraftPoolEvaluation {
@@ -110,6 +112,12 @@ export function evaluateCraftPool(
   const isTier0 = (p: CraftPoolPlayer): boolean => p.qualityTier === "TIER_0";
   const tier0ChancePct = sharePct(filtered, weightOf, isTier0);
 
+  const usualLeft = new Map(
+    Array.from(new Set(players.map(starsOf)), (stars) => {
+      const left = players.filter((p) => starsOf(p) === stars).map((p) => p.availableSupply).sort((a, b) => a - b);
+      return [stars, left[Math.floor(left.length / 2)]] as const;
+    }),
+  );
   const candidates = filtered
     .filter((p) => matchesRowFilter(p, clues))
     .map((player): CraftRankedCandidate => {
@@ -122,6 +130,7 @@ export function evaluateCraftPool(
         pullChancePct,
         oddsMultiplier: baselineChancePct > 0 ? pullChancePct / baselineChancePct : 1,
         advancesCollection: collectionNeedSlugs.has(player.playerSlug),
+        fewLeft: player.availableSupply < (usualLeft.get(starsOf(player)) ?? 0) / 2,
       };
     })
     .sort(

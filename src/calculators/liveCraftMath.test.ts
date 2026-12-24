@@ -474,7 +474,7 @@ describe("liveCraftMath", () => {
     expect(res.postPick?.shuffleIsFree).toBe(true);
     expect(res.postPick?.shuffleVerdict).toBe("SHUFFLE");
     expect(res.postPick?.shuffleGainCents).toBeGreaterThan(0);
-    expect(res.step).toMatchObject({ stage: 3, title: "Shuffle" });
+    expect(res.step).toMatchObject({ stage: 3, title: 'Use "Snowglobe Shuffle"', short: "Shuffle" });
 
     // Already reshuffled -> UNAVAILABLE
     const reshuffledRes = evaluateLiveCraftBoard(SAMPLE_POOL, {
@@ -513,8 +513,8 @@ describe("liveCraftMath", () => {
 
     it("starts with Best Star when other clues are free, but not on a Special Star draw", () => {
       const clues = [clue("BEST_STAR_RANK", 10), ...picks(5)];
-      expect(evaluateLiveCraftBoard(POOL, drawSnapshot({}, clues)).step).toMatchObject({ stage: 0, title: "Use your Best Star clue" });
-      expect(evaluateLiveCraftBoard(POOL, drawSnapshot({ drawType: "special_star" }, clues)).step).toMatchObject({ stage: 1, title: "Use your 50/50 clue" });
+      expect(evaluateLiveCraftBoard(POOL, drawSnapshot({}, clues)).step).toMatchObject({ stage: 0, title: 'Use "Reveal Highest rank"', short: "Use a clue" });
+      expect(evaluateLiveCraftBoard(POOL, drawSnapshot({ drawType: "special_star" }, clues)).step).toMatchObject({ stage: 1, title: 'Use "Keep best five"' });
       expect(evaluateLiveCraftBoard(POOL, drawSnapshot({}, [clue("BEST_STAR_RANK", 10)])).step).toMatchObject({ stage: 2, title: "All cards are equal. Pick any." });
     });
 
@@ -532,7 +532,7 @@ describe("liveCraftMath", () => {
 
     it("uses a full clue on a weak board, because new ones would be lost", () => {
       const res = evaluateLiveCraftBoard(POOL, drawSnapshot({ bestGameplayTier: "IMPACT" }, [clue("FIFTY_FIFTY", 50), clue("DIVISION", 10)]));
-      expect(res.step?.title).toBe("Use your 50/50 clue");
+      expect(res.step?.title).toBe('Use "Keep best five"');
       expect(verdict(res, "DIVISION").verdict).toBe("WAIT");
     });
 
@@ -540,7 +540,7 @@ describe("liveCraftMath", () => {
       const cards = Array.from({ length: 10 }, (_, i) => makeCard(i, { division: divisions[i % 6] }));
       const res = evaluateLiveCraftBoard(POOL, drawSnapshot({ cards, bestGameplayTier: "GOAT" }, [clue("FIFTY_FIFTY", 5)]));
       expect(res.slotsDifferentiated).toBe(true);
-      expect(res.step).toMatchObject({ stage: 1, title: "Use your 50/50 clue", slotIndex: null });
+      expect(res.step).toMatchObject({ stage: 1, title: 'Use "Keep best five"', slotIndex: null });
     });
 
     it("sums up a craft over all four draws, with and without free clues", () => {
@@ -561,7 +561,7 @@ describe("liveCraftMath", () => {
     });
 
     it("warns when clues are almost full", () => {
-      expect(evaluateLiveCraftBoard(POOL, pre([clue("DIVISION", 48)])).before!.fullClues).toEqual(["Division (48 of 50)"]);
+      expect(evaluateLiveCraftBoard(POOL, pre([clue("DIVISION", 48)])).before!.fullClues).toEqual(["Reveal division (48 of 50)"]);
       expect(evaluateLiveCraftBoard(POOL, pre([clue("DIVISION", 40)])).before!.fullClues).toEqual([]);
     });
 
@@ -895,7 +895,7 @@ describe("liveCraftMath", () => {
       expect(res.step?.title).toMatch(/^Return it for 200 Essence$/);
       // Clues were not read: the advice depends on it.
       const unknown = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards: boardWith("wizards-dnp"), canReshuffle: true }));
-      expect(unknown.step?.title).toBe("Shuffle, if it is free");
+      expect(unknown.step?.title).toBe('Use "Snowglobe Shuffle", if it is free');
     });
 
     it("keeps a good card, and a card that a collection needs", () => {
@@ -932,12 +932,52 @@ describe("liveCraftMath", () => {
     });
   });
 
-  it("shows when the draw closes, and nothing once it is closed", () => {
-    const nowMs = Date.UTC(2026, 11, 24, 12);
-    const closes = (min: number) =>
-      evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ expiresAt: new Date(nowMs + min * 60_000).toISOString() }), { nowMs }).step?.closes;
-    expect(closes(200)).toEqual({ label: "This draw closes in 3h 20m", soon: false });
-    expect(closes(25)).toEqual({ label: "This draw closes in 25 min", soon: true });
-    expect(closes(-5)).toBeNull();
+  it("gives the time to pick only while you still have to pick", () => {
+    const expiresAt = "2026-12-24T12:08:12Z";
+    const open = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ expiresAt })).step!;
+    expect(open.clock).toEqual({ expiresAtMs: Date.parse(expiresAt), lateTitle: "Pick now: any card" });
+    expect(open.facts).toHaveLength(1);
+    const cards = [makeCard(0, { division: "SOUTHEAST" }), makeCard(1, { division: "SOUTHWEST" })];
+    expect(evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards })).step?.clock).toEqual({ expiresAtMs: null, lateTitle: "Pick now: card 2" });
+    const picked = [{ ...makeCard(0), picked: true }, makeCard(1)];
+    expect(evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ expiresAt, cards: picked })).step?.clock).toBeNull();
+    expect(evaluateLiveCraftBoard(SAMPLE_POOL, null).step?.clock).toBeNull();
+  });
+
+  it("names a step before the card list is loaded", () => {
+    const clue = (clueType: LiveCraftClueType) => ({ clueType, currencyKey: clueType, rarity: "limited" as const, amount: 10, cap: 50 });
+    expect(evaluateLiveCraftBoard([], drawSnapshot({})).step).toMatchObject({ short: "Pick any card", clock: { lateTitle: "Pick now: any card" } });
+    expect(evaluateLiveCraftBoard([], drawSnapshot({}, [clue("BEST_STAR_RANK"), clue("DIVISION")])).step?.title).toBe('Use "Reveal Highest rank"');
+    expect(evaluateLiveCraftBoard([], { ...drawSnapshot({}), activePull: null }).step).toBeNull();
+  });
+
+  it("still knows the clues of a new draw after a shuffled one", () => {
+    const pool = SAMPLE_POOL.map((p) => ({ ...p, availableSupply: 77 }));
+    evaluateLiveCraftBoard(pool, drawSnapshot({ reshuffled: true }));
+    const labels = evaluateLiveCraftBoard(pool, drawSnapshot({})).clueAdvice.map((a) => a.verdictLabel);
+    expect(labels).not.toContain("Not known yet");
+  });
+
+  describe("clue prices of Rare and Super Rare", () => {
+    const rules = { refundRatio: 0.2, revealCosts: { standard: { DIVISION: { essenceCost: 500, clueCost: 10 } } } };
+    const division = (rarity: "limited" | "rare" | "super_rare", amount: number, live = false) => {
+      const snap = drawSnapshot({ rarity, revealCosts: live ? { DIVISION: { essenceCost: 500, clueCost: 10 } } : {} }, [
+        { clueType: "DIVISION", currencyKey: "d", rarity, amount, cap: 100 },
+      ]);
+      return evaluateLiveCraftBoard(SAMPLE_POOL, { ...snap, rarity }, { rarity, rules }).clueAdvice.find((a) => a.clueType === "DIVISION")!;
+    };
+
+    it("calls a clue free only when you can pay the higher price too", () => {
+      expect(division("limited", 10)).toMatchObject({ priceKnown: true, canUseFreeClues: true });
+      expect(division("rare", 10)).toMatchObject({ priceKnown: false, canUseFreeClues: false, verdictLabel: "Check the price on Sorare" });
+      expect(division("rare", 20).canUseFreeClues).toBe(true);
+      expect(division("super_rare", 30).canUseFreeClues).toBe(false);
+      expect(division("super_rare", 40).canUseFreeClues).toBe(true);
+      expect(division("super_rare", 5).verdictLabel).toBe("Only with free clues");
+    });
+
+    it("uses the price of the draw itself when it is there", () => {
+      expect(division("rare", 10, true)).toMatchObject({ priceKnown: true, canUseFreeClues: true });
+    });
   });
 });

@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ChevronRight, ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { craftClock } from "../../calculators/craftClock";
 import { DEFAULT_CRAFT_CLUES, evaluateCraftPool } from "../../calculators/craftAdvisorMath";
 import { pickPlayersToPrice } from "../../calculators/craftOdds";
 import { evaluateLiveCraftBoard } from "../../calculators/liveCraftMath";
@@ -50,6 +51,8 @@ interface CraftTabProps {
 }
 
 const POSITIONS: NbaPosition[] = ["basketball_guard", "basketball_forward", "basketball_center"];
+/** Football clues that also turn up in Sorare's page data. */
+const NOT_NBA_CLUE = /country|competition|league|nation/i;
 const STAGES = ["Best star", "Clues", "Pick", "Keep"];
 const SMALL_BUTTON = "jam-btn-secondary inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50";
 
@@ -72,7 +75,7 @@ export function CraftTab({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const rarityLabel = RARITY_META[rarity].label;
   const snapshot = liveCraft?.snapshot ?? null;
-  const hasTimer = Boolean(snapshot?.promoEvent || snapshot?.promoEvents?.length || snapshot?.activePull?.expiresAt);
+  const hasTimer = Boolean(snapshot?.promoEvent || snapshot?.promoEvents?.length);
   useEffect(() => {
     if (!hasTimer) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -153,7 +156,7 @@ export function CraftTab({
     <div className="space-y-3">
       {pageButtons}
       {analysis?.step && (
-        <StepCard step={analysis.step} drawName={analysis.mode === "pre_craft" ? null : analysis.drawName}>
+        <StepCard step={analysis.step}>
           {analysis.step.needsPrices && slugsToPrice.length > 0 && priceButton(slugsToPrice.some((slug) => boardSlugs.includes(slug)) ? `Get prices of these ${boardSlugs.length} cards` : "Get more prices")}
           {analysis.before && (
             <BeforeRows
@@ -194,7 +197,7 @@ export function CraftTab({
                     {a.label}
                     {a.clueBalance !== null && (
                       <span className="ml-1 font-normal text-slate-400">
-                        you have {a.clueBalance}, it costs {a.clueCost}
+                        you have {a.clueBalance}{a.priceKnown && `, it costs ${a.clueCost}`}
                       </span>
                     )}
                   </span>
@@ -206,11 +209,11 @@ export function CraftTab({
               </li>
             ))}
             {(snapshot?.extraClues ?? [])
-              .filter((c) => c.rarity === rarity)
+              .filter((c) => c.rarity === rarity && Boolean(c.amount) && !NOT_NBA_CLUE.test(`${c.key} ${c.label}`))
               .map((c) => (
                 <li key={c.key} className="rounded-lg bg-inset px-2 py-1.5 text-slate-300">
                   <span className="font-semibold text-slate-100">{c.label}</span>
-                  {c.amount !== null ? ` you have ${c.amount}.` : "."} This clue is new. We cannot say yet what it adds.
+                  {` you have ${c.amount}.`} This clue is new. We cannot say yet what it adds.
                 </li>
               ))}
           </ul>
@@ -236,7 +239,8 @@ export function CraftTab({
       {craftPool && (
         <Fold title="How this is counted">
           <ul className="list-disc space-y-1 pl-4 text-slate-300">
-            <li>Sorare publishes the chance per star. The chance of one player is our estimate, from how many of his cards are left.</li>
+            <li>Sorare publishes the chance per star. The chance of one player is our own guess: more of his cards left means a higher chance.</li>
+            <li>Sorare removes your oldest 1,000 Essence for each craft. NBA has one card pool, so the kind of Essence you have does not change your chances.</li>
             <li>Chances with clues come from many test draws with these numbers. Nothing about your hidden cards is read.</li>
             <li>Prices are the cheapest Instant Buy cards of this season, because a craft gives a card of this season. Offers in crypto are not counted.</li>
             <li>
@@ -278,8 +282,18 @@ function Fold({ title, hint, children }: { title: string; hint?: string; childre
 }
 
 /** The one thing to do now, with the same words as the helper on the craft page. */
-function StepCard({ step, drawName, children }: { step: LiveCraftStep; drawName: string | null; children?: ReactNode }) {
-  const titleColor = { do: "text-sky-200", good: "text-emerald-200", attention: "text-amber-200" }[step.tone];
+function StepCard({ step, children }: { step: LiveCraftStep; children?: ReactNode }) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const expiresAtMs = step.clock?.expiresAtMs ?? null;
+  useEffect(() => {
+    if (expiresAtMs === null) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [expiresAtMs]);
+  const clock = step.clock && craftClock(expiresAtMs, nowMs);
+  const lateTitle = clock?.level === "now" ? step.clock?.lateTitle : undefined;
+  const titleColor = lateTitle ? "text-rose-200" : { do: "text-sky-200", good: "text-emerald-200", attention: "text-amber-200" }[step.tone];
   return (
     <section aria-label="What to do now" className="space-y-1.5 rounded-2xl border border-white/10 bg-card p-3 text-xs">
       <ol className="flex justify-between text-[11px]">
@@ -294,15 +308,17 @@ function StepCard({ step, drawName, children }: { step: LiveCraftStep; drawName:
           </li>
         ))}
       </ol>
-      <h3 className={`text-base leading-snug font-bold ${titleColor}`}>{step.title}</h3>
+      <h3 className={`text-base leading-snug font-bold ${titleColor}`}>{lateTitle ?? step.title}</h3>
       <p className="text-slate-200">{step.why}</p>
       {step.facts.map((fact) => (
         <p key={fact} className="font-semibold tabular-nums text-slate-100">
           {fact}
         </p>
       ))}
-      {drawName && step.closes && (
-        <p className={step.closes.soon ? "font-semibold text-amber-200" : "text-slate-400"}>{step.closes.label}</p>
+      {clock && (
+        <p className={`font-semibold tabular-nums ${{ calm: "text-slate-300", soon: "text-amber-200", now: "text-rose-200", over: "text-rose-200" }[clock.level]}`}>
+          {clock.text}
+        </p>
       )}
       {children}
     </section>
@@ -576,6 +592,10 @@ function PoolList({
                   <div className="flex flex-wrap gap-x-1.5 text-slate-400">
                     <span>{c.player.positions.map((p) => NBA_POSITION_LABELS[p]).join("/") || "NBA"}</span>
                     {c.division && <span>{NBA_DIVISION_LABELS[c.division]}</span>}
+                    <span className={c.fewLeft ? "font-semibold text-amber-300" : ""}>
+                      {c.fewLeft ? "Only " : ""}
+                      {c.player.availableSupply} left
+                    </span>
                     {inj && inj.status !== "ACTIVE" && (
                       <span
                         title={`ESPN ${inj.rawStatus}: ${inj.comment}`}
