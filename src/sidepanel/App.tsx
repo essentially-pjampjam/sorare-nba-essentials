@@ -51,6 +51,7 @@ import type {
   CraftPoolResult,
   Currency,
   EssenceMilestoneRule,
+  GalleryLiveStatus,
   GalleryResult,
   GameDataSnapshot,
   LiveCraftOverlayPayload,
@@ -94,6 +95,7 @@ import {
 import { LoadingStage } from "./components/LoadingStage";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { EssenceTubeBar } from "./components/EssenceTubeBar";
+import { GalleryAge } from "./components/GalleryAge";
 import { CollectionsTab } from "./tabs/CollectionsTab";
 import { formatRelativeAge } from "./utils/format";
 
@@ -323,7 +325,7 @@ export function App() {
   const [autoActivityNotice, setAutoActivityNotice] = useState<string | null>(null);
   const [galleryUpdateNote, setGalleryUpdateNote] = useState<string | null>(null);
   const galleryNoteTimerRef = useRef<number | null>(null);
-  const lastGalleryHydratedAtRef = useRef<number>(0);
+  const [galleryLive, setGalleryLive] = useState<GalleryLiveStatus | null>(null);
   const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
   const gainSeqRef = useRef(0);
   const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
@@ -342,8 +344,6 @@ export function App() {
     activeTab: ActiveTab;
     playMode: "pro" | "set";
     isLoading: boolean;
-    isGalleryLoading: boolean;
-    hasGallery: boolean;
   }>({
     username: "",
     activeRarity: "limited",
@@ -352,8 +352,6 @@ export function App() {
     activeTab: "lineups",
     playMode: "pro",
     isLoading: false,
-    isGalleryLoading: false,
-    hasGallery: false,
   });
 
   const isDashboardMode = useMemo(() => {
@@ -462,6 +460,7 @@ export function App() {
       forceRefresh = false,
       cacheOnly = false,
       scope: "all" | "pro" | "set" = "all",
+      automatic = false,
     ) => {
       const clean = username.trim().toLowerCase();
       if (!clean) return;
@@ -476,6 +475,7 @@ export function App() {
           forceRefresh,
           cacheOnly,
           scope,
+          automatic,
         );
         if (res) {
           setGalleryResult(res);
@@ -805,19 +805,13 @@ export function App() {
             }
             return;
           }
-          if (Date.now() - lastGalleryHydratedAtRef.current < 8_000 && cur.activeTab !== "collections") {
-            return;
-          }
+          // The background loads the cards again by itself (galleryLive.ts).
           if (cur.activeTab === "collections" && !cur.isLoading) {
             void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
-          } else if (cur.hasGallery && !cur.isGalleryLoading) {
-            const scoped = cur.playMode === "set" ? "set" : "pro";
-            void loadGallery(cur.username, true, false, scoped);
           }
         }, 1600);
       },
       ({ gallery: updatedGallery, addedPlayerNames }) => {
-        lastGalleryHydratedAtRef.current = Date.now();
         setGalleryResult(updatedGallery);
         const note =
           addedPlayerNames.length > 0
@@ -837,6 +831,16 @@ export function App() {
       // Changed outside this panel: Cloud Sync, or a card tag set on a Sorare page.
       (changed) => {
         setSettings((prev) => ({ ...prev, ...changed }));
+      },
+      ({ status, gallery: reloaded, removedSlugs }) => {
+        if (status) setGalleryLive(status);
+        if (reloaded && reloaded.username === appLiveRef.current.username) setGalleryResult(reloaded);
+        if (removedSlugs) {
+          const gone = new Set(removedSlugs);
+          setGalleryResult((prev) =>
+            prev ? { ...prev, commonCards: prev.commonCards.filter((c) => !gone.has(c.slug.toLowerCase())) } : prev,
+          );
+        }
       },
     );
 
@@ -1057,7 +1061,7 @@ export function App() {
       const targetUser = (settings.username || detectedUsername || "").trim();
       if (!targetUser || isGalleryLoading || !galleryResult) return;
       if (Date.now() - galleryResult.fetchedAt >= STALE_MS) {
-        void loadGallery(targetUser, false, false);
+        void loadGallery(targetUser, false, false, "all", true);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -1332,8 +1336,6 @@ export function App() {
     activeTab,
     playMode,
     isLoading,
-    isGalleryLoading,
-    hasGallery: Boolean(galleryResult),
   };
 
   useEffect(() => {
@@ -2003,7 +2005,7 @@ export function App() {
               })}
               {playMode === "set" ? (
                 <div
-                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
+                  className="glass-pill flex h-7 w-[4.5rem] shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
@@ -2027,7 +2029,7 @@ export function App() {
                 </div>
               ) : (
                 <div
-                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
+                  className="glass-pill flex h-7 w-[4.5rem] shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title={`${RARITY_META[activeRarity].label} Essence (auto-syncs from sorare.com sidebar, or click to type)`}
                 >
                   <Sparkles className={`h-3 w-3 shrink-0 ${RARITY_META[activeRarity].accentClass}`} />
@@ -2618,6 +2620,10 @@ export function App() {
           </div>
         )}
 
+        {!isActiveTabInitialLoading && galleryResult && (activeTab === "lineups" || activeTab === "gallery") && (
+          <GalleryAge gallery={galleryResult} pool={playMode === "set" ? "set" : "pro"} status={galleryLive} />
+        )}
+
         {!isActiveTabInitialLoading && activeTab === "lineups" && (
           <div
             role="tabpanel"
@@ -2668,7 +2674,7 @@ export function App() {
               onSaveCustomProjections={(raw: string) =>
                 void updateSettings({ customProjectionsRaw: raw })
               }
-              onLoadGallery={(force) => {
+              onLoadGallery={(force, automatic) => {
                 const scope =
                   force && galleryResult ? (playMode === "set" ? "set" : "pro") : "all";
                 void loadGallery(
@@ -2676,6 +2682,7 @@ export function App() {
                   Boolean(force),
                   false,
                   scope,
+                  Boolean(automatic),
                 );
               }}
               onTryDemo={() => {

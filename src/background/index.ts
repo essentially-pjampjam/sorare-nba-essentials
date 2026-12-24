@@ -27,6 +27,7 @@ import {
 } from "./alertTracker";
 import {
   AUTO_PRICE_TOP_N,
+  CACHE_TTL_MS,
   COOLDOWN_429_MS,
   DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
@@ -71,6 +72,7 @@ import type {
   DailyPickerPool,
   EssenceBalances,
   GalleryCard,
+  GalleryPool,
   GalleryResult,
   LiveCollectQuestProgress,
   LiveCraftOverlayPayload,
@@ -108,6 +110,7 @@ import {
   ScanCancelledError,
 } from "./rateLimitQueue";
 import { type ExchangeRates, getLiveEurToUsdRate, setExchangeRates, SorareClient } from "./sorareClient";
+import { confirmScrap, createGalleryLive, expectScrap, notScrapped, rememberScrapped, withoutScrapped } from "./galleryLive";
 import { getRecentScores, teamsWithRunningGame } from "./recentScores";
 import { getSetPlayCalls, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
@@ -209,6 +212,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "DETECTED_BOOST_COOLDOWN_FROM_CONTENT",
   "DETECTED_SCRAP_ESSENCE_FROM_CONTENT",
   "RECORD_WRAPPED_SCRAP_EVENT",
+  "SCRAP_PRESSED_ON_PAGE",
   "STAMP_SCRAP_GALLERY_CELLS",
   "STAMP_DRAWER_CARD_CELLS",
   "SYNC_ACCOUNT_STATE_FROM_TABS",
@@ -336,16 +340,82 @@ setLineupsReadListener((lineups) => {
 });
 
 const lastOwnedCardSlugsByUser = new Map<string, Set<string>>();
-const lastOwnedCardCountByUser = new Map<string, number>();
+const lastOwnedCardCountByUser = new Map<string, { total: number; common: number | null }>();
 let essenceFollowUpSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function invalidateUserCollectionAndGalleryCache(username?: string): Promise<void> {
+async function hasSorareNbaTab(): Promise<boolean> {
+  const tabs = await chrome.tabs
+    .query({ url: ["https://sorare.com/nba/*", "https://sorare.com/*/nba/*"] })
+    .catch(() => []);
+  return tabs.length > 0;
+}
+
+/** Loads the cards again by itself after a change on Sorare. Only while the panel and a Sorare tab are open. */
+const galleryLive = createGalleryLive({
+  username: async () => (await loadSettings()).username.trim().toLowerCase(),
+  isOpen: async () => activePorts.size > 0 && (await hasSorareNbaTab()),
+  busyMs: (username) =>
+    Math.max(queue.getCooldownRemainingMs(), inFlightGalleryByKey.has(`${GALLERY_CACHE_PREFIX}:${username}`) ? 5000 : 0),
+  whenQuiet: () => queue.whenQuiet(),
+  load: async (username, scope) => {
+    let gallery: GalleryResult | null;
+    try {
+      gallery = await fetchGalleryForLineups(username, true, false, scope);
+    } catch (err) {
+      if (err instanceof RateLimitedError && err.status === 429) await recordRateLimitCooldown(err.retryAfterMs);
+      throw err;
+    }
+    if (!gallery) return;
+    void recordGalleryXpToLedger(gallery.username, gallery.cards).catch(() => {});
+    broadcastMessage({ type: "GALLERY_REFRESHED", gallery });
+  },
+  announce: (status) => broadcastMessage({ type: "GALLERY_LIVE_STATUS", status }),
+});
+
+/** Something on Sorare's page says the player's cards changed. Changes on another manager's page do not count. */
+async function markGalleryChanged(...pools: GalleryPool[]): Promise<void> {
+  const [{ username }, raw] = await Promise.all([loadSettings(), chrome.storage.local.get(DETECTED_USER_KEY)]);
+  const signedIn = raw[DETECTED_USER_KEY];
+  if (typeof signedIn === "string" && signedIn && signedIn.toLowerCase() !== username.trim().toLowerCase()) return;
+  await galleryLive.markChanged(...pools);
+}
+
+/** Essence moves when cards are scrapped, crafted, or bought with it. The first reading is not a change. */
+function markEssenceChange(changedPro: boolean, changedCommon: boolean): void {
+  const pools: GalleryPool[] = [...(changedPro ? (["pro"] as const) : []), ...(changedCommon ? (["set"] as const) : [])];
+  void markGalleryChanged(...pools).catch(() => {});
+}
+
+/** Takes scrapped cards out of the panel and the saved gallery, once Sorare paid the promised Essence. */
+async function removeScrappedCards(setEssence: number | undefined): Promise<void> {
+  const slugs = setEssence === undefined ? null : confirmScrap(setEssence);
+  if (!slugs) return;
+  await rememberScrapped(slugs);
+  broadcastMessage({ type: "GALLERY_CARDS_REMOVED", slugs });
+  const username = (await loadSettings()).username.trim().toLowerCase();
+  const cacheKey = `${GALLERY_CACHE_PREFIX}:${username}`;
+  const cached = await getCached<GalleryResult>(cacheKey).catch(() => null);
+  if (!cached) return;
+  const gone = new Set(slugs);
+  const commonCards = (cached.value.commonCards ?? []).filter((c) => !gone.has(c.slug.toLowerCase()));
+  // The rest of the list is not newer than before: keep its age.
+  await setCached(cacheKey, { ...cached.value, commonCards }, Math.max(1, CACHE_TTL_MS - (Date.now() - cached.storedAt)));
+  await syncOverlayLookup(cached.value.cards, commonCards, username);
+  await saveSetCardPool({
+    username,
+    commonCards,
+    injuriesByName: cached.value.injuriesByName,
+    scheduleByTeam: cached.value.scheduleByTeam,
+  });
+}
+
+/** Cards changed: quest counts load again. The gallery stays until its own reload, so its prices are kept. */
+async function invalidateUserCollectionCache(username?: string): Promise<void> {
   const cleanUser = username?.trim().toLowerCase() ?? "";
   await invalidateCacheMatching((cacheKey) => {
     const kl = cacheKey.toLowerCase();
     const isTargetDomain =
       kl.startsWith("scan_") ||
-      kl.startsWith("gallery_") ||
       kl.startsWith("collections") ||
       kl.startsWith("quest");
     if (!isTargetDomain) return false;
@@ -410,6 +480,8 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         ...(changedPro ? { essenceByRarity: { ...latest.essenceByRarity, ...changedEssence } } : {}),
         ...(changedCommon ? { commonEssence: nextCommon } : {}),
       }));
+      await removeScrappedCards(nextCommon).catch(() => {});
+      markEssenceChange(changedPro, changedCommon && current.commonEssence !== undefined);
       if (current.username) {
         void recordEssenceBalancesToLedger(current.username, byRarity, "balance_sync").catch(() => {});
       }
@@ -420,7 +492,7 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         deltasByRarity,
       });
     },
-    onOwnedCards: async ({ userSlug, ownedCardSlugs, ownedCardCount }) => {
+    onOwnedCards: async ({ userSlug, ownedCardSlugs, ownedCardCount, ownedCommonCount }) => {
       const key = userSlug.trim().toLowerCase();
       if (!key) return;
       const cacheKey = `${GALLERY_CACHE_PREFIX}:${key}`;
@@ -434,7 +506,7 @@ async function syncAccountStateFromTabsHelper(): Promise<{
       const prevCount = lastOwnedCardCountByUser.get(key);
 
       // Ignore slugs that are already present in the cached gallery (kills false-positive rescan storms on SW restart or gallery paging).
-      const candidateMissing: string[] = [];
+      let candidateMissing: string[] = [];
       for (const s of ownedCardSlugs) {
         const sl = s.trim().toLowerCase();
         if (!sl) continue;
@@ -462,18 +534,31 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         lastOwnedCardSlugsByUser.set(key, seed);
       }
 
-      let countIncreased = false;
-      if (typeof ownedCardCount === "number") {
-        if (typeof prevCount === "number" && ownedCardCount > prevCount) {
-          countIncreased = true;
-        }
-        lastOwnedCardCountByUser.set(key, ownedCardCount);
+      const count = typeof ownedCardCount === "number" ? { total: ownedCardCount, common: ownedCommonCount } : null;
+      const countIncreased = count !== null && prevCount !== undefined && count.total > prevCount.total;
+      if (count) lastOwnedCardCountByUser.set(key, count);
+      if (count && prevCount && (count.total !== prevCount.total || count.common !== prevCount.common)) {
+        const split = count.common !== null && prevCount.common !== null;
+        const pools: GalleryPool[] = !split
+          ? ["pro", "set"]
+          : [
+              ...(count.common !== prevCount.common ? (["set"] as const) : []),
+              ...(count.total - count.common! !== prevCount.total - prevCount.common! ? (["pro"] as const) : []),
+            ];
+        void markGalleryChanged(...pools).catch(() => {});
       }
+      candidateMissing = await notScrapped(candidateMissing);
 
       if (candidateMissing.length === 0 && !countIncreased) return;
 
       // Fast path: incrementally hydrate the newly acquired card(s) straight into the cached gallery (<1s, zero full rescan).
-      if (cached?.value && candidateMissing.length > 0) {
+      if (cached?.value && candidateMissing.length > 0 && activePorts.size === 0) {
+        // Nobody is looking: the cards load when the panel opens.
+        await markGalleryChanged(
+          ...(candidateMissing.some((s) => s.includes("-common-")) ? (["set"] as const) : []),
+          ...(candidateMissing.some((s) => !s.includes("-common-")) ? (["pro"] as const) : []),
+        );
+      } else if (cached?.value && candidateMissing.length > 0) {
         const hydrated = await hydrateNewCardsIntoCachedGallery(key, candidateMissing, "purchase");
         if (hydrated) {
           // Only invalidate Collections cache so Quest counts update; keep the freshly-hydrated gallery intact!
@@ -486,7 +571,7 @@ async function syncAccountStateFromTabsHelper(): Promise<{
       }
 
       if (countIncreased) {
-        await invalidateUserCollectionAndGalleryCache(key);
+        await invalidateUserCollectionCache(key);
         broadcastMessage({
           type: "ACCOUNT_ACTIVITY_DETECTED",
           reason: "purchase",
@@ -523,6 +608,8 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         ...(xpChanged && latest.energyBalance !== null ? { energyBalance: null } : {}),
       }));
       broadcastMessage({ type: "WALLET_UPDATED", walletBalance: saved.walletBalance });
+      // Gems only go down when something is bought with them: Set packs.
+      if ((nextWallet.gemsAmount ?? 0) < (prev.gemsAmount ?? 0)) void markGalleryChanged("set").catch(() => {});
     },
   });
 }
@@ -719,6 +806,8 @@ chrome.runtime.onConnect.addListener((port) => {
   }
   activePorts.add(port);
   void syncCloudOnPanelOpen();
+  // Cards that changed while the panel was closed load now.
+  void galleryLive.check().catch(() => {});
   port.onDisconnect.addListener(() => {
     activePorts.delete(port);
   });
@@ -2156,7 +2245,8 @@ async function fetchGalleryForLineups(
 
   // Decide effective scope: preserve the other side only when it is cached and < 60 min old.
   const snapVal = staleFloorSnapshot?.value;
-  const snapAgeMs = snapVal ? Date.now() - snapVal.fetchedAt : Infinity;
+  const snapPoolAt = snapVal ? (snapVal.poolFetchedAt ?? { pro: snapVal.fetchedAt, set: snapVal.fetchedAt }) : null;
+  const snapAgeMs = snapPoolAt ? Date.now() - snapPoolAt[requestedScope === "pro" ? "set" : "pro"] : Infinity;
   let effectiveScope: GalleryFetchScope = requestedScope;
   if (
     requestedScope === "pro" &&
@@ -2184,6 +2274,7 @@ async function fetchGalleryForLineups(
     await assertNoCooldown();
 
     const controller = startDomainScan("gallery");
+    const startedAt = Date.now();
 
     const scopeLabel =
       effectiveScope === "pro"
@@ -2338,7 +2429,7 @@ async function fetchGalleryForLineups(
     const result: GalleryResult = {
       username: cleanUser,
       cards: annotatedProCards,
-      commonCards: annotateSeasonActivity(commonCards, seasonStats),
+      commonCards: await withoutScrapped(annotateSeasonActivity(commonCards, seasonStats), startedAt),
       fixtures,
       currentLineups: withPageLineups(
         mergeCurrentLineups(currentLineups, domLineups, openGw?.fixture.slug ?? null),
@@ -2355,6 +2446,10 @@ async function fetchGalleryForLineups(
         : {}),
       fxEurToUsd: getLiveEurToUsdRate(),
       fetchedAt,
+      poolFetchedAt: {
+        pro: effectiveScope === "set" && snapPoolAt ? snapPoolAt.pro : fetchedAt,
+        set: effectiveScope === "pro" && snapPoolAt ? snapPoolAt.set : fetchedAt,
+      },
       fromCache: false,
     };
 
@@ -2384,6 +2479,7 @@ async function fetchGalleryForLineups(
         [...currentLineups, ...pageLineupsForHistory(pageLineups?.lineups ?? [])],
         leaderboardBenchmarks ?? [],
       );
+      void galleryLive.noteLoaded(cleanUser, effectiveScope, startedAt).catch(() => {});
       broadcastProgress({
         phase: "done",
         completed: 1,
@@ -2476,6 +2572,7 @@ async function priceGalleryRaritiesAndRecordSnapshots(
   const updatedGallery: GalleryResult = {
     ...gallery,
     cards: workingCards,
+    commonCards: await withoutScrapped(gallery.commonCards ?? [], gallery.fetchedAt),
     floorsCurrency: currency,
     fxEurToUsd: fxRate,
     fetchedAt: Date.now(),
@@ -3123,6 +3220,8 @@ async function handleMessage(
             ...(changed ? { essenceByRarity: { ...latest.essenceByRarity, ...changedEssence } } : {}),
             ...(commonChanged ? { commonEssence: nextCommon } : {}),
           }));
+          await removeScrappedCards(approximateKeys.has("common") ? undefined : nextCommon).catch(() => {});
+          markEssenceChange(changed, commonChanged && current.commonEssence !== undefined);
           if (current.username) {
             void recordEssenceBalancesToLedger(
               current.username,
@@ -3169,7 +3268,8 @@ async function handleMessage(
             progress: saved,
           });
           if (questIncreased) {
-            await invalidateUserCollectionAndGalleryCache(current.username);
+            await invalidateUserCollectionCache(current.username);
+            void markGalleryChanged("pro").catch(() => {});
             void syncAccountStateFromTabsHelper().catch(() => {});
             scheduleEssenceFollowUpSync(950);
             broadcastMessage({
@@ -3305,6 +3405,11 @@ async function handleMessage(
         }
         const scope =
           msg.scope === "pro" || msg.scope === "set" ? msg.scope : "all";
+        if (msg.automatic && !(await galleryLive.takeAutoTurn(msg.username.trim().toLowerCase()))) {
+          // Too soon after the last automatic load: it runs by itself when its turn comes.
+          if (msg.forceRefresh) await galleryLive.markChanged(...(scope === "all" ? (["pro", "set"] as const) : [scope]));
+          return { ok: true, data: await fetchGalleryForLineups(msg.username, false, true, scope) };
+        }
         const result = await fetchGalleryForLineups(
           msg.username,
           msg.forceRefresh,
@@ -3999,6 +4104,10 @@ async function handleMessage(
         await recordScrapEventToLedger(current.username, msg.count, msg.essence);
         return { ok: true, data: true };
       }
+      case "SCRAP_PRESSED_ON_PAGE": {
+        const slugs = Array.isArray(msg.cardSlugs) ? msg.cardSlugs : [];
+        return { ok: true, data: expectScrap(slugs, msg.essence, (await loadSettings()).commonEssence) };
+      }
       case "STAMP_SCRAP_GALLERY_CELLS": {
         const tabId = sender?.tab?.id;
         if (
@@ -4317,6 +4426,8 @@ async function handleMessage(
         // Sync Apollo first so newly acquired cards hydrate incrementally (<1s) without wiping the gallery cache.
         await syncAccountStateFromTabsHelper().catch(() => undefined);
         scheduleEssenceFollowUpSync(1200);
+        const onSetPage = typeof msg.sourceUrl === "string" && /\/nba\/series\b/i.test(msg.sourceUrl);
+        await markGalleryChanged(...(onSetPage ? (["set"] as const) : (["pro", "set"] as const)));
         // Only invalidate Collections cache and notify Side Panel for a lightweight scoped check.
         if (current.username) {
           const clean = current.username.trim().toLowerCase();

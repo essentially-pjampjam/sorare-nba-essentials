@@ -22,6 +22,8 @@ export interface PageAccountStateSnapshot {
   advent: AdventCalendarStatus;
   ownedCardSlugs?: string[];
   ownedCardCount?: number | null;
+  /** Common cards only (Set). */
+  ownedCommonCount?: number | null;
 }
 
 /**
@@ -95,6 +97,7 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
   let ownedCardCount: number | null = null;
+  let ownedCommonCount: number | null = null;
   const ownedCardSlugSet = new Set<string>();
   const creditsById = new Map<string, MarketCreditEntry>();
   const cooldownsBySlug = new Map<
@@ -290,6 +293,10 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     } else if (kl === "nbacardscount" || kl === "cardscount") {
       const c = num(val);
       if (c !== null && c >= 0 && c <= 100_000) ownedCardCount = Math.round(c);
+    } else if (/^cardCounts\(.*"sport":"NBA"/.test(k)) {
+      const counts = deref(val);
+      ownedCardCount = num(counts?.total) ?? ownedCardCount;
+      ownedCommonCount = num(counts?.common);
     } else if (kl === "gems" || kl === "gemscount" || kl === "gembalance" || kl.startsWith("gems(")) {
       const g = num(val);
       if (g !== null && g >= 0 && g <= 1_000_000) gemsAmount = Math.round(g);
@@ -490,6 +497,7 @@ export function readAccountStateFromPage(): PageAccountStateSnapshot | { error: 
     advent,
     ownedCardSlugs: Array.from(ownedCardSlugSet),
     ownedCardCount,
+    ownedCommonCount,
   };
 }
 
@@ -510,6 +518,7 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     userSlug: string;
     ownedCardSlugs: string[];
     ownedCardCount: number | null;
+    ownedCommonCount: number | null;
   }) => Promise<void>;
 }): Promise<{ synced: boolean; cooldownsUpdated: number }> {
   if (!chrome.scripting || !chrome.tabs?.query) {
@@ -529,6 +538,7 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
   const ownedSlugsMerged = new Set<string>();
   let detectedUserSlug = "";
   let ownedCardCount: number | null = null;
+  let ownedCommonCount: number | null = null;
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
   let nextAdvent: AdventCalendarStatus = {};
@@ -551,7 +561,9 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
       if (typeof data.gemsAmount === "number") gemsAmount = data.gemsAmount;
       if (typeof data.energyAmount === "number") energyAmount = data.energyAmount;
       if (typeof data.ownedCardCount === "number") {
-        ownedCardCount = ownedCardCount === null ? data.ownedCardCount : Math.max(ownedCardCount, data.ownedCardCount);
+        // The tab used last wins, as for the balances: after a scrap the count goes down.
+        ownedCardCount = data.ownedCardCount;
+        ownedCommonCount = data.ownedCommonCount ?? null;
       }
       if (Array.isArray(data.ownedCardSlugs)) {
         for (const s of data.ownedCardSlugs) ownedSlugsMerged.add(s);
@@ -585,6 +597,7 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
       userSlug: detectedUserSlug,
       ownedCardSlugs: Array.from(ownedSlugsMerged),
       ownedCardCount,
+      ownedCommonCount,
     });
   }
   if (

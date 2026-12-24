@@ -41,6 +41,7 @@ async function inGallery(
     status(): string;
     rows(): string[];
     until(test: () => boolean, ms?: number): Promise<void>;
+    sent(): Array<{ type?: string; cardSlugs?: string[]; essence?: number }>;
   }) => Promise<void>,
   scrapMode = true,
 ): Promise<void> {
@@ -119,6 +120,7 @@ async function inGallery(
       await drive({
         page,
         gallery,
+        sent: () => mock.sentMessages.map((m) => m.message as { type?: string }),
         press: (text) => {
           const btn = hud().querySelectorAll("button").find((b) => b.textContent === text);
           if (!btn) throw new Error(`no button "${text}": ${hud().querySelectorAll("button").map((b) => b.textContent).join(", ")}`);
@@ -164,6 +166,32 @@ describe("Scrap helper", () => {
       t.press("Auto-Select All");
       await t.until(() => t.status().startsWith("All 2"));
       expect(t.gallery.clicked.map((s) => s.slice(-1))).toEqual(["1", "2"]);
+    });
+  }, 60_000);
+
+  it("names the scrapped cards only when their Essence adds up to Sorare's own total", async () => {
+    const cards = [...copies("Derrick White", "1", "2", "3"), ...copies("Nic Claxton", "4", "5")];
+    const list = [target("Derrick White", "2", "3"), target("Nic Claxton", "5")];
+    await inGallery(cards, list, async ({ page, press, status, until, sent: all }) => {
+      press("Auto-Select All");
+      await until(() => status().startsWith("All "));
+      const bar = page.doc.querySelector("#bar") as MiniHTMLElement;
+      const total = page.doc.createElement("span");
+      bar.replaceChildren(total, ...bar.children);
+      const sent = () =>
+        all().filter((m) => m.type === "SCRAP_PRESSED_ON_PAGE");
+      const pressScrap = (isTrusted: boolean) =>
+        page.doc.dispatchEvent({ type: "click", isTrusted, target: bar.querySelectorAll("button")[0] } as { type: string });
+      total.textContent = "6 000 (+40)";
+      pressScrap(true);
+      expect(sent()).toEqual([]);
+      total.textContent = "6 000 (+30)";
+      pressScrap(false);
+      expect(sent()).toEqual([]);
+      pressScrap(true);
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0].essence).toBe(30);
+      expect(sent()[0].cardSlugs?.sort()).toEqual([cards[1].slug, cards[2].slug, cards[4].slug]);
     });
   }, 60_000);
 

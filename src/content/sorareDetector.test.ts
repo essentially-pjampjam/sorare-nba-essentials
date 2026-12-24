@@ -21,6 +21,7 @@ import {
   isScrapFooterEssenceButtonText,
   isScrapModeEntryButtonText,
   isScrapSelectionBarText,
+  parseScrapBarGain,
   isValidContentCardSlug,
   pickCardClickTarget,
   shouldHideUnselectedScrapCards,
@@ -1710,6 +1711,11 @@ describe("v3.0.1-exp7 card slug extraction, top-bar dock spacing & hover scale",
         text: "1 554 (+630) Scrap",
       }),
     ).toBe("confirm_bar");
+
+    expect(parseScrapBarGain("1 554 (+630) Scrap")).toBe(630);
+    expect(parseScrapBarGain("12,554 (+1,630) Scrap")).toBe(1630);
+    expect(parseScrapBarGain("Undo (630)")).toBeNull();
+    expect(parseScrapBarGain("6K (+1.2K) Scrap")).toBeNull();
 
     expect(isScrapFooterEssenceButtonText("5")).toBe(true);
     expect(isScrapFooterEssenceButtonText("250")).toBe(true);

@@ -2338,6 +2338,13 @@ export function isScrapSelectionBarText(rawText: string): boolean {
   );
 }
 
+/** The Essence Sorare's own Scrap bar promises for the selected cards: "1 554 (+630) Scrap" is 630. */
+export function parseScrapBarGain(rawText: string): number | null {
+  const match = rawText.replace(/[\u00a0\u202f\s]+/g, " ").match(/\(\s*\+\s*(\d[\d, ]*)\)/);
+  const gain = match ? Number(match[1].replace(/[, ]/g, "")) : 0;
+  return gain > 0 ? gain : null;
+}
+
 /**
  * Matches Sorare's live Set selection-mode per-card footer button label: a purely numeric
  * Essence integer up to 5 digits (e.g. "5", "250", "790", "1,200") mapped to 1..20000.

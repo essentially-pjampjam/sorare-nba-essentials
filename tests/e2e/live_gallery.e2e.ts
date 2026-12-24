@@ -1,0 +1,130 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { GalleryResult } from "../../src/shared/types.ts";
+import { type ChromeMockHandle, createDefaultFetchHandler, installChromeAndFetchMock } from "./helpers/chromeMock.ts";
+import { closeContractLoader, requireContractModule } from "./helpers/contractLoader.ts";
+
+const PAGE = "https://sorare.com/nba/series/my-cards/cards/common";
+const node = (id: number, rarity: string) => ({
+  slug: `player-${id}-2026-${rarity}-${id}`,
+  rarityTyped: rarity,
+  seasonYear: 2026,
+  serialNumber: id,
+  anyPlayer: { slug: `player-${id}`, displayName: `Player ${id}` },
+  anyTeam: { slug: "team", name: "Team" },
+});
+
+type Message = { type: string; status?: { updating: boolean; changed: object }; slugs?: string[]; gallery?: GalleryResult };
+let mock: ChromeMockHandle;
+let common = [node(1, "common"), node(2, "common"), node(3, "common")];
+let galleryRequests: string[] = [];
+let got: Message[] = [];
+let port: chrome.runtime.Port | null = null;
+
+const page = () =>
+  ({ id: mock.chrome.runtime.id, url: PAGE, tab: { id: 1, url: PAGE, index: 0 } }) as unknown as chrome.runtime.MessageSender;
+const send = (message: unknown, from?: chrome.runtime.MessageSender) =>
+  mock.triggerRuntimeMessage(message, from) as Promise<{ ok: boolean; data?: unknown }>;
+const essence = (value: number) => send({ type: "DETECTED_ESSENCE_FROM_CONTENT", balances: { common: value } }, page());
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const manual = async (scope = "all") => {
+  const loading = send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", forceRefresh: true, scope });
+  await pass(20_000);
+  return (await loading).data as GalleryResult;
+};
+const openPanel = () => {
+  port = mock.chrome.runtime.connect({ name: "jamassist-sidepanel" });
+  port.onMessage.addListener((m) => void got.push(m as Message));
+};
+const reloads = () => got.filter((m) => m.type === "GALLERY_REFRESHED");
+
+beforeAll(async () => {
+  const fallback = createDefaultFetchHandler();
+  mock = installChromeAndFetchMock({
+    fetchHandler: (input, init) => {
+      const body = String(init?.body);
+      if (!body.includes("GalleryAndFixtures")) return fallback(input, init);
+      const isCommon = body.includes("rarities: [common]");
+      galleryRequests.push(isCommon ? "common" : "pro");
+      const cards = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: isCommon ? common : [node(9, "limited")] };
+      return new Response(JSON.stringify({ data: { user: { cards }, so5: { featuredSo5Fixtures: [] } } }));
+    },
+  });
+  await requireContractModule("src/background/index.ts");
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 24, 12) });
+  await send({ type: "SAVE_SETTINGS", settings: { username: "me", commonEssence: 6000 } });
+}, 60_000);
+afterAll(async () => {
+  vi.useRealTimers();
+  mock.restore();
+  await closeContractLoader();
+});
+
+describe("cards follow Sorare's page", () => {
+  it("removes scrapped cards at once when Sorare pays, then reloads the Set cards once", async () => {
+    openPanel();
+    expect((await manual()).commonCards).toHaveLength(3);
+    got = [];
+    galleryRequests = [];
+
+    const slugs = [common[0].slug, common[1].slug];
+    expect((await send({ type: "SCRAP_PRESSED_ON_PAGE", cardSlugs: slugs, essence: 630 }, page())).data).toBe(true);
+    expect(got.some((m) => m.type === "GALLERY_CARDS_REMOVED")).toBe(false);
+    await essence(6630);
+    expect(got.find((m) => m.type === "GALLERY_CARDS_REMOVED")?.slugs).toEqual(slugs);
+    const saved = await send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", cacheOnly: true });
+    expect((saved.data as GalleryResult).commonCards.map((c) => c.slug)).toEqual([common[2].slug]);
+
+    // Sorare's list still holds the old cards for a moment: they must not come back.
+    await pass(9000);
+    expect(galleryRequests).toEqual([]);
+    await pass(30_000);
+    expect(reloads()).toHaveLength(1);
+    expect(new Set(galleryRequests)).toEqual(new Set(["common"]));
+    expect(reloads()[0].gallery?.commonCards.map((c) => c.slug)).toEqual([common[2].slug]);
+    expect(got.filter((m) => m.type === "GALLERY_LIVE_STATUS").at(-1)?.status).toMatchObject({ changed: {}, updating: false });
+    common = [common[2]];
+  });
+
+  it("removes nothing when the scrap was cancelled, and holds the next automatic load for 2 minutes", async () => {
+    got = [];
+    galleryRequests = [];
+    await send({ type: "SCRAP_PRESSED_ON_PAGE", cardSlugs: [common[0].slug], essence: 40 }, page());
+    await essence(6700);
+    await pass(30_000);
+    expect(got.some((m) => m.type === "GALLERY_CARDS_REMOVED")).toBe(false);
+    expect(galleryRequests).toEqual([]);
+
+    // The player's own Refresh goes at once and settles it.
+    await manual("set");
+    expect(galleryRequests).toEqual(["common"]);
+    await pass(300_000);
+    expect(reloads()).toHaveLength(0);
+  });
+
+  it("asks Sorare for nothing while the panel is closed, and catches up when it opens", async () => {
+    port?.disconnect();
+    got = [];
+    galleryRequests = [];
+    await essence(700);
+    await pass(600_000);
+    expect(galleryRequests).toEqual([]);
+    openPanel();
+    await pass(30_000);
+    expect(reloads()).toHaveLength(1);
+  });
+
+  it("lets only one of two automatic loads by the panel through", async () => {
+    await pass(300_000);
+    galleryRequests = [];
+    const auto = async () => {
+      const res = send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", forceRefresh: true, scope: "pro", automatic: true });
+      await pass(20_000);
+      await res;
+    };
+    await auto();
+    const after = galleryRequests.length;
+    expect(after).toBeGreaterThan(0);
+    await auto();
+    expect(galleryRequests).toHaveLength(after);
+  });
+});

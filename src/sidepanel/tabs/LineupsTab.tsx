@@ -189,7 +189,8 @@ interface LineupsTabProps {
   isMarketLoading?: boolean;
   onUpdateProjectionSource: (source: ProjectionSource) => void;
   onSaveCustomProjections: (raw: string) => void;
-  onLoadGallery: (forceRefresh?: boolean) => void;
+  /** automatic = started by the panel itself, not by a click. */
+  onLoadGallery: (forceRefresh?: boolean, automatic?: boolean) => void;
   onScanMarketForBudget?: () => void;
   cutoffReminderEnabled?: boolean;
   /** Starting view (tests, deep links). */
@@ -792,7 +793,7 @@ export function LineupsTab({
     if (!lockedGwKey || isLoading || arenaMode !== "pro" || document.visibilityState !== "visible") return;
     if (reloadedGwKey === lockedGwKey) return;
     reloadedGwKey = lockedGwKey;
-    onLoadGallery(true);
+    onLoadGallery(true, true);
   }, [arenaMode, clockMs, isLoading, lockedGwKey, onLoadGallery]);
 
 

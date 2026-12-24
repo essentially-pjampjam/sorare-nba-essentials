@@ -33,6 +33,7 @@ import {
   isScrapConfirmationButtonText,
   isScrapFooterEssenceButtonText,
   isScrapSelectionBarText,
+  parseScrapBarGain,
   isTopLevelSiteHeaderElement,
   isValidContentCardSlug,
   normalizeNameForMatch,
@@ -2303,6 +2304,32 @@ import type {
     }
   }
 
+  /** Cards selected in Sorare's scrap mode, with the Essence shown on each. */
+  const scrapPicks = new Map<string, number>();
+  /**
+   * The player pressed Sorare's Scrap button. The cards are only named when their Essence adds up to
+   * what Sorare's bar shows: with one card missed, the panel waits for its normal reload.
+   */
+  document.addEventListener(
+    "click",
+    (ev) => {
+      const btn = ev.isTrusted && scrapPicks.size > 0 && ev.target instanceof Element ? ev.target.closest("button") : null;
+      if (!(btn instanceof HTMLElement) || !isScrapConfirmationButtonText(btn.textContent ?? "") || isInsideGalleryCardCell(btn)) return;
+      let gain: number | null = null;
+      for (let el = btn.parentElement; el && el !== document.body && gain === null; el = el.parentElement) {
+        if (countDistinctCardsInContainer(el) > 0) break;
+        gain = parseScrapBarGain(el.textContent ?? "");
+      }
+      const sum = Array.from(scrapPicks.values()).reduce((s, n) => s + n, 0);
+      if (gain === null || gain !== sum || !isContextValid()) return;
+      chrome.runtime
+        .sendMessage({ type: "SCRAP_PRESSED_ON_PAGE", cardSlugs: Array.from(scrapPicks.keys()), essence: gain })
+        .catch(() => {});
+      scrapPicks.clear();
+    },
+    true,
+  );
+
   let lastScrapEssenceScanMs = 0;
   function scanVisibleScrapEssence(force = false): Record<string, number> {
     if (!/\/nba\/series\/my-cards\/cards\/common/i.test(window.location.href)) return {};
@@ -2351,8 +2378,11 @@ import type {
           }
         }
         if (!ess) continue;
+        const stampedSlug = readScrapStamp(cell)?.getAttribute("data-jamassist-card-slug")?.toLowerCase();
+        if (stampedSlug && isTileSelectedBySorareDom(cell)) scrapPicks.set(stampedSlug, ess);
+        else if (stampedSlug) scrapPicks.delete(stampedSlug);
         const slug =
-          readScrapStamp(cell)?.getAttribute("data-jamassist-card-slug") ??
+          stampedSlug ??
           extractCardSlugFromTextOrHref(
             node.getAttribute("data-card-slug") ??
             node.getAttribute("href") ??
@@ -2415,7 +2445,11 @@ import type {
     if (passiveScrapScanTimer !== null) window.clearTimeout(passiveScrapScanTimer);
     passiveScrapScanTimer = window.setTimeout(() => {
       // An open scrap helper reads the cards itself.
-      if (activeScrapCleanup || !isScrapSelectionModeActive()) return;
+      if (activeScrapCleanup) return;
+      if (!isScrapSelectionModeActive()) {
+        scrapPicks.clear();
+        return;
+      }
       void requestMainWorldScrapStamp().then(() => {
         scanVisibleScrapEssence(true);
       });
@@ -6048,6 +6082,8 @@ import type {
         }
         if (confirmed) {
           picked[idx].add(next.slug);
+          // The search moves on to the next player before this card is read again.
+          if (liveEssenceBySlug[next.slug]) scrapPicks.set(next.slug, liveEssenceBySlug[next.slug]);
           quiet = -1;
           syncUi();
           if (picked[idx].size >= target.count) return "done";
