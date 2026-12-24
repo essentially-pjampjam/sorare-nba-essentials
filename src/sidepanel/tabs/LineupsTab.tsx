@@ -48,6 +48,7 @@ import { LineupRangeBar } from "../components/LineupRangeBar";
 import { RewardPreviewStrip } from "../components/RewardPreviewStrip";
 import { InjuryImpactPanel } from "../components/InjuryImpactPanel";
 import { EnergyBoostAdvisorCard } from "../components/EnergyBoostAdvisorCard";
+import { FILTER_HINT, FilterChip } from "../components/FilterChip";
 import { GameweekSuggestorPanel } from "../components/GameweekSuggestorPanel";
 import { exportLineupSharePng } from "../utils/lineupShareCard";
 import { evaluateInjuryBeneficiaries } from "../../calculators/injuryImpactMath";
@@ -184,7 +185,6 @@ interface LineupsTabProps {
   hasUsername: boolean;
   isLoading: boolean;
   isSyncing?: boolean;
-  syncProgressMessage?: string | null;
   galleryUpdateNote?: string | null;
   isMarketLoading?: boolean;
   onUpdateProjectionSource: (source: ProjectionSource) => void;
@@ -221,13 +221,6 @@ const FORMAT_OPTIONS: Array<{ id: LineupFormat; label: string; sub: string }> = 
 
 /** The locked Game Week that was already reloaded, so switching tabs never repeats the request. */
 let reloadedGwKey: string | null = null;
-
-/** Full contest name for headings; the short labels are for the five narrow buttons. */
-function formatName(id: LineupFormat): string {
-  if (id === "arena_champion_15") return "Arena Champion";
-  if (id === "arena_contender_12") return "Arena Contender";
-  return FORMAT_OPTIONS.find((f) => f.id === id)?.label ?? id;
-}
 
 const SOURCE_OPTIONS: Array<{ id: ProjectionSource; label: string }> = [
   { id: "pjampjam_ref", label: "pjampjam Pro (Floor + Matchups)" },
@@ -280,16 +273,6 @@ function injuryBadge(status: InjuryStatus): {
   }
 }
 
-function dvpTagClass(tag: "EASY" | "NEUTRAL" | "TOUGH"): string {
-  if (tag === "EASY") {
-    return "border-emerald-400/35 bg-emerald-500/15 text-emerald-300";
-  }
-  if (tag === "TOUGH") {
-    return "border-rose-400/35 bg-rose-500/15 text-rose-300";
-  }
-  return "border-white/10 bg-white/5 text-slate-300";
-}
-
 function primaryPosKey(positions: readonly string[]): "G" | "F" | "C" {
   const first = positions[0] ?? "";
   if (first === "basketball_center") return "C";
@@ -313,7 +296,6 @@ export function LineupsTab({
   hasUsername,
   isLoading,
   isSyncing = false,
-  syncProgressMessage = null,
   galleryUpdateNote = null,
   isMarketLoading = false,
   onUpdateProjectionSource,
@@ -448,11 +430,6 @@ export function LineupsTab({
     },
     [],
   );
-  const [buildSeed, setBuildSeed] = useState(0);
-  const [rebuildNotice, setRebuildNotice] = useState<string | null>(null);
-  const [isRebuildingPro, setIsRebuildingPro] = useState(false);
-  const [setModeRebuildNotice, setSetModeRebuildNotice] = useState<string | null>(null);
-  const [isRebuildingSet, setIsRebuildingSet] = useState(false);
   const lineupsResultRef = useRef<HTMLDivElement>(null);
   const setTeamsResultRef = useRef<HTMLDivElement>(null);
   const [budgetCents, setBudgetCents] = useState<number>(1000);
@@ -664,45 +641,6 @@ export function LineupsTab({
     );
   }, [dailyPool?.rosterCards, gallery]);
 
-  const formatRec = useMemo(() => {
-    if (!gallery) return null;
-    return recommendBestFormat(gallery.cards, {
-      rarityFilter: effectiveRarityFilter,
-      allowedRarities: resolvedAllowedRarities,
-      projectionSource,
-      customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
-      gamesPerTeam: gallery.gamesPerTeam,
-      scheduleByTeam: gallery.scheduleByTeam,
-      avgMinutesByName,
-      usageBoostPctByTeam,
-      excludeOut,
-      excludeQuestionable,
-      inSeasonOnly: strictInSeasonOnly,
-      minInSeasonCards,
-      disjointAcrossLineups: disjointLineups,
-      ageFilter,
-      captainBonusPct: 0,
-      benchmarks: gallery.leaderboardBenchmarks,
-      benchmarkSeasonScope,
-    });
-  }, [
-    ageFilter,
-    avgMinutesByName,
-    benchmarkSeasonScope,
-    customProjectionsRaw,
-    disjointLineups,
-    excludeOut,
-    excludeQuestionable,
-    gallery,
-    minInSeasonCards,
-    projectionSource,
-    effectiveRarityFilter,
-    resolvedAllowedRarities,
-    strictInSeasonOnly,
-    usageBoostPctByTeam,
-  ]);
-
   const [swapPoolMode, setSwapPoolMode] = useState<"bench_only" | "all">("bench_only");
 
   const currentLineupComparisons = useMemo(() => {
@@ -800,7 +738,8 @@ export function LineupsTab({
   const injuryImpacts = useMemo(() => {
     if (!gallery) return [];
     return evaluateInjuryBeneficiaries(gallery.cards, gallery.injuriesByName, {
-      rosterCards: dailyPool?.rosterCards,
+      // Set cards too: an injured player only counts when his average is known.
+      rosterCards: [...(dailyPool?.rosterCards ?? []), ...gallery.commonCards],
       gamesPerTeam: gallery.gamesPerTeam,
     });
   }, [dailyPool?.rosterCards, gallery]);
@@ -884,16 +823,16 @@ export function LineupsTab({
     pickedStageTarget !== null && soloStepTargets.includes(pickedStageTarget)
       ? pickedStageTarget
       : (playCalls?.solo?.target ?? soloStepTargets[1] ?? soloStepTargets[0]);
-  const [setSlugFilter, setSetSlugFilter] = useState<string>("all");
+  /** The Set picked by hand; null = the running Set, because cards of an ended Set cannot play. */
+  const [pickedSetSlug, setPickedSetSlug] = useState<string | null>(null);
   const [setSkipGtd, setSetSkipGtd] = useState<boolean>(false);
+  const [setNoRepeatCards, setSetNoRepeatCards] = useState<boolean>(true);
   const [setLockedSlugs, setSetLockedSlugs] = useState<string[]>([]);
   const [setExcludedSlugs, setSetExcludedSlugs] = useState<string[]>([]);
 
   const availableSets = useMemo(() => listAvailableSetSlugs(commonPool), [commonPool]);
-  const effectiveSetSlugFilter =
-    setSlugFilter === "all" || availableSets.some((s) => s.slug === setSlugFilter)
-      ? setSlugFilter
-      : "all";
+  const wantedSetSlug = pickedSetSlug ?? playCalls?.activeSetSlug ?? "all";
+  const effectiveSetSlugFilter = availableSets.some((s) => s.slug === wantedSetSlug) ? wantedSetSlug : "all";
 
   const toggleSetLock = (slug: string) => {
     setSetLockedSlugs((prev) =>
@@ -914,7 +853,6 @@ export function LineupsTab({
     if (!gallery || commonPool.length === 0) return null;
     // "Only today", "Today + tomorrow" and Squad need today's games; without them old teams would show.
     if (needsDailySlate && slateState !== "today" && slateState !== "next_day") return null;
-    void buildSeed;
     return buildSetTeams(commonPool, {
       mode: setBuildMode,
       teamCount: effectiveSetTeams,
@@ -933,7 +871,7 @@ export function LineupsTab({
       usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable: setSkipGtd,
-      disjointAcrossTeams: disjointLineups,
+      disjointAcrossTeams: setNoRepeatCards,
       lockedCardSlugs: setLockedSlugs,
       excludedCardSlugs: setExcludedSlugs,
       setSlugFilter: effectiveSetSlugFilter === "all" ? null : effectiveSetSlugFilter,
@@ -945,14 +883,13 @@ export function LineupsTab({
   }, [
     soloStepTargets,
     avgMinutesByName,
-    buildSeed,
     commonPool,
     dailyPool,
     needsDailySlate,
     slateState,
     soloTiming,
     customProjectionsRaw,
-    disjointLineups,
+    setNoRepeatCards,
     excludeOut,
     setSkipGtd,
     setLockedSlugs,
@@ -966,7 +903,7 @@ export function LineupsTab({
     usageBoostPctByTeam,
   ]);
 
-  // Skip Locked leaves out cards already entered for the open Game Week, also from page readings (names
+  // Skip used cards leaves out cards already entered for the open Game Week, also from page readings (names
   // only). Cards in a live Game Week stay available: Sorare lets them play in the next one.
   // The builders get this list instead of `excludeSubmittedCards`, which would also leave out live cards.
   const effectiveExcludedCardSlugs = useMemo(() => {
@@ -975,13 +912,51 @@ export function LineupsTab({
     return Array.from(new Set([...excludedCardSlugs, ...synced]));
   }, [excludeSubmittedCards, excludedCardSlugs, gallery, openLineups]);
 
+  // The comparison table: every contest on its own. It follows the plan's filters, not the Custom Builder's.
+  const formatRec = useMemo(() => {
+    if (!gallery || arenaMode !== "pro" || proSubTab !== "suggested") return null;
+    return recommendBestFormat(gallery.cards, {
+      rarityFilter: effectiveRarityFilter,
+      allowedRarities: resolvedAllowedRarities,
+      projectionSource,
+      customProjectionsRaw,
+      injuriesByName: gallery.injuriesByName,
+      gamesPerTeam: gallery.gamesPerTeam,
+      scheduleByTeam: gallery.scheduleByTeam,
+      avgMinutesByName,
+      usageBoostPctByTeam,
+      excludeOut,
+      excludeQuestionable,
+      excludedCardSlugs: effectiveExcludedCardSlugs,
+      // recommendBestFormat applies each contest's own season rule.
+      inSeasonOnly: false,
+      minInSeasonCards: 0,
+      disjointAcrossLineups: true,
+      ageFilter,
+      captainBonusPct: 0,
+      benchmarks: gallery.leaderboardBenchmarks,
+    });
+  }, [
+    ageFilter,
+    arenaMode,
+    avgMinutesByName,
+    customProjectionsRaw,
+    effectiveExcludedCardSlugs,
+    effectiveRarityFilter,
+    excludeOut,
+    excludeQuestionable,
+    gallery,
+    proSubTab,
+    projectionSource,
+    resolvedAllowedRarities,
+    usageBoostPctByTeam,
+  ]);
+
   // Lineup strategy: max projection, safe floor (p10) or high ceiling (p90), optimized directly in DFS.
   const [lineupStrategy, setLineupStrategy] = useState<"proj" | "floor" | "ceiling">("proj");
 
   const built = useMemo(() => {
     if (!gallery) return null;
-    // Reference buildSeed so clicking Auto-Build triggers explicit recomputation feedback
-    void buildSeed;
     return generateTopLineups(gallery.cards, {
       format,
       strategy: lineupStrategy,
@@ -1011,7 +986,6 @@ export function LineupsTab({
     ageFilter,
     avgMinutesByName,
     benchmarkSeasonScope,
-    buildSeed,
     customProjectionsRaw,
     disjointLineups,
     excludeOut,
@@ -1152,7 +1126,6 @@ export function LineupsTab({
   const portfolioPlan = useMemo(() => {
     if (!gallery || arenaMode !== "pro") return null;
     if (proSubTab !== "suggested" && proSubTab !== "upgrades") return null;
-    void buildSeed;
     return planOptimalGameweekPortfolio(gallery.cards, {
       rarityFilter: effectiveRarityFilter,
       allowedRarities: resolvedAllowedRarities,
@@ -1177,7 +1150,6 @@ export function LineupsTab({
     ageFilter,
     arenaMode,
     avgMinutesByName,
-    buildSeed,
     customProjectionsRaw,
     effectiveExcludedCardSlugs,
     effectiveLobbyRarity,
@@ -1204,6 +1176,10 @@ export function LineupsTab({
   }, [portfolioPlan]);
 
   const activePortfolioPlan = planChoices[selectedPlanIdx] ?? planChoices[0] ?? null;
+  const plannedEntry = activePortfolioPlan?.solidEntries[0] ?? activePortfolioPlan?.longShotEntries[0];
+  const plannedContest = formatRec?.candidates.find(
+    (c) => c.format === plannedEntry?.format && c.seasonScope === plannedEntry?.seasonScope,
+  );
 
   const planReplacementReport = useMemo(() => {
     if (!gallery || arenaMode !== "pro" || !activePortfolioPlan) return null;
@@ -1551,28 +1527,33 @@ export function LineupsTab({
       <div className="rounded-2xl border border-white/8 bg-card p-6 text-center">
         <Wand2 className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
         <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
-          Lineup Builder &amp; Auto-Optimizer
+          Your best lineups for this Game Week
         </h2>
         <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
-          Loads your Sorare NBA gallery, upcoming Game Week schedule, and live
-          ESPN injury reports to auto-build top lineups and estimate win odds.
+          Reads your cards, the NBA schedule and the injury list, then shows which 5
+          players to enter.
         </p>
         <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            disabled={!hasUsername}
-            onClick={() => onLoadGallery(false)}
-            className="rounded-xl jam-btn-primary px-4 py-1.5 text-xs font-semibold text-slate-950 shadow-sm disabled:opacity-50"
-          >
-            {hasUsername ? "Load Gallery & Injuries" : "Enter Username First"}
-          </button>
+          {hasUsername ? (
+            <button
+              type="button"
+              onClick={() => onLoadGallery(false)}
+              className="rounded-xl jam-btn-primary px-4 py-1.5 text-xs font-semibold text-slate-950 shadow-sm"
+            >
+              Load Gallery &amp; Injuries
+            </button>
+          ) : (
+            <p className="w-full text-xs font-semibold text-sky-200">
+              Type your Sorare username at the top, then press Scan.
+            </p>
+          )}
           {!hasUsername && onTryDemo && (
             <button
               type="button"
               onClick={onTryDemo}
               className="jam-btn-secondary rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             >
-              Try Demo (@pjampjam)
+              Try it with @pjampjam
             </button>
           )}
         </div>
@@ -1589,18 +1570,6 @@ export function LineupsTab({
 
   return (
     <div className="space-y-3">
-      {isSyncing && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-100"
-        >
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-300" />
-          <span className="truncate">
-            {syncProgressMessage ?? "Updating gallery & lineups..."}
-          </span>
-        </div>
-      )}
       {!isSyncing && galleryUpdateNote && (
         <div
           role="status"
@@ -1614,7 +1583,6 @@ export function LineupsTab({
         gallery={gallery}
         mode={arenaMode}
         dailyGamesCount={dailyPool?.slateUnavailable ? undefined : dailyPool?.window.games.length}
-        commonPoolCount={commonPool.length}
         reminderEnabled={cutoffReminderEnabled}
         onToggleReminder={onToggleCutoffReminder}
         onShowProgress={() => {
@@ -1759,7 +1727,7 @@ export function LineupsTab({
                       .finally(() => setXpSyncBusy(false));
                   }}
                   title="Sync XP Reserve, Gems, Cooldowns & Credits from open Sorare tab"
-                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-inset text-slate-400 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
+                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-inset text-slate-400 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
                   aria-label="Sync XP Reserve from Sorare tab"
                 >
                   <RefreshCw className={`h-2.5 w-2.5 ${xpSyncBusy ? "animate-spin" : ""}`} />
@@ -1779,7 +1747,7 @@ export function LineupsTab({
               <button
                 type="button"
                 onClick={() => selectProSubTab("upgrades")}
-                className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-0.5 text-[11px] font-semibold"
+                className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
               >
                 XP Boost &amp; ROI
                 <ArrowRight className="h-2.5 w-2.5" />
@@ -1827,7 +1795,7 @@ export function LineupsTab({
                             preset.projectedTotal,
                           )
                         }
-                        className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                        className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold"
                       >
                         Load
                       </button>
@@ -1836,7 +1804,7 @@ export function LineupsTab({
                           type="button"
                           onClick={() => onDeleteRoster(preset.id)}
                           aria-label={`Delete preset ${preset.name}`}
-                          className="rounded-lg border border-white/10 p-1 text-slate-400 hover:border-rose-400/40 hover:text-rose-300"
+                          className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:border-rose-400/40 hover:text-rose-300"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -1933,7 +1901,7 @@ export function LineupsTab({
                           ),
                         )
                       }
-                      className="rounded-md jam-btn-secondary px-1.5 py-0.5 font-semibold text-sky-100"
+                      className="rounded-md jam-btn-secondary px-1.5 py-1 font-semibold text-sky-100"
                     >
                       Open Sorare Lineups to refresh
                     </button>
@@ -1958,7 +1926,7 @@ export function LineupsTab({
                     type="button"
                     onClick={() => setSwapPoolMode("bench_only")}
                     aria-pressed={swapPoolMode === "bench_only"}
-                    className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                    className={`rounded-md px-2 py-1 font-semibold transition ${
                       swapPoolMode === "bench_only"
                         ? "bg-sky-500/20 text-sky-100"
                         : "text-slate-400 hover:text-slate-200"
@@ -1971,7 +1939,7 @@ export function LineupsTab({
                     type="button"
                     onClick={() => setSwapPoolMode("all")}
                     aria-pressed={swapPoolMode === "all"}
-                    className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                    className={`rounded-md px-2 py-1 font-semibold transition ${
                       swapPoolMode === "all"
                         ? "bg-sky-500/20 text-sky-100"
                         : "text-slate-400 hover:text-slate-200"
@@ -2371,132 +2339,6 @@ export function LineupsTab({
         </details>
       )}
 
-      {/* Optimal Entry Disclosure + Recommended Competition Priority */}
-      {formatRec && !gwLocked && (
-        <details
-          id="sec-entry-detail"
-          open={currentLineupComparisons.length === 0}
-          className="cascade-section rounded-2xl border border-white/8 bg-raised p-3"
-        >
-          <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
-            <div className="flex items-start gap-2">
-              <ChevronRight className="cascade-chevron mt-1.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <div className="mt-0.5 shrink-0 rounded-lg bg-sky-500/20 p-1.5 text-sky-300">
-                <SlidersHorizontal className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-sky-200">
-                    Recommended Entry: {formatName(formatRec.recommendedFormat)}
-                  </span>
-                  <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-bold uppercase text-sky-200">
-                    Optimal EV
-                  </span>
-                  {formatRec.fieldPaidPct !== undefined && (
-                    <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 text-[11px] font-semibold text-emerald-200">
-                      {formatRec.fieldPaidPct}% rewarded
-                      {formatRec.paidCutoffScore
-                        ? ` • Cut ~${Math.round(formatRec.paidCutoffScore)}`
-                        : ""}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
-                  {formatRec.reason}
-                </p>
-                {formatRec.inSeasonVsClassicTip && (
-                  <p className="mt-1 text-[11px] font-medium text-amber-300">
-                    {formatRec.inSeasonVsClassicTip}
-                  </p>
-                )}
-              </div>
-            </div>
-            {format !== formatRec.recommendedFormat && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFormat(formatRec.recommendedFormat);
-                  selectProSubTab("suggested");
-                  setSuggestedMode("custom");
-                }}
-                className="jam-btn-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
-              >
-                Build in Custom
-              </button>
-            )}
-          </summary>
-          {formatRec.candidates.length > 1 && (
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full text-[11px] tabular-nums text-slate-300">
-                <thead>
-                  <tr className="text-left text-slate-400">
-                    <th className="font-medium">Contest</th>
-                    <th className="text-right font-medium">Top</th>
-                    <th
-                      className="text-right font-medium"
-                      title="Odds of any reward: Essence or cash (XP-only ranks not counted)"
-                    >
-                      Reward
-                    </th>
-                    <th className="text-right font-medium" title="Odds of finishing in the real cash (USD) ranks">
-                      Cash $
-                    </th>
-                    <th className="text-right font-medium">Podium</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {formatRec.candidates.slice(0, 5).map((c, i) => (
-                    <tr
-                      key={`${c.format}-${c.seasonScope}`}
-                      className={i === 0 ? "text-sky-200" : c.viable ? "" : "text-slate-400"}
-                    >
-                      <td className="truncate pr-1">{c.label}</td>
-                      <td className="text-right">{c.topScore !== null ? c.topScore.toFixed(0) : "--"}</td>
-                      <td className="text-right">{c.cashProb.toFixed(0)}%</td>
-                      <td
-                        className="text-right"
-                        title={
-                          c.cashPlaces
-                            ? `Cash for the top ${c.cashPlaces}${c.topCashLabel ? `, up to ${c.topCashLabel}` : ""}`
-                            : "Cash ranks not loaded"
-                        }
-                      >
-                        {c.moneyProb !== null && c.moneyProb !== undefined ? `${c.moneyProb.toFixed(0)}%` : "--"}
-                      </td>
-                      <td className="text-right">{c.podiumProb.toFixed(0)}%</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {(() => {
-                const topCand = formatRec.candidates[0];
-                const tiers = topCand?.rewardTiers ?? [];
-                if (
-                  tiers.length === 0 &&
-                  !topCand?.expectedCashUsd &&
-                  !topCand?.expectedEssence
-                ) {
-                  return null;
-                }
-                return (
-                  <div className="mt-2 space-y-1 border-t border-white/6 pt-2">
-                    <div className="text-[11px] font-medium text-slate-400">
-                      Live Reward Preview ({topCand.label}, last GW):
-                    </div>
-                    <RewardPreviewStrip
-                      tiers={tiers}
-                      expectedCashUsd={topCand.expectedCashUsd}
-                      expectedEssence={topCand.expectedEssence}
-                    />
-                  </div>
-                );
-              })()}
-            </div>
-          )}
-        </details>
-      )}
         </div>
 
       {arenaMode === "pro" && gwLocked && (proSubTab === "suggested" || proSubTab === "upgrades") && (
@@ -2508,7 +2350,7 @@ export function LineupsTab({
               : "This Game Week has locked and Sorare has not opened the next one yet, so there are no lineups to suggest."}
           </span>
           {!isLoading && (
-            <button type="button" onClick={() => onLoadGallery(true)} className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold">
+            <button type="button" onClick={() => onLoadGallery(true)} className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold">
               Check again
             </button>
           )}
@@ -2572,11 +2414,6 @@ export function LineupsTab({
               </div>
             )}
             <GameweekSuggestorPanel
-              rarityLabel={
-                rarityScope === "ALL" || rarityEligibilityMode === "all_pro"
-                  ? "All Pro Rarities"
-                  : RARITY_META[effectiveLobbyRarity].label
-              }
               portfolioPlan={portfolioPlan}
               activePlan={activePortfolioPlan}
               planChoices={planChoices}
@@ -2682,7 +2519,7 @@ export function LineupsTab({
                           type="button"
                           onClick={() => setAgeFilter(opt.id)}
                           aria-pressed={ageFilter === opt.id}
-                          className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition ${
+                          className={`cursor-pointer rounded-md px-2 py-1 font-semibold transition ${
                             ageFilter === opt.id
                               ? "bg-sky-500/20 text-sky-100"
                               : "text-slate-400 hover:text-slate-200"
@@ -2698,26 +2535,37 @@ export function LineupsTab({
               benchmarksContent={
                 formatRec && formatRec.candidates.length > 0 ? (
                   <div className="space-y-2 text-[11px]">
+                    <p className="text-slate-400">Each contest on its own, with your best 5 cards.</p>
                     <table className="w-full tabular-nums text-slate-300">
                       <thead>
                         <tr className="text-left text-slate-400">
                           <th className="font-medium">Contest</th>
-                          <th className="text-right font-medium">Top</th>
-                          <th className="text-right font-medium">Reward</th>
-                          <th className="text-right font-medium">Cash $</th>
+                          <th className="text-right font-medium" title="Expected points of your best lineup">
+                            Points
+                          </th>
+                          <th className="text-right font-medium" title="Chance of any reward: Essence or cash">
+                            Reward
+                          </th>
+                          <th className="text-right font-medium" title="Chance of finishing in the cash places">
+                            Cash $
+                          </th>
                           <th className="text-right font-medium">Podium</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {formatRec.candidates.slice(0, 5).map((c, i) => (
-                          <tr
-                            key={`${c.format}-${c.seasonScope}`}
-                            className={i === 0 ? "text-sky-200" : c.viable ? "" : "text-slate-400"}
-                          >
+                        {formatRec.candidates.slice(0, 5).map((c) => (
+                          <tr key={`${c.format}-${c.seasonScope}`} className={c.viable ? "" : "text-slate-400"}>
                             <td className="truncate pr-1">{c.label}</td>
                             <td className="text-right">{c.topScore !== null ? c.topScore.toFixed(0) : "--"}</td>
                             <td className="text-right">{c.cashProb.toFixed(0)}%</td>
-                            <td className="text-right">
+                            <td
+                              className="text-right"
+                              title={
+                                c.cashPlaces
+                                  ? `Cash for the top ${c.cashPlaces}${c.topCashLabel ? `, up to ${c.topCashLabel}` : ""}`
+                                  : "Cash places not loaded"
+                              }
+                            >
                               {c.moneyProb !== null && c.moneyProb !== undefined ? `${c.moneyProb.toFixed(0)}%` : "--"}
                             </td>
                             <td className="text-right">{c.podiumProb.toFixed(0)}%</td>
@@ -2725,6 +2573,16 @@ export function LineupsTab({
                         ))}
                       </tbody>
                     </table>
+                    {plannedContest && (plannedContest.rewardTiers?.length ?? 0) > 0 && (
+                      <div className="space-y-1 border-t border-white/6 pt-2">
+                        <div className="text-slate-400">Rewards last Game Week in {plannedContest.label}:</div>
+                        <RewardPreviewStrip
+                          tiers={plannedContest.rewardTiers}
+                          expectedCashUsd={plannedContest.expectedCashUsd}
+                          expectedEssence={plannedContest.expectedEssence}
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : null
               }
@@ -2820,7 +2678,7 @@ export function LineupsTab({
                         type="button"
                         onClick={() => setSetTeamCount(Math.min(SET_SOLO_MAX_TEAMS, n))}
                         aria-pressed={effectiveSetTeams === n}
-                        className={`cursor-pointer rounded-lg px-2 py-0.5 font-semibold transition ${
+                        className={`cursor-pointer rounded-lg px-2 py-1 font-semibold transition ${
                           effectiveSetTeams === n
                             ? "bg-sky-500/20 text-sky-100"
                             : "text-slate-400 hover:text-slate-200"
@@ -2862,7 +2720,7 @@ export function LineupsTab({
                 type="button"
                 disabled={dailyPoolLoading}
                 onClick={() => void loadDailyPool(true)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-set-400/40 hover:text-set-200 disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:border-set-400/40 hover:text-set-200 disabled:opacity-50"
               >
                 <RefreshCw className={`h-2.5 w-2.5 ${dailyPoolLoading ? "animate-spin" : ""}`} />
                 {dailyPoolLoading ? "Syncing..." : "Refresh Slate"}
@@ -2916,9 +2774,9 @@ export function LineupsTab({
                 <span className="text-slate-400">Set:</span>
                 <button
                   type="button"
-                  onClick={() => setSetSlugFilter("all")}
+                  onClick={() => setPickedSetSlug("all")}
                   aria-pressed={effectiveSetSlugFilter === "all"}
-                  className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                  className={`cursor-pointer rounded-lg border px-2 py-1 font-semibold ${
                     effectiveSetSlugFilter === "all"
                       ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                       : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -2930,9 +2788,9 @@ export function LineupsTab({
                   <button
                     key={s.slug}
                     type="button"
-                    onClick={() => setSetSlugFilter(s.slug)}
+                    onClick={() => setPickedSetSlug(s.slug)}
                     aria-pressed={effectiveSetSlugFilter === s.slug}
-                    className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                    className={`cursor-pointer rounded-lg border px-2 py-1 font-semibold ${
                       effectiveSetSlugFilter === s.slug
                         ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                         : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -2959,8 +2817,8 @@ export function LineupsTab({
                       ],
                       [
                         "all_days",
-                        "All days (GW)",
-                        "Stretch across all upcoming games in the active Game Week slate",
+                        "This week",
+                        "Uses all games until the current Pro Game Week ends",
                       ],
                     ] as Array<[SetSoloTiming, string, string]>
                   ).map(([id, label, hint]) => (
@@ -2970,7 +2828,7 @@ export function LineupsTab({
                       title={hint}
                       onClick={() => chooseSoloTiming(id)}
                       aria-pressed={soloTiming === id}
-                      className={`cursor-pointer rounded-lg border px-2 py-0.5 font-semibold ${
+                      className={`cursor-pointer rounded-lg border px-2 py-1 font-semibold ${
                         soloTiming === id
                           ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                           : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -2999,7 +2857,7 @@ export function LineupsTab({
                       type="button"
                       onClick={() => setSetStageTarget(step)}
                       aria-pressed={setStageTarget === step}
-                      className={`cursor-pointer rounded-md border px-1.5 py-0.5 font-semibold tabular-nums ${
+                      className={`cursor-pointer rounded-md border px-1.5 py-1 font-semibold tabular-nums ${
                         setStageTarget === step
                           ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                           : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -3014,34 +2872,20 @@ export function LineupsTab({
 
             {/* Toggles & Active Lock/Exclude Chips */}
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
-              <label className="inline-flex cursor-pointer items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={excludeOut}
-                  onChange={(e) => setExcludeOut(e.target.checked)}
-                  className="accent-sky-400"
-                />
-                Skip OUT
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={setSkipGtd}
-                  onChange={(e) => setSetSkipGtd(e.target.checked)}
-                  className="accent-sky-400"
-                />
-                Skip GTD
-              </label>
+              <FilterChip active={excludeOut} onClick={() => setExcludeOut((v) => !v)} title={FILTER_HINT.out}>
+                Hide OUT
+              </FilterChip>
+              <FilterChip active={setSkipGtd} onClick={() => setSetSkipGtd((v) => !v)} title={FILTER_HINT.gtd}>
+                Hide GTD
+              </FilterChip>
               {setBuildMode === "solo" && effectiveSetTeams > 1 && (
-                <label className="inline-flex cursor-pointer items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={disjointLineups}
-                    onChange={(e) => setDisjointLineups(e.target.checked)}
-                    className="accent-sky-400"
-                  />
-                  Unique players across teams
-                </label>
+                <FilterChip
+                  active={setNoRepeatCards}
+                  onClick={() => setSetNoRepeatCards((v) => !v)}
+                  title="Use each card in one team only"
+                >
+                  No repeat cards
+                </FilterChip>
               )}
               {(setLockedSlugs.length > 0 || setExcludedSlugs.length > 0) && (
                 <button
@@ -3050,63 +2894,28 @@ export function LineupsTab({
                     setSetLockedSlugs([]);
                     setSetExcludedSlugs([]);
                   }}
-                  className="jam-btn-secondary ml-auto cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+                  className="jam-btn-secondary ml-auto cursor-pointer rounded-md px-1.5 py-1 text-[11px] font-semibold"
                 >
-                  Clear {setLockedSlugs.length}🔒 / {setExcludedSlugs.length}✕
+                  Clear{" "}
+                  {[
+                    setLockedSlugs.length > 0 ? `must-play (${setLockedSlugs.length})` : null,
+                    setExcludedSlugs.length > 0 ? `skipped (${setExcludedSlugs.length})` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" and ")}
                 </button>
               )}
             </div>
 
-            <button
-              type="button"
-              disabled={isRebuildingSet}
-              onClick={() => {
-                setIsRebuildingSet(true);
-                window.setTimeout(() => {
-                  setBuildSeed((s) => s + 1);
-                  const modeLabel =
-                    setBuildMode === "solo"
-                      ? `${effectiveSetTeams} Solo Team${effectiveSetTeams === 1 ? "" : "s"}`
-                      : "Squad Team";
-                  const topPts =
-                    setBuildMode === "solo"
-                      ? setAutoBuilt?.soloTeams[0]?.projectedTotal
-                      : setAutoBuilt?.squadTeamSummaries[0]?.projectedTotal;
-                  setSetModeRebuildNotice(
-                    topPts != null
-                      ? `Rebuilt ${modeLabel} · ${commonPool.length} eligible Set cards · #1 ${topPts.toFixed(1)} pts`
-                      : `Checked ${modeLabel} · ${commonPool.length} eligible Set cards`,
-                  );
-                  setIsRebuildingSet(false);
-                  setTeamsResultRef.current?.scrollIntoView({
-                    behavior: "smooth",
-                    block: "nearest",
-                  });
-                  window.setTimeout(() => setSetModeRebuildNotice(null), 2800);
-                }, 140);
-              }}
-              className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm transition active:scale-[0.99] disabled:opacity-70"
-            >
-              {isRebuildingSet ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Wand2 className="h-3.5 w-3.5" />
-              )}
-              {isRebuildingSet
-                ? "Rebuilding..."
-                : `Rebuild ${effectiveSetTeams} ${
-                    setBuildMode === "solo"
-                      ? `Solo Team${effectiveSetTeams === 1 ? "" : "s"} (5 cards, 16★)`
-                      : "Squad Team (5 cards, 16★)"
-                  }`}
-            </button>
-            {setModeRebuildNotice && (
-              <div
-                role="status"
-                className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[11px] font-semibold text-emerald-200"
+            {setAutoBuilt && (
+              <button
+                type="button"
+                onClick={() => setTeamsResultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                title="The teams below update by themselves when you change a filter"
+                className="jam-btn-secondary flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-1.5 text-[11px] font-semibold"
               >
-                {setModeRebuildNotice}
-              </div>
+                {effectiveSetTeams === 1 ? "Show team" : "Show teams"}
+              </button>
             )}
 
             {/* Saved Set Roster Presets */}
@@ -3138,7 +2947,7 @@ export function LineupsTab({
                               preset.projectedTotal,
                             )
                           }
-                          className="jam-btn-secondary cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+                          className="jam-btn-secondary cursor-pointer rounded-md px-1.5 py-1 text-[11px] font-semibold"
                         >
                           Load
                         </button>
@@ -3147,7 +2956,7 @@ export function LineupsTab({
                             type="button"
                             onClick={() => onDeleteRoster(preset.id)}
                             aria-label={`Delete preset ${preset.name}`}
-                            className="cursor-pointer rounded-md border border-white/10 p-1 text-slate-400 hover:text-rose-300"
+                            className="cursor-pointer rounded-md border border-white/10 p-1.5 text-slate-400 hover:text-rose-300"
                           >
                             <Trash2 className="h-2.5 w-2.5" />
                           </button>
@@ -3162,18 +2971,19 @@ export function LineupsTab({
               <DailySlateNotice state={slateState} pool={dailyPool} busy={dailyPoolLoading} onRetry={() => void loadDailyPool(true)} />
             )}
             {needsDailySlate && slateState === "no_games" && setBuildMode === "solo" && (
-              <p className="text-[11px] text-slate-400">Choose &quot;All days (GW)&quot; above to plan for the coming games.</p>
+              <p className="text-[11px] text-slate-400">Choose &quot;This week&quot; above to plan for the coming games.</p>
             )}
 
             {/* SOLO MODE TEAM CARDS */}
             {setAutoBuilt && setBuildMode === "solo" && (
               <div
                 ref={setTeamsResultRef}
-                className={`space-y-2.5 transition-opacity ${isSyncing || isRebuildingSet ? "opacity-75" : ""}`}
+                id="sec-set-teams"
+                className={`space-y-2.5 transition-opacity ${isSyncing ? "opacity-75" : ""}`}
               >
                 {setAutoBuilt.soloTeams.length === 0 && (
                   <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
-                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;All days (GW)&quot;, or clearing Lock/Exclude filters.
+                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;This week&quot;, or clearing your must-play and skipped cards.
                   </div>
                 )}
                 {setAutoBuilt.soloTeams.map((team, idx) => {
@@ -3244,7 +3054,7 @@ export function LineupsTab({
                                   createdAtMs: Date.now(),
                                 })
                               }
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
                               title="Save Set Solo roster preset"
                             >
                               <Bookmark className="h-2.5 w-2.5 text-amber-300" />
@@ -3283,7 +3093,7 @@ export function LineupsTab({
                                 })),
                               });
                             }}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
                             title="Copy or save a shareable 16:9 PNG lineup card"
                             aria-label="Share Set Solo lineup card PNG"
                           >
@@ -3324,7 +3134,7 @@ export function LineupsTab({
                                 })),
                               )
                             }
-                            className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                            className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold"
                           >
                             <Send className="h-2.5 w-2.5" />
                             Apply
@@ -3416,7 +3226,7 @@ export function LineupsTab({
                       {/* Expandable Slot Breakdown + Lock / Exclude Controls */}
                       <details className="mt-2 rounded-lg border border-white/6 bg-card/70">
                         <summary className="cursor-pointer px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white">
-                          Slot breakdown, edition &amp; Lock / Exclude
+                          Player details, must play or skip
                         </summary>
                         <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[11px]">
                           {unweightedSlots.map(({ sl, isToday, realScore, edition, avgMin }) => {
@@ -3468,9 +3278,9 @@ export function LineupsTab({
                                   <button
                                     type="button"
                                     onClick={() => toggleSetLock(slug)}
-                                    title={locked ? "Unlock card" : "Lock (must-start) in Set builder"}
+                                    title={locked ? "Undo must play" : "Must play: always use this card"}
                                     aria-pressed={locked}
-                                    className={`cursor-pointer rounded-md border p-1 ${
+                                    className={`cursor-pointer rounded-md border p-1.5 ${
                                       locked
                                         ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                                         : "border-white/10 bg-white/5 text-slate-400 hover:text-amber-200"
@@ -3481,8 +3291,8 @@ export function LineupsTab({
                                   <button
                                     type="button"
                                     onClick={() => toggleSetExclude(slug)}
-                                    title="Exclude card from Set builder"
-                                    className="cursor-pointer rounded-md border border-white/10 bg-white/5 p-1 text-slate-400 hover:border-rose-400/50 hover:text-rose-300"
+                                    title="Skip this card"
+                                    className="cursor-pointer rounded-md border border-white/10 bg-white/5 p-1.5 text-slate-400 hover:border-rose-400/50 hover:text-rose-300"
                                   >
                                     <X className="h-2.5 w-2.5" />
                                   </button>
@@ -3548,7 +3358,7 @@ export function LineupsTab({
 
             {/* SQUAD MODE TEAM CARD */}
             {setAutoBuilt && setBuildMode === "squad" && (
-              <div className="space-y-2.5">
+              <div ref={setTeamsResultRef} id="sec-set-teams" className="space-y-2.5">
                 {setAutoBuilt.squadTeamSummaries.length === 0 && (
                   <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
                     Not enough eligible Common cards on today&apos;s slate for a 5-card Squad team under the 16★ cap.
@@ -3599,7 +3409,7 @@ export function LineupsTab({
                                   createdAtMs: Date.now(),
                                 })
                               }
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-amber-400/45 hover:text-amber-200"
                               title="Save Set Squad roster preset"
                             >
                               <Bookmark className="h-2.5 w-2.5 text-amber-300" />
@@ -3638,7 +3448,7 @@ export function LineupsTab({
                                 ],
                               });
                             }}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-sky-400/45 hover:text-sky-200"
                             title="Copy or save a shareable 16:9 PNG lineup card"
                             aria-label="Share Set Squad lineup card PNG"
                           >
@@ -3679,7 +3489,7 @@ export function LineupsTab({
                                 })),
                               )
                             }
-                            className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                            className="jam-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold"
                           >
                             <Send className="h-2.5 w-2.5" />
                             Apply
@@ -3741,7 +3551,7 @@ export function LineupsTab({
 
                       <details className="mt-2 rounded-lg border border-white/6 bg-card/70">
                         <summary className="cursor-pointer px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white">
-                          Slot breakdown, edition &amp; Lock / Exclude
+                          Player details, must play or skip
                         </summary>
                         <div className="divide-y divide-white/5 border-t border-white/6 px-2 py-1 text-[11px]">
                           {team.slots.map((s) => {
@@ -3792,9 +3602,9 @@ export function LineupsTab({
                                   <button
                                     type="button"
                                     onClick={() => toggleSetLock(slug)}
-                                    title={locked ? "Unlock card" : "Lock (must-start)"}
+                                    title={locked ? "Undo must play" : "Must play: always use this card"}
                                     aria-pressed={locked}
-                                    className={`cursor-pointer rounded-md border p-1 ${
+                                    className={`cursor-pointer rounded-md border p-1.5 ${
                                       locked
                                         ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                                         : "border-white/10 bg-white/5 text-slate-400 hover:text-amber-200"
@@ -3805,8 +3615,8 @@ export function LineupsTab({
                                   <button
                                     type="button"
                                     onClick={() => toggleSetExclude(slug)}
-                                    title="Exclude card"
-                                    className="cursor-pointer rounded-md border border-white/10 bg-white/5 p-1 text-slate-400 hover:border-rose-400/50 hover:text-rose-300"
+                                    title="Skip this card"
+                                    className="cursor-pointer rounded-md border border-white/10 bg-white/5 p-1.5 text-slate-400 hover:border-rose-400/50 hover:text-rose-300"
                                   >
                                     <X className="h-2.5 w-2.5" />
                                   </button>
@@ -3971,7 +3781,7 @@ export function LineupsTab({
                 type="button"
                 onClick={() => setAgeFilter(opt.id)}
                 aria-pressed={ageFilter === opt.id}
-                className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition ${
+                className={`cursor-pointer rounded-md px-2 py-1 font-semibold transition ${
                   ageFilter === opt.id
                     ? "bg-sky-500/20 text-sky-100"
                     : "text-slate-400 hover:text-slate-200"
@@ -4039,7 +3849,7 @@ export function LineupsTab({
                   }}
                   title="Use Sorare's live lobby rarity rules (e.g. Super Rare allows Unique cards; Limited/Rare/Unique stay 5/5 exclusive)"
                   aria-pressed={rarityEligibilityMode === "lobby_rules"}
-                  className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                  className={`rounded px-1.5 py-1 font-semibold transition ${
                     rarityEligibilityMode === "lobby_rules"
                       ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400 hover:text-slate-200"
@@ -4055,7 +3865,7 @@ export function LineupsTab({
                   }}
                   title="Strictly use cards matching only the selected rarity"
                   aria-pressed={rarityEligibilityMode === "exclusive"}
-                  className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                  className={`rounded px-1.5 py-1 font-semibold transition ${
                     rarityEligibilityMode === "exclusive"
                       ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400 hover:text-slate-200"
@@ -4068,7 +3878,7 @@ export function LineupsTab({
                   onClick={() => setRarityEligibilityMode("all_pro")}
                   title="Sandbox planning across all owned Pro rarities combined"
                   aria-pressed={rarityEligibilityMode === "all_pro"}
-                  className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                  className={`rounded px-1.5 py-1 font-semibold transition ${
                     rarityEligibilityMode === "all_pro"
                       ? "bg-sky-500/20 text-sky-100"
                       : "text-slate-400 hover:text-slate-200"
@@ -4132,77 +3942,50 @@ export function LineupsTab({
 
         <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setExcludeOut((v) => !v)}
-              aria-pressed={excludeOut}
-              className={`rounded-lg border px-2 py-0.5 transition ${
-                excludeOut
-                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                  : "border-white/8 bg-inset text-slate-400"
-              }`}
-            >
+            <FilterChip active={excludeOut} onClick={() => setExcludeOut((v) => !v)} title={FILTER_HINT.out}>
               Hide OUT
-            </button>
-            <button
-              type="button"
+            </FilterChip>
+            <FilterChip
+              active={excludeQuestionable}
               onClick={() => setExcludeQuestionable((v) => !v)}
-              aria-pressed={excludeQuestionable}
-              className={`rounded-lg border px-2 py-0.5 transition ${
-                excludeQuestionable
-                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                  : "border-white/8 bg-inset text-slate-400"
-              }`}
+              title={FILTER_HINT.gtd}
             >
               Hide GTD
-            </button>
-            <button
-              type="button"
+            </FilterChip>
+            <FilterChip
+              active={disjointLineups}
               onClick={() => setDisjointLineups((v) => !v)}
-              aria-pressed={disjointLineups}
-              className={`rounded-lg border px-2 py-0.5 transition ${
-                disjointLineups
-                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                  : "border-white/8 bg-inset text-slate-400"
-              }`}
-              title="Prevent reusing the same card across Lineup #1, #2, #3"
+              title={FILTER_HINT.noRepeat}
             >
-              Unique Picks
-            </button>
+              No repeat cards
+            </FilterChip>
             {submittedCardsCount > 0 && (
-              <button
-                type="button"
+              <FilterChip
+                active={excludeSubmittedCards}
                 onClick={() => setExcludeSubmittedCards((v) => !v)}
-                aria-pressed={excludeSubmittedCards}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
-                  excludeSubmittedCards
-                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                    : "border-white/8 bg-inset text-slate-400"
-                }`}
-                title="Leave out cards you already entered for the open Game Week"
+                title={FILTER_HINT.used}
               >
-                <Lock className="h-2.5 w-2.5" />
-                Skip Locked ({submittedCardsCount})
-              </button>
+                Skip used cards ({submittedCardsCount})
+              </FilterChip>
             )}
             {lockedCardSlugs.length > 0 && (
               <button
                 type="button"
                 onClick={() => setLockedCardSlugs([])}
-                className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-0.5"
-                title="Clear all manually locked (must-start) cards"
+                className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1"
+                title="Stop forcing these cards into your lineups"
               >
                 <Lock className="h-2.5 w-2.5" />
-                Reset ({lockedCardSlugs.length} locked)
+                Clear must-play ({lockedCardSlugs.length})
               </button>
             )}
             {excludedCardSlugs.length > 0 && (
               <button
                 type="button"
                 onClick={() => setExcludedCardSlugs([])}
-                className="rounded-lg border border-rose-400/35 bg-rose-500/10 px-2 py-0.5 text-rose-200 hover:bg-rose-500/20"
+                className="rounded-lg border border-rose-400/35 bg-rose-500/10 px-2 py-1 text-rose-200 hover:bg-rose-500/20"
               >
-                Reset ({excludedCardSlugs.length} skipped)
+                Bring back skipped ({excludedCardSlugs.length})
               </button>
             )}
           </div>
@@ -4210,7 +3993,7 @@ export function LineupsTab({
           <button
             type="button"
             onClick={() => setShowCustomEditor((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-inset px-2 py-0.5 text-[11px] text-slate-300 hover:border-amber-400/40"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-inset px-2 py-1 text-[11px] text-slate-300 hover:border-amber-400/40"
           >
             <FileSpreadsheet className="h-3 w-3 text-amber-400" />
             Import CSV
@@ -4235,7 +4018,7 @@ export function LineupsTab({
               <button
                 type="button"
                 onClick={() => setShowCustomEditor(false)}
-                className="text-[11px] text-slate-400 hover:text-slate-200"
+                className="px-1 py-1 text-[11px] text-slate-400 hover:text-slate-200"
               >
                 Close
               </button>
@@ -4256,41 +4039,12 @@ export function LineupsTab({
 
         <button
           type="button"
-          disabled={isRebuildingPro}
-          onClick={() => {
-            setIsRebuildingPro(true);
-            window.setTimeout(() => {
-              setBuildSeed((s) => s + 1);
-              const fmtName =
-                FORMAT_OPTIONS.find((f) => f.id === format)?.label ?? format;
-              const count = built?.lineups.length ?? 0;
-              setRebuildNotice(
-                count > 0
-                  ? `Rebuilt top ${count} ${fmtName} lineup${count > 1 ? "s" : ""} below`
-                  : `Checked ${fmtName} pool - adjust filters above`,
-              );
-              setIsRebuildingPro(false);
-              lineupsResultRef.current?.scrollIntoView({
-                behavior: "smooth",
-                block: "nearest",
-              });
-              window.setTimeout(() => setRebuildNotice(null), 2600);
-            }, 140);
-          }}
-          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl jam-btn-primary py-2 text-xs font-semibold text-slate-950 shadow-sm transition active:scale-[0.99] disabled:opacity-70"
+          onClick={() => lineupsResultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          title="The lineups below update by themselves when you change a filter"
+          className="jam-btn-secondary flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-1.5 text-[11px] font-semibold"
         >
-          {isRebuildingPro ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Wand2 className="h-3.5 w-3.5" />
-          )}
-          {isRebuildingPro ? "Rebuilding..." : "Auto-Build Best Pro Lineups"}
+          Show lineups
         </button>
-        {rebuildNotice && (
-          <div className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-center text-[11px] font-semibold text-emerald-200">
-            {rebuildNotice}
-          </div>
-        )}
       </div>
 
       {/* 2-Player Head-to-Head Compare Matrix */}
@@ -4308,7 +4062,8 @@ export function LineupsTab({
       {/* Suggested Top Pro Lineups */}
       <div
         ref={lineupsResultRef}
-        className={`space-y-3 transition-opacity ${isSyncing || isRebuildingPro ? "opacity-75" : ""}`}
+        id="sec-pro-lineups"
+        className={`space-y-3 transition-opacity ${isSyncing ? "opacity-75" : ""}`}
       >
       {built && built.lineups.length > 0 && (
         <div className="px-1 text-[11px] text-slate-400">
@@ -4320,7 +4075,7 @@ export function LineupsTab({
             {(
               [
                 { id: "proj", label: "Max projection", hint: "Highest projected total" },
-                { id: "floor", label: "Safe floor", hint: "Best 10th-percentile score: least likely to bust" },
+                { id: "floor", label: "Safe floor", hint: "The best score on a bad night" },
                 { id: "ceiling", label: "High ceiling", hint: "Best 90th-percentile score: for podium chasing" },
               ] as const
             ).map((o) => (
@@ -4330,7 +4085,7 @@ export function LineupsTab({
                 title={o.hint}
                 onClick={() => setLineupStrategy(o.id)}
                 aria-pressed={lineupStrategy === o.id}
-                className={`rounded-lg border px-1.5 py-0.5 text-[11px] font-semibold ${
+                className={`rounded-lg border px-1.5 py-1 text-[11px] font-semibold ${
                   lineupStrategy === o.id
                     ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                     : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -4375,7 +4130,7 @@ export function LineupsTab({
                   <button
                     type="button"
                     onClick={() => void openInActiveTab(r.marketUrl)}
-                    className="shrink-0 rounded border border-sky-400/40 px-1 text-sky-200"
+                    className="shrink-0 rounded border border-sky-400/40 px-1 py-1 text-sky-200"
                   >
                     Market
                   </button>
@@ -4390,7 +4145,7 @@ export function LineupsTab({
           {lockedCardSlugs.length > 0 ? (
             <div className="space-y-2">
               <div>
-                No valid 5-card lineup can fit your {lockedCardSlugs.length} locked must-start card
+                No valid 5-card lineup can fit your {lockedCardSlugs.length} must-play card
                 {lockedCardSlugs.length > 1 ? "s" : ""} under the current star, team, or season rules.
               </div>
               <button
@@ -4399,7 +4154,7 @@ export function LineupsTab({
                 className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
               >
                 <Lock className="h-3 w-3" />
-                Clear {lockedCardSlugs.length} locked card{lockedCardSlugs.length > 1 ? "s" : ""}
+                Clear must-play ({lockedCardSlugs.length})
               </button>
             </div>
           ) : (
@@ -4814,7 +4569,7 @@ export function LineupsTab({
                           {isLockedCard && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-400/45 bg-sky-500/20 px-1 text-[11px] font-semibold text-sky-200">
                               <Lock className="h-2 w-2" />
-                              Locked
+                              Must play
                             </span>
                           )}
                           {typeof avgMinutes === "number" && avgMinutes > 0 && (
@@ -4939,7 +4694,7 @@ export function LineupsTab({
                           type="button"
                           onClick={() => toggleCompareCard(c.slug)}
                           aria-pressed={compareSlugs.includes(c.slug)}
-                          className={`rounded-lg border p-1 transition ${
+                          className={`rounded-lg border p-1.5 transition ${
                             compareSlugs.includes(c.slug)
                               ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                               : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
@@ -4983,19 +4738,19 @@ export function LineupsTab({
                                 onClick={() => toggleLockCard(c.slug, c.playerSlug)}
                                 disabled={!isLockedCard && lockedCardSlugs.length >= 5}
                                 aria-pressed={isLockedCard}
-                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+                                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
                                   isLockedCard
                                     ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
                                     : "border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
                                 }`}
                                 title={
                                   isLockedCard
-                                    ? "Remove must-start lock on this card"
-                                    : "Lock this card as a must-start in generated lineups (max 5)"
+                                    ? "Stop forcing this card into your lineups"
+                                    : "Always use this card in your lineups (up to 5 cards)"
                                 }
                               >
                                 <Lock className="h-2.5 w-2.5" />
-                                {isLockedCard ? "Unlock Card" : "Lock (Must-Start)"}
+                                {isLockedCard ? "Undo must play" : "Must play"}
                               </button>
                               <button
                                 type="button"
@@ -5007,7 +4762,7 @@ export function LineupsTab({
                                       : [...prev, c.slug],
                                   );
                                 }}
-                                className="rounded border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                                className="rounded border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
                               >
                                 Skip Card
                               </button>
@@ -5395,7 +5150,7 @@ export function LineupsTab({
                                 key={ic.playerName}
                                 type="button"
                                 onClick={() => void openInActiveTab(ic.marketUrl)}
-                                className="inline-flex items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-0.5 font-semibold text-amber-200 hover:bg-amber-400/25"
+                                className="inline-flex items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-1 font-semibold text-amber-200 hover:bg-amber-400/25"
                               >
                                 {ic.playerName.split(" ").pop()}{" "}
                                 {formatMoney(ic.priceCents, currency)}
@@ -5673,18 +5428,6 @@ export function LineupsTab({
                   <div className="mt-0.5 truncate text-[11px] text-slate-400">
                     {tm.matchups.join(" • ")}
                   </div>
-                  {tm.dvpByPos && (
-                    <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
-                      {(["G", "F", "C"] as const).map((pos) => (
-                        <span
-                          key={pos}
-                          className={`rounded border px-1 font-semibold ${dvpTagClass(tm.dvpByPos![pos])}`}
-                        >
-                          vs {pos}: {tm.dvpByPos![pos]}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
                 <span
                   className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold ${
@@ -5695,7 +5438,7 @@ export function LineupsTab({
                         : "border border-white/10 bg-white/5 text-slate-300"
                   }`}
                 >
-                  {tm.difficultyTag}
+                  {tm.difficultyTag === "EASY" ? "Easy" : tm.difficultyTag === "TOUGH" ? "Tough" : "Normal"} opponent{tm.games === 1 ? "" : "s"}
                 </span>
               </div>
             ))}

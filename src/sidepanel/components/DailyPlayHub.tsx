@@ -63,7 +63,7 @@ function Chip({ active, label, title, onClick }: { active: boolean; label: strin
       title={title}
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+      className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
         active ? "border-sky-400/50 bg-sky-500/20 text-sky-100" : "border-white/10 text-slate-400 hover:text-slate-200"
       }`}
     >
@@ -252,7 +252,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
           disabled={scanBusy}
           onClick={scan}
           title="Read today's daily pickers from your open Sorare missions tab"
-          className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-semibold disabled:opacity-50"
+          className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold disabled:opacity-50"
         >
           <RefreshCw className={`h-3 w-3 ${scanBusy ? "animate-spin" : ""}`} />
           Scan missions
@@ -275,7 +275,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
           <span className="ml-1 text-slate-400">(updated {fmtTime(new Date(pool.fetchedAt).toISOString())})</span>
         </div>
       )}
-      {pool && pool.window.games.length > 0 && (
+      {pool && pool.window.games.length > 0 && ownership !== "owned" && (
         <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
           <span>
             {pool.rosterPending ? "Loading not-owned players... " : "Not-owned players: "}
@@ -288,7 +288,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
               disabled={poolLoading}
               onClick={onRefreshPool}
               title="Re-check today's games and scan their rosters for players you don't own"
-              className="inline-flex items-center gap-1 rounded-lg border border-sky-300/40 px-2 py-0.5 font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-300/40 px-2 py-1 font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${poolLoading ? "animate-spin" : ""}`} />
               {poolLoading ? "Loading..." : "Scan not-owned"}
@@ -350,7 +350,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
               type="button"
               disabled={poolLoading}
               onClick={onRefreshPool}
-              className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
+              className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold disabled:opacity-50"
             >
               Try again
             </button>
@@ -420,6 +420,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
                       },
                     ])
                   }
+                  title={`Mark ${idea.card.playerName} on the Sorare page, so you find the card fast`}
                   className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
                 >
                   Pin

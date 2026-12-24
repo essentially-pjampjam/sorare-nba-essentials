@@ -3332,6 +3332,11 @@ async function handleMessage(
         if (!isAllowedNavTargetUrl(msg.url)) {
           return { ok: false, error: "Blocked disallowed navigation target." };
         }
+        // From the full-tab view the active tab is this extension: open a new tab, never replace it.
+        if (sender?.tab && sender.url?.startsWith(chrome.runtime.getURL(""))) {
+          await chrome.tabs.create({ url: msg.url });
+          return { ok: true, data: true };
+        }
         const tabs = await chrome.tabs.query({
           active: true,
           currentWindow: true,

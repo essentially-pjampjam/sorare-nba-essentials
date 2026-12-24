@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { AlertTriangle, Ban, Check, ChevronRight, Copy, RefreshCw, Send } from "lucide-react";
 import type { LineupReplacementAdvice } from "../../calculators/lineupReplacementMath";
 import type { AllocatedContestLineup } from "../../calculators/portfolioAllocatorMath";
@@ -213,11 +213,11 @@ export function SuggestedPortfolioCard({
             <span
               className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
             >
-              {entry.cashProb}% Rew
+              {entry.cashProb}% reward
             </span>
             {entry.energyCost === 0 && (
               <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] text-slate-300">
-                Free · XP
+                Free · card XP
               </span>
             )}
             {isInSync && (
@@ -225,12 +225,12 @@ export function SuggestedPortfolioCard({
                 className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
                 title={replacementAdvice?.headline}
               >
-                Matches Submitted
+                Matches your entry
               </span>
             )}
             {isNewEntry && (
               <span className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] text-sky-200">
-                New Entry
+                Not entered yet
               </span>
             )}
           </div>
@@ -243,7 +243,7 @@ export function SuggestedPortfolioCard({
                   ? `Auto-fill replacement for ${replacementAdvice.matchedSubmittedName}`
                   : "Auto-fill this lineup on Sorare"
               }
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold ${
                 isUrgentReplace
                   ? "bg-rose-500/25 text-rose-100 hover:bg-rose-500/35"
                   : isUpgradeReplace
@@ -293,17 +293,12 @@ export function SuggestedPortfolioCard({
             </span>
             {entry.energyCost > 0 && (
               <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200">
-                {entry.energyCost}E
-              </span>
-            )}
-            {isPromotedFallback && (
-              <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200">
-                Best Available · Long-Shot
+                {entry.energyCost} Energy
               </span>
             )}
             {!isPromotedFallback && entry.isFreeFill && (
               <span className="rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[11px] text-slate-300">
-                Free · XP + upside
+                Free · card XP
               </span>
             )}
             {isInSync && (
@@ -311,12 +306,12 @@ export function SuggestedPortfolioCard({
                 className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200"
                 title={replacementAdvice?.headline}
               >
-                Matches Submitted
+                Matches your entry
               </span>
             )}
             {isNewEntry && (
               <span className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] text-sky-200">
-                New Entry
+                Not entered yet
               </span>
             )}
           </div>
@@ -333,11 +328,11 @@ export function SuggestedPortfolioCard({
           <span
             className={`rounded-lg border px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${oddsBadgeClass(entry.cashProb, entry.tier)}`}
           >
-            {entry.cashProb}% Reward
+            {entry.cashProb}% reward chance
           </span>
           {entry.moneyProb !== null && (
             <span className="text-[11px] tabular-nums text-emerald-300">
-              {entry.moneyProb}% Cash $
+              {entry.moneyProb}% cash
             </span>
           )}
         </div>
@@ -391,7 +386,7 @@ export function SuggestedPortfolioCard({
         <details className="min-w-0 flex-1">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white">
             <ChevronRight className="h-3 w-3 text-slate-400" />
-            Details &amp; Skip Card
+            Details
           </summary>
           <div className="mt-1.5 divide-y divide-white/5 rounded-lg border border-white/8 bg-inset px-2 py-1 text-[11px]">
             {pl.slots.map((s) => {
@@ -417,7 +412,7 @@ export function SuggestedPortfolioCard({
                       type="button"
                       onClick={() => onExcludeCard(ev.card.slug)}
                       title={`Skip ${ev.card.playerName} and rebuild plan`}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] text-slate-300 hover:border-rose-400/40 hover:text-rose-200"
                     >
                       <Ban className="h-2.5 w-2.5" />
                       Skip
@@ -464,5 +459,3 @@ export function SuggestedPortfolioCard({
     </div>
   );
 }
-
-export type SuggestedBenchSectionRenderer = ReactNode;
