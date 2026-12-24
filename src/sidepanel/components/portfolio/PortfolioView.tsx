@@ -517,7 +517,7 @@ export function PortfolioView({
               deals={deals}
               stats={dealStats}
               paidForOwnedCents={summary.totalCostBasisCents}
-              truncated={Boolean(pnl.tradesTruncated)}
+              readCount={pnl.tradesTruncated ? (pnl.deals?.length ?? 0) : null}
               currency={currency}
               nowMs={nowMs}
             />

@@ -53,11 +53,15 @@ export function SellFold({ health, currency }: { health: PortfolioHealthSummary;
   return (
     <Fold title="What could I sell now?">
       <Row label="Not in use" value={amount(health.liquidCount, health.liquidFloorCents)} />
-      <Row label="In a lineup" value={amount(health.inLineupCount, health.inLineupFloorCents)} />
-      <Row
-        label="Sealed in the Vault, can't be sold"
-        value={amount(health.vaultCount, health.vaultFloorCents)}
-      />
+      {health.inLineupCount > 0 && (
+        <Row label="In a lineup" value={amount(health.inLineupCount, health.inLineupFloorCents)} />
+      )}
+      {health.vaultCount > 0 && (
+        <Row
+          label="Sealed in the Vault, can't be sold"
+          value={amount(health.vaultCount, health.vaultFloorCents)}
+        />
+      )}
       <Row
         strong
         label="Cash for all but the sealed cards, after the 5% fee"
@@ -80,21 +84,22 @@ export function DealsFold({
   deals,
   stats,
   paidForOwnedCents,
-  truncated,
+  readCount,
   currency,
   nowMs,
 }: {
   deals: AccountDealRecord[];
   stats: AccountActivityStats;
   paidForOwnedCents: number;
-  truncated: boolean;
+  /** Number of deals read when Sorare has older ones, else null. */
+  readCount: number | null;
   currency: Currency;
   nowMs: number;
 }) {
   return (
     <Fold title="Buys and sales">
-      {truncated && (
-        <p className="text-amber-200">Only your newest {deals.length} deals are counted here.</p>
+      {readCount !== null && (
+        <p className="text-amber-200">Only your newest deals are counted here ({readCount} read).</p>
       )}
       <Row
         label={`Bought (${stats.boughtCount})`}
