@@ -128,10 +128,14 @@ export async function getSetPlayCalls(
   const avgMinutesByName = Object.fromEntries(
     Object.entries(stats).flatMap(([name, s]) => (typeof s.avgMinutes === "number" ? [[name, s.avgMinutes] as const] : [])),
   );
+  // A card whose Set cannot be read stays in: it is more likely playable than not.
+  const playable = activeSetSlug
+    ? pool.commonCards.filter((c) => (extractSetSlugFromCard(c) ?? activeSetSlug) === activeSetSlug)
+    : pool.commonCards;
   const teamsOn = (day: PlayDay | null, mode: "solo" | "squad") => {
     if (!day) return [];
     const gameDay = usGameDay(day.firstTipMs);
-    const res = buildSetTeams(pool.commonCards, {
+    const res = buildSetTeams(playable, {
       mode,
       teamCount: mode === "solo" ? SET_SOLO_MAX_TEAMS : 1,
       projectionSource,
@@ -143,7 +147,6 @@ export async function getSetPlayCalls(
       excludeOut: true,
       disjointAcrossTeams: true,
       todayTeamSlugs: day.teamSlugs,
-      setSlugFilter: activeSetSlug,
       gameDay,
     });
     const list = mode === "solo" ? res.soloTeams : res.squadTeamSummaries;

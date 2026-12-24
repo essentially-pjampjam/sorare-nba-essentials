@@ -703,7 +703,9 @@ export interface GalleryCard {
   l5: number | null;
   /** Did not play in his team's last 5 games (Sorare's L5 is 0 then; `l5` is null here). */
   noRecentGames?: boolean;
-  /** Scores in the team's last 15 games, newest first; null = did not play. Team roster cards only. */
+  /**
+   * Scores in the team's last 15 games, newest first; null = did not play. Team roster
+   * cards only. A running game is the first entry, with the score so far. */
   recentScores?: (number | null)[];
   sorareClassicProjected: number | null;
   sorareDailyProjected: number | null;

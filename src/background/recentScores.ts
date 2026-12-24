@@ -12,10 +12,14 @@ const cacheKey = (teamSlug: string) => `recent_scores_v1:${teamSlug}`;
  * Last 15 team games per player slug (newest first, null = did not play) for the given NBA teams.
  * Kept per team, so only teams that are not known yet cost a Sorare request. A team that could not
  * be loaded is simply missing from the answer.
+ *
+ * Sorare already lists a running game, with the score so far: that entry is left out for
+ * `runningTeams`, and those teams are not saved. `null` = not known who is playing: nothing is saved.
  */
 export async function getRecentScores(
   teamSlugs: string[],
   loadRosters: (teamSlugs: string[]) => Promise<{ cards: GalleryCard[] }>,
+  runningTeams: ReadonlySet<string> | null,
 ): Promise<RecentScoresByPlayer> {
   const wanted = [...new Set(teamSlugs)].slice(0, 30);
   const known = await Promise.all(wanted.map((t) => getCached<RecentScoresByPlayer>(cacheKey(t), RECENT_SCORES_TTL_MS)));
@@ -27,11 +31,11 @@ export async function getRecentScores(
   for (const c of (await loadRosters(missing)).cards) {
     if (!c.teamSlug || !c.recentScores) continue;
     const team = byTeam.get(c.teamSlug) ?? {};
-    team[c.playerSlug] = c.recentScores;
+    team[c.playerSlug] = runningTeams?.has(c.teamSlug) ? c.recentScores.slice(1) : c.recentScores;
     byTeam.set(c.teamSlug, team);
   }
   for (const [team, scores] of byTeam) {
-    await setCached(cacheKey(team), scores, RECENT_SCORES_TTL_MS);
+    if (runningTeams && !runningTeams.has(team)) await setCached(cacheKey(team), scores, RECENT_SCORES_TTL_MS);
     Object.assign(out, scores);
   }
   return out;

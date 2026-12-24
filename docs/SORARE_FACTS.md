@@ -277,8 +277,8 @@ Numbers live in `src/calculators/modelTuning.ts`.
 
 ## Card XP, recent scores and the running Set (public API, no key, 2026-12-24)
 - XP needed per level (`grade`, `xpNeededForCurrentGrade`, `xpNeededForNextGrade` on live cards): 200, 400, 600, 1,000, 1,500, 2,000, 3,000, 5,000, 7,500, 10,000. Level 10 = 31,200 XP in total. Limited and Rare are the same.
-- `rawPlayerGameScores(last: 15)` = the team's last games, newest first, null = did not play. It also has 0 for players who sat out the newest game (LeBron James, out on Dec 23). It fits in the team roster query with 18 players without a key.
+- `rawPlayerGameScores(last: 15)` = the team's last games, newest first, null = did not play. A running game is already the first entry, with the score so far (Tyrese Maxey 9.1, half an hour later 27.2) and 0 for players who are not playing (LeBron James, out that night). It fits in the team roster query with 18 players without a key.
 - L5 is 0 when a player missed the last 5 team games. An L5 far from L10 is often one or two games (Jaylen Brown: L10 33, L5 10.6).
 - `cardSets(active: true, sport: NBA)` gives the running Set. Divination: `endDate` 2027-01-07T15:00Z, `lastGameDate` 2027-01-07T03:00Z.
 - UNCONFIRMED: which game `nextClassicFixtureProjectedScore` describes while one Game Week runs and the next one is open. It looks like the next Game Week.
-- L5 weight when L5 is more than 40% away from L10 (115 of 2,125 player games of 30 teams, L5 and L10 parts only): average miss 6.55 with 20% L5, 6.71 with the usual 55%.
+- L5 weight when L5 is more than 40% away from L10 (90 of 1,855 finished player games of 30 teams, L5 and L10 parts only): average miss 5.98 with 20% L5, 6.11 with the usual 55%. By case: L5 higher 6.30 against 6.61, L5 lower with 1-2 games 4.40 against 4.82, L5 lower with 3+ games 6.29 against 5.97 (worse). Small sample.

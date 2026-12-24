@@ -82,6 +82,10 @@ describe("simulateSoloDay", () => {
     expect(same.any[3]).toBe(same.any[0]);
     const different = simulateSoloDay([team("abcde"), team("fghij"), team("klmno"), team("pqrst")], 180);
     expect(different.any[3]).toBeCloseTo(0.94, 1);
+    // A copy never takes the place of a different team.
+    const mixed = simulateSoloDay([team("abcde"), team("abcde"), team("klmno", 33)], 180);
+    expect(mixed.any[1]).toBeGreaterThan(mixed.any[0] + 0.05);
+    expect(mixed.any[2]).toBe(mixed.any[1]);
     const some = simulateSoloDay([team("abcde"), team("abfgh"), team("abklm"), team("abpqr")], 180);
     expect(some.any[3]).toBeGreaterThan(same.any[3]);
     expect(some.any[3]).toBeLessThan(different.any[3]);

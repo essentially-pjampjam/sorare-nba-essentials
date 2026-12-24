@@ -84,7 +84,7 @@ export interface PlayCall {
 
 /** Never 0 or 100: a night of basketball is not that certain. */
 const pct = (p: number): number => Math.max(1, Math.min(99, Math.round(p * 100)));
-/** Chance that at least one of the best `n` teams reaches the target. */
+/** Chance that at least one of the first `n` teams reaches the target. */
 const anyOfBest = (day: SoloDayChances, n: number): number => (n <= 0 ? 0 : (day.any[Math.min(n, day.any.length) - 1] ?? 0));
 const teams = (n: number): string => `${n} team${n === 1 ? "" : "s"}`;
 const lives = (n: number): string => `${n} ${n === 1 ? "life" : "lives"}`;
@@ -108,9 +108,9 @@ export interface SoloTeam {
 }
 
 export interface SoloDayChances {
-  /** Chance (0..1) of each team to reach the target, best first. */
+  /** Chance (0..1) of each team to reach the target: the best one first, then the one that adds most. */
   each: number[];
-  /** Chance that at least one of the best 1, 2, 3... teams reaches it. */
+  /** Chance that at least one of the first 1, 2, 3... teams reaches it. */
   any: number[];
 }
 
@@ -123,31 +123,33 @@ export function simulateSoloDay(teamsOfDay: SoloTeam[], target: number): SoloDay
   const slugs = [...new Set(teamsOfDay.flatMap((t) => t.players.map((p) => p.playerSlug)))];
   const z = normalDraws(samples * slugs.length);
   const plays = uniformDraws(samples * slugs.length);
-  const passed = teamsOfDay
-    .map((team) => {
-      const players = team.players.map((p) => ({ ...p, sd: p.points * singleGameCv(p.points), i: slugs.indexOf(p.playerSlug) }));
-      const hits: boolean[] = [];
-      for (let s = 0; s < samples; s += 1) {
-        let total = 0;
-        for (const p of players) {
-          const at = s * slugs.length + p.i;
-          if (plays[at] < p.playChance) total += p.points + p.sd * z[at];
-        }
-        hits.push(total >= target);
+  const left = teamsOfDay.map((team) => {
+    const players = team.players.map((p) => ({ ...p, sd: p.points * singleGameCv(p.points), i: slugs.indexOf(p.playerSlug) }));
+    const hits: boolean[] = [];
+    for (let s = 0; s < samples; s += 1) {
+      let total = 0;
+      for (const p of players) {
+        const at = s * slugs.length + p.i;
+        if (plays[at] < p.playChance) total += p.points + p.sd * z[at];
       }
-      return { hits, chance: hits.filter(Boolean).length / samples };
-    })
-    .sort((a, b) => b.chance - a.chance);
+      hits.push(total >= target);
+    }
+    return { hits, chance: hits.filter(Boolean).length / samples };
+  });
   const anyHit = new Array<boolean>(samples).fill(false);
-  return {
-    each: passed.map((t) => t.chance),
-    any: passed.map((t) => {
-      t.hits.forEach((hit, s) => {
-        if (hit) anyHit[s] = true;
-      });
-      return anyHit.filter(Boolean).length / samples;
-    }),
-  };
+  const adds = (t: { hits: boolean[] }) => t.hits.filter((hit, s) => hit && !anyHit[s]).length;
+  const day: SoloDayChances = { each: [], any: [] };
+  while (left.length > 0) {
+    // A copy of a team already in adds nothing, so it comes last.
+    left.sort((a, b) => adds(b) - adds(a) || b.chance - a.chance);
+    const team = left.shift()!;
+    team.hits.forEach((hit, s) => {
+      if (hit) anyHit[s] = true;
+    });
+    day.each.push(team.chance);
+    day.any.push(anyHit.filter(Boolean).length / samples);
+  }
+  return day;
 }
 
 /** Best chance with `lives` lives for one game day, followed by later days worth `later[lives left]`. */
@@ -258,7 +260,7 @@ export function evaluateSoloPlay(args: {
       reasons: [
         nextLine,
         sharesPlayers
-          ? `Your team ${enter + 1} today has mostly the same players, so it hardly adds a chance.`
+          ? "Enter teams with different players: the others mostly share players, so they hardly add a chance."
           : `Your team ${enter + 1} today has only ${pct(today[enter])}%. That life is worth more on ${laterDays > 0 ? "a later game day" : nextLabel}.`,
         laterDays > 0
           ? `About ${pct(planChance)}% to pass this step if you spread your lives over the next game days.`

@@ -3480,7 +3480,12 @@ async function handleMessage(
       }
       case "GET_RECENT_SCORES": {
         await loadSettings();
-        return { ok: true, data: await getRecentScores(msg.teamSlugs, (teams) => sorareClient.fetchTeamRosterCards(teams)) };
+        const slate = await fetchDailySlateGames(Date.now());
+        const running = slate && new Set(slate.filter((g) => g.state === "in").flatMap((g) => [g.homeTeamSlug, g.awayTeamSlug]));
+        return {
+          ok: true,
+          data: await getRecentScores(msg.teamSlugs, (teams) => sorareClient.fetchTeamRosterCards(teams), running),
+        };
       }
       case "GET_DAILY_PICKER_POOL": {
         // Load settings first: after a service-worker restart the API key is not applied yet.

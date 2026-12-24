@@ -17,7 +17,7 @@ describe("withWithout", () => {
     expect(withWithout(star, [20, 21, 22])).toBeNull();
   });
 
-  it("does not count the 0 Sorare shows for a player who sat out the newest game", () => {
+  it("does not count a 0 as a played game", () => {
     expect(withWithout([0, null, null, 40, 41, 42], [20, 21, 22, 8, 9, 7])?.without.games).toBe(3);
   });
 });

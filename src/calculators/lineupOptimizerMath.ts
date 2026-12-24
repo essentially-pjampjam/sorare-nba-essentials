@@ -366,7 +366,7 @@ function hasNoRecentGames(card: Pick<GalleryCard, "l5" | "l10" | "noRecentGames"
 
 /** L5 far away from L10 is often one or two games, so it says little about the next one. */
 function isUnsteadyL5(l5: number | null, l10: number | null): boolean {
-  return l5 !== null && l10 !== null && l10 > 0 && Math.abs(l5 - l10) > MODEL.blend.unsteadyGap * l10;
+  return l5 !== null && l10 !== null && l10 > 0 && Math.abs(l5 - l10) > MODEL.unsteadyL5.gap * l10;
 }
 
 /**
@@ -794,7 +794,7 @@ export function evaluateCardForLineup(
     l5 > 0;
   const projWeight = sorareProj !== null ? MODEL.blend.sorare : 0;
   const unsteadyL5 = isUnsteadyL5(l5, l10);
-  const l5Weight = avgAdjL5 === null ? 0 : unsteadyL5 ? MODEL.blend.l5Unsteady : MODEL.blend.l5;
+  const l5Weight = avgAdjL5 === null ? 0 : unsteadyL5 ? MODEL.unsteadyL5.weight : MODEL.blend.l5;
   const l10Weight = avgAdjL10 !== null ? MODEL.blend.l10 : 0;
 
   const fallbackL5W = avgAdjL5 === null ? 0 : unsteadyL5 ? l5Weight : 0.65;

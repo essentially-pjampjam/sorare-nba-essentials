@@ -7,14 +7,9 @@
  */
 export const MODEL = {
   /** Blend of Sorare's projection, L5 and L10. */
-  blend: {
-    sorare: 0.55,
-    l5: 0.25,
-    l10: 0.2,
-    /** L5 more than this share away from L10 (often one or two games) gets the small weight. */
-    unsteadyGap: 0.4,
-    l5Unsteady: 0.05,
-  },
+  blend: { sorare: 0.55, l5: 0.25, l10: 0.2 },
+  /** L5 more than `gap` (share) away from L10, often one or two games, gets this smaller weight. */
+  unsteadyL5: { gap: 0.4, weight: 0.05 },
   /** Single-game spread: sd = base + slope x projected points. */
   spread: { base: 7.5, slope: 0.115, minCv: 0.16, maxCv: 0.75 },
   /** Extra relative spread for special situations. */

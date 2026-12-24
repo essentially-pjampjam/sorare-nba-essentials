@@ -1,6 +1,7 @@
 /**
  * What a player scores when a teammate is missing. Input: `rawPlayerGameScores` of Sorare, the
- * team's last games, newest first, null = did not play.
+ * team's last games, newest first, null = did not play. Leave out a game that is still running:
+ * Sorare lists it with the score so far (`getRecentScores` does this).
  */
 
 /** Fewer games than this on one side say nothing. */
@@ -21,7 +22,7 @@ export interface WithWithout {
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-/** Sorare can show 0 instead of null for a player who sat out the newest game, so 0 is not a played game. */
+/** Sorare can show 0 instead of null for a player who sits out, so 0 is not a played game. */
 const played = (score: number | null | undefined): score is number =>
   typeof score === "number" && Number.isFinite(score) && score !== 0;
 
