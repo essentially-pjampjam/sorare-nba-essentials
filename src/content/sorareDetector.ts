@@ -6,7 +6,7 @@
  * Imports only ./sorareDomParser (inlined by Rollup into a classic zero-import/zero-export IIFE).
  */
 import { setLiveGameRules, type GameRules } from "../shared/gameRules";
-import { QUEST_LABEL } from "../shared/seasonData";
+import { NBA_26_DRAFT_TOP_30_SLUGS, QUEST_LABEL } from "../shared/seasonData";
 import { createSettleGate } from "../shared/settleGate";
 import {
   buildLiveCraftHudMetaView,
@@ -24,6 +24,7 @@ import {
   extractScrapEssenceFromTileText,
   formatHudPostPickVerdictLine,
   isCardDetailLocation,
+  isCollectModalText,
   isCraftRoute as isCraftRouteUrl,
   isGlobalSiteSearchInput,
   isNbaSorareUrl,
@@ -52,6 +53,7 @@ import {
   type DomDetectedLineup,
   type RectBoxLike,
 } from "./sorareDomParser";
+import { dailiesLeftByFilter, type DailyFilter, DOCK_TOOLS, dockLabel, dockLeftOffset } from "./dockView";
 import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
 import {
@@ -186,6 +188,22 @@ import type {
   let craftRenderDeferredDuringDrag = false;
   let craftRuledOutOpenPref: boolean | null = null;
   let craftCluesOpenPref = false;
+  // These sit up here because the start-up code below already uses them.
+  let activeHudCleanup: (() => void) | null = null;
+  let activeScrapCleanup: (() => void) | null = null;
+  /** True once the extension was updated and this page still runs the old script. */
+  let scriptRetired = false;
+  let pageObserver: MutationObserver | null = null;
+  let pageIntervals: number[] = [];
+  let lastPageScanHref = "";
+  const DAILIES_REPEAT_MS = 60_000;
+  let lastDailiesSyncAt = 0;
+  let dailiesSyncTimers: number[] = [];
+  let dockNotice = "";
+  let dockNoticeUntil = 0;
+  let dailiesLeft = 0;
+  let dailyRenderSig = "";
+  let callRenderSig = "";
 
   function isValidUserSlug(raw: string): boolean {
     const candidate = raw.trim().toLowerCase();
@@ -206,15 +224,7 @@ import type {
     );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
-      if (
-        /\bcollect\b/i.test(text) &&
-        (text.includes("Draft 26") ||
-          text.includes("Full Collection") ||
-          text.includes("Non Playoffs") ||
-          text.includes("Conference Finals"))
-      ) {
-        return true;
-      }
+      if (isCollectModalText(text)) return true;
     }
     return false;
   }
@@ -244,14 +254,7 @@ import type {
     );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
-      if (!/\bcollect\b/i.test(text)) continue;
-      if (
-        !text.includes("Draft 26") &&
-        !text.includes("Full Collection") &&
-        !text.includes("Non Playoffs")
-      ) {
-        continue;
-      }
+      if (!isCollectModalText(text)) continue;
 
       const quests: LiveCollectQuestProgress["quests"] = {};
       const rowNodes = dlg.querySelectorAll<HTMLElement>("button, a, li, div");
@@ -699,36 +702,66 @@ import type {
     }
   }
 
+  /**
+   * After an extension update this script can no longer talk to the extension. It stops all page work
+   * and leaves one amber button that reloads the page. Returns true when the script is retired.
+   */
+  function retireOldScript(): boolean {
+    if (scriptRetired) return true;
+    if (isContextValid()) return false;
+    scriptRetired = true;
+    pageObserver?.disconnect();
+    for (const id of pageIntervals) window.clearInterval(id);
+    for (const id of [observerTimer, essenceObserverTimer, settleTimer, ...dailiesSyncTimers]) {
+      if (id !== null) window.clearTimeout(id);
+    }
+    activeHudCleanup?.();
+    activeScrapCleanup?.();
+    teardownLiveCraftOverlay();
+    clearDecoratedCardOverlays();
+    renderDailyChecklistOverlay();
+    renderPlayCallOverlay();
+    launcherWrapEl?.classList.remove("has-tool");
+    launcherWrapEl?.classList.add("reload");
+    setDockText("Updated. Click to reload");
+    return true;
+  }
+
+  function setDockText(text: string): void {
+    if (badgeSubEl) badgeSubEl.textContent = text;
+    if (!pillEl) return;
+    pillEl.title = dockLabel(text, launcherMinimized ? dailiesLeft : 0);
+    pillEl.setAttribute("aria-label", pillEl.title);
+  }
+
+  /** Shows a short message in the dock; page changes do not wipe it. */
+  function showDockNotice(text: string): void {
+    dockNotice = text;
+    dockNoticeUntil = Date.now() + 6000;
+    updateOverlayUI();
+    window.setTimeout(updateOverlayUI, 6100);
+  }
+
   function updateOverlayUI(): void {
+    if (retireOldScript()) return;
+    currentRouteKind = classifySorareContext();
+    const tool = DOCK_TOOLS[currentRouteKind];
+    launcherWrapEl?.classList.toggle("has-tool", tool.tab !== undefined);
+    setDockText(Date.now() < dockNoticeUntil ? dockNotice : tool.action);
+  }
+
+  function openSidePanel(target: { targetTab?: string; targetMode?: string; targetSubTab?: string }): void {
     if (!isContextValid()) {
-      if (badgeSubEl) {
-        badgeSubEl.textContent = "Updated • Click to refresh";
-      }
+      window.location.reload();
       return;
     }
-    currentRouteKind = classifySorareContext();
-    const onCraft = currentRouteKind === "craft";
-    if (pillEl) {
-      pillEl.classList.toggle("craft-glow", onCraft);
-    }
-    if (badgeSubEl) {
-      if (currentRouteKind === "craft") {
-        badgeSubEl.textContent = "Craft Active • Analyze";
-      } else if (currentRouteKind === "quests") {
-        badgeSubEl.textContent = "Collect Quests • View Cheapest";
-      } else if (currentRouteKind === "lineups") {
-        badgeSubEl.textContent = currentDetected
-          ? `@${currentDetected} • Lineup Helper`
-          : "Lineup Helper • Open Wizard";
-      } else if (currentRouteKind === "collections") {
-        badgeSubEl.textContent = "Collection EV • View Floors";
-      } else if (currentRouteKind === "market") {
-        badgeSubEl.textContent = "Market Deals • $/L10 & 1ST";
-      } else if (currentDetected) {
-        badgeSubEl.textContent = `@${currentDetected}`;
-      } else {
-        badgeSubEl.textContent = "Open Helper";
-      }
+    try {
+      chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", ...target }, (resp: { ok?: boolean } | undefined) => {
+        if (retireOldScript()) return;
+        if (chrome.runtime.lastError || !resp?.ok) showDockNotice("Use the toolbar icon");
+      });
+    } catch {
+      retireOldScript();
     }
   }
 
@@ -863,7 +896,10 @@ import type {
 
     // Other sports' pages are never read.
     if (!onNba) return;
-    reportEssenceFast();
+    // A busy page changes several times a second: the observer already plans the next scan.
+    if (window.location.href !== lastPageScanHref || Date.now() - lastPageScanAt >= PAGE_SCAN_MIN_GAP_MS) {
+      reportEssenceFast();
+    }
 
     const domLineups = detectOpenLineupsFromDom();
     if (domLineups.length > 0) {
@@ -943,7 +979,7 @@ import type {
 
   let launcherWrapEl: HTMLDivElement | null = null;
 
-  function computeLeftSidebarOffset(): number {
+  function computeLeftSidebarOffset(boxWidth = 372): number {
     let rightEdge = 18;
     const vw = window.innerWidth || 1280;
     const sidebars = document.querySelectorAll<HTMLElement>(
@@ -956,7 +992,7 @@ import type {
         rightEdge = Math.max(rightEdge, Math.round(r.right + 14));
       }
     }
-    return Math.min(rightEdge, Math.max(18, vw - 260));
+    return dockLeftOffset(rightEdge, vw, boxWidth);
   }
 
   function findTopHeaderElement(): HTMLElement | null {
@@ -1008,7 +1044,7 @@ import type {
           ? 76
           : 290;
     const launcherHeight =
-      launcherRect && launcherRect.height >= 24 ? Math.ceil(launcherRect.height) : 36;
+      launcherRect && launcherRect.height >= 24 ? Math.ceil(launcherRect.height) : 44;
 
     // Collect ALL visible interactive controls & top-bar SVG icons sitting in the top header band
     // (including shopping cart, notifications, wallet, profile avatar, search inputs, and nav buttons)
@@ -1093,16 +1129,16 @@ import type {
       pop?.classList.remove(...posClasses);
       pop?.classList.add(`pos-${pos}`);
     }
-    const leftOffset = `${computeLeftSidebarOffset()}px`;
     const topBar = pos === "top_bar" ? computeTopBarOffset() : null;
     if (launcherWrapEl) {
-      launcherWrapEl.style.left = pos === "bottom_left" ? leftOffset : "";
+      launcherWrapEl.style.left =
+        pos === "bottom_left" ? `${computeLeftSidebarOffset(launcherWrapEl.offsetWidth || undefined)}px` : "";
       launcherWrapEl.style.top = topBar ? `${topBar.top}px` : "";
       launcherWrapEl.style.right = topBar ? `${topBar.right}px` : "";
     }
     for (const pop of [dailyPopoverEl, callPopoverEl]) {
       if (!pop) continue;
-      pop.style.left = pos === "bottom_left" ? leftOffset : "";
+      pop.style.left = pos === "bottom_left" ? `${computeLeftSidebarOffset(332)}px` : "";
       pop.style.top = topBar ? `${topBar.popoverTop}px` : "";
       pop.style.right = topBar ? `${topBar.popoverRight}px` : "";
     }
@@ -1113,10 +1149,11 @@ import type {
   let storedManualDailyState: DailyManualCompletionState | null = null;
   let storedAdventStatus: import("../shared/types").AdventCalendarStatus | null = null;
   let storedPickerEligible: { resetMs: number; countsByKey: Record<string, number> } | null = null;
-  let dailyPanelFilter: "all" | "set" | "pro" = "all";
+  let dailyPanelFilter: DailyFilter = "all";
   let dailyPanelOpen = false;
   let launcherMinimized = false;
   const DOCK_MINIMIZED_KEY = "jamassist_dock_minimized_v1";
+  let dockCountEl: HTMLElement | null = null;
   let dailyPillBtnEl: HTMLButtonElement | null = null;
   let dailyPopoverEl: HTMLDivElement | null = null;
   let callPillEl: HTMLButtonElement | null = null;
@@ -1125,39 +1162,6 @@ import type {
   let setPlayCalls: SetPlayCalls | null = null;
   let lastPlayCallAt = 0;
   let lastPlayCallPage: string | null = null;
-
-  const DRAFT_26_SLUGS = new Set<string>([
-    "ebuka-okorie-20070410",
-    "karim-lopez-20070412",
-    "zuby-ejiofor-20040420",
-    "allen-graves-20060728",
-    "christian-anderson-jr-20060402",
-    "hannes-steinbach-20060501",
-    "labaron-philon-jr-20051124",
-    "chris-cenac-jr-20070201",
-    "alex-karaban-20021111",
-    "joshua-jefferson-20031121",
-    "aday-mara-20050407",
-    "aj-dybantsa-20070129",
-    "bennett-stirtz-20031003",
-    "brayden-burries-20050918",
-    "caleb-wilson-20060718",
-    "cameron-boozer-20070718",
-    "cameron-carr-20041121",
-    "dailyn-swain-20050715",
-    "darius-acuff-20061116",
-    "darryn-peterson-20070117",
-    "jayden-quaintance-20070711",
-    "keaton-wagler-20070203",
-    "kingston-flemings-20070103",
-    "koa-peat-20070120",
-    "mikel-brown-20060403",
-    "morez-johnson-20060125",
-    "nate-ament-20061210",
-    "sergio-de-larrea-20051104",
-    "tarris-reed-jr-20030805",
-    "yaxel-lendeborg-20020930",
-  ]);
 
   function parseRarityOverlayBucket(rawBucket: unknown): RarityOverlaySet {
     if (!rawBucket || typeof rawBucket !== "object") {
@@ -1360,6 +1364,8 @@ import type {
         if (raw?.[DAILY_MANUAL_STORAGE_KEY] && typeof raw[DAILY_MANUAL_STORAGE_KEY] === "object") {
           storedManualDailyState = raw[DAILY_MANUAL_STORAGE_KEY] as DailyManualCompletionState;
         }
+        // The craft overlay starts before the settings are read.
+        if (!autoOpenFlags.autoShowInPageWizards) teardownLiveCraftOverlay();
         renderDailyChecklistOverlay();
         applyLauncherPositionStyles();
         requestAnimationFrame(() => applyLauncherPositionStyles());
@@ -1372,6 +1378,7 @@ import type {
       if (area !== "local") return;
       if (changes.jamassist_content_flags_v1?.newValue) {
         parseFlagsFromStorage(changes.jamassist_content_flags_v1.newValue);
+        syncLiveCraftOverlayOnRoute();
         renderDailyChecklistOverlay();
         applyLauncherPositionStyles();
         requestAnimationFrame(() => applyLauncherPositionStyles());
@@ -1441,6 +1448,7 @@ import type {
     pillEl = null;
     badgeSubEl = null;
     launcherWrapEl = null;
+    dockCountEl = null;
     dailyPillBtnEl = null;
     dailyPopoverEl = null;
     callPillEl = null;
@@ -1448,11 +1456,8 @@ import type {
     callPanelOpen = false;
     dailyPanelOpen = false;
     launcherMinimized = false;
-    const hud = document.getElementById("jamassist-lineup-hud");
-    if (hud) {
-      clearActiveTileHighlight();
-      hud.remove();
-    }
+    activeHudCleanup?.();
+    activeScrapCleanup?.();
     clearDecoratedCardOverlays();
   }
 
@@ -1461,11 +1466,13 @@ import type {
     if (!dailyPanelOpen) return;
     dailyPanelOpen = false;
     renderDailyChecklistOverlay();
-    dailyPillBtnEl?.focus({ preventScroll: true });
+    // The pill is gone once everything is ticked.
+    (dailiesLeft > 0 ? dailyPillBtnEl : pillEl)?.focus({ preventScroll: true });
   }
 
   window.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape") return;
+    // The scrap helper sends its own Escape to close Sorare's menus; only the player's key counts.
+    if (ev.key !== "Escape" || !ev.isTrusted) return;
     closeDailiesPanel();
     if (callPanelOpen) {
       callPanelOpen = false;
@@ -1480,12 +1487,16 @@ import type {
     if (!callPillEl || !callPopoverEl) return;
     const page = playCallPage(window.location.pathname);
     const call = page && setPlayCalls ? setPlayCalls[page] : null;
-    if (!page || !call || !setPlayCalls || launcherMinimized) {
+    if (!page || !call || !setPlayCalls || launcherMinimized || scriptRetired) {
       callPanelOpen = false;
+      callRenderSig = "";
       callPillEl.classList.add("hidden");
       callPopoverEl.classList.add("hidden");
       return;
     }
+    const sig = JSON.stringify([page, callPanelOpen, setPlayCalls]);
+    if (sig === callRenderSig) return;
+    callRenderSig = sig;
     const pill = playCallPill(call, page);
     callPillEl.textContent = pill.text;
     callPillEl.title = call.title;
@@ -1519,71 +1530,68 @@ import type {
 
   function renderDailyChecklistOverlay(): void {
     if (!dailyPillBtnEl || !dailyPopoverEl) return;
-    if (
-      !autoOpenFlags.trackDailyTasks ||
-      launcherMinimized ||
-      !isNbaSorareUrl(window.location.href)
-    ) {
-      dailyPillBtnEl.classList.add("hidden");
-      dailyPopoverEl.classList.add("hidden");
-      dailyPanelOpen = false;
-      if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
-      return;
-    }
-
+    const tracked =
+      autoOpenFlags.trackDailyTasks && !scriptRetired && isNbaSorareUrl(window.location.href);
     const freshEligibleMap =
       storedPickerEligible && storedPickerEligible.resetMs >= lastDailyResetMs()
         ? storedPickerEligible.countsByKey
         : undefined;
-    const allItems = buildDailyChecklistItems({
-      shopStatus: storedShopStatus,
-      pickerMissions: storedPickerMissions,
-      manualState: storedManualDailyState,
-      adventStatus: storedAdventStatus,
-      eligibleOwnedByTaskKey: freshEligibleMap,
-    });
-    const pendingItems = allItems.filter((it) => !it.done);
+    const allItems = tracked
+      ? buildDailyChecklistItems({
+        shopStatus: storedShopStatus,
+        pickerMissions: storedPickerMissions,
+        manualState: storedManualDailyState,
+        adventStatus: storedAdventStatus,
+        eligibleOwnedByTaskKey: freshEligibleMap,
+      })
+      : [];
+    const left = dailiesLeftByFilter(allItems);
+    dailiesLeft = left.all;
+    if (!tracked || launcherMinimized) dailyPanelOpen = false;
 
-    // Auto-disappear once all daily tasks are completed today (zero screen clutter).
-    if (pendingItems.length === 0) {
+    // Runs on every page change: an open list must not be rebuilt under the mouse for nothing.
+    const sig = JSON.stringify([allItems, dailyPanelFilter, dailyPanelOpen, launcherMinimized, lastDailyResetMs()]);
+    if (sig === dailyRenderSig) return;
+    dailyRenderSig = sig;
+
+    if (dockCountEl) {
+      dockCountEl.textContent = String(left.all);
+      dockCountEl.classList.toggle("hidden", !launcherMinimized || left.all === 0);
+    }
+    if (!scriptRetired) updateOverlayUI();
+
+    // The pill disappears once every daily is done, but not while the list is open: a wrong tick can be undone there.
+    const allDone = left.all === 0;
+    if (!tracked || launcherMinimized || (allDone && !dailyPanelOpen)) {
       dailyPillBtnEl.classList.add("hidden");
       dailyPopoverEl.classList.add("hidden");
-      dailyPanelOpen = false;
-      if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
+      applyLauncherPositionStyles();
       return;
     }
 
     dailyPillBtnEl.classList.remove("hidden");
-    dailyPillBtnEl.textContent = `Dailies • ${pendingItems.length} left`;
+    dailyPillBtnEl.classList.toggle("go", allDone);
+    dailyPillBtnEl.textContent = allDone ? "Dailies done" : `Dailies • ${left.all} left`;
     const resetAt = new Date(lastDailyResetMs(Date.now()) + 86_400_000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    dailyPillBtnEl.title = `${pendingItems.length} Sorare NBA daily task${pendingItems.length === 1 ? "" : "s"} left before the reset at ${resetAt}`;
+    dailyPillBtnEl.title = allDone
+      ? "All Sorare NBA dailies are done today"
+      : `${left.all} Sorare NBA daily task${left.all === 1 ? "" : "s"} left before the reset at ${resetAt}`;
     dailyPillBtnEl.setAttribute("aria-expanded", String(dailyPanelOpen));
-    if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
     dailyPillBtnEl.classList.toggle("active", dailyPanelOpen);
+    applyLauncherPositionStyles();
 
-    if (!dailyPanelOpen) {
-      dailyPopoverEl.classList.add("hidden");
-      return;
-    }
-    dailyPopoverEl.classList.remove("hidden");
-
-    while (dailyPopoverEl.firstChild) {
-      dailyPopoverEl.removeChild(dailyPopoverEl.firstChild);
-    }
+    dailyPopoverEl.classList.toggle("hidden", !dailyPanelOpen);
+    if (!dailyPanelOpen) return;
 
     const hdr = document.createElement("div");
     hdr.className = "daily-hdr";
     const hdrTitle = document.createElement("span");
     hdrTitle.className = "daily-title";
-    const shownPending = pendingItems.filter(
-      (it) => dailyPanelFilter === "all" || it.mode === dailyPanelFilter,
-    ).length;
-    const scopeName = dailyPanelFilter === "all" ? "Dailies" : dailyPanelFilter === "set" ? "Set dailies" : "Pro dailies";
-    hdrTitle.textContent = `${scopeName} • ${shownPending} left`;
+    hdrTitle.textContent = allDone ? "All dailies done" : "Dailies";
 
     const filterRow = document.createElement("div");
     filterRow.className = "daily-filters";
-    const filterModes: Array<{ id: "all" | "set" | "pro"; label: string }> = [
+    const filterModes: Array<{ id: DailyFilter; label: string }> = [
       { id: "all", label: "All" },
       { id: "set", label: "Set" },
       { id: "pro", label: "Pro" },
@@ -1592,7 +1600,8 @@ import type {
       const fBtn = document.createElement("button");
       fBtn.type = "button";
       fBtn.className = `daily-filter-btn${dailyPanelFilter === fm.id ? " active" : ""}`;
-      fBtn.textContent = fm.label;
+      fBtn.textContent = allDone ? fm.label : `${fm.label} ${left[fm.id]}`;
+      fBtn.title = `${left[fm.id]} left`;
       fBtn.setAttribute("aria-pressed", String(dailyPanelFilter === fm.id));
       fBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1620,7 +1629,6 @@ import type {
     hdrRight.className = "daily-hdr-right";
     hdrRight.append(filterRow, syncBtn, closeBtn);
     hdr.append(hdrTitle, hdrRight);
-    dailyPopoverEl.appendChild(hdr);
 
     const visibleItems = allItems.filter(
       (it) => dailyPanelFilter === "all" || it.mode === dailyPanelFilter,
@@ -1632,8 +1640,8 @@ import type {
       const row = document.createElement("div");
       row.className = `daily-row${item.done ? " done" : ""}`;
 
-      const left = document.createElement("div");
-      left.className = "daily-row-left";
+      const rowLeft = document.createElement("div");
+      rowLeft.className = "daily-row-left";
 
       const checkBtn = document.createElement("button");
       checkBtn.type = "button";
@@ -1683,10 +1691,11 @@ import type {
       const s = document.createElement("div");
       s.className = "daily-row-sub";
       s.textContent = item.sub;
+      s.title = item.sub;
       textCol.append(t, s);
 
       // The Set / Pro label only helps in the mixed list.
-      left.append(checkBtn, ...(dailyPanelFilter === "all" ? [badge] : []), textCol);
+      rowLeft.append(checkBtn, ...(dailyPanelFilter === "all" ? [badge] : []), textCol);
 
       const actions = document.createElement("div");
       actions.className = "daily-row-actions";
@@ -1704,16 +1713,7 @@ import type {
         picksBtn.title = item.panelBtnTitle;
         picksBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          try {
-            chrome.runtime.sendMessage({
-              type: "OPEN_SIDE_PANEL",
-              targetTab: item.tab,
-              targetMode: item.mode,
-              targetSubTab: item.subTab,
-            });
-          } catch {
-            // Ignore
-          }
+          openSidePanel({ targetTab: item.tab, targetMode: item.mode, targetSubTab: item.subTab });
         });
 
         const goBtn = document.createElement("button");
@@ -1729,19 +1729,27 @@ import type {
         actions.append(picksBtn, goBtn);
       }
 
-      row.append(left, actions);
+      row.append(rowLeft, actions);
       list.appendChild(row);
     }
 
     const note = document.createElement("div");
     note.className = "daily-note";
     note.textContent = "Updates by itself on Sorare's Play and Missions pages. Tick a task if you did it on your phone.";
-    dailyPopoverEl.append(list, note);
+    dailyPopoverEl.replaceChildren(hdr, list, note);
   }
 
   function syncBottomLauncherVisibility(refreshText = false): void {
     if (!isNbaSorareUrl(window.location.href)) {
-      removeBottomLauncher();
+      // This runs on every page change: other sports' pages with nothing of ours on them cost nothing.
+      if (
+        document.getElementById("jamassist-sorare-root") ||
+        activeHudCleanup ||
+        activeScrapCleanup ||
+        document.querySelector("[data-jamassist-decorated], .jamassist-detail-tag-wrap")
+      ) {
+        removeBottomLauncher();
+      }
       return;
     }
     if (!document.getElementById("jamassist-sorare-root")) {
@@ -1754,6 +1762,7 @@ import type {
   function injectBottomLauncher(): void {
     if (
       !document.body ||
+      scriptRetired ||
       !isNbaSorareUrl(window.location.href) ||
       document.getElementById("jamassist-sorare-root")
     ) {
@@ -1778,75 +1787,47 @@ import type {
         z-index: 2147483647;
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 4px;
-        border-radius: 18px;
-        border: 1px solid rgba(255, 255, 255, 0.13);
-        background: linear-gradient(180deg, rgba(26, 29, 35, 0.84) 0%, rgba(17, 19, 23, 0.89) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.16),
-          0 14px 32px -8px rgba(0, 0, 0, 0.72);
-        backdrop-filter: blur(16px) saturate(150%);
-        -webkit-backdrop-filter: blur(16px) saturate(150%);
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
+        gap: 4px;
+        width: max-content;
+        max-width: calc(100vw - 24px);
+        height: 44px;
+        padding: 0 6px 0 4px;
+        border-radius: 14px;
       }
+      .wrap.has-tool { border-color: rgba(56, 189, 248, 0.6); }
+      .wrap.reload { border-color: rgba(251, 191, 36, 0.8); }
+      .wrap.minimized { padding: 0 4px 0 1px; gap: 0; border-radius: 22px; }
       .wrap.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 16px; }
       .wrap.pos-bottom_right { right: 18px; bottom: 18px; }
-      .wrap.pos-bottom_left { left: var(--jam-left-offset, 18px); bottom: 18px; }
+      .wrap.pos-bottom_left { left: 18px; bottom: 18px; }
       .wrap.pos-top_center { left: 50%; transform: translateX(-50%); top: 14px; }
-      .wrap.pos-top_bar { right: var(--jam-topbar-right, 210px); top: var(--jam-topbar-top, 10px); padding: 3px; border-radius: 14px; }
+      .wrap.pos-top_bar { right: 210px; top: 10px; }
       .wrap.pos-middle_left { left: 14px; top: 50%; transform: translateY(-50%); }
       .wrap.pos-middle_right { right: 14px; top: 50%; transform: translateY(-50%); }
       .pill {
+        position: relative;
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        padding: 4px 11px 4px 5px;
-        border-radius: 13px;
-        border: 1px solid rgba(255, 255, 255, 0.10);
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.02) 100%);
+        height: 36px;
+        min-width: 0;
+        padding: 0 8px 0 4px;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
         color: #f8fafc;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
         cursor: pointer;
-        transition:
-          border-color 160ms ease-out,
-          background 160ms ease-out,
-          box-shadow 160ms ease-out,
-          scale 160ms ease-out,
-          translate 160ms ease-out;
       }
-      .pill:hover {
-        border-color: rgba(56, 189, 248, 0.58);
-        background: linear-gradient(180deg, rgba(56, 189, 248, 0.16) 0%, rgba(56, 189, 248, 0.06) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.18),
-          0 6px 18px -6px rgba(56, 189, 248, 0.42);
-      }
-      .pill.craft-glow {
-        border-color: rgba(52, 211, 153, 0.68);
-        background: linear-gradient(180deg, rgba(52, 211, 153, 0.16) 0%, rgba(16, 185, 129, 0.06) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.22),
-          0 0 0 2px rgba(52, 211, 153, 0.18),
-          0 8px 20px -6px rgba(16, 185, 129, 0.45);
-      }
-      .pill.minimized {
-        padding: 3px;
-      }
+      .pill:hover { background: rgba(255, 255, 255, 0.08); }
+      .pill:active { background: rgba(255, 255, 255, 0.13); }
+      .wrap.minimized .pill { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; }
       .logo-badge {
-        width: 26px;
-        height: 26px;
-        padding: 0;
-        box-sizing: border-box;
-        border-radius: 0;
+        width: 28px;
+        height: 28px;
         display: flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        overflow: visible;
-        background: transparent;
-        filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.5));
-        transition: scale 180ms ease-out;
       }
       .logo-img {
         width: 100%;
@@ -1855,93 +1836,78 @@ import type {
         display: block;
       }
       .logo-fallback {
-        color: #b91c1c;
+        color: #f8fafc;
         font-size: 11px;
         font-weight: 900;
+      }
+      .count {
+        position: absolute;
+        top: -3px;
+        right: -3px;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 4px;
+        border-radius: 9px;
+        background: #fbbf24;
+        color: #1c1917;
+        font-size: 11px;
+        font-weight: 800;
+        line-height: 18px;
+        text-align: center;
       }
       .text {
         display: flex;
         flex-direction: column;
-        line-height: 1.18;
+        line-height: 1.25;
         text-align: left;
+        white-space: nowrap;
       }
       .title {
-        font-size: 11.5px;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #f8fafc;
+        font-size: 11px;
+        font-weight: 500;
+        color: #94a3b8;
       }
       .sub {
-        font-size: 11px;
-        color: #7dd3fc;
-        font-weight: 500;
-      }
-      .pill.craft-glow .sub {
-        color: #6ee7b7;
-      }
-      .min-btn {
-        width: 28px;
-        height: 28px;
-        border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.10);
-        background: rgba(255, 255, 255, 0.04);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-        color: #cbd5e1;
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 600;
-        line-height: 1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition:
-          color 150ms ease-out,
-          border-color 150ms ease-out,
-          background-color 150ms ease-out,
-          box-shadow 150ms ease-out,
-          scale 150ms ease-out,
-          translate 150ms ease-out;
+        color: #f1f5f9;
       }
-      .min-btn:hover {
-        color: #f8fafc;
-        border-color: rgba(56, 189, 248, 0.52);
-        background: rgba(56, 189, 248, 0.14);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.14),
-          0 4px 12px -4px rgba(0, 0, 0, 0.5);
+      .wrap.has-tool .sub { color: #7dd3fc; }
+      .wrap.reload .sub { color: #fde68a; }
+      .sep {
+        width: 1px;
+        height: 20px;
+        margin: 0 2px;
+        flex-shrink: 0;
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .wrap.minimized .text,
+      .wrap.minimized .dash,
+      .wrap.minimized .sep,
+      .wrap.reload .dash,
+      .wrap.reload .sep { display: none; }
+      @media (max-width: 760px) {
+        .text { display: none; }
+        .pill { padding: 0 4px; }
       }
       .daily-pill {
         height: 28px;
-        padding: 0 9px;
-        border-radius: 10px;
-        border: 1px solid rgba(251, 191, 36, 0.38);
-        background: linear-gradient(180deg, rgba(251, 191, 36, 0.18) 0%, rgba(245, 158, 11, 0.08) 100%);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        padding: 0 10px;
+        border: 0;
+        border-radius: 9px;
+        background: rgba(245, 158, 11, 0.17);
         color: #fde68a;
         font-size: 11px;
         font-weight: 700;
-        letter-spacing: -0.01em;
         white-space: nowrap;
+        flex-shrink: 0;
         display: inline-flex;
         align-items: center;
         cursor: pointer;
-        transition:
-          color 150ms ease-out,
-          border-color 150ms ease-out,
-          background 150ms ease-out,
-          box-shadow 150ms ease-out,
-          scale 150ms ease-out,
-          translate 150ms ease-out;
       }
+      .daily-pill.go { background: rgba(16, 185, 129, 0.18); color: #a7f3d0; }
       .daily-pill:hover,
-      .daily-pill.active {
-        color: #fef3c7;
-        border-color: rgba(251, 191, 36, 0.72);
-        background: linear-gradient(180deg, rgba(251, 191, 36, 0.28) 0%, rgba(245, 158, 11, 0.14) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.20),
-          0 4px 14px -4px rgba(251, 191, 36, 0.35);
-      }
+      .daily-pill.active { filter: brightness(1.2); }
       .daily-popover {
         position: fixed;
         width: 332px;
@@ -1952,13 +1918,13 @@ import type {
         z-index: 2147483647;
         padding: 11px 12px;
       }
-      .daily-popover.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 64px; }
-      .daily-popover.pos-bottom_right { right: 18px; bottom: 66px; }
-      .daily-popover.pos-bottom_left { left: var(--jam-left-offset, 18px); bottom: 66px; }
-      .daily-popover.pos-top_center { left: 50%; transform: translateX(-50%); top: 62px; }
-      .daily-popover.pos-top_bar { right: var(--jam-topbar-right, 210px); top: calc(var(--jam-topbar-top, 10px) + 46px); }
-      .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 34px); max-height: calc(50vh - 46px); }
-      .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 34px); max-height: calc(50vh - 46px); }
+      .daily-popover.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 68px; }
+      .daily-popover.pos-bottom_right { right: 18px; bottom: 70px; }
+      .daily-popover.pos-bottom_left { left: 18px; bottom: 70px; }
+      .daily-popover.pos-top_center { left: 50%; transform: translateX(-50%); top: 66px; }
+      .daily-popover.pos-top_bar { right: 210px; top: 62px; }
+      .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 30px); max-height: calc(50vh - 42px); }
+      .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 30px); max-height: calc(50vh - 42px); }
       .daily-hdr {
         display: flex;
         align-items: center;
@@ -2090,10 +2056,12 @@ import type {
       }
       .daily-row-sub {
         font-size: 11px;
+        line-height: 1.3;
         color: #94a3b8;
         overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
       }
       .daily-row-actions {
         display: flex;
@@ -2120,62 +2088,21 @@ import type {
         display: none;
       }
       @media (prefers-reduced-motion: no-preference) {
-        .wrap {
-          --jam-spring: linear(0, 0.25 14%, 0.72 32%, 1.04 54%, 0.99 78%, 1);
-          animation: jam-dock-in 240ms var(--jam-spring) both;
-        }
-        .pill,
-        .min-btn {
-          transition-timing-function: var(--jam-spring);
-        }
-        .pill:hover {
-          translate: 0 -1px;
-        }
-        .pill:hover .logo-badge {
-          scale: 1.06;
-        }
-        .pill:active {
-          scale: 0.97;
-        }
-        .min-btn:hover {
-          translate: 0 -1px;
-        }
-        .min-btn:active {
-          scale: 0.93;
-        }
+        .wrap { animation: jam-dock-in 160ms ease-out both; }
+        .pill, .ico, .daily-pill { transition: background-color 120ms ease-out, color 120ms ease-out, filter 120ms ease-out; }
       }
       @keyframes jam-dock-in {
-        from {
-          opacity: 0;
-          translate: 0 8px;
-          scale: 0.96;
-        }
-        to {
-          opacity: 1;
-          translate: 0 0;
-          scale: 1;
-        }
-      }
-      @media (prefers-reduced-transparency: reduce) {
-        .wrap {
-          background: #14161a;
-          backdrop-filter: none;
-          -webkit-backdrop-filter: none;
-        }
-        .pill,
-        .min-btn {
-          background: #1a1d23;
-        }
+        from { opacity: 0; }
+        to { opacity: 1; }
       }
     `;
 
     const wrap = document.createElement("div");
-    wrap.className = "wrap";
+    wrap.className = "surface wrap";
 
     const pill = document.createElement("button");
     pill.type = "button";
     pill.className = "pill";
-    pill.title = "Open pjampjam's Sorare NBA Essentials";
     pillEl = pill;
 
     const logoBadge = document.createElement("span");
@@ -2183,7 +2110,7 @@ import type {
     if (logoSrc) {
       const img = document.createElement("img");
       img.src = logoSrc;
-      img.alt = "Sorare NBA Essentials";
+      img.alt = "";
       img.className = "logo-img";
       logoBadge.appendChild(img);
     } else {
@@ -2198,34 +2125,21 @@ import type {
 
     const title = document.createElement("span");
     title.className = "title";
-    title.textContent = "Sorare NBA Essentials";
+    title.textContent = "Essentials";
 
     const sub = document.createElement("span");
     sub.className = "sub";
     badgeSubEl = sub;
 
+    // Dailies left, shown on the logo while the dock is small.
+    const count = document.createElement("span");
+    count.className = "count hidden";
+    dockCountEl = count;
+
     text.append(title, sub);
-    pill.append(logoBadge, text);
+    pill.append(logoBadge, text, count);
 
-    const minBtn = document.createElement("button");
-    minBtn.type = "button";
-    minBtn.className = "min-btn";
-
-    const applyMinimized = (minimized: boolean) => {
-      launcherMinimized = minimized;
-      text.classList.toggle("hidden", minimized);
-      pill.classList.toggle("minimized", minimized);
-      dashBtn.classList.toggle("hidden", minimized);
-      if (minimized) dailyPanelOpen = false;
-      minBtn.textContent = minimized ? "+" : "−";
-      minBtn.title = minimized ? "Expand" : "Minimize";
-      minBtn.setAttribute("aria-label", minimized ? "Expand Sorare NBA Essentials" : "Minimize Sorare NBA Essentials");
-      minBtn.setAttribute("aria-expanded", String(!minimized));
-      renderDailyChecklistOverlay();
-      renderPlayCallOverlay();
-      requestAnimationFrame(() => applyLauncherPositionStyles());
-    };
-    minBtn.addEventListener("click", (e) => {
+    const minBtn = makeIconButton("−", "Minimize Essentials", (e) => {
       e.stopPropagation();
       applyMinimized(!launcherMinimized);
       try {
@@ -2235,71 +2149,41 @@ import type {
       }
     });
 
+    const applyMinimized = (minimized: boolean) => {
+      launcherMinimized = minimized;
+      wrap.classList.toggle("minimized", minimized);
+      minBtn.textContent = minimized ? "+" : "−";
+      minBtn.title = minimized ? "Expand Essentials" : "Minimize Essentials";
+      minBtn.setAttribute("aria-label", minBtn.title);
+      minBtn.setAttribute("aria-expanded", String(!minimized));
+      renderDailyChecklistOverlay();
+      renderPlayCallOverlay();
+      requestAnimationFrame(() => applyLauncherPositionStyles());
+    };
+
     pill.addEventListener("click", () => {
-      if (!isContextValid()) {
-        window.location.reload();
-        return;
-      }
-      const routeKind = classifySorareContext();
-      const targetTab =
-        routeKind === "craft"
-          ? "craft"
-          : routeKind === "quests" || routeKind === "collections"
-            ? "collections"
-            : routeKind === "lineups"
-              ? "lineups"
-              : routeKind === "market"
-                ? "bargains"
-                : undefined;
-      try {
-        chrome.runtime.sendMessage(
-          {
-            type: "OPEN_SIDE_PANEL",
-            targetTab,
-          },
-          () => {
-            if (chrome.runtime.lastError && badgeSubEl) {
-              badgeSubEl.textContent = "Updated • Click to refresh";
-            }
-          },
-        );
-      } catch {
-        window.location.reload();
-      }
+      openSidePanel({ targetTab: DOCK_TOOLS[classifySorareContext()].tab });
     });
 
-    const dashBtn = document.createElement("button");
-    dashBtn.type = "button";
-    dashBtn.className = "min-btn";
-    dashBtn.title = "Open the full-page dashboard";
-    dashBtn.setAttribute("aria-label", "Open the full-page dashboard");
-    dashBtn.textContent = "⤢";
-    dashBtn.addEventListener("click", (e) => {
+    const sep = document.createElement("span");
+    sep.className = "sep";
+
+    const dashBtn = makeIconButton("⤢", "Open the full page", (e) => {
       e.stopPropagation();
       if (!isContextValid()) {
         window.location.reload();
         return;
       }
-      const routeKind = classifySorareContext();
-      const targetTab =
-        routeKind === "craft"
-          ? "craft"
-          : routeKind === "quests" || routeKind === "collections"
-            ? "collections"
-            : routeKind === "lineups"
-              ? "lineups"
-              : routeKind === "market"
-                ? "bargains"
-                : undefined;
       try {
         chrome.runtime.sendMessage({
           type: "OPEN_DASHBOARD_TAB",
-          targetTab,
+          targetTab: DOCK_TOOLS[classifySorareContext()].tab,
         });
       } catch {
         // Ignore
       }
     });
+    dashBtn.classList.add("dash");
 
     const dailyBtn = document.createElement("button");
     dailyBtn.type = "button";
@@ -2356,10 +2240,12 @@ import type {
     });
     dailyPopoverEl = dailyPop;
 
-    wrap.append(pill, callBtn, dailyBtn, dashBtn, minBtn);
+    wrap.append(pill, callBtn, dailyBtn, sep, dashBtn, minBtn);
     shadow.append(style, dailyPop, callPop, wrap);
     document.body.appendChild(host);
     launcherWrapEl = wrap;
+    dailyRenderSig = "";
+    callRenderSig = "";
     updateOverlayUI();
     applyMinimized(false);
     requestPlayCalls();
@@ -2517,6 +2403,8 @@ import type {
     }
   }
 
+  // A script from before an update may have left its dock and helpers here; they no longer work.
+  document.querySelectorAll('[id^="jamassist-"]').forEach((el) => el.remove());
   reportContext();
   syncBottomLauncherVisibility();
   if (isNbaSorareUrl(window.location.href)) {
@@ -2526,9 +2414,6 @@ import type {
     void decorateSorareCardTiles();
   }
 
-  let dailiesSyncTimerA: number | null = null;
-  let dailiesSyncTimerB: number | null = null;
-  let dailiesSyncTimerC: number | null = null;
   function schedulePageDailiesSync(): void {
     if (!autoOpenFlags.trackDailyTasks) return;
     const href = window.location.href;
@@ -2547,12 +2432,9 @@ import type {
         // Ignore
       }
     };
-    if (dailiesSyncTimerA !== null) window.clearTimeout(dailiesSyncTimerA);
-    if (dailiesSyncTimerB !== null) window.clearTimeout(dailiesSyncTimerB);
-    if (dailiesSyncTimerC !== null) window.clearTimeout(dailiesSyncTimerC);
-    dailiesSyncTimerA = window.setTimeout(sendSync, 900);
-    dailiesSyncTimerB = window.setTimeout(sendSync, 2500);
-    dailiesSyncTimerC = window.setTimeout(sendSync, 5000);
+    lastDailiesSyncAt = Date.now();
+    for (const id of dailiesSyncTimers) window.clearTimeout(id);
+    dailiesSyncTimers = [900, 2500, 5000].map((ms) => window.setTimeout(sendSync, ms));
   }
   schedulePageDailiesSync();
 
@@ -2572,15 +2454,23 @@ import type {
   document.addEventListener(
     "click",
     (ev) => {
-      tryAutoOpenOnGesture();
+      if (retireOldScript()) return;
+      const target = (ev as { target?: unknown } | undefined)?.target;
+      // A click on one of our own buttons already does its own job.
+      const onOwnUi =
+        target instanceof Element &&
+        target.closest('[id^="jamassist-"], .jamassist-card-tag-btn, .jamassist-tag-popover') !== null;
+      if (!onOwnUi) tryAutoOpenOnGesture();
       schedulePageDailiesSync();
       schedulePassiveScrapEssenceScan();
-      const target = (ev as { target?: unknown } | undefined)?.target;
-      if (dailyPanelOpen) {
-        const root = document.getElementById("jamassist-sorare-root");
-        if (root && target !== root) {
+      if (target !== document.getElementById("jamassist-sorare-root")) {
+        if (dailyPanelOpen) {
           dailyPanelOpen = false;
           renderDailyChecklistOverlay();
+        }
+        if (callPanelOpen) {
+          callPanelOpen = false;
+          renderPlayCallOverlay();
         }
       }
       if (
@@ -2596,19 +2486,6 @@ import type {
     },
     { capture: true, passive: true },
   );
-
-  window.addEventListener("keydown", (ev) => {
-    const key = (ev as { key?: string } | undefined)?.key;
-    if (key === "Escape") {
-      if (dailyPanelOpen) {
-        dailyPanelOpen = false;
-        renderDailyChecklistOverlay();
-      }
-      document
-        .querySelectorAll<HTMLElement>(".jamassist-tag-popover")
-        .forEach((p) => p.remove());
-    }
-  });
 
   function extractCardSlugFromDom(
     href: string,
@@ -3064,7 +2941,6 @@ import type {
   async function decorateSorareCardTiles(): Promise<void> {
     if (decoratingBusy) return;
     if (
-      !autoOpenFlags.autoShowInPageWizards ||
       !autoOpenFlags.showCardOverlays ||
       !isNbaSorareUrl(window.location.href)
     ) {
@@ -3177,7 +3053,7 @@ import type {
                 }
                 if (
                   !isCommonCard &&
-                  DRAFT_26_SLUGS.has(slug) &&
+                  NBA_26_DRAFT_TOP_30_SLUGS.has(slug) &&
                   !(cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug))
                 ) {
                   tags.push(`🏆 ${QUEST_LABEL.draft}`);
@@ -3335,12 +3211,17 @@ import type {
   }
 
   const handleSpaNavigation = () => {
+    if (retireOldScript()) {
+      if (!isNbaSorareUrl(window.location.href)) removeBottomLauncher();
+      return;
+    }
     const pathnameChanged = window.location.pathname !== lastPathname;
     if (pathnameChanged) {
       lastPathname = window.location.pathname;
       clearDecoratedCardOverlays();
     }
-    if (window.location.href !== lastHref) {
+    const hrefChanged = window.location.href !== lastHref;
+    if (hrefChanged) {
       lastHref = window.location.href;
       autoOpenedThisRoute = false;
     }
@@ -3349,7 +3230,8 @@ import type {
     }
     syncBottomLauncherVisibility(true);
     reportContext();
-    schedulePageDailiesSync();
+    // This also runs on every change inside a page. Clicks plan their own read.
+    if (hrefChanged || Date.now() - lastDailiesSyncAt >= DAILIES_REPEAT_MS) schedulePageDailiesSync();
     renderDailyChecklistOverlay();
     renderPlayCallOverlay();
     requestPlayCalls();
@@ -3366,7 +3248,9 @@ import type {
 
   /** Reads balances and progress from the page. Only on Sorare NBA pages. */
   function reportEssenceFast(): void {
+    if (retireOldScript()) return;
     lastPageScanAt = Date.now();
+    lastPageScanHref = window.location.href;
     if (!isNbaSorareUrl(window.location.href)) return;
     sendEssenceBalancesAndTriggerSync();
     reportCollectProgressIfChanged();
@@ -3441,11 +3325,11 @@ import type {
   }
   if (typeof window.setInterval === "function") {
     // Keeps the calendar timer right and brings a door back when it opens.
-    window.setInterval(() => {
-      if (!document.hidden) renderDailyChecklistOverlay();
+    const dailiesInterval = window.setInterval(() => {
+      if (!retireOldScript() && !document.hidden) renderDailyChecklistOverlay();
     }, 30_000);
-    window.setInterval(() => {
-      if (!document.hidden) {
+    const scanInterval = window.setInterval(() => {
+      if (!retireOldScript() && !document.hidden) {
         // Page changes already trigger a scan; this only covers quiet pages.
         if (Date.now() - lastPageScanAt >= PAGE_SCAN_IDLE_MS) reportEssenceFast();
         if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
@@ -3453,6 +3337,7 @@ import type {
         }
       }
     }, 1500);
+    pageIntervals = [dailiesInterval, scanInterval];
   }
   window.addEventListener("resize", () => {
     applyLauncherPositionStyles();
@@ -3473,7 +3358,8 @@ import type {
   ).navigation;
   navApi?.addEventListener?.("currententrychange", handleSpaNavigation);
 
-  const observer = new MutationObserver(() => {
+  pageObserver = new MutationObserver(() => {
+    if (retireOldScript()) return;
     syncBottomLauncherVisibility(false);
     if (essenceObserverTimer === null && !document.hidden) {
       // First change after a quiet moment is read at once; a busy page is read about once per 0.7 s.
@@ -3491,7 +3377,7 @@ import type {
   });
 
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    pageObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
   interface LineupHighlightSlot {
@@ -3513,7 +3399,6 @@ import type {
 
   let lastDrawerStampAt = 0;
   let pendingDrawerStamp: Promise<number> | null = null;
-  let activeHudCleanup: (() => void) | null = null;
 
   function requestDrawerCellStamp(force = false): Promise<number> {
     const now = Date.now();
@@ -4190,7 +4075,7 @@ import type {
 
   /** The helpers sit in the bottom corner that the dock does not use, so neither covers the other. */
   function helperSideCss(): string {
-    return /right$/.test(autoOpenFlags.launcherPosition) ? `left: ${computeLeftSidebarOffset()}px;` : "right: 18px;";
+    return /right$/.test(autoOpenFlags.launcherPosition) ? `left: ${computeLeftSidebarOffset(340)}px;` : "right: 18px;";
   }
 
   function promoteHostToTopLayer(host: HTMLElement): void {
@@ -4216,7 +4101,6 @@ import type {
     autoHighlightFirst = false,
   ): void {
     activeHudCleanup?.();
-    activeHudCleanup = null;
     clearActiveTileHighlight();
     dailyPanelOpen = false;
     renderDailyChecklistOverlay();
@@ -4337,7 +4221,7 @@ import type {
     }
 
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && (autoFillActive || stepBusy)) {
+      if (ev.key === "Escape" && ev.isTrusted && (autoFillActive || stepBusy)) {
         stopAutoFill("Stopped (Esc). Review & Confirm manually on Sorare.");
       }
     };
@@ -4361,14 +4245,12 @@ import type {
       hudLayerObserver?.disconnect();
       hudLayerObserver = null;
       window.removeEventListener("keydown", onKeyDown);
+      host.remove();
       if (activeHudCleanup === teardownHud) activeHudCleanup = null;
     };
     activeHudCleanup = teardownHud;
 
-    const closeBtn = makeIconButton("×", "Close lineup helper", () => {
-      teardownHud();
-      host.remove();
-    });
+    const closeBtn = makeIconButton("×", "Close lineup helper", teardownHud);
     hdr.append(left, closeBtn);
 
     const list = document.createElement("div");
@@ -5647,8 +5529,8 @@ import type {
     totalEssence: number,
     hasEstimates: boolean,
   ): void {
-    const existing = document.getElementById("jamassist-scrap-hud");
-    if (existing) existing.remove();
+    activeScrapCleanup?.();
+    document.getElementById("jamassist-scrap-hud")?.remove();
     if (!document.body || targets.length === 0) return;
 
     // Restore any prior hide-unselected filter.
@@ -5882,10 +5764,12 @@ import type {
       window.removeEventListener("keydown", onEsc);
       document.removeEventListener("click", onTrustedUserScrapConfirm, true);
       host.remove();
+      if (activeScrapCleanup === cleanupAndClose) activeScrapCleanup = null;
     }
+    activeScrapCleanup = cleanupAndClose;
 
     const onEsc = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && (running || waitingForFirstCard)) {
+      if (ev.key === "Escape" && ev.isTrusted && (running || waitingForFirstCard)) {
         running = false;
         aborted = true;
         stopFirstCardUnlockWatcher();
@@ -6425,6 +6309,11 @@ import type {
     return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
   }
 
+  /** Sorare's NBA craft page, with "Show live craft odds on Sorare's craft page" switched on. */
+  function isLiveCraftPage(): boolean {
+    return autoOpenFlags.autoShowInPageWizards && isCraftRoute() && isNbaSorareUrl(window.location.href);
+  }
+
   function detectCraftRarityFromUrl(): Rarity {
     const m = window.location.pathname.match(/\/nba\/essence\/(limited|rare|super[_-]rare|unique)\b/i);
     if (!m?.[1]) return "limited";
@@ -6472,7 +6361,7 @@ import type {
   }
 
   function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
-    if (!isContextValid() || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    if (!isContextValid() || !isLiveCraftPage()) return;
     const now = Date.now();
     if (craftOverlayPollInFlight && now - lastCraftPollAt > 6000) {
       craftOverlayPollInFlight = false;
@@ -6549,8 +6438,7 @@ import type {
   }
 
   function syncLiveCraftOverlayOnRoute(): void {
-    const onNbaCraft = isCraftRoute() && isNbaSorareUrl(window.location.href);
-    if (!onNbaCraft) {
+    if (!isLiveCraftPage()) {
       lastCraftOverlayRarity = null;
       teardownLiveCraftOverlay();
       return;
@@ -6570,7 +6458,7 @@ import type {
   }
 
   function scheduleCraftCardBadgePositionUpdate(): void {
-    if (!isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    if (!isLiveCraftPage()) return;
     if (craftBadgeRafId !== null) return;
     craftBadgeRafId = requestAnimationFrame(() => {
       craftBadgeRafId = null;
@@ -6734,7 +6622,7 @@ import type {
   }
 
   function renderLiveCraftOverlay(): void {
-    if (!document.body || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    if (!document.body || !isLiveCraftPage()) return;
 
     if (craftHudHostEl && !craftHudHostEl.isConnected) {
       craftHudHostEl = null;
@@ -7992,7 +7880,7 @@ import type {
           );
         }
       } else if (msg.type === "LIVE_CRAFT_ANALYSIS_UPDATED" && msg.payload) {
-        if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
+        if (isLiveCraftPage()) {
           const pageRarity = detectCraftRarityFromUrl();
           const payloadRarity =
             msg.payload.snapshot?.activePull?.rarity ??

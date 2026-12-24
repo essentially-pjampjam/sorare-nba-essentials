@@ -490,6 +490,21 @@ export class MiniHTMLElement implements MiniNode {
     this.parentNode = null;
   }
 
+  get isConnected(): boolean {
+    let cur: MiniNode | null = this;
+    while (cur) {
+      if (cur === this.ownerDocument?.documentElement) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  replaceChildren(...nodes: Array<MiniNode | string>): void {
+    for (const c of this.childNodes) c.parentNode = null;
+    this.childNodes = [];
+    this.append(...nodes);
+  }
+
   attachShadow(init: { mode: "open" | "closed" }): MiniShadowRoot {
     this.shadowRoot = new MiniShadowRoot(this, init.mode);
     return this.shadowRoot;
@@ -534,7 +549,8 @@ export class MiniHTMLElement implements MiniNode {
   }
 
   click(): void {
-    this.dispatchEvent({ type: "click", bubbles: true, target: this });
+    const ev = { type: "click", bubbles: true, target: this, stopPropagation: () => {}, preventDefault: () => {} };
+    this.dispatchEvent(ev);
   }
 
   addEventListener(type: string, fn: (ev: unknown) => void): void {
@@ -1168,6 +1184,11 @@ export class MiniDocument {
   removeEventListener(type: string, fn: (ev: unknown) => void): void {
     this.listeners.get(type)?.delete(fn);
   }
+
+  dispatchEvent(ev: { type: string; target?: unknown }): boolean {
+    for (const fn of Array.from(this.listeners.get(ev.type) ?? [])) fn(ev);
+    return true;
+  }
 }
 
 function findTagEnd(html: string, start: number): number {
@@ -1344,19 +1365,34 @@ function inferContextFromShadowOrMessages(
   const host = doc.getElementById("jamassist-sorare-root");
   const subEl = host?.shadowRoot?.querySelector(".sub");
   const subText = (subEl?.textContent ?? "").toLowerCase();
-  if (subText.includes("craft active")) return "craft";
-  if (subText.includes("collect quests")) return "quests";
-  if (subText.includes("lineup helper")) return "lineups";
-  if (subText.includes("collection ev")) return "collections";
-  if (subText.includes("market deals")) return "market";
+  if (subText.includes("craft odds")) return "craft";
+  if (subText.includes("lineups")) return "lineups";
+  if (subText.includes("collections")) return "collections";
+  if (subText.includes("bargains")) return "market";
   if (pageContextMsg?.isCraftPage) return "craft";
   return "general";
+}
+
+/** Drives a running page script: page changes, clicks, keys and address changes. */
+export interface ContentPageHandle {
+  doc: MiniDocument;
+  /** Interval callbacks that are still running. */
+  intervals: Map<number, () => void>;
+  setUrl(url: string): void;
+  /** The extension was updated: this script loses its connection. */
+  disconnectExtension(): void;
+  /** The page changed: calls every observer that still watches. */
+  mutate(): void;
+  fireWindow(type: string, ev?: Record<string, unknown>): void;
+  /** Goes on for this long in real time. */
+  wait(ms: number): Promise<void>;
 }
 
 export async function runContentScriptInVm(
   html: string,
   url: string,
   chromeMock: unknown,
+  drive?: (page: ContentPageHandle) => Promise<void>,
 ): Promise<{ extractedLineups: unknown[]; context: string; errors: string[] }> {
   const doc = createMiniDocument(html, url);
   const errors: string[] = [];
@@ -1460,10 +1496,18 @@ export async function runContentScriptInVm(
     globalThis.clearTimeout(handle);
   };
 
+  const activeObservers = new Map<object, () => void>();
   class MockMutationObserver {
-    constructor(_cb: unknown) {}
-    observe(_target: unknown, _opts: unknown): void {}
-    disconnect(): void {}
+    private readonly cb: () => void;
+    constructor(cb: () => void) {
+      this.cb = cb;
+    }
+    observe(_target: unknown, _opts: unknown): void {
+      activeObservers.set(this, this.cb);
+    }
+    disconnect(): void {
+      activeObservers.delete(this);
+    }
     takeRecords(): unknown[] {
       return [];
     }
@@ -1478,12 +1522,30 @@ export async function runContentScriptInVm(
     }
   }
 
+  const windowListeners = new Map<string, Set<(ev: unknown) => void>>();
+  const intervals = new Map<number, () => void>();
+  let nextIntervalId = 1;
+
   const sandbox: Record<string, unknown> = {
     document: doc,
     location: doc.location,
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const set = windowListeners.get(type) ?? new Set();
+      set.add(fn);
+      windowListeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: (ev: unknown) => void) => {
+      windowListeners.get(type)?.delete(fn);
+    },
     dispatchEvent: () => true,
+    setInterval: (fn: () => void) => {
+      const id = nextIntervalId++;
+      intervals.set(id, fn);
+      return id;
+    },
+    clearInterval: (id: number) => {
+      intervals.delete(id);
+    },
     HTMLElement: MiniHTMLElement,
     HTMLInputElement: MiniHTMLInputElement,
     Element: MiniHTMLElement,
@@ -1543,6 +1605,27 @@ export async function runContentScriptInVm(
     await new Promise<void>((r) => {
       globalThis.setTimeout(r, 15);
     });
+
+    if (drive) {
+      await drive({
+        doc,
+        intervals,
+        setUrl: (next) => {
+          const u = new URL(next, "https://sorare.com");
+          Object.assign(doc.location, { href: u.toString(), pathname: u.pathname, search: u.search, hash: u.hash });
+        },
+        disconnectExtension: () => {
+          Object.assign(wrappedChrome.runtime, { id: undefined });
+        },
+        mutate: () => {
+          for (const cb of Array.from(activeObservers.values())) cb();
+        },
+        fireWindow: (type, ev = {}) => {
+          for (const fn of Array.from(windowListeners.get(type) ?? [])) fn({ type, ...ev });
+        },
+        wait: (ms) => new Promise<void>((r) => globalThis.setTimeout(r, ms)),
+      });
+    }
 
     if (
       extractedLineups.length === 0 &&
