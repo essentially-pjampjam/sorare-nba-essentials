@@ -162,11 +162,10 @@ const QUEST_HIGHWATER_CARDS_KEY = "jamassist_quest_first_owner_history_v1";
 const OVERLAY_LOOKUP_KEY = "jamassist_overlay_lookup_v1";
 const WATCHLIST_ALARM_NAME = "jamassist-watchlist-sniper";
 const COOLDOWN_KEY = "jamassist_cooldown_until";
+/** Quest progress is left out: it remembers first-owner cards you sold, and no scan can rebuild that. */
 const LOCAL_HISTORY_STORAGE_KEYS = [
   "wrapped_activity_ledger_v1",
   "jamassist_portfolio_snapshots_v1",
-  "jamassist_quest_first_owner_history_v1",
-  "jamassist_collect_quest_progress_v1",
   "pro_progress_history_v1",
   "page_lineups_v1",
 ];

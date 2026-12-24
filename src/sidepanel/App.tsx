@@ -305,7 +305,7 @@ export function App() {
   const [isHeaderOAuthBusy, setIsHeaderOAuthBusy] = useState<boolean>(false);
   const [oauthExpired, setOAuthExpired] = useState<boolean>(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    "appearance" | "gameplay" | "account" | "data" | undefined
+    "account" | undefined
   >(undefined);
   const scanResultRef = useRef<ScanResult | null>(null);
   scanResultRef.current = scanResult;
@@ -1638,7 +1638,7 @@ export function App() {
     }
     return {
       title: playMode === "set" ? "Loading Set Lineups" : `Loading ${rarityLabel} Lineups`,
-      subtitle: "Fetching cards, NBA schedule, Vegas odds & injuries...",
+      subtitle: "Fetching cards, NBA schedule and injuries...",
     };
   }, [activeRarity, activeTab, initialized, playMode]);
 
@@ -2781,7 +2781,6 @@ export function App() {
             <GalleryTab
               pool={playMode === "set" ? "common" : "pro"}
               gallery={galleryResult}
-              walletBalance={settings.walletBalance}
               rarity={activeRarity}
               currency={settings.currency}
               hasUsername={Boolean((settings.username || usernameDraft).trim())}
