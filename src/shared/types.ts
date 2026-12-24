@@ -246,12 +246,6 @@ export type LiveCraftDrawType =
   | "full_key"
   | "special_star";
 
-export type CraftDrawType =
-  | LiveCraftDrawType
-  | "special_t2_plus"
-  | "special_aim_star"
-  | "special_full_star";
-
 export type LiveCraftClueType =
   | "DIVISION"
   | "POSITION"
@@ -371,140 +365,104 @@ export interface LiveCraftSnapshot {
   promoEvents?: LiveCraftPromoEvent[];
   /** Per-rarity Essence chests detected across Limited, Rare, Super Rare, Unique, and Common/Set. */
   chestsByRarity?: Partial<Record<CraftChestRarity, LiveCraftEssenceChest>>;
+  /** Your own last crafts, newest first; kept from one page read to the next. */
+  recentCrafts?: LiveCraftLogEntry[];
   scannedAt: number;
 }
 
-export interface LiveCraftTeamOdds {
-  teamSlug: string;
-  teamName: string;
-  abbr: string;
-  color: string;
-  division: NbaDivision | null;
-  /** Probability (%) that a single selectable pick (or focused card) is from this team. */
-  probabilityPct: number;
-  /** Probability (%) that at least one card across selectable slots belongs to this team. */
-  anyCardChancePct: number;
-  /** Probability (%) of landing a 4-star+ (STAR / STAR_PLUS / GOAT) player from this team. */
-  starPlusPct: number;
-  eligiblePlayerCount: number;
-  topPlayers: string[];
-}
-
-export interface LiveCraftRuledOutTeam {
-  teamSlug: string;
-  teamName: string;
-  abbr: string;
-  division: NbaDivision;
-  reason: string;
-}
-
-export interface LiveCraftPlayerOdds {
-  playerSlug: string;
+export interface LiveCraftLogEntry {
+  id: string;
+  seenAt: number;
+  rarity: Rarity;
+  drawType: LiveCraftDrawType;
   playerName: string;
-  teamSlug: string | null;
-  teamName: string | null;
-  teamAbbr: string | null;
-  division: NbaDivision | null;
-  positions: NbaPosition[];
   gameplayTier: NbaGameplayTier;
-  starCost: number;
-  averageL10: number | null;
-  floorCents: number | null;
-  marketUrl: string;
-  probabilityPct: number;
-  bestSlotIndex: number | null;
-  bestSlotProbabilityPct: number;
-  advancesCollection: boolean;
-  questLabels: string[];
 }
 
 export interface LiveCraftSlotAnalysis {
   index: number;
   cardId: string;
   status: "selectable" | "eliminated_5050" | "revealed" | "picked";
-  division: NbaDivision | null;
-  divisionLabel: string | null;
-  position: NbaPosition | null;
-  countryCode: string | null;
   gameplayTier: NbaGameplayTier | null;
   revealedCard: LiveCraftRevealedCard | null;
+  /** Real price of a shown card; null when it is not loaded or nobody sells one. */
+  floorCents: number | null;
+  /** You still need this shown player for a collection. */
+  needed: boolean;
   eligibleCount: number;
   goatPct: number;
   starPlusPct: number;
-  keyPlusPct: number;
-  expectedL10: number | null;
-  expectedValueCents: number | null;
+  /** Chance (%) that this is the best star tier Sorare showed for the board; null when it is not shown. */
+  bestCardPct: number | null;
   isBestSlot: boolean;
-  ruledOutTeamCount: number;
-  topTeams: LiveCraftTeamOdds[];
-  topPlayers: LiveCraftPlayerOdds[];
-  ruledOutTeams: LiveCraftRuledOutTeam[];
 }
 
 export interface LiveCraftClueAdvice {
   clueType: LiveCraftClueType;
   label: string;
   used: boolean;
-  disabledReason: string | null;
   clueCost: number;
   clueBalance: number | null;
+  clueCap: number | null;
   canUseFreeClues: boolean;
   essenceCost: number;
-  impactLabel: string;
   verdict: "RECOMMENDED" | "FREE_ONLY" | "WAIT" | "CAUTION";
+  /** The verdict in words, the same in the panel and on the page. */
+  verdictLabel: string;
   reason: string;
 }
 
-export interface LiveCraftSnowglobeTarget {
-  playerName: string;
-  playerSlug: string;
-  teamAbbr: string | null;
-  starCost: number;
-  gameplayTier: NbaGameplayTier | null;
-  l10: number | null;
-  floorCents: number | null;
-  hitChancePct: number;
-  betterThanPicked: boolean;
-}
-
 export interface LiveCraftPostPickSummary {
-  pickedSlotIndex: number;
   pickedPlayerName: string;
   pickedPlayerSlug: string;
-  pickedTeamName: string | null;
   pickedFloorCents: number | null;
-  pickedL10: number | null;
-  pickedStars?: number | null;
-  pickedGameplayTier?: NbaGameplayTier | null;
-  pickedQuestLabels: string[];
+  pickedStars: number | null;
+  pickedNeeded: boolean;
+  /** Cards that take part in a shuffle, your own card included. */
   boardCount: number;
+  boardPricedCount: number;
   boardAvgFloorCents: number | null;
-  boardMaxFloorCents: number | null;
+  boardAvgStars: number | null;
   refundEssence: number;
   refundPct: number;
   refundBreakEvenCents: number | null;
   refundVerdict: "REFUND" | "KEEP" | "NEED_PRICES";
   canReshuffle: boolean;
-  reshuffleCostEssence: number;
-  reshuffleFreeCluesReady: boolean;
-  reshuffleNetGainCents: number | null;
-  reshuffleBetterChancePct: number | null;
-  reshuffleVerdict: "SHUFFLE" | "KEEP" | "UNAVAILABLE" | "NEED_PRICES";
-  snowglobeDetected?: boolean;
-  snowglobeAlreadyUsed?: boolean;
-  snowglobePoolCount?: number;
-  snowglobePerCardChancePct?: number;
-  snowglobeUpgradeChancePct?: number;
-  snowglobeDowngradeChancePct?: number;
-  snowglobeStarPlusChancePct?: number;
-  snowglobeKeyPlusChancePct?: number;
-  snowglobeAvgL10?: number | null;
-  snowglobeAvgStars?: number | null;
-  snowglobeBestTarget?: LiveCraftSnowglobeTarget | null;
-  snowglobeTopTargets?: LiveCraftSnowglobeTarget[];
-  primaryAction?: "USE_SNOWGLOBE" | "CLAIM_PLAYER" | "REFUND_ESSENCE";
-  primaryActionLabel?: string;
-  primaryActionReason?: string;
+  /** You have enough shuffle clues; null when the clues were not read. */
+  shuffleIsFree: boolean | null;
+  shuffleGainCents: number | null;
+  shuffleVerdict: "SHUFFLE" | "KEEP" | "UNAVAILABLE" | "NEED_PRICES";
+  primaryAction: "SHUFFLE" | "KEEP" | "RETURN" | "NEED_PRICES";
+}
+
+/** What to do right now: one step, shown with the same words in the panel and on the page. */
+export interface LiveCraftStep {
+  /** 0 = best star, 1 = clues, 2 = pick, 3 = keep. */
+  stage: 0 | 1 | 2 | 3;
+  tone: "do" | "good" | "attention";
+  title: string;
+  why: string;
+  /** At most two short numbers. */
+  facts: string[];
+  /** Card to pick (0-based) when one is better than the others. */
+  slotIndex: number | null;
+  needsPrices: boolean;
+  closes: { label: string; soon: boolean } | null;
+}
+
+/** The short summary before a craft. */
+export interface LiveCraftBefore {
+  craftsAffordable: number | null;
+  /** Chance (%) of a 4 star card or better over all four draws. */
+  fourStarPct: number;
+  /** The same with all your free clues; null without any. */
+  fourStarWithCluesPct: number | null;
+  averageCents: number | null;
+  neededCount: number;
+  neededPct: number;
+  event: string | null;
+  /** Clues at their maximum: new ones are lost. */
+  fullClues: string[];
 }
 
 export interface LiveCraftAnalysis {
@@ -514,7 +472,6 @@ export interface LiveCraftAnalysis {
   drawName: string;
   totalPoolCount: number;
   selectableSlotCount: number;
-  activeClueLabels: string[];
   bestGameplayTier: NbaGameplayTier | null;
   fiftyFiftyActive: boolean;
   reshuffled: boolean;
@@ -522,19 +479,14 @@ export interface LiveCraftAnalysis {
   bestSlotIndex: number | null;
   boardGoatPct: number;
   boardStarPlusPct: number;
-  boardKeyPlusPct: number;
-  boardExpectedValueCents: number | null;
   pricedPlayerCount: number;
-  topTeams: LiveCraftTeamOdds[];
-  ruledOutTeams: LiveCraftRuledOutTeam[];
-  topBestPlayers: LiveCraftPlayerOdds[];
-  mostLikelyPlayers: LiveCraftPlayerOdds[];
   slots: LiveCraftSlotAnalysis[];
   clueAdvice: LiveCraftClueAdvice[];
-  /** Everything your free clues can do together on one craft; null without free clues. */
-  cluePlan?: { clues: string[]; fourStarPlusNowPct: number; fourStarPlusPlanPct: number; valueGainPct: number } | null;
   postPick: LiveCraftPostPickSummary | null;
   tierProbabilities: Record<NbaGameplayTier, number>;
+  /** Null while there is no card pool to calculate with. */
+  step: LiveCraftStep | null;
+  before: LiveCraftBefore | null;
 }
 
 export interface LiveCraftOverlayPayload {
@@ -594,19 +546,14 @@ export interface CraftPoolResult {
 }
 
 export interface CraftClueFilter {
-  tiers: CardQualityTier[];
+  /** "any" = the four draws together, weighted by how often each one comes. */
+  drawType: LiveCraftDrawType | "any";
+  /** These three are real clues: they change the odds. */
   positions: NbaPosition[];
-  conference: NbaConference | "ALL";
-  division?: NbaDivision | "ALL";
-  drawType?: CraftDrawType;
-  nationalityScope?: "ALL" | "USA" | "INTL";
-  minStars?: number | null;
-  maxStars?: number | null;
-  teamSlug: string; // "" for all
-  ageMin: number | null;
-  ageMax: number | null;
-  minL10: number;
+  division: NbaDivision | "ALL";
   excludedPlayerSlugs: string[];
+  /** These two only hide rows. */
+  minStars: number | null;
   searchQuery: string;
 }
 

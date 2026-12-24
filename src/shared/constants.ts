@@ -833,7 +833,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   FIFTY_FIFTY: {
     type: "FIFTY_FIFTY",
-    label: "Keep Best 5 (50/50)",
+    label: "50/50",
     shortLabel: "50/50",
     currencySuffix: "FIFTY_FIFTY_CRAFT_CLUE",
     clueCost: 5,
@@ -843,7 +843,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   BEST_STAR_RANK: {
     type: "BEST_STAR_RANK",
-    label: "Best Star Rank",
+    label: "Best Star",
     shortLabel: "Best ★",
     currencySuffix: "BEST_STAR_RANK_CRAFT_CLUE",
     clueCost: 10,
@@ -853,7 +853,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   RESHUFFLE: {
     type: "RESHUFFLE",
-    label: "Event Reshuffle",
+    label: "Shuffle",
     shortLabel: "Shuffle",
     currencySuffix: "SPECIAL_EVENT_CRAFT_CLUE",
     clueCost: 10,

@@ -8,6 +8,7 @@ import type {
   LiveCraftDrawType,
   LiveCraftEssenceChest,
   LiveCraftExtraClue,
+  LiveCraftLogEntry,
   LiveCraftPromoEvent,
   LiveCraftPull,
   LiveCraftRevealCost,
@@ -1293,7 +1294,26 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
 export async function getSavedLiveCraftSnapshot(): Promise<LiveCraftSnapshot | null> {
   if (!chrome.storage?.local) return null;
   const stored = await chrome.storage.local.get(LIVE_CRAFT_STORAGE_KEY);
-  return (stored[LIVE_CRAFT_STORAGE_KEY] as LiveCraftSnapshot | undefined) ?? null;
+  const saved = (stored[LIVE_CRAFT_STORAGE_KEY] as LiveCraftSnapshot | undefined) ?? null;
+  // The page checks this too, but a saved draw can close after its tab was closed.
+  const closesMs = saved?.activePull?.expiresAt ? Date.parse(saved.activePull.expiresAt) : NaN;
+  return saved && closesMs <= Date.now() ? { ...saved, activePull: null } : saved;
+}
+
+/** The last 50 crafts seen on the page; a second pick after a shuffle replaces the first one. */
+export function updateRecentCrafts(previous: LiveCraftLogEntry[], pull: LiveCraftPull | null, nowMs: number): LiveCraftLogEntry[] {
+  const picked = pull?.cards.find((c) => c.picked && c.revealedCard);
+  // Without Sorare's own id ("dom-post-pick") two crafts cannot be told apart.
+  if (!pull || !picked?.revealedCard || !picked.gameplayTier || pull.id === "dom-post-pick") return previous;
+  const entry: LiveCraftLogEntry = {
+    id: pull.id,
+    seenAt: previous.find((c) => c.id === pull.id)?.seenAt ?? nowMs,
+    rarity: pull.rarity,
+    drawType: pull.drawType,
+    playerName: picked.revealedCard.playerName,
+    gameplayTier: picked.gameplayTier,
+  };
+  return [entry, ...previous.filter((c) => c.id !== pull.id)].slice(0, 50);
 }
 
 export async function saveLiveCraftSnapshot(snapshot: LiveCraftSnapshot): Promise<void> {
@@ -1313,11 +1333,10 @@ export async function scanLiveCraftFromTab(
     });
     const data = res?.result as LiveCraftSnapshot | { error: string } | undefined;
     if (!data || "error" in data) return null;
+    const last = await getSavedLiveCraftSnapshot();
     // The odds table is only on the page after its tab was opened: keep the last one read for this rarity.
-    if (!data.drawOdds) {
-      const last = await getSavedLiveCraftSnapshot();
-      if (last?.rarity === data.rarity) data.drawOdds = last.drawOdds ?? null;
-    }
+    if (!data.drawOdds && last?.rarity === data.rarity) data.drawOdds = last.drawOdds ?? null;
+    data.recentCrafts = updateRecentCrafts(last?.recentCrafts ?? [], data.activePull, Date.now());
     await saveLiveCraftSnapshot(data);
     return data;
   } catch {

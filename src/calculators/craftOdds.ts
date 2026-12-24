@@ -117,6 +117,23 @@ export function buildPriceEstimator(players: CraftPoolPlayer[]): (player: CraftP
 /** Share of the odds that needs a price before an average in money means anything. */
 export const MIN_PRICED_SHARE = 0.8;
 
+/** Real prices needed per star tier: one listing is no average, and the few stars carry most of the money. */
+export const MIN_PRICED_PER_TIER = 2;
+
+/** Players that still need a price in this tier; a small tier needs all of its players. */
+function pricesMissing(inTier: CraftPoolPlayer[]): number {
+  return Math.min(MIN_PRICED_PER_TIER, inTier.length) - inTier.filter((p) => p.floorCents !== null).length;
+}
+
+function playersByTier(players: CraftPoolPlayer[]): Map<NbaGameplayTier, CraftPoolPlayer[]> {
+  const out = new Map<NbaGameplayTier, CraftPoolPlayer[]>();
+  for (const p of players) {
+    const tier = resolvePlayerGameplayTier(p);
+    out.set(tier, [...(out.get(tier) ?? []), p]);
+  }
+  return out;
+}
+
 /** Sorare's draw mix; the live one is read from the crafting page. */
 export const DEFAULT_DRAW_MIX: Record<LiveCraftDrawType, number> = {
   standard: LIVE_CRAFT_DRAW_CONFIGS.standard.rollChancePct / 100,
@@ -128,6 +145,7 @@ export const DEFAULT_DRAW_MIX: Record<LiveCraftDrawType, number> = {
 /**
  * What one craft without clues is worth: a random card over all draw types, where a card worth less than
  * the refund is returned. The refund is Essence for the next craft, so its value depends on the result itself.
+ * Null while a star tier has too few real prices.
  */
 export function craftValueCents(
   players: CraftPoolPlayer[],
@@ -135,6 +153,7 @@ export function craftValueCents(
   mix: Record<LiveCraftDrawType, number> = DEFAULT_DRAW_MIX,
   table?: CraftDrawOdds,
 ): number | null {
+  if (Array.from(playersByTier(players).values()).some((inTier) => pricesMissing(inTier) > 0)) return null;
   const priceOf = buildPriceEstimator(players);
   const rows: Array<{ p: number; cents: number }> = [];
   for (const draw of Object.keys(mix) as LiveCraftDrawType[]) {
@@ -146,7 +165,7 @@ export function craftValueCents(
     }
   }
   const total = rows.reduce((s, r) => s + r.p, 0);
-  if (total < MIN_PRICED_SHARE) return null;
+  if (total <= 0) return null;
   const ratio = Math.max(0, Math.min(0.9, refundRatio));
   let value = 0;
   for (let i = 0; i < 25; i += 1) {
@@ -155,13 +174,22 @@ export function craftValueCents(
   return Math.round(value);
 }
 
-/** Players to price first: the most common one of each star tier without a price, then the given ones. */
-export function pickPlayersToPrice(players: CraftPoolPlayer[], preferred: string[], limit = 10): string[] {
-  const out: string[] = [];
-  for (const tier of [...NBA_GAMEPLAY_TIERS].reverse()) {
-    const inTier = players.filter((p) => resolvePlayerGameplayTier(p) === tier);
-    if (inTier.length === 0 || inTier.some((p) => p.floorCents !== null)) continue;
-    out.push(inTier.reduce((a, b) => (playerSupplyWeight(b) > playerSupplyWeight(a) ? b : a)).playerSlug);
+/**
+ * Players to price next: `first` (the cards on your board), then the most common ones of each star tier that
+ * still has too few prices. Players in `tried` have no listing: asking again would block the others.
+ */
+export function pickPlayersToPrice(players: CraftPoolPlayer[], first: string[], tried: string[] = [], limit = 30): string[] {
+  const done = new Set([...tried, ...players.filter((p) => p.floorCents !== null).map((p) => p.playerSlug)]);
+  const inPool = new Set(players.map((p) => p.playerSlug));
+  const out = new Set(first.filter((slug) => inPool.has(slug) && !done.has(slug)));
+  for (const inTier of playersByTier(players).values()) {
+    let missing = pricesMissing(inTier) - inTier.filter((p) => out.has(p.playerSlug)).length;
+    for (const p of [...inTier].sort((a, b) => playerSupplyWeight(b) - playerSupplyWeight(a))) {
+      if (missing <= 0) break;
+      if (done.has(p.playerSlug) || out.has(p.playerSlug)) continue;
+      out.add(p.playerSlug);
+      missing -= 1;
+    }
   }
-  return Array.from(new Set([...out, ...preferred])).slice(0, limit);
+  return Array.from(out).slice(0, limit);
 }

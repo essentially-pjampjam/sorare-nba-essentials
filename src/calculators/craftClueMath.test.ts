@@ -49,11 +49,27 @@ describe("craftOdds", () => {
     expect(craftValueCents(pool.map((p) => (p.gameplayTier === "GOAT" ? p : { ...p, floorCents: null })), 0.2)).toBeNull();
   });
 
-  it("prices one player of every star tier first", () => {
+  it("prices two players of every star tier", () => {
     const unpriced = pool.map((p) => ({ ...p, floorCents: null }));
     const picks = pickPlayersToPrice(unpriced, ["GOAT-5", "GOAT-6"]);
+    expect(picks.slice(0, 2)).toEqual(["GOAT-5", "GOAT-6"]);
     expect(new Set(picks.map((s) => s.split("-")[0])).size).toBe(9);
-    expect(picks).toHaveLength(10);
+    expect(picks).toHaveLength(18);
+  });
+
+  it("puts the 10 cards of the board first, and never asks again for a player without a listing", () => {
+    const unpriced = pool.map((p) => ({ ...p, floorCents: null }));
+    const board = Array.from({ length: 10 }, (_, i) => `DNP-${i}`);
+    expect(pickPlayersToPrice(unpriced, board).slice(0, 10)).toEqual(board);
+    const again = pickPlayersToPrice(unpriced, board, board);
+    expect(again.some((s) => board.includes(s))).toBe(false);
+    expect(again.filter((s) => s.startsWith("DNP-"))).toHaveLength(2);
+  });
+
+  it("names no worth of a craft from one price per star tier", () => {
+    const few = (n: number) => pool.map((p) => (Number(p.playerSlug.split("-")[1]) < n ? p : { ...p, floorCents: null }));
+    expect(craftValueCents(few(1), 0.2)).toBeNull();
+    expect(craftValueCents(few(2), 0.2)).toBeGreaterThan(0);
   });
 });
 
@@ -84,44 +100,60 @@ describe("live odds table", () => {
     const builtIn = evaluateLiveCraftBoard(pool, snapshot(null));
     expect(live.boardGoatPct).toBeCloseTo(100, 1);
     expect(builtIn.boardGoatPct).toBeLessThan(10);
-    expect(live.cluePlan!.fourStarPlusNowPct).toBe(100);
-    expect(builtIn.cluePlan!.fourStarPlusNowPct).toBeLessThan(20);
+    expect(live.before!.fourStarPct).toBe(100);
+    expect(builtIn.before!.fourStarPct).toBeLessThan(20);
   });
 });
 
 describe("simulateClues", () => {
-  const slot = (): ClueCandidate[] => {
+  const slot = (change: (c: ClueCandidate) => Partial<ClueCandidate> = () => ({})): ClueCandidate[] => {
     const shares = playerPullShares(pool, "standard");
-    return pool.map((p, i) => ({
-      prob: shares.get(p.playerSlug)!,
-      value: p.floorCents!,
-      tierRank: NBA_GAMEPLAY_TIER_META[p.gameplayTier as NbaGameplayTier].rank,
-      isFourStarPlus: NBA_GAMEPLAY_TIER_META[p.gameplayTier as NbaGameplayTier].stars >= 4,
-      division: DIVISIONS[i % 6],
-      positions: p.positions,
-    }));
+    return pool.map((p, i) => {
+      const meta = NBA_GAMEPLAY_TIER_META[p.gameplayTier as NbaGameplayTier];
+      const c = { prob: shares.get(p.playerSlug)!, value: 2 ** meta.stars, tierRank: meta.rank, division: DIVISIONS[i % 6], positions: p.positions };
+      return { ...c, ...change(c) };
+    });
   };
-  const board = Array.from({ length: 10 }, slot);
-  const sim = simulateClues(board, new Set(["FIFTY_FIFTY", "DIVISION"]))!;
+  const board = (n: number, s = slot()) => ({ slots: Array.from({ length: n }, () => s), bestRank: null });
+  const none = {};
+  const fifty = { fifty: true };
+  const division = { division: true };
 
   it("matches the exact 50/50 odds", () => {
+    const [now, kept] = simulateClues(board(10), [none, fifty], false)!.outcomes;
     const exact = computeEffectiveTierDistribution("standard", { fiftyFiftyActive: true });
-    expect(sim.now.fourStarPlus).toBeCloseTo(0.017, 2);
-    expect(Math.abs(sim.after.FIFTY_FIFTY!.fourStarPlus - (exact.GOAT + exact.STAR_PLUS + exact.STAR))).toBeLessThan(0.006);
+    expect(now.fourStarPlus).toBeCloseTo(0.017, 2);
+    expect(Math.abs(kept.fourStarPlus - (exact.GOAT + exact.STAR_PLUS + exact.STAR))).toBeLessThan(0.006);
+  });
+
+  it("knows how often a 4 star card is on the board, and that a Special Star draw always has one", () => {
+    const share = (sureFourStar: boolean) =>
+      simulateClues({ ...board(10), sureFourStar }, [none], true)!.byBest.filter((b) => b.rank <= 2).reduce((s, b) => s + b.share, 0);
+    expect(share(false)).toBeCloseTo(1 - 0.983 ** 10, 6);
+    expect(share(true)).toBeCloseTo(1, 6);
   });
 
   it("gives nothing for a clue that cannot tell the cards apart", () => {
-    const same = Array.from({ length: 5 }, () => slot().map((c) => ({ ...c, division: "PACIFIC" })));
-    const res = simulateClues(same, new Set())!;
-    expect(Math.abs(res.after.DIVISION!.value / res.now.value - 1)).toBeLessThan(0.02);
-    expect(res.after.FIFTY_FIFTY).toBeUndefined();
+    const [now, after] = simulateClues(board(5, slot(() => ({ division: "PACIFIC" }))), [none, division], false)!.outcomes;
+    expect(after.value).toBeCloseTo(now.value, 8);
   });
 
   it("finds the star when only one division holds one", () => {
-    const uneven = Array.from({ length: 10 }, () => slot().map((c) => ({ ...c, division: c.isFourStarPlus ? "SOUTHWEST" : "PACIFIC" })));
-    const res = simulateClues(uneven, new Set())!;
+    const uneven = board(10, slot((c) => ({ division: c.tierRank <= 2 ? "SOUTHWEST" : "PACIFIC" })));
     // 1 - (1 - 1.7%)^10 = 15.8%: you get it whenever it is on the board.
-    expect(Math.abs(res.after.DIVISION!.fourStarPlus - 0.158)).toBeLessThan(0.03);
-    expect(simulateClues([], new Set())).toBeNull();
+    expect(simulateClues(uneven, [division], false)!.outcomes[0].fourStarPlus).toBeCloseTo(0.158, 2);
+    expect(simulateClues({ slots: [], bestRank: null }, [none], false)).toBeNull();
+  });
+
+  it("only plays boards with the best star that Sorare showed", () => {
+    const sim = simulateClues({ ...board(10), bestRank: 4 }, [none, { fifty: true, division: true, position: true }], true)!;
+    expect(sim.byBest.map((b) => b.rank)).toEqual([4]);
+    expect(sim.outcomes[0].fourStarPlus).toBe(0);
+    expect(sim.outcomes[1].best).toBeGreaterThan(sim.outcomes[0].best * 1.5);
+  });
+
+  it("counts a shuffle only when the picked card is worse than the average card", () => {
+    const [now, shuffled] = simulateClues(board(10), [none, { shuffle: true }], false)!.outcomes;
+    expect(shuffled.value).toBeGreaterThan(now.value);
   });
 });

@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CRAFT_CLUES,
-  evaluateCraftDrawDecisions,
   evaluateCraftPool,
-  evaluateShuffleDecision,
 } from "./craftAdvisorMath";
 import type { CraftPoolPlayer } from "../shared/types";
 
@@ -73,7 +71,6 @@ describe("craftAdvisorMath", () => {
     const t0 = (0.3 / 15.8) * 100;
     expect(baseline.tier0ChancePct).toBeCloseTo(t0, 4);
     expect(baseline.tier0DeltaPct).toBeCloseTo(0, 4);
-    expect(baseline.mostExpensivePlayer?.player.playerSlug).toBe("wemby");
 
     // Reveal clue: Center position -> eliminates Bench Guard -> only 5 stars are left
     const afterCenter = evaluateCraftPool(pool, {
@@ -101,115 +98,30 @@ describe("craftAdvisorMath", () => {
     expect(res.filteredCount).toBe(1);
     expect(res.candidates[0].player.playerSlug).toBe("jokic");
     expect(res.candidates[0].pullChancePct).toBeCloseTo(100, 4);
-    expect(res.bestCollectionNeedPlayer?.player.playerSlug).toBe("jokic");
+    expect(res.candidates[0].advancesCollection).toBe(true);
   });
 
-  it("filters by NBA division, Special Draw types, nationality & stars, ranks division EVOI, and evaluates Keep 5 / 10% Refund / Shuffle EV", () => {
-    const extendedPool: CraftPoolPlayer[] = [
-      ...pool.map((p) =>
-        p.playerSlug === "wemby"
-          ? { ...p, countryCode: "FR", starCost: 5.0 }
-          : p.playerSlug === "jokic"
-            ? { ...p, countryCode: "RS", starCost: 5.0 }
-            : { ...p, countryCode: "US", starCost: 1.5 },
-      ),
-      makePlayer({
-        playerSlug: "ed-dyson",
-        playerName: "Dyson Daniels",
-        teamSlug: "atlanta-hawks",
-        teamName: "Atlanta Hawks",
-        conference: "EAST",
-        countryCode: "AU",
-        positions: ["basketball_guard"],
-        qualityTier: "TIER_2",
-        averageL10: 36,
-        starCost: 3.5,
-        availableSupply: 150,
-        floorCents: 2200,
-      }),
-    ];
-
-    // Special T2+ excludes TIER_4 bench guard
-    const t2Plus = evaluateCraftPool(extendedPool, {
-      ...DEFAULT_CRAFT_CLUES,
-      drawType: "special_t2_plus",
-    });
-    expect(t2Plus.filteredCount).toBe(3);
-    expect(t2Plus.candidates.some((c) => c.player.playerSlug === "bench-guard")).toBe(false);
-
-    // Special Full Star restricts strictly to T0 + T1
-    const fullStar = evaluateCraftPool(extendedPool, {
-      ...DEFAULT_CRAFT_CLUES,
-      drawType: "special_full_star",
-    });
-    expect(fullStar.filteredCount).toBe(2);
-
-    // Aim for Star guarantees >=10% T0 even if raw pool share is lower
-    const aimStarPool: CraftPoolPlayer[] = [
-      makePlayer({ playerSlug: "star-1", qualityTier: "TIER_0", availableSupply: 20, floorCents: 10000 }),
-      makePlayer({ playerSlug: "role-1", qualityTier: "TIER_4", availableSupply: 980, floorCents: 100 }),
-    ];
-    const aimStar = evaluateCraftPool(aimStarPool, {
-      ...DEFAULT_CRAFT_CLUES,
-      drawType: "special_aim_star",
-    });
-    expect(aimStar.tier0ChancePct).toBeGreaterThanOrEqual(10);
-
-    // Division + Nationality + Star filter
-    const divIntl = evaluateCraftPool(extendedPool, {
-      ...DEFAULT_CRAFT_CLUES,
-      division: "NORTHWEST",
-      nationalityScope: "INTL",
-      minStars: 4.5,
-    });
-    expect(divIntl.candidates.map((c) => c.player.playerSlug)).toEqual(["jokic"]);
-
-    // 1ST Collect Quest label attached to rookie / playoff / non-playoff pulls
-    expect(t2Plus.candidates.find((c) => c.player.playerSlug === "wemby")?.questLabels.length).toBeGreaterThan(0);
-
-    // Keep Best 5 EV lift + 10% Refund break-even
-    const baseEval = evaluateCraftPool(extendedPool, DEFAULT_CRAFT_CLUES);
-    const decisions = evaluateCraftDrawDecisions(baseEval, {
-      drawType: "standard",
-      craftCostEssence: 1000,
-      keep5CostEssence: 1000,
-      refundPct: 10,
-    });
-    expect(decisions.keep5.keep5Tier0Pct).toBeGreaterThan(decisions.keep5.baseTier0Pct);
-    expect(decisions.keep5.evLiftCents).toBeGreaterThan(0);
-    expect(decisions.refund.refundEssence).toBe(100);
-    expect(decisions.refund.breakEvenFloorCents).toBeGreaterThan(0);
-
-    // Post-pick Shuffle EV: cheap pull + juicy missed board -> SHUFFLE; keeping top hit -> KEEP
-    const doShuffle = evaluateShuffleDecision({
-      pulledFloorCents: 100,
-      missedBoardFloorsCents: [8000, 3000, 1500, 900],
-      shuffleCostEssence: 0,
-      essenceValuePer1000Cents: 2500,
-    });
-    expect(doShuffle.verdict).toBe("SHUFFLE");
-    expect(doShuffle.netGainCents).toBeGreaterThan(0);
-
-    const keepHit = evaluateShuffleDecision({
-      pulledFloorCents: 12000,
-      missedBoardFloorsCents: [200, 150, 100],
-      shuffleCostEssence: 1000,
-      essenceValuePer1000Cents: 2500,
-    });
-    expect(keepHit.verdict).toBe("KEEP");
-    expect(keepHit.netGainCents).toBeLessThan(0);
+  it("keeps the real chance of a player when you only search or filter by stars", () => {
+    const real = evaluateCraftPool(pool, DEFAULT_CRAFT_CLUES).candidates.find((c) => c.player.playerSlug === "wemby")!.pullChancePct;
+    const searched = evaluateCraftPool(pool, { ...DEFAULT_CRAFT_CLUES, searchQuery: "wemb" });
+    expect(searched.candidates).toHaveLength(1);
+    expect(searched.candidates[0].pullChancePct).toBeCloseTo(real, 8);
+    const stars = evaluateCraftPool(pool, { ...DEFAULT_CRAFT_CLUES, minStars: 4 });
+    expect(stars.candidates.map((c) => c.player.playerSlug)).toEqual(["wemby", "jokic"]);
+    expect(stars.candidates[0].pullChancePct).toBeCloseTo(real, 8);
   });
 
-  it("defaults Essence Refund rule to 20% (200E on 1,000E) when refundPct is omitted", () => {
-    const baseEval = evaluateCraftPool(pool, DEFAULT_CRAFT_CLUES);
-    const decisions = evaluateCraftDrawDecisions(baseEval, {
-      drawType: "standard",
-      craftCostEssence: 1000,
-    });
-    expect(decisions.refund.refundPct).toBe(20);
-    expect(decisions.refund.refundEssence).toBe(200);
-    // Worth of a craft counts all four draw types, so it is above the Standard average.
-    expect(decisions.refund.essenceValuePer1000Cents!).toBeGreaterThan(baseEval.expectedValueCents!);
-    expect(decisions.refund.breakEvenFloorCents).toBe(Math.round(decisions.refund.essenceValuePer1000Cents! * 0.2));
+  it("raises the chances when a clue rules players out", () => {
+    const east = evaluateCraftPool(pool, { ...DEFAULT_CRAFT_CLUES, division: "NORTHWEST" });
+    expect(east.candidates.map((c) => c.player.playerSlug)).toEqual(["jokic"]);
+    expect(east.candidates[0].pullChancePct).toBeCloseTo(100, 8);
+  });
+
+  it("weighs the four draws together before a craft", () => {
+    const five = (drawType: "any" | "standard" | "full_key") => evaluateCraftPool(pool, { ...DEFAULT_CRAFT_CLUES, drawType }).tier0ChancePct;
+    // Only 5 star cards of this pool fit a Full Key draw.
+    expect(five("full_key")).toBeCloseTo(100, 8);
+    expect(five("any")).toBeGreaterThan(five("standard"));
+    expect(five("any")).toBeLessThan(100);
   });
 });

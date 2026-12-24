@@ -213,7 +213,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - **Injured star DNP-tier & scrap payout drop (observed 2026-12-05):** When an NBA star is injured/out over several games, Sorare can temporarily drop their live `gameplayTier` (e.g. down to `DNP` `1★` and `5E` Set scrap value) even while their `L10` remains star-level (`>= 2.5★`–`5★`); healthy star rating & Set scrap value recover once they return to action.
 
 ## Card Factory Crafting Mechanics (verified 2026-12-13, live Chrome Apollo cache)
-- **Live Crafting URLs:** Pro Craft page `https://sorare.com/nba/essence/{rarity}` (`limited`, `rare`, `super_rare`, `unique`), Crafting Pool `https://sorare.com/nba/rewards/essence/goat/{rarity}`, Essence History `https://sorare.com/my-sorare/transactions/essence`.
+- **Live Crafting URLs:** Pro Craft page `https://sorare.com/nba/essence/{rarity}` (`limited`, `rare`, `super_rare`; no Unique crafting: `cardPullConfigs` and `cardShardsPool` are empty for Unique, checked 2026-12-24), Crafting Pool `https://sorare.com/nba/rewards/essence/goat/{rarity}`, Essence History `https://sorare.com/my-sorare/transactions/essence`.
 - **9 Gameplay Tiers (`Config.gameplayTierRatings`):** `GOAT` (5.0★), `STAR_PLUS` (4.5★), `STAR` (4.0★), `IMPACT_PLUS` / UI `Key+` (3.5★), `IMPACT` / UI `Key` (3.0★), `ROSTER_PLUS` (2.5★), `ROSTER` (2.0★), `DNP_PLUS` / UI `Reserve+` (1.5★), `DNP` / UI `Reserve` (1.0★).
 - **Exact 4 Pro Draw Types (all 1,000 Essence, 10 cards drawn):**
   - `standard` (80%): GOAT 0.3%, STAR_PLUS 0.4%, STAR 1%, Key+ 5%, Key 6%, Roster+ 13%, Roster 15.5%, Reserve+ 17.8%, Reserve 41%.
@@ -274,3 +274,5 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - The picked card goes back in with the others (Sorare's own text, 2026-12-24: "Your card goes back into the globe - you may not get it back. Revealed clues are cleared (best 5 stays)."). So each card has 1 in 10, or 1 in 5 after a 50/50.
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.
+- Craft prices (checked live 2026-12-24, keyless): `searchCards` takes the filters `season` = 2026 and `sale.type` = SingleSaleOffer together, `pageSize` 20 is accepted, 50 costs 651 of 500 complexity. Offers in LAMPORT, WEI and GBP have no `usdCents` or `eurCents`.
+- Clue value on the real Limited pool (2026-12-24, 2x per star): if the best card has 4 stars, all three clues raise the chance to get it from 10% to about 60%; with a 3 star best card 50/50 adds about two thirds of its average.

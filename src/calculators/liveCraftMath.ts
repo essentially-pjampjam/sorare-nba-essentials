@@ -1,75 +1,57 @@
 import {
   canonicalizeNbaTeamSlug,
-  getActiveNbaSeasonYear,
   LIVE_CRAFT_CLUE_CONFIGS,
   LIVE_CRAFT_DRAW_CONFIGS,
-  NBA_CANONICAL_TEAMS,
-  NBA_DIVISION_LABELS,
   NBA_GAMEPLAY_TIER_META,
   NBA_GAMEPLAY_TIERS,
   NBA_TEAM_DIVISION,
-  NBA_TEAM_META,
 } from "../shared/constants";
 import type {
   CraftDrawOdds,
   CraftPoolPlayer,
   CraftRules,
+  Currency,
   LiveCraftAnalysis,
+  LiveCraftBefore,
   LiveCraftCard,
   LiveCraftClueAdvice,
   LiveCraftClueBalance,
   LiveCraftClueType,
   LiveCraftDrawType,
-  LiveCraftPlayerOdds,
   LiveCraftPostPickSummary,
-  LiveCraftRuledOutTeam,
   LiveCraftSlotAnalysis,
   LiveCraftSnapshot,
-  LiveCraftSnowglobeTarget,
-  LiveCraftTeamOdds,
+  LiveCraftStep,
   NbaDivision,
   NbaGameplayTier,
   NbaPosition,
   Rarity,
 } from "../shared/types";
+import { formatCountdown, formatCraftEventCountdown, getCraftEventsForRarity } from "./countdownMath";
+import { resolveCraftPlayerDivision } from "./craftAdvisorMath";
 import {
-  formatCraftEventCountdown,
-  getCraftEventsForRarity,
-  getOtherRarityCraftHighlights,
-  type CraftEventCountdownInfo,
-  type CraftRarityEventsSummary,
-  type OtherRarityCraftHighlight,
-} from "./countdownMath";
-import { evaluateShuffleDecision, resolveCraftPlayerDivision, resolveCraftPlayerStars } from "./craftAdvisorMath";
-import { simulateClues, type ClueCandidate } from "./craftClueMath";
+  simulateClues,
+  type ClueBoard,
+  type ClueCandidate,
+  type ClueOutcome,
+  type ClueSet,
+  type ClueSimulation,
+} from "./craftClueMath";
 import {
   buildPriceEstimator,
   craftValueCents,
   DEFAULT_DRAW_MIX,
-  gameplayTierFromStars,
-  MIN_PRICED_SHARE,
   normalizeNbaGameplayTier,
+  pickPlayersToPrice,
+  playerPullShares,
   playerSupplyWeight,
   QUALITY_TO_FALLBACK_GAMEPLAY_TIER,
   resolvePlayerGameplayTier,
 } from "./craftOdds";
+import { computeStarCost } from "./lineupOptimizerMath";
 import { MODEL } from "./modelTuning";
 
-export {
-  normalizeNbaGameplayTier,
-  resolvePlayerGameplayTier,
-  formatCraftEventCountdown,
-  getCraftEventsForRarity,
-  getOtherRarityCraftHighlights,
-  type CraftEventCountdownInfo,
-  type CraftRarityEventsSummary,
-  type OtherRarityCraftHighlight,
-};
-import { classifyListingQuestLabels } from "./questOptimizerMath";
-
-const CANONICAL_TEAM_BY_SLUG = new Map(
-  NBA_CANONICAL_TEAMS.map((t) => [t.slug, t]),
-);
+export { normalizeNbaGameplayTier };
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
@@ -77,19 +59,6 @@ function round1(n: number): number {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
-}
-
-function estimateStarsFromL10(l10: number | null): number | null {
-  if (l10 === null || !Number.isFinite(l10)) return null;
-  if (l10 >= 46) return 5;
-  if (l10 >= 41) return 4.5;
-  if (l10 >= 36) return 4;
-  if (l10 >= 32) return 3.5;
-  if (l10 >= 27) return 3;
-  if (l10 >= 22) return 2.5;
-  if (l10 >= 16) return 2;
-  if (l10 >= 10) return 1.5;
-  return 1;
 }
 
 export function normalizeNbaDivision(raw: string | null | undefined): NbaDivision | null {
@@ -341,90 +310,77 @@ export function computeEffectiveTierDistribution(
 
 interface IndexedPoolPlayer {
   player: CraftPoolPlayer;
-  teamSlug: string | null;
-  teamAbbr: string | null;
   division: NbaDivision | null;
   gameplayTier: NbaGameplayTier;
-  starCost: number;
   supply: number;
-  questLabels: string[];
-  advancesCollection: boolean;
 }
 
 function buildClueBalanceLookup(
   balances: LiveCraftClueBalance[],
   rarity: Rarity,
 ): Map<LiveCraftClueType, LiveCraftClueBalance> {
-  const map = new Map<LiveCraftClueType, LiveCraftClueBalance>();
-  for (const b of balances) {
-    if (b.rarity === rarity) {
-      map.set(b.clueType, b);
-    }
-  }
-  return map;
+  return new Map(balances.filter((b) => b.rarity === rarity).map((b) => [b.clueType, b]));
 }
 
-function isStarPlusTier(tier: NbaGameplayTier): boolean {
-  return tier === "GOAT" || tier === "STAR_PLUS" || tier === "STAR";
+const FOUR_STAR_RANK = NBA_GAMEPLAY_TIER_META.STAR.rank;
+const isStarPlusTier = (tier: NbaGameplayTier): boolean => NBA_GAMEPLAY_TIER_META[tier].rank <= FOUR_STAR_RANK;
+
+/** Clues that help you choose a card, in the order to use them. */
+type PickClue = "FIFTY_FIFTY" | "DIVISION" | "POSITION";
+const PICK_CLUES: readonly PickClue[] = ["FIFTY_FIFTY", "DIVISION", "POSITION"];
+const CLUE_ORDER: readonly LiveCraftClueType[] = ["BEST_STAR_RANK", ...PICK_CLUES, "RESHUFFLE"];
+
+const toClueSet = (clues: Iterable<LiveCraftClueType>, shuffle = false): ClueSet => {
+  const has = new Set(clues);
+  return { fifty: has.has("FIFTY_FIFTY"), division: has.has("DIVISION"), position: has.has("POSITION"), shuffle };
+};
+
+/** Results for new boards depend on the pool, the prices and the odds only, so they are kept between two page reads. */
+const freshBoardMemo = new Map<string, unknown>();
+function memoFresh<T>(key: string, make: () => T): T {
+  if (!freshBoardMemo.has(key)) {
+    if (freshBoardMemo.size >= 12) freshBoardMemo.clear();
+    freshBoardMemo.set(key, make());
+  }
+  return freshBoardMemo.get(key) as T;
 }
 
-function isKeyPlusTier(tier: NbaGameplayTier): boolean {
-  return isStarPlusTier(tier) || tier === "IMPACT_PLUS" || tier === "IMPACT";
+/** Every combination of the three pick clues; the index is a bit mask in the order of PICK_CLUES. */
+const ALL_CLUE_SETS: ClueSet[] = Array.from({ length: 8 }, (_, m) => toClueSet(PICK_CLUES.filter((_c, i) => m & (1 << i))));
+const maskOf = (clues: Iterable<LiveCraftClueType>): number => {
+  const has = new Set(clues);
+  return PICK_CLUES.reduce((m, c, i) => (has.has(c) ? m | (1 << i) : m), 0);
+};
+
+const DRAW_TYPES: readonly LiveCraftDrawType[] = ["standard", "full_roster", "full_key", "special_star"];
+
+function formatCents(cents: number, currency: Currency): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
 }
 
-function buildRuledOutReason(args: {
-  teamDivision: NbaDivision;
-  activeDivisions: Set<NbaDivision>;
-  allSelectableHaveDivision: boolean;
-  hasPositionClue: boolean;
-  hasCountryClue: boolean;
-  bestGameplayTier: NbaGameplayTier | null;
-  drawType: LiveCraftDrawType;
-  fiftyFiftyActive: boolean;
-  inPoolAtAll: boolean;
-}): string {
-  if (!args.inPoolAtAll) return "Not in craft pool";
-  if (
-    args.allSelectableHaveDivision &&
-    args.activeDivisions.size > 0 &&
-    !args.activeDivisions.has(args.teamDivision)
-  ) {
-    return args.fiftyFiftyActive
-      ? `${NBA_DIVISION_LABELS[args.teamDivision]} cut (50/50 + Div)`
-      : `${NBA_DIVISION_LABELS[args.teamDivision]} not on board`;
-  }
-  if (args.hasCountryClue) {
-    return "No matching country";
-  }
-  if (args.bestGameplayTier && args.hasPositionClue) {
-    return "No eligible tier + pos";
-  }
-  if (args.hasPositionClue) {
-    return "No matching position";
-  }
-  if (args.bestGameplayTier) {
-    return `Above ${NBA_GAMEPLAY_TIER_META[args.bestGameplayTier].shortLabel} cap`;
-  }
-  if (args.drawType === "full_key") return "No Key+ players";
-  if (args.drawType === "full_roster") return "No Roster+ players";
-  return "0% eligible";
-}
+const pct = (share: number): string => {
+  const v = share * 100;
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
+};
+const starText = (stars: number): string => `${stars}★`;
 
 export interface EvaluateLiveCraftOptions {
   rarity?: Rarity;
+  currency?: Currency;
   collectionNeedSlugs?: Set<string>;
   craftCostEssence?: number;
-  fallbackDrawType?: LiveCraftDrawType;
+  /** Used when the craft page did not show the balance; leave it out when it is unknown. */
+  essenceBalance?: number;
+  /** Players that were already asked for a price; without a price nobody sells one now. */
+  pricedSlugs?: string[];
   /** Live clue costs and refund share from Sorare; the built-in ones without them. */
   rules?: CraftRules | null;
   nowMs?: number;
 }
 
 /**
- * Pure, zero-DOM Bayesian live craft analyzer for Sorare NBA Pro Crafting.
- * Computes exact per-slot and board-wide team odds, ruled-out teams (0%),
- * top player hits, best face-down card slot, next clue recommendations,
- * and post-pick Essence Refund / Reshuffle verdicts.
+ * Pure live craft analyzer for Sorare NBA Pro crafting: odds per face-down card, which clue to use or save,
+ * which card to pick, and what to do with the card after the pick.
  */
 export function evaluateLiveCraftBoard(
   poolPlayers: CraftPoolPlayer[],
@@ -433,234 +389,127 @@ export function evaluateLiveCraftBoard(
 ): LiveCraftAnalysis {
   const collectionNeedSlugs = options.collectionNeedSlugs ?? new Set<string>();
   const craftCostEssence = Math.max(100, Math.round(options.craftCostEssence ?? 1000));
-  const activeSeason = getActiveNbaSeasonYear();
+  const nowMs = options.nowMs ?? Date.now();
+  const money = (cents: number): string => formatCents(cents, options.currency ?? "USD");
 
   const rawPull = snapshot?.activePull ?? null;
-  const rarity: Rarity =
-    options.rarity ?? rawPull?.rarity ?? snapshot?.rarity ?? "limited";
+  const rarity: Rarity = options.rarity ?? rawPull?.rarity ?? snapshot?.rarity ?? "limited";
   const pull = rawPull && rawPull.rarity === rarity ? rawPull : null;
-  const drawType: LiveCraftDrawType =
-    pull?.drawType ?? options.fallbackDrawType ?? "standard";
+  const drawType: LiveCraftDrawType = pull?.drawType ?? "standard";
   const drawCfg = LIVE_CRAFT_DRAW_CONFIGS[drawType] ?? LIVE_CRAFT_DRAW_CONFIGS.standard;
-  const drawName = pull?.drawName || drawCfg.label;
+  const drawName = pull?.drawName || drawCfg.shortLabel;
 
   const indexed: IndexedPoolPlayer[] = poolPlayers.map((player) => {
     const teamSlug = canonicalizeNbaTeamSlug(player.teamSlug);
-    const canonTeam = teamSlug ? CANONICAL_TEAM_BY_SLUG.get(teamSlug) : undefined;
-    const division =
-      resolveCraftPlayerDivision(player) ??
-      canonTeam?.division ??
-      (teamSlug ? NBA_TEAM_DIVISION[teamSlug] ?? null : null);
-    const gameplayTier = resolvePlayerGameplayTier(player);
-    const starCost = resolveCraftPlayerStars(player);
-    const teamAbbr =
-      canonTeam?.abbr ?? (teamSlug ? NBA_TEAM_META[teamSlug]?.abbr ?? null : null);
-    const questLabels = classifyListingQuestLabels(
-      player.playerSlug,
-      teamSlug ?? player.teamSlug,
-      activeSeason,
-      true,
-    );
     return {
       player,
-      teamSlug,
-      teamAbbr,
-      division,
-      gameplayTier,
-      starCost,
+      division: resolveCraftPlayerDivision(player) ?? (teamSlug ? NBA_TEAM_DIVISION[teamSlug] ?? null : null),
+      gameplayTier: resolvePlayerGameplayTier(player),
       supply: playerSupplyWeight(player),
-      questLabels,
-      advancesCollection: collectionNeedSlugs.has(player.playerSlug),
     };
   });
-
   const indexedBySlug = new Map(indexed.map((it) => [it.player.playerSlug, it]));
-  const teamsInPoolSet = new Set(
-    indexed.map((it) => it.teamSlug).filter((s): s is string => Boolean(s)),
-  );
   const pricedPlayerCount = indexed.filter((it) => it.player.floorCents !== null).length;
 
-  // Supply totals per Gameplay Tier
-  const tierTotalSupply: Record<NbaGameplayTier, number> = {
-    GOAT: 0,
-    STAR_PLUS: 0,
-    STAR: 0,
-    IMPACT_PLUS: 0,
-    IMPACT: 0,
-    ROSTER_PLUS: 0,
-    ROSTER: 0,
-    DNP_PLUS: 0,
-    DNP: 0,
-  };
-  for (const it of indexed) {
-    tierTotalSupply[it.gameplayTier] += it.supply;
-  }
+  const tierTotalSupply = Object.fromEntries(NBA_GAMEPLAY_TIERS.map((t) => [t, 0])) as Record<NbaGameplayTier, number>;
+  for (const it of indexed) tierTotalSupply[it.gameplayTier] += it.supply;
 
   const cards: LiveCraftCard[] = pull?.cards ?? [];
   const hasCards = cards.length > 0;
-  const revealedCardCount = hasCards ? cards.filter((c) => c.revealedCard !== null).length : 0;
-  const hasPickedCard = hasCards && (cards.some((c) => c.picked) || revealedCardCount >= 2);
-  const fiftyFiftyActive = hasCards && cards.some((c) => c.fiftyFiftySelected === true);
+  const revealedCardCount = cards.filter((c) => c.revealedCard !== null).length;
+  const hasPickedCard = cards.some((c) => c.picked) || revealedCardCount >= 2;
+  const fiftyFiftyActive = cards.some((c) => c.fiftyFiftySelected === true);
   const bestGameplayTier: NbaGameplayTier | null =
     pull?.bestGameplayTier ??
     (pull?.bestQuality ? QUALITY_TO_FALLBACK_GAMEPLAY_TIER[pull.bestQuality] : null);
   const reshuffled = Boolean(pull?.reshuffled);
-  const hasDivisionClue = hasCards && cards.some((c) => c.division !== null);
-  const hasPositionClue = hasCards && cards.some((c) => c.position !== null);
-  const hasCountryClue = hasCards && cards.some((c) => c.countryCode !== null);
-  const mode: LiveCraftAnalysis["mode"] = !pull || !hasCards
-    ? "pre_craft"
-    : hasPickedCard
-      ? "post_pick"
-      : "active_draw";
+  const mode: LiveCraftAnalysis["mode"] = !pull || !hasCards ? "pre_craft" : hasPickedCard ? "post_pick" : "active_draw";
 
-  const activeClueLabels: string[] = [];
-  if (fiftyFiftyActive) activeClueLabels.push("50/50 Best 5");
-  if (bestGameplayTier) {
-    activeClueLabels.push(`Best: ${NBA_GAMEPLAY_TIER_META[bestGameplayTier].shortLabel}`);
-  }
-  if (hasDivisionClue) activeClueLabels.push("Division");
-  if (hasPositionClue) activeClueLabels.push("Position");
-  if (hasCountryClue) activeClueLabels.push("Country");
-  if (reshuffled) activeClueLabels.push("Reshuffled");
-
-  const selectableRawCards = cards.filter((c) => {
-    if (c.picked || c.revealedCard) return false;
-    if (fiftyFiftyActive && c.fiftyFiftySelected !== true) return false;
-    return true;
-  });
-  const selectableSlotCount =
-    mode === "pre_craft" ? 10 : selectableRawCards.length;
+  const selectableRawCards = cards.filter((c) => !c.picked && !c.revealedCard && (!fiftyFiftyActive || c.fiftyFiftySelected === true));
+  const selectableSlotCount = mode === "pre_craft" ? 10 : selectableRawCards.length;
 
   // Already-revealed players on other slots cannot appear again on unrevealed slots
   const revealedPlayerSlugs = new Set<string>();
   let bestTierAlreadyRevealed = false;
   for (const c of cards) {
-    if (c.revealedCard?.playerSlug) {
-      revealedPlayerSlugs.add(c.revealedCard.playerSlug);
-      const revTier =
-        c.gameplayTier ?? indexedBySlug.get(c.revealedCard.playerSlug)?.gameplayTier ?? null;
-      if (bestGameplayTier && revTier === bestGameplayTier) {
-        bestTierAlreadyRevealed = true;
-      }
-    }
+    if (!c.revealedCard?.playerSlug) continue;
+    revealedPlayerSlugs.add(c.revealedCard.playerSlug);
+    const revTier = c.gameplayTier ?? indexedBySlug.get(c.revealedCard.playerSlug)?.gameplayTier ?? null;
+    if (bestGameplayTier && revTier === bestGameplayTier) bestTierAlreadyRevealed = true;
   }
+  const bestIsHidden = bestGameplayTier !== null && !bestTierAlreadyRevealed;
 
   // Normalize helper over populated tiers in the loaded pool
-  const normalizeOverPopulated = (
-    dist: Record<NbaGameplayTier, number>,
-  ): Record<NbaGameplayTier, number> => {
+  const normalizeOverPopulated = (dist: Record<NbaGameplayTier, number>): Record<NbaGameplayTier, number> => {
     const out = { ...dist };
-    const popSum = NBA_GAMEPLAY_TIERS.reduce(
-      (s, t) => (tierTotalSupply[t] > 0 ? s + out[t] : s),
-      0,
-    );
+    const popSum = NBA_GAMEPLAY_TIERS.reduce((s, t) => (tierTotalSupply[t] > 0 ? s + out[t] : s), 0);
     if (popSum > 0) {
-      for (const t of NBA_GAMEPLAY_TIERS) {
-        out[t] = tierTotalSupply[t] > 0 ? out[t] / popSum : 0;
-      }
+      for (const t of NBA_GAMEPLAY_TIERS) out[t] = tierTotalSupply[t] > 0 ? out[t] / popSum : 0;
     }
     return out;
   };
 
-  // Board-level effective tier distribution (for display & pre_craft)
   const table = snapshot?.drawOdds ?? undefined;
-  const rawTierDist = computeEffectiveTierDistribution(drawType, {
-    table,
-    fiftyFiftyActive,
-    bestGameplayTier,
-    selectableSlots: Math.max(1, selectableSlotCount),
-    capOnly: bestTierAlreadyRevealed,
-  });
-  const tierProbs = normalizeOverPopulated(rawTierDist);
+  const tierDistribution = (capOnly: boolean): Record<NbaGameplayTier, number> =>
+    normalizeOverPopulated(
+      computeEffectiveTierDistribution(drawType, {
+        table,
+        fiftyFiftyActive,
+        bestGameplayTier,
+        selectableSlots: Math.max(1, selectableSlotCount),
+        capOnly,
+      }),
+    );
+  const tierProbs = tierDistribution(bestTierAlreadyRevealed);
+  // Per card before the "at least one card has the best tier" step below.
+  const slotPriorTierProbs = mode === "active_draw" && bestIsHidden ? tierDistribution(true) : tierProbs;
 
-  // Per-slot unconditioned (tier <= bestGameplayTier) prior for exact joint Bayes
-  // across slots when BEST_STAR_RANK is active in active_draw mode.
-  const slotPriorTierProbs =
-    mode === "active_draw" && bestGameplayTier && !bestTierAlreadyRevealed
-      ? normalizeOverPopulated(
-          computeEffectiveTierDistribution(drawType, {
-            table,
-            fiftyFiftyActive,
-            bestGameplayTier,
-            selectableSlots: Math.max(1, selectableSlotCount),
-            capOnly: true,
-          }),
-        )
-      : tierProbs;
+  const tierProbabilities = Object.fromEntries(
+    NBA_GAMEPLAY_TIERS.map((t) => [t, round2((tierProbs[t] ?? 0) * 100)]),
+  ) as Record<NbaGameplayTier, number>;
 
-  const tierProbabilitiesPct = {} as Record<NbaGameplayTier, number>;
-  for (const t of NBA_GAMEPLAY_TIERS) {
-    tierProbabilitiesPct[t] = round2((tierProbs[t] ?? 0) * 100);
-  }
-
-  // Base per-player prior weight under current tierProbs
   const basePlayerPrior = (it: IndexedPoolPlayer, dist: Record<NbaGameplayTier, number>): number => {
-    const tProb = dist[it.gameplayTier] ?? 0;
     const tSup = tierTotalSupply[it.gameplayTier];
-    if (tProb <= 0 || tSup <= 0) return 0;
-    return tProb * (it.supply / tSup);
+    return tSup > 0 ? (dist[it.gameplayTier] ?? 0) * (it.supply / tSup) : 0;
   };
 
-  // Compute baseline expected value of 1,000E (for Refund & Keep-5 & Reshuffle math)
-  const computeWeightedEvCents = (
-    entries: Array<{ item: IndexedPoolPlayer; prob: number }>,
-  ): number | null => {
-    if (pricedPlayerCount === 0 || entries.length === 0) return null;
-    let sum = 0;
-    let pSum = 0;
-    let all = 0;
-    for (const e of entries) {
-      if (e.prob <= 0) continue;
-      all += e.prob;
-      const floor = priceOf(e.item.player);
-      if (floor === null) continue;
-      sum += floor * e.prob;
-      pSum += e.prob;
-    }
-    return all > 0 && pSum / all >= MIN_PRICED_SHARE ? Math.round(sum / pSum) : null;
-  };
-
+  // What a card is worth: real prices when there are enough of them, else 2x per star. Never a mix of both.
   const priceOf = buildPriceEstimator(poolPlayers);
   const refundRatio =
     pull && typeof pull.refundAmountInShards === "number" && Number.isFinite(pull.refundAmountInShards)
       ? Math.max(0, pull.refundAmountInShards) / craftCostEssence
       : (options.rules?.refundRatio ?? 0.2);
-  const craftValue = craftValueCents(
-    poolPlayers,
-    refundRatio,
-    snapshot?.chestsByRarity?.[rarity]?.drawMix ?? DEFAULT_DRAW_MIX,
-    table,
-  );
-  const baselineEssenceValuePer1000Cents =
-    craftValue === null ? null : Math.round(craftValue * (1000 / craftCostEssence));
-  const refundCents = craftValue === null ? 0 : Math.round(craftValue * refundRatio);
+  const drawMix = snapshot?.chestsByRarity?.[rarity]?.drawMix ?? DEFAULT_DRAW_MIX;
+  const craftValue = craftValueCents(poolPlayers, refundRatio, drawMix, table);
+  const essenceToCents = (essence: number): number | null =>
+    craftValue === null ? null : Math.round((craftValue * essence) / craftCostEssence);
+  const refundEssence = Math.round(refundRatio * craftCostEssence);
+  const refundCents = essenceToCents(refundEssence);
+  const worthOf = (it: IndexedPoolPlayer): number =>
+    refundCents !== null
+      ? Math.max(priceOf(it.player) ?? 0, refundCents)
+      : MODEL.craft.worthPerStar ** NBA_GAMEPLAY_TIER_META[it.gameplayTier].stars;
 
-  // Per-slot posterior distributions (for selectable cards, or 1 virtual slot in pre_craft)
   interface SlotPosterior {
     card: LiveCraftCard;
     status: LiveCraftSlotAnalysis["status"];
+    /** Before and after counting in that one of the cards has the best tier. */
+    prior: Array<{ item: IndexedPoolPlayer; prob: number }>;
     probs: Array<{ item: IndexedPoolPlayer; prob: number }>;
   }
 
-  const slotPosteriors: SlotPosterior[] = [];
+  const slotPosteriors: SlotPosterior[] = (mode === "pre_craft" ? [] : cards).map((card) => {
+    const status: LiveCraftSlotAnalysis["status"] = card.picked
+      ? "picked"
+      : card.revealedCard
+        ? "revealed"
+        : fiftyFiftyActive && card.fiftyFiftySelected !== true
+          ? "eliminated_5050"
+          : "selectable";
+    if (status !== "selectable") return { card, status, prior: [], probs: [] };
 
-  if (mode !== "pre_craft") {
-    for (const card of cards) {
-      const status: LiveCraftSlotAnalysis["status"] = card.picked
-        ? "picked"
-        : card.revealedCard
-          ? "revealed"
-          : fiftyFiftyActive && card.fiftyFiftySelected !== true
-            ? "eliminated_5050"
-            : "selectable";
-
-      if (status !== "selectable") {
-        slotPosteriors.push({ card, status, probs: [] });
-        continue;
-      }
-
-      const eligible = indexed.filter((it) => {
+    const weighted = indexed
+      .filter((it) => {
         if (revealedPlayerSlugs.has(it.player.playerSlug)) return false;
         if (card.gameplayTier && it.gameplayTier !== card.gameplayTier) return false;
         if (card.quality && it.player.qualityTier !== card.quality) return false;
@@ -673,922 +522,516 @@ export function evaluateLiveCraftBoard(
         ) {
           return false;
         }
-        if ((slotPriorTierProbs[it.gameplayTier] ?? 0) <= 0) return false;
-        return true;
+        return (slotPriorTierProbs[it.gameplayTier] ?? 0) > 0;
+      })
+      .map((item) => ({ item, w: card.gameplayTier ? item.supply : basePlayerPrior(item, slotPriorTierProbs) }))
+      .filter((e) => e.w > 0);
+    const totalW = weighted.reduce((s, e) => s + e.w, 0);
+    const probs = weighted.map((e) => ({ item: e.item, prob: e.w / totalW }));
+    return { card, status, prior: probs, probs };
+  });
+  const selectablePosts = slotPosteriors.filter((sp) => sp.status === "selectable");
+
+  // Exact joint Bayesian BEST_STAR_RANK conditioning across selectable slots:
+  // Given per-slot conditional mass g_i = P(tier_i = T_max | clue_i, tier_i <= T_max),
+  // the event E = {at least one selectable slot has tier = T_max} has probability
+  // P(E) = 1 - prod_j (1 - g_j), so P(tier_i = T_max | E) = g_i / P(E).
+  // This simultaneously prevents multi-slot over-counting AND deduces 100% when
+  // only one slot can hold T_max.
+  if (bestIsHidden) {
+    const slotMaxMass = selectablePosts.map((sp) =>
+      sp.probs.reduce((s, e) => (e.item.gameplayTier === bestGameplayTier ? s + e.prob : s), 0),
+    );
+    const probAtLeastOneMax = 1 - slotMaxMass.reduce((prod, g) => prod * Math.max(0, 1 - Math.min(1, g)), 1);
+    if (probAtLeastOneMax > 1e-12) {
+      selectablePosts.forEach((sp, idx) => {
+        const g = slotMaxMass[idx];
+        if (g <= 0) return;
+        const targetG = Math.min(1, g / probAtLeastOneMax);
+        const lowerMass = Math.max(0, 1 - g);
+        const targetLower = Math.max(0, 1 - targetG);
+        sp.probs = sp.probs.map((e) => ({
+          item: e.item,
+          prob:
+            e.item.gameplayTier === bestGameplayTier
+              ? (e.prob / g) * targetG
+              : lowerMass > 0
+                ? (e.prob / lowerMass) * targetLower
+                : 0,
+        }));
       });
-
-      const weighted = eligible
-        .map((item) => ({
-          item,
-          w: card.gameplayTier ? item.supply : basePlayerPrior(item, slotPriorTierProbs),
-        }))
-        .filter((e) => e.w > 0);
-      const totalW = weighted.reduce((s, e) => s + e.w, 0);
-      const probs =
-        totalW > 0
-          ? weighted.map((e) => ({ item: e.item, prob: e.w / totalW }))
-          : [];
-      slotPosteriors.push({ card, status, probs });
-    }
-
-    // Exact joint Bayesian BEST_STAR_RANK conditioning across selectable slots:
-    // Given per-slot conditional mass g_i = P(tier_i = T_max | clue_i, tier_i <= T_max),
-    // the event E = {at least one selectable slot has tier = T_max} has probability
-    // P(E) = 1 - prod_j (1 - g_j), so P(tier_i = T_max | E) = g_i / P(E).
-    // This simultaneously prevents multi-slot over-counting AND deduces 100% when
-    // only one slot can hold T_max.
-    if (bestGameplayTier && !bestTierAlreadyRevealed) {
-      const selectablePosts = slotPosteriors.filter((sp) => sp.status === "selectable");
-      const slotMaxMass = selectablePosts.map((sp) =>
-        sp.probs.reduce(
-          (s, e) => (e.item.gameplayTier === bestGameplayTier ? s + e.prob : s),
-          0,
-        ),
-      );
-      let prodNotMax = 1;
-      for (const g of slotMaxMass) {
-        prodNotMax *= Math.max(0, 1 - Math.min(1, g));
-      }
-      const probAtLeastOneMax = 1 - prodNotMax;
-      if (probAtLeastOneMax > 1e-12) {
-        selectablePosts.forEach((sp, idx) => {
-          const g = slotMaxMass[idx];
-          if (g <= 0) return;
-          const targetG = Math.min(1, g / probAtLeastOneMax);
-          const lowerMass = Math.max(0, 1 - g);
-          const targetLower = Math.max(0, 1 - targetG);
-          sp.probs = sp.probs.map((e) => {
-            if (e.item.gameplayTier === bestGameplayTier) {
-              return { item: e.item, prob: (e.prob / g) * targetG };
-            }
-            return {
-              item: e.item,
-              prob: lowerMass > 0 ? (e.prob / lowerMass) * targetLower : 0,
-            };
-          });
-        });
-      }
     }
   }
 
-  // Helper to build team odds, ruled-out teams, and top players from a list of slot probability maps
-  const summarizeDistributions = (
-    slotDists: Array<Array<{ item: IndexedPoolPlayer; prob: number }>>,
-    activeDivs: Set<NbaDivision>,
-    slotIndices: Array<number | null>,
-    allSelectableHaveDivision: boolean,
-    slotHasCountryClue: boolean,
-  ): {
-    topTeams: LiveCraftTeamOdds[];
-    ruledOutTeams: LiveCraftRuledOutTeam[];
-    topBestPlayers: LiveCraftPlayerOdds[];
-    mostLikelyPlayers: LiveCraftPlayerOdds[];
-    goatPct: number;
-    starPlusPct: number;
-    keyPlusPct: number;
-    expectedL10: number | null;
-    expectedValueCents: number | null;
-  } => {
-    const populatedSlotCount = slotDists.filter((d) => d.length > 0).length;
-    if (slotDists.length === 0 || populatedSlotCount === 0) {
-      return {
-        topTeams: [],
-        ruledOutTeams: NBA_CANONICAL_TEAMS.map((t) => ({
-          teamSlug: t.slug,
-          teamName: t.name,
-          abbr: t.abbr,
-          division: t.division,
-          reason: teamsInPoolSet.has(t.slug) ? "No selectable cards" : "Not in craft pool",
-        })),
-        topBestPlayers: [],
-        mostLikelyPlayers: [],
-        goatPct: 0,
-        starPlusPct: 0,
-        keyPlusPct: 0,
-        expectedL10: null,
-        expectedValueCents: null,
-      };
-    }
-    const nSlots = populatedSlotCount;
-
-    const teamAgg = new Map<
-      string,
-      {
-        probSum: number;
-        notHitProduct: number;
-        starPlusSum: number;
-        players: Map<string, { name: string; rank: number; l10: number; prob: number }>;
-      }
-    >();
-    const playerAgg = new Map<
-      string,
-      {
-        item: IndexedPoolPlayer;
-        probSum: number;
-        bestSlotIndex: number | null;
-        bestSlotProb: number;
-      }
-    >();
-
-    let goatSum = 0;
-    let starPlusSum = 0;
-    let keyPlusSum = 0;
-    let l10WeightedSum = 0;
-    let l10ProbSum = 0;
-    const avgEntries: Array<{ item: IndexedPoolPlayer; prob: number }> = [];
-
-    slotDists.forEach((dist, sIdx) => {
-      const slotTeamProb = new Map<string, number>();
-      const actualSlotIndex = slotIndices[sIdx] ?? null;
-
-      for (const e of dist) {
-        if (e.prob <= 0) continue;
-        const { item, prob } = e;
-        if (item.gameplayTier === "GOAT") goatSum += prob;
-        if (isStarPlusTier(item.gameplayTier)) starPlusSum += prob;
-        if (isKeyPlusTier(item.gameplayTier)) keyPlusSum += prob;
-        if (item.player.averageL10 !== null) {
-          l10WeightedSum += item.player.averageL10 * prob;
-          l10ProbSum += prob;
-        }
-
-        const pRec = playerAgg.get(item.player.playerSlug);
-        if (pRec) {
-          pRec.probSum += prob;
-          if (prob > pRec.bestSlotProb) {
-            pRec.bestSlotProb = prob;
-            pRec.bestSlotIndex = actualSlotIndex;
-          }
-        } else {
-          playerAgg.set(item.player.playerSlug, {
-            item,
-            probSum: prob,
-            bestSlotIndex: actualSlotIndex,
-            bestSlotProb: prob,
-          });
-        }
-
-        if (item.teamSlug) {
-          slotTeamProb.set(item.teamSlug, (slotTeamProb.get(item.teamSlug) ?? 0) + prob);
-          let tRec = teamAgg.get(item.teamSlug);
-          if (!tRec) {
-            tRec = {
-              probSum: 0,
-              notHitProduct: 1,
-              starPlusSum: 0,
-              players: new Map(),
-            };
-            teamAgg.set(item.teamSlug, tRec);
-          }
-          tRec.probSum += prob;
-          if (isStarPlusTier(item.gameplayTier)) tRec.starPlusSum += prob;
-          const prevP = tRec.players.get(item.player.playerSlug);
-          tRec.players.set(item.player.playerSlug, {
-            name: item.player.playerName,
-            rank: NBA_GAMEPLAY_TIER_META[item.gameplayTier].rank,
-            l10: item.player.averageL10 ?? -1,
-            prob: (prevP?.prob ?? 0) + prob,
-          });
-        }
-      }
-
-      for (const [slug, tRec] of teamAgg.entries()) {
-        const pTeam = Math.min(1, slotTeamProb.get(slug) ?? 0);
-        tRec.notHitProduct *= 1 - pTeam;
-      }
-    });
-
-    for (const rec of playerAgg.values()) {
-      avgEntries.push({ item: rec.item, prob: rec.probSum / nSlots });
-    }
-
-    const topTeams: LiveCraftTeamOdds[] = [];
-    for (const [slug, rec] of teamAgg.entries()) {
-      const avgProb = rec.probSum / nSlots;
-      if (avgProb <= 0) continue;
-      const canon = CANONICAL_TEAM_BY_SLUG.get(slug);
-      const topPlayers = Array.from(rec.players.values())
-        .sort((a, b) => a.rank - b.rank || b.l10 - a.l10 || b.prob - a.prob)
-        .slice(0, 2)
-        .map((p) => p.name);
-      topTeams.push({
-        teamSlug: slug,
-        teamName: canon?.name ?? slug,
-        abbr: canon?.abbr ?? NBA_TEAM_META[slug]?.abbr ?? slug.slice(0, 3).toUpperCase(),
-        color: canon?.color ?? NBA_TEAM_META[slug]?.color ?? "#64748b",
-        division: canon?.division ?? NBA_TEAM_DIVISION[slug] ?? null,
-        probabilityPct: round1(avgProb * 100),
-        anyCardChancePct: round1((1 - rec.notHitProduct) * 100),
-        starPlusPct: round2((rec.starPlusSum / nSlots) * 100),
-        eligiblePlayerCount: rec.players.size,
-        topPlayers,
-      });
-    }
-    topTeams.sort(
-      (a, b) =>
-        b.probabilityPct - a.probabilityPct ||
-        b.starPlusPct - a.starPlusPct ||
-        a.teamName.localeCompare(b.teamName),
-    );
-
-    const ruledOutTeams: LiveCraftRuledOutTeam[] = [];
-    for (const t of NBA_CANONICAL_TEAMS) {
-      if (!teamAgg.has(t.slug)) {
-        ruledOutTeams.push({
-          teamSlug: t.slug,
-          teamName: t.name,
-          abbr: t.abbr,
-          division: t.division,
-          reason: buildRuledOutReason({
-            teamDivision: t.division,
-            activeDivisions: activeDivs,
-            allSelectableHaveDivision,
-            hasPositionClue,
-            hasCountryClue: slotHasCountryClue,
-            bestGameplayTier,
-            drawType,
-            fiftyFiftyActive,
-            inPoolAtAll: teamsInPoolSet.has(t.slug),
-          }),
-        });
-      }
-    }
-
-    const allPlayers: LiveCraftPlayerOdds[] = Array.from(playerAgg.values()).map((rec) => {
-      const { item } = rec;
-      return {
-        playerSlug: item.player.playerSlug,
-        playerName: item.player.playerName,
-        teamSlug: item.teamSlug,
-        teamName: item.player.teamName,
-        teamAbbr: item.teamAbbr,
-        division: item.division,
-        positions: item.player.positions,
-        gameplayTier: item.gameplayTier,
-        starCost: item.starCost,
-        averageL10: item.player.averageL10,
-        floorCents: item.player.floorCents,
-        marketUrl: item.player.marketUrl,
-        probabilityPct: round2((rec.probSum / nSlots) * 100),
-        bestSlotIndex: rec.bestSlotIndex,
-        bestSlotProbabilityPct: round2(rec.bestSlotProb * 100),
-        advancesCollection: item.advancesCollection,
-        questLabels: item.questLabels,
-      };
-    });
-
-    const topBestPlayers = [...allPlayers]
-      .sort((a, b) => {
-        const ra = NBA_GAMEPLAY_TIER_META[a.gameplayTier].rank;
-        const rb = NBA_GAMEPLAY_TIER_META[b.gameplayTier].rank;
-        if (ra !== rb) return ra - rb;
-        const fa = a.floorCents ?? -1;
-        const fb = b.floorCents ?? -1;
-        if (fa !== fb) return fb - fa;
-        const la = a.averageL10 ?? -1;
-        const lb = b.averageL10 ?? -1;
-        if (la !== lb) return lb - la;
-        return b.probabilityPct - a.probabilityPct;
-      })
-      .slice(0, 12);
-
-    const mostLikelyPlayers = [...allPlayers]
-      .sort((a, b) => b.probabilityPct - a.probabilityPct || (b.averageL10 ?? -1) - (a.averageL10 ?? -1))
-      .slice(0, 10);
-
-    return {
-      topTeams,
-      ruledOutTeams,
-      topBestPlayers,
-      mostLikelyPlayers,
-      goatPct: round2((goatSum / nSlots) * 100),
-      starPlusPct: round2((starPlusSum / nSlots) * 100),
-      keyPlusPct: round1((keyPlusSum / nSlots) * 100),
-      expectedL10: l10ProbSum > 0 ? round1(l10WeightedSum / l10ProbSum) : null,
-      expectedValueCents: computeWeightedEvCents(avgEntries),
-    };
-  };
-
-  // Build per-slot analyses
+  const chanceOf = (probs: SlotPosterior["probs"], match: (tier: NbaGameplayTier) => boolean): number =>
+    probs.reduce((s, e) => (match(e.item.gameplayTier) ? s + e.prob : s), 0);
   const slotAnalyses: LiveCraftSlotAnalysis[] = slotPosteriors.map((sp) => {
-    const slotDivs = sp.card.division ? new Set<NbaDivision>([sp.card.division]) : new Set<NbaDivision>();
-    const summary =
-      sp.status === "selectable"
-        ? summarizeDistributions(
-            [sp.probs],
-            slotDivs,
-            [sp.card.index],
-            sp.card.division !== null,
-            sp.card.countryCode !== null,
-          )
-        : null;
+    const shownSlug = sp.card.revealedCard?.playerSlug ?? "";
     return {
       index: sp.card.index,
       cardId: sp.card.id,
       status: sp.status,
-      division: sp.card.division,
-      divisionLabel:
-        sp.card.divisionLabel ??
-        (sp.card.division ? NBA_DIVISION_LABELS[sp.card.division] : null),
-      position: sp.card.position,
-      countryCode: sp.card.countryCode,
-      gameplayTier: sp.card.gameplayTier,
+      gameplayTier: sp.card.gameplayTier ?? indexedBySlug.get(shownSlug)?.gameplayTier ?? null,
       revealedCard: sp.card.revealedCard,
+      floorCents: indexedBySlug.get(shownSlug)?.player.floorCents ?? null,
+      needed: collectionNeedSlugs.has(shownSlug),
       eligibleCount: sp.probs.length,
-      goatPct: summary?.goatPct ?? 0,
-      starPlusPct: summary?.starPlusPct ?? 0,
-      keyPlusPct: summary?.keyPlusPct ?? 0,
-      expectedL10: summary?.expectedL10 ?? null,
-      expectedValueCents: summary?.expectedValueCents ?? null,
+      goatPct: round2(chanceOf(sp.probs, (t) => t === "GOAT") * 100),
+      starPlusPct: round2(chanceOf(sp.probs, isStarPlusTier) * 100),
+      bestCardPct: bestIsHidden && sp.status === "selectable" ? round2(chanceOf(sp.probs, (t) => t === bestGameplayTier) * 100) : null,
       isBestSlot: false,
-      ruledOutTeamCount: summary?.ruledOutTeams.length ?? 0,
-      topTeams: summary?.topTeams.slice(0, 8) ?? [],
-      topPlayers: summary?.topBestPlayers.slice(0, 6) ?? [],
-      ruledOutTeams: summary?.ruledOutTeams ?? [],
     };
   });
 
-  // Determine whether clues differentiate selectable slots & pick Best Slot
-  const selectableAnalyses = slotAnalyses.filter((s) => s.status === "selectable");
-  const slotsPriced = selectableAnalyses.length > 0 && selectableAnalyses.every((s) => s.expectedValueCents !== null);
-  const slotScore = (s: LiveCraftSlotAnalysis): number => {
-    // In money when prices are known, else by stars. Never both: one slot without a price would win or lose by unit.
-    if (slotsPriced) return s.expectedValueCents ?? 0;
-    return s.goatPct * 100 + s.starPlusPct * 25 + s.keyPlusPct * 2 + (s.expectedL10 ?? 0);
-  };
-
+  // The best card to pick; after a shuffle the clues are gone and every card is equal.
   let slotsDifferentiated = false;
   let bestSlotIndex: number | null = null;
-  if (selectableAnalyses.length >= 2) {
-    const scores = selectableAnalyses.map((s) => ({ idx: s.index, score: slotScore(s) }));
-    scores.sort((a, b) => b.score - a.score);
-    if (scores[0].score - scores[scores.length - 1].score > 0.05) {
-      slotsDifferentiated = true;
-      bestSlotIndex = scores[0].idx;
+  if (mode === "active_draw" && !reshuffled && indexed.length > 0 && selectablePosts.length > 0) {
+    const scores = selectablePosts
+      .map((sp) => ({ index: sp.card.index, score: sp.probs.reduce((s, e) => s + e.prob * worthOf(e.item), 0) }))
+      .sort((a, b) => b.score - a.score);
+    slotsDifferentiated = scores[0].score - scores[scores.length - 1].score > scores[0].score * 0.005;
+    if (slotsDifferentiated || scores.length === 1) {
+      bestSlotIndex = scores[0].index;
       const target = slotAnalyses.find((s) => s.index === bestSlotIndex);
       if (target) target.isBestSlot = true;
     }
-  } else if (selectableAnalyses.length === 1) {
-    bestSlotIndex = selectableAnalyses[0].index;
-    selectableAnalyses[0].isBestSlot = true;
   }
 
-  // Board-level summary
-  let boardSummary: ReturnType<typeof summarizeDistributions>;
-  if (mode === "pre_craft") {
-    const fullDist = indexed
-      .map((item) => ({ item, prob: basePlayerPrior(item, tierProbs) }))
-      .filter((e) => e.prob > 0);
-    const norm = fullDist.reduce((s, e) => s + e.prob, 0);
-    const normalized =
-      norm > 0 ? fullDist.map((e) => ({ item: e.item, prob: e.prob / norm })) : [];
-    boardSummary = summarizeDistributions(
-      [normalized],
-      new Set<NbaDivision>(),
-      [null],
-      false,
-      false,
-    );
-  } else {
-    const selectablePosts = slotPosteriors.filter((sp) => sp.status === "selectable");
-    const selectableDists = selectablePosts.map((sp) => sp.probs);
-    const selectableIdxs = selectablePosts.map((sp) => sp.card.index);
-    const activeDivs = new Set<NbaDivision>();
-    let allSelectableHaveDivision = selectablePosts.length > 0;
-    for (const sp of selectablePosts) {
-      if (sp.card.division) {
-        activeDivs.add(sp.card.division);
-      } else {
-        allSelectableHaveDivision = false;
-      }
-    }
-    boardSummary = summarizeDistributions(
-      selectableDists,
-      activeDivs,
-      selectableIdxs,
-      allSelectableHaveDivision,
-      hasCountryClue,
-    );
-  }
+  const filledPosts = selectablePosts.filter((sp) => sp.probs.length > 0);
+  const boardPct = (match: (tier: NbaGameplayTier) => boolean): number =>
+    mode === "pre_craft"
+      ? round2(NBA_GAMEPLAY_TIERS.reduce((s, t) => (match(t) && tierTotalSupply[t] > 0 ? s + tierProbs[t] : s), 0) * 100)
+      : filledPosts.length > 0
+        ? round2((filledPosts.reduce((s, sp) => s + chanceOf(sp.probs, match), 0) / filledPosts.length) * 100)
+        : 0;
 
-  // Live Next Clue Recommendations (real Sorare NBA Crafting clues!)
+  // Clues: cost, balance and what each one adds.
   const clueBalances = buildClueBalanceLookup(snapshot?.clueBalances ?? [], rarity);
-  const revealCosts = pull?.revealCosts ?? {};
-  const isSpecial = drawCfg.isSpecial;
-
+  const costList = pull && Object.keys(pull.revealCosts).length > 0 ? pull.revealCosts : options.rules?.revealCosts[drawType];
   const getClueCost = (clueType: LiveCraftClueType): { clueCost: number; essenceCost: number } => {
     const cfg = LIVE_CRAFT_CLUE_CONFIGS[clueType];
-    const live = revealCosts[clueType] ?? options.rules?.revealCosts[drawType]?.[clueType];
+    const live = pull?.revealCosts[clueType] ?? options.rules?.revealCosts[drawType]?.[clueType];
     return {
       clueCost: live?.clueCost ?? cfg.clueCost,
-      essenceCost:
-        live?.essenceCost ?? (isSpecial ? cfg.specialEssenceCost : cfg.standardEssenceCost),
+      essenceCost: live?.essenceCost ?? (drawCfg.isSpecial ? cfg.specialEssenceCost : cfg.standardEssenceCost),
     };
   };
-
-  // What each clue adds to the card you end up with, measured on boards that fit everything known so far.
   const clueUsed: Record<LiveCraftClueType, boolean> = {
-    DIVISION: hasDivisionClue,
-    POSITION: hasPositionClue,
+    DIVISION: cards.some((c) => c.division !== null),
+    POSITION: cards.some((c) => c.position !== null),
     FIFTY_FIFTY: fiftyFiftyActive,
     BEST_STAR_RANK: bestGameplayTier !== null,
     RESHUFFLE: reshuffled,
   };
-  const clueOrder: LiveCraftClueType[] = ["FIFTY_FIFTY", "DIVISION", "POSITION", "BEST_STAR_RANK", "RESHUFFLE"];
-  const freeClues = new Set(
-    clueOrder.filter((t) => {
-      const amount = clueBalances.get(t)?.amount;
-      return !clueUsed[t] && !reshuffled && amount !== undefined && amount >= getClueCost(t).clueCost;
-    }),
-  );
-  const cluesOpen = mode !== "post_pick" && !reshuffled && indexed.length > 0;
-  const preCraftDist = cluesOpen && mode === "pre_craft"
-    ? indexed.map((item) => ({ item, prob: basePlayerPrior(item, tierProbs) })).filter((e) => e.prob > 0)
-    : [];
-  const clueSlots = !cluesOpen
-    ? []
-    : mode === "pre_craft"
-      ? Array.from({ length: 10 }, () => ({ position: null as NbaPosition | null, probs: preCraftDist }))
-      : slotPosteriors
-          .filter((sp) => sp.status === "selectable")
-          .map((sp) => ({ position: sp.card.position, probs: sp.probs }));
-  const cluesPriced =
-    clueSlots.length > 0 && craftValue !== null && clueSlots.every((sl) => computeWeightedEvCents(sl.probs) !== null);
-  const simulation = simulateClues(
-    clueSlots.map((sl) =>
-      sl.probs.map(
-        ({ item, prob }): ClueCandidate => ({
-          prob,
-          value: cluesPriced ? Math.max(priceOf(item.player) ?? 0, refundCents) : MODEL.craft.worthPerStar ** item.starCost,
-          tierRank: NBA_GAMEPLAY_TIER_META[item.gameplayTier].rank,
-          isFourStarPlus: isStarPlusTier(item.gameplayTier),
-          division: item.division,
-          positions: sl.position ? [sl.position] : item.player.positions,
-        }),
-      ),
-    ),
-    freeClues,
-  );
-  const pctText = (share: number): string => `${(share * 100).toFixed(1)}%`;
-  const clueGain = (t: LiveCraftClueType): number => {
-    const after = simulation?.after[t];
-    return simulation && after ? after.value - simulation.now.value : 0;
-  };
-  const gainShare = (t: LiveCraftClueType): number =>
-    simulation && simulation.now.value > 0 ? clueGain(t) / simulation.now.value : 0;
-  const fourStarText = (t: LiveCraftClueType): string => {
-    const after = simulation?.after[t];
-    return simulation && after ? `4★+ chance ${pctText(simulation.now.fourStarPlus)} to ${pctText(after.fourStarPlus)}` : "";
-  };
-  const gainText = (t: LiveCraftClueType): string =>
-    `${Math.round(gainShare(t) * 100)}% better card value on average, ${fourStarText(t)}.`;
-  const cluePlan: LiveCraftAnalysis["cluePlan"] =
-    simulation && freeClues.size > 0
-      ? {
-          clues: clueOrder.filter((t) => freeClues.has(t) && t !== "BEST_STAR_RANK").map((t) => LIVE_CRAFT_CLUE_CONFIGS[t].shortLabel),
-          fourStarPlusNowPct: round1(simulation.now.fourStarPlus * 100),
-          fourStarPlusPlanPct: round1(simulation.plan.fourStarPlus * 100),
-          valueGainPct: simulation.now.value > 0 ? Math.round((simulation.plan.value / simulation.now.value - 1) * 100) : 0,
-        }
-      : null;
+  const isFree = (t: LiveCraftClueType): boolean => (clueBalances.get(t)?.amount ?? -1) >= getClueCost(t).clueCost;
 
-  const matchingPromoEvent =
-    getCraftEventsForRarity(snapshot, rarity, options.nowMs ?? Date.now()).matchingEvents[0] ??
+  // The shuffle belongs to an event. A missing event can also mean that the page did not show it, so it is
+  // only taken away when a shuffle event is known to be over, or when Sorare's own cost list has no shuffle.
+  const events = snapshot?.promoEvents?.length ? snapshot.promoEvents : snapshot?.promoEvent ? [snapshot.promoEvent] : [];
+  const shuffleEvents = events.filter((ev) => /shuffle|snowglobe|wntr/i.test(`${ev.slug} ${ev.name ?? ""} ${ev.title ?? ""}`));
+  const shuffleIsOver =
+    pull?.canReshuffle !== true &&
+    ((shuffleEvents.length > 0 && shuffleEvents.every((ev) => formatCraftEventCountdown(ev, nowMs).status === "ended")) ||
+      (costList !== undefined && Object.keys(costList).length > 0 && !costList.RESHUFFLE));
+
+  const essence =
+    snapshot?.chestsByRarity?.[rarity]?.balance ??
+    (snapshot && snapshot.rarity === rarity ? snapshot.essenceBalance : null) ??
+    options.essenceBalance ??
     null;
-  const reshuffleDisplayLabel = matchingPromoEvent
-    ? (() => {
-        const raw = (matchingPromoEvent.name || matchingPromoEvent.title || "").trim();
-        if (!raw) return LIVE_CRAFT_CLUE_CONFIGS.RESHUFFLE.label;
-        return /shuffle/i.test(raw) ? raw : `${raw} Reshuffle`;
-      })()
-    : LIVE_CRAFT_CLUE_CONFIGS.RESHUFFLE.label;
 
-  const clueAdvice: LiveCraftClueAdvice[] = clueOrder.map((clueType) => {
-    const cfg = LIVE_CRAFT_CLUE_CONFIGS[clueType];
-    const displayLabel = clueType === "RESHUFFLE" ? reshuffleDisplayLabel : cfg.label;
+  const toCandidates = (probs: SlotPosterior["probs"], shownPosition: NbaPosition | null = null): ClueCandidate[] =>
+    probs.map(({ item, prob }) => ({
+      prob,
+      value: worthOf(item),
+      tierRank: NBA_GAMEPLAY_TIER_META[item.gameplayTier].rank,
+      division: item.division,
+      positions: shownPosition ? [shownPosition] : item.player.positions,
+    }));
+  const drawPools = new Map<LiveCraftDrawType, ClueCandidate[]>();
+  const freshPool = (draw: LiveCraftDrawType): ClueCandidate[] => {
+    let slot = drawPools.get(draw);
+    if (!slot) {
+      const shares = playerPullShares(poolPlayers, draw, table);
+      slot = toCandidates(indexed.map((item) => ({ item, prob: shares.get(item.player.playerSlug) ?? 0 })).filter((e) => e.prob > 0));
+      drawPools.set(draw, slot);
+    }
+    return slot;
+  };
+  const freshKey = JSON.stringify([
+    table ?? null,
+    drawMix,
+    refundCents,
+    indexed.map((it) => [it.player.playerSlug, it.supply, it.gameplayTier, it.player.floorCents, it.division]),
+  ]);
+
+  const cluesOpen = mode !== "post_pick" && !reshuffled && indexed.length > 0;
+  const usedPick = PICK_CLUES.filter((c) => clueUsed[c]);
+  const openPick = cluesOpen ? PICK_CLUES.filter((c) => !clueUsed[c] && (c !== "FIFTY_FIFTY" || selectableSlotCount > 5)) : [];
+  const freePick = openPick.filter(isFree);
+  const scoutFree = cluesOpen && !clueUsed.BEST_STAR_RANK && isFree("BEST_STAR_RANK");
+  // Special Star always holds a 4 star card: knowing the best star changes nothing there.
+  const scoutFirst = scoutFree && freePick.length > 0 && drawType !== "special_star";
+
+  // This board with every mix of clues that are still open.
+  const currentSlot = mode === "pre_craft" && cluesOpen ? freshPool("standard") : null;
+  const board: ClueBoard | null = !cluesOpen
+    ? null
+    : {
+        slots: currentSlot
+          ? Array.from({ length: 10 }, () => currentSlot)
+          : selectablePosts.map((sp) => toCandidates(sp.prior, sp.card.position)),
+        bestRank: bestIsHidden && bestGameplayTier ? NBA_GAMEPLAY_TIER_META[bestGameplayTier].rank : null,
+        sureFourStar: drawType === "special_star" && mode === "active_draw",
+      };
+  const simulate = (): ClueSimulation | null => (board ? simulateClues(board, ALL_CLUE_SETS, bestIsHidden) : null);
+  const simulation = currentSlot ? memoFresh(`now:${freshKey}`, simulate) : simulate();
+  const outcomeWith = (clues: Iterable<LiveCraftClueType>): ClueOutcome | null => simulation?.outcomes[maskOf(clues)] ?? null;
+  const without = (from: readonly PickClue[], group: readonly PickClue[]): PickClue[] => from.filter((c) => !group.includes(c));
+
+  /** What a group of clues adds on this board, on top of the other clues you can use. */
+  const gainHere = (group: readonly PickClue[], available: readonly PickClue[]): number => {
+    const full = outcomeWith(available);
+    const rest = outcomeWith(without(available, group));
+    return full && rest ? full.value - rest.value : 0;
+  };
+  /** The gain that saving them for another craft would bring. */
+  const gainLater = (group: readonly PickClue[]): number => {
+    // A Standard draw stands for the next craft: 4 of 5 are, and the rare better draws would make every board look bad.
+    const slot = freshPool("standard");
+    const fresh = memoFresh(`later:${bestIsHidden}:${freshKey}`, () =>
+      simulateClues({ slots: Array.from({ length: 10 }, () => slot), bestRank: null }, ALL_CLUE_SETS, bestIsHidden),
+    );
+    const everything = [...usedPick, ...freePick];
+    const full = maskOf(everything);
+    const rest = maskOf(without(everything, group));
+    const gains = (fresh?.byBest ?? []).map((c) => ({ share: c.share, gain: c.outcomes[full].value - c.outcomes[rest].value }));
+    const average = gains.reduce((s, g) => s + g.share * g.gain, 0);
+    const cost = getClueCost("FIFTY_FIFTY").clueCost;
+    const isFifty = group.includes("FIFTY_FIFTY");
+    const lastFifty = isFifty && (clueBalances.get("FIFTY_FIFTY")?.amount ?? 0) < 2 * cost;
+    // With one 50/50 left you can wait for a board where it helps more, once you know how good this one is.
+    return lastFifty && bestIsHidden
+      ? gains.reduce((s, g) => s + g.share * Math.max(g.gain, average), 0)
+      : average * MODEL.craft.useClueShare[isFifty ? "fiftyFifty" : "divisionPosition"];
+  };
+  const isFull = (t: LiveCraftClueType): boolean => {
+    const bal = clueBalances.get(t);
+    return Boolean(bal?.cap && bal.amount >= bal.cap);
+  };
+  const nowValue = outcomeWith([])?.value ?? 0;
+  const useNow = new Set<PickClue>();
+  if (simulation) {
+    // Division and Position work as a pair: alone each one looks small.
+    for (const group of [freePick.filter((c) => c === "FIFTY_FIFTY"), freePick.filter((c) => c !== "FIFTY_FIFTY")]) {
+      if (group.length === 0) continue;
+      const gain = gainHere(group, freePick);
+      if (gain < nowValue * MODEL.craft.minClueGain) continue;
+      const worthIt = gain >= gainLater(group);
+      for (const c of group) if (worthIt || isFull(c)) useNow.add(c);
+    }
+  }
+  /** Paying Essence only makes sense when real prices say that the clue brings in more than it costs. */
+  const paidGain = (c: PickClue): { gain: number; cost: number } | null => {
+    const { essenceCost } = getClueCost(c);
+    const cost = essenceToCents(essenceCost);
+    if (cost === null || essence === null || essence < essenceCost || mode !== "active_draw") return null;
+    const gain = gainHere([c], [...useNow, c]);
+    return gain > cost ? { gain, cost } : null;
+  };
+
+  const effectText = (clues: readonly LiveCraftClueType[]): string => {
+    const now = outcomeWith([]);
+    const after = outcomeWith(clues);
+    if (!now || !after) return "";
+    const known = bestIsHidden && bestGameplayTier ? bestGameplayTier : null;
+    const [from, to] = known ? [now.best, after.best] : [now.fourStarPlus, after.fourStarPlus];
+    const names = clues.map((c) => LIVE_CRAFT_CLUE_CONFIGS[c].label).join(" + ");
+    return `${known ? `Chance to get the ${starText(NBA_GAMEPLAY_TIER_META[known].stars)} card` : "4★ or better"}: ${pct(from)} now, ${pct(to)} with ${names}`;
+  };
+
+  const clueAdvice: LiveCraftClueAdvice[] = CLUE_ORDER.filter((t) => t !== "RESHUFFLE" || !shuffleIsOver).map((clueType) => {
     const { clueCost, essenceCost } = getClueCost(clueType);
-    const bal = clueBalances.get(clueType)?.amount ?? null;
-    const canUseFreeClues = bal !== null && bal >= clueCost;
-
-    const used =
-      (clueType === "DIVISION" && hasDivisionClue) ||
-      (clueType === "POSITION" && hasPositionClue) ||
-      (clueType === "FIFTY_FIFTY" && fiftyFiftyActive) ||
-      (clueType === "BEST_STAR_RANK" && bestGameplayTier !== null) ||
-      (clueType === "RESHUFFLE" && reshuffled);
-
-    let disabledReason: string | null = null;
-    if (used) {
-      disabledReason = "Already active";
-    } else if (reshuffled && clueType !== "RESHUFFLE") {
-      disabledReason = "Disabled after Reshuffle";
-    } else if (mode === "post_pick" && clueType !== "RESHUFFLE") {
-      disabledReason = "Card already picked";
-    }
-
-    let impactLabel = cfg.description;
-    let verdict: LiveCraftClueAdvice["verdict"] = "WAIT";
-    let reason = "";
-    const gain = clueGain(clueType);
-    const helps = gainShare(clueType) >= MODEL.craft.minClueGain;
-    const essenceCents =
-      cluesPriced && baselineEssenceValuePer1000Cents !== null ? (baselineEssenceValuePer1000Cents * essenceCost) / 1000 : null;
-
-    if (used) {
-      reason =
-        clueType === "BEST_STAR_RANK" && bestGameplayTier
-          ? `Best card on this board: ${NBA_GAMEPLAY_TIER_META[bestGameplayTier].label}.`
-          : clueType === "FIFTY_FIFTY"
-            ? "Active: only the best 5 cards are left."
-            : clueType === "DIVISION"
-              ? `Shown on the cards (${boardSummary.ruledOutTeams.length} teams ruled out).`
-              : clueType === "POSITION"
-                ? "Shown on the cards."
-                : "Already used on this draw.";
-    } else if (disabledReason) {
-      reason = mode === "post_pick" ? "Your card is already picked." : "Not possible anymore on this draw.";
-    } else if (clueType === "RESHUFFLE") {
-      verdict = mode === "post_pick" ? (canUseFreeClues ? "FREE_ONLY" : "CAUTION") : "CAUTION";
-      impactLabel = "2nd pick after all cards are shown";
-      reason =
-        mode === "post_pick"
-          ? "See the shuffle advice for the cards you missed."
-          : `Keep it until after your pick: it blocks the other clues. Using it only on a bad pick gives ${gainText(clueType)}`;
-    } else if (!simulation) {
-      reason = "Load the crafting pool to see what this clue adds.";
-    } else if (clueType === "BEST_STAR_RANK") {
-      impactLabel = "Shows the best star tier on the board";
-      const weak = Math.round(simulation.weakBoardShare * 100);
-      const savesFifty = freeClues.has("FIFTY_FIFTY") && simulation.weakBoardShare >= MODEL.craft.scoutWeakBoards;
-      verdict = canUseFreeClues && savesFifty ? "RECOMMENDED" : canUseFreeClues ? "FREE_ONLY" : "WAIT";
-      reason = `It does not tell which card to pick. On ${weak}% of boards like this the best card has 2.5★ or less, and then you can save your 50/50.`;
-    } else if (clueType === "FIFTY_FIFTY" && bestGameplayTier && NBA_GAMEPLAY_TIER_META[bestGameplayTier].rank >= NBA_GAMEPLAY_TIER_META.ROSTER_PLUS.rank) {
-      verdict = "CAUTION";
-      reason = `The best card here is only ${NBA_GAMEPLAY_TIER_META[bestGameplayTier].shortLabel}. Save the 50/50 for a better board.`;
-    } else if (!simulation.after[clueType]) {
-      reason = "Nothing left to narrow down.";
-    } else {
-      impactLabel = fourStarText(clueType);
-      if (canUseFreeClues) {
-        verdict = helps ? "RECOMMENDED" : "WAIT";
-        reason = helps ? gainText(clueType) : `Adds almost nothing on this board. ${fourStarText(clueType)}.`;
-      } else if (essenceCents !== null && gain > essenceCents) {
-        verdict = "RECOMMENDED";
-        reason = `Worth its ${essenceCost} Essence here: ${gainText(clueType)}`;
-      } else {
-        verdict = helps ? "FREE_ONLY" : "WAIT";
-        reason = `${gainText(clueType)} ${essenceCents !== null ? `Not worth ${essenceCost} Essence.` : `Costs ${essenceCost} Essence without clues.`}`;
-      }
-    }
-
-    return {
+    const bal = clueBalances.get(clueType);
+    const canUseFreeClues = isFree(clueType);
+    const base = {
       clueType,
-      label: displayLabel,
-      used,
-      disabledReason,
+      label: LIVE_CRAFT_CLUE_CONFIGS[clueType].label,
+      used: clueUsed[clueType],
       clueCost,
-      clueBalance: bal,
+      clueBalance: bal?.amount ?? null,
+      clueCap: bal?.cap ?? null,
       canUseFreeClues,
       essenceCost,
-      impactLabel,
-      verdict,
-      reason,
     };
+    const say = (verdict: LiveCraftClueAdvice["verdict"], verdictLabel: string, reason: string): LiveCraftClueAdvice => ({
+      ...base,
+      verdict,
+      verdictLabel,
+      reason,
+    });
+    if (base.used) return say("WAIT", "Used", "Already used on this draw.");
+    if (clueType === "RESHUFFLE") {
+      return mode === "post_pick"
+        ? say(canUseFreeClues ? "FREE_ONLY" : "CAUTION", canUseFreeClues ? "Ready" : "Do not pay for it", "Gives you a second pick from the same cards.")
+        : say("CAUTION", canUseFreeClues ? "Keep for after your pick" : "Only with free clues", "Gives you a second pick from the same cards. It ends the other clues, so use it last.");
+    }
+    if (reshuffled) return say("WAIT", "Too late", "The shuffle ended the other clues.");
+    if (mode === "post_pick") return say("WAIT", "Too late", "Your card is already picked.");
+    if (!simulation) return say("WAIT", "Not known yet", "Load the card pool to see what this clue adds.");
+    if (clueType === "BEST_STAR_RANK") {
+      const reason = "Shows the best star on the board, not the card. It tells you if your other clues are worth using.";
+      if (scoutFirst) return say("RECOMMENDED", "Use it first", reason);
+      return canUseFreeClues ? say("WAIT", "Not needed now", reason) : say("FREE_ONLY", "Only with free clues", reason);
+    }
+    if (!openPick.includes(clueType)) return say("WAIT", "Not needed now", "Only 5 cards are left.");
+    const effect = `${effectText([clueType])}.`;
+    if (canUseFreeClues) {
+      if (scoutFirst && !isFull(clueType)) return say("WAIT", "Depends on the board", effect);
+      return useNow.has(clueType)
+        ? say("RECOMMENDED", "Use it", effect)
+        : say("WAIT", "Save it", `${effect} It usually helps more on another board.`);
+    }
+    const paid = paidGain(clueType);
+    return paid
+      ? say("RECOMMENDED", "Worth the Essence", `${effect} It adds about ${money(paid.gain)}, its ${essenceCost} Essence is worth about ${money(paid.cost)}.`)
+      : say("FREE_ONLY", "Only with free clues", effect);
   });
-  // The best next step first: scouting before a 50/50, then the clue that adds the most.
-  const adviceRank = (a: LiveCraftClueAdvice): number =>
-    a.verdict !== "RECOMMENDED" ? 1000 : a.clueType === "BEST_STAR_RANK" ? -1 : 100 - gainShare(a.clueType);
-  clueAdvice.sort((a, b) => adviceRank(a) - adviceRank(b));
 
-  // Post-Pick Refund & Snowglobe Reshuffle Analysis
+  // After the pick: keep, return or shuffle.
   let postPick: LiveCraftPostPickSummary | null = null;
   if (mode === "post_pick") {
-    const pickedCard =
+    const picked =
       cards.find((c) => c.picked) ??
       cards.find((c) => c.revealedCard !== null && (!fiftyFiftyActive || c.fiftyFiftySelected === true)) ??
       cards.find((c) => c.revealedCard !== null);
-    if (pickedCard) {
-      const pickedRev = pickedCard.revealedCard;
-      const pickedSlug = pickedRev?.playerSlug ?? "";
-      const matchedPicked = pickedSlug ? indexedBySlug.get(pickedSlug) ?? null : null;
-      const pickedFloorCents = matchedPicked?.player.floorCents ?? null;
-      const pickedL10 = pickedRev?.averageScore ?? matchedPicked?.player.averageL10 ?? null;
-      const pickedStars =
-        matchedPicked?.starCost ??
-        (pickedCard.gameplayTier ? NBA_GAMEPLAY_TIER_META[pickedCard.gameplayTier].stars : null) ??
-        estimateStarsFromL10(pickedL10);
-      const pickedGameplayTier =
-        pickedCard.gameplayTier ??
-        matchedPicked?.gameplayTier ??
-        gameplayTierFromStars(pickedStars);
-      const pickedQuestLabels = matchedPicked?.questLabels ?? [];
-
-      // Collect missed cards on the eligible reshuffle board (respects 50/50 if active)
-      const boardCards = cards.filter((c) => !fiftyFiftyActive || c.fiftyFiftySelected === true);
-      const remainingBoardCards = boardCards.filter((c) => c.index !== pickedCard.index);
+    if (picked) {
+      const starsOf = (c: LiveCraftCard): number | null => {
+        const inPool = indexedBySlug.get(c.revealedCard?.playerSlug ?? "");
+        const l10 = c.revealedCard?.averageScore ?? null;
+        const tier = c.gameplayTier ?? inPool?.gameplayTier;
+        return tier ? NBA_GAMEPLAY_TIER_META[tier].stars : l10 !== null ? computeStarCost(l10) : null;
+      };
+      const priceOfCard = (c: LiveCraftCard): number | null =>
+        indexedBySlug.get(c.revealedCard?.playerSlug ?? "")?.player.floorCents ?? null;
+      const pickedSlug = picked.revealedCard?.playerSlug ?? "";
+      const pickedFloorCents = priceOfCard(picked);
       // Sorare: "Your card goes back into the globe, you may not get it back." So your pick is one of the cards.
-      const poolCount = remainingBoardCards.length > 0 ? boardCards.length : 0;
-      const perCardChancePct = poolCount > 0 ? round1(100 / poolCount) : 0;
+      const boardCards = cards.filter((c) => !fiftyFiftyActive || c.fiftyFiftySelected === true);
+      const prices = boardCards.map(priceOfCard).filter((p): p is number => p !== null);
+      const stars = boardCards.map(starsOf).filter((s): s is number => s !== null);
+      const average = (list: number[]): number => list.reduce((s, v) => s + v, 0) / list.length;
 
-      interface ResolvedBoardTarget {
-        playerName: string;
-        playerSlug: string;
-        teamAbbr: string | null;
-        starCost: number;
-        gameplayTier: NbaGameplayTier | null;
-        l10: number | null;
-        floorCents: number | null;
-        betterThanPicked: boolean;
-        worseThanPicked: boolean;
-      }
-
-      const resolvedRemaining: ResolvedBoardTarget[] = [];
-      const missedFloors: number[] = [];
-      let allBoardFloorsKnown = pickedFloorCents !== null;
-
-      for (const bc of remainingBoardCards) {
-        const rev = bc.revealedCard;
-        const slug = rev?.playerSlug ?? "";
-        const matched = slug ? indexedBySlug.get(slug) ?? null : null;
-        const mFloor = matched?.player.floorCents ?? null;
-        if (mFloor !== null) {
-          missedFloors.push(mFloor);
-        } else {
-          allBoardFloorsKnown = false;
-        }
-        const mL10 = rev?.averageScore ?? matched?.player.averageL10 ?? null;
-        const mStars =
-          matched?.starCost ??
-          (bc.gameplayTier ? NBA_GAMEPLAY_TIER_META[bc.gameplayTier].stars : null) ??
-          estimateStarsFromL10(mL10) ??
-          1;
-        const mTier = bc.gameplayTier ?? matched?.gameplayTier ?? gameplayTierFromStars(mStars);
-        const canonicalTeam = rev?.teamSlug ? canonicalizeNbaTeamSlug(rev.teamSlug) : null;
-        const mAbbr =
-          matched?.teamAbbr ??
-          (canonicalTeam ? NBA_TEAM_META[canonicalTeam]?.abbr ?? null : null);
-
-        let betterThanPicked = false;
-        let worseThanPicked = false;
-        if (mFloor !== null && pickedFloorCents !== null) {
-          betterThanPicked = mFloor > pickedFloorCents;
-          worseThanPicked = mFloor < pickedFloorCents;
-        } else if (pickedStars !== null) {
-          const starDiff = mStars - pickedStars;
-          if (starDiff >= 0.45) {
-            betterThanPicked = true;
-          } else if (starDiff <= -0.45) {
-            worseThanPicked = true;
-          } else if (mL10 !== null && pickedL10 !== null) {
-            if (mL10 > pickedL10 + 1) betterThanPicked = true;
-            else if (mL10 < pickedL10 - 1) worseThanPicked = true;
-          }
-        } else if (mL10 !== null && pickedL10 !== null) {
-          betterThanPicked = mL10 > pickedL10 + 1;
-          worseThanPicked = mL10 < pickedL10 - 1;
-        }
-
-        resolvedRemaining.push({
-          playerName: rev?.playerName ?? matched?.player.playerName ?? `Card #${bc.index + 1}`,
-          playerSlug: slug || `slot-${bc.index}`,
-          teamAbbr: mAbbr,
-          starCost: mStars,
-          gameplayTier: mTier,
-          l10: mL10,
-          floorCents: mFloor,
-          betterThanPicked,
-          worseThanPicked,
-        });
-      }
-
-      const sortedTargets = [...resolvedRemaining].sort((a, b) => {
-        if (a.floorCents !== null && b.floorCents !== null && a.floorCents !== b.floorCents) {
-          return b.floorCents - a.floorCents;
-        }
-        if (Math.abs(a.starCost - b.starCost) > 0.05) {
-          return b.starCost - a.starCost;
-        }
-        return (b.l10 ?? -1) - (a.l10 ?? -1);
-      });
-
-      const snowglobeTopTargets: LiveCraftSnowglobeTarget[] = sortedTargets
-        .slice(0, 5)
-        .map((t) => ({
-          playerName: t.playerName,
-          playerSlug: t.playerSlug,
-          teamAbbr: t.teamAbbr,
-          starCost: t.starCost,
-          gameplayTier: t.gameplayTier,
-          l10: t.l10,
-          floorCents: t.floorCents,
-          hitChancePct: perCardChancePct,
-          betterThanPicked: t.betterThanPicked,
-        }));
-      const snowglobeBestTarget = snowglobeTopTargets[0] ?? null;
-
-      const upgradeCount = resolvedRemaining.filter((r) => r.betterThanPicked).length;
-      const downgradeCount = resolvedRemaining.filter((r) => r.worseThanPicked).length;
-      const globeStars = [...resolvedRemaining.map((r) => r.starCost), ...(pickedStars !== null ? [pickedStars] : [])];
-      const starPlusCount = globeStars.filter((s) => s >= 4.0).length;
-      const keyPlusCount = globeStars.filter((s) => s >= 3.0).length;
-      const snowglobeUpgradeChancePct =
-        poolCount > 0 ? round1((upgradeCount / poolCount) * 100) : 0;
-      const snowglobeDowngradeChancePct =
-        poolCount > 0 ? round1((downgradeCount / poolCount) * 100) : 0;
-      const snowglobeStarPlusChancePct =
-        poolCount > 0 ? round1((starPlusCount / poolCount) * 100) : 0;
-      const snowglobeKeyPlusChancePct =
-        poolCount > 0 ? round1((keyPlusCount / poolCount) * 100) : 0;
-
-      const knownL10s = [...resolvedRemaining.map((r) => r.l10), pickedL10]
-        .filter((v): v is number => v !== null && Number.isFinite(v));
-      const snowglobeAvgL10 =
-        knownL10s.length > 0
-          ? round1(knownL10s.reduce((s, v) => s + v, 0) / knownL10s.length)
-          : null;
-      const snowglobeAvgStars =
-        resolvedRemaining.length > 0
-          ? round1(globeStars.reduce((s, v) => s + v, 0) / globeStars.length)
-          : null;
-
-      const refundEssence =
-        typeof pull?.refundAmountInShards === "number" && Number.isFinite(pull.refundAmountInShards)
-          ? Math.max(0, Math.round(pull.refundAmountInShards))
-          : Math.round(craftCostEssence * refundRatio);
-      const refundPct =
-        craftCostEssence > 0
-          ? Math.round((refundEssence / craftCostEssence) * 100)
-          : 20;
-      const refundBreakEvenCents =
-        baselineEssenceValuePer1000Cents !== null
-          ? Math.round(baselineEssenceValuePer1000Cents * (refundEssence / 1000))
-          : null;
       const refundVerdict: LiveCraftPostPickSummary["refundVerdict"] =
-        pickedFloorCents === null || refundBreakEvenCents === null
-          ? "NEED_PRICES"
-          : pickedFloorCents < refundBreakEvenCents
-            ? "REFUND"
-            : "KEEP";
+        pickedFloorCents === null || refundCents === null ? "NEED_PRICES" : pickedFloorCents < refundCents ? "REFUND" : "KEEP";
 
-      const reshuffleCost = getClueCost("RESHUFFLE");
-      const reshuffleBal = clueBalances.get("RESHUFFLE")?.amount ?? null;
-      const reshuffleFreeCluesReady =
-        reshuffleBal !== null && reshuffleBal >= reshuffleCost.clueCost;
-      const canReshuffle = !reshuffled && pull?.canReshuffle !== false;
-      const hasSnowglobePromo = Boolean(
-        matchingPromoEvent &&
-          /shuffle|snowglobe|wntr/i.test(
-            `${matchingPromoEvent.slug} ${matchingPromoEvent.name ?? ""} ${matchingPromoEvent.title ?? ""}`,
-          ),
-      );
-      const snowglobeDetected =
-        canReshuffle &&
-        (pull?.canReshuffle === true || reshuffleFreeCluesReady || hasSnowglobePromo);
-
-      let boardAvgFloorCents: number | null = null;
-      let boardMaxFloorCents: number | null = null;
-      let reshuffleNetGainCents: number | null = null;
-      let reshuffleBetterChancePct: number | null =
-        poolCount > 0 ? Math.round(snowglobeUpgradeChancePct) : null;
-      let reshuffleVerdict: LiveCraftPostPickSummary["reshuffleVerdict"] = canReshuffle
-        ? "NEED_PRICES"
-        : "UNAVAILABLE";
-
-      if (pickedFloorCents !== null && missedFloors.length > 0) {
-        const evalRes = evaluateShuffleDecision({
-          pulledFloorCents: pickedFloorCents,
-          missedBoardFloorsCents: missedFloors,
-          shuffleCostEssence: reshuffleFreeCluesReady ? 0 : reshuffleCost.essenceCost,
-          essenceValuePer1000Cents: baselineEssenceValuePer1000Cents,
-        });
-        // All cards are hidden again, your first pick too. Whatever you hold in the end can be returned.
-        const refundFloor = refundBreakEvenCents ?? 0;
-        const worth = [pickedFloorCents, ...missedFloors].map((f) => Math.max(f, refundFloor));
-        const shuffleGain = Math.round(worth.reduce((t, v) => t + v, 0) / worth.length - worth[0] - evalRes.shuffleCostCents);
-        boardAvgFloorCents = evalRes.avgBoardFloorCents;
-        boardMaxFloorCents = evalRes.maxBoardFloorCents;
-        if (
-          canReshuffle &&
-          (allBoardFloorsKnown || missedFloors.length >= Math.max(1, boardCards.length - 2))
-        ) {
-          reshuffleNetGainCents = shuffleGain;
-          reshuffleBetterChancePct = evalRes.betterCardChancePct;
-          reshuffleVerdict = reshuffleNetGainCents > 0 ? "SHUFFLE" : "KEEP";
-        }
-      } else if (canReshuffle && poolCount > 0 && pickedStars !== null) {
-        const isFreeGlobe =
-          reshuffleFreeCluesReady || hasSnowglobePromo || pull?.canReshuffle === true;
-        if (isFreeGlobe) {
-          const avgBeatsPick =
-            (snowglobeAvgStars !== null && snowglobeAvgStars > pickedStars + 0.15) ||
-            (pickedStars <= 2.0 && snowglobeUpgradeChancePct >= 45) ||
-            (snowglobeUpgradeChancePct >= 50 &&
-              snowglobeAvgL10 !== null &&
-              pickedL10 !== null &&
-              snowglobeAvgL10 > pickedL10 + 1.5);
-          reshuffleVerdict = avgBeatsPick ? "SHUFFLE" : "KEEP";
-        } else {
-          reshuffleVerdict =
-            pickedStars <= 1.5 &&
-            snowglobeStarPlusChancePct >= 20 &&
-            snowglobeUpgradeChancePct >= 65
+      const canReshuffle = !reshuffled && !shuffleIsOver && pull?.canReshuffle !== false && boardCards.length > 1;
+      const shuffleIsFree = clueBalances.has("RESHUFFLE") ? isFree("RESHUFFLE") : null;
+      let shuffleGainCents: number | null = null;
+      // Two missing prices are fine; with more, the average of the board is a guess.
+      if (canReshuffle && pickedFloorCents !== null && boardCards.length > 1 && prices.length >= Math.max(2, boardCards.length - 2)) {
+        // Whatever you hold in the end can be returned.
+        const worth = (cents: number): number => Math.max(cents, refundCents ?? 0);
+        shuffleGainCents = Math.round(average(prices.map(worth)) - worth(pickedFloorCents));
+      }
+      const shuffleVerdict: LiveCraftPostPickSummary["shuffleVerdict"] = !canReshuffle
+        ? "UNAVAILABLE"
+        : shuffleIsFree === false
+          ? "KEEP"
+          : shuffleGainCents === null
+            ? "NEED_PRICES"
+            : shuffleGainCents > 0
               ? "SHUFFLE"
               : "KEEP";
-        }
-      }
-
-      const pickedName =
-        pickedRev?.playerName ?? matchedPicked?.player.playerName ?? "Picked Card";
-      const avgSummaryParts = [
-        snowglobeAvgStars !== null ? `${snowglobeAvgStars.toFixed(1)}★` : null,
-        snowglobeAvgL10 !== null ? `L10 ${snowglobeAvgL10.toFixed(0)}` : null,
-      ].filter(Boolean);
-      const bestTargetSummary = snowglobeBestTarget
-        ? `${snowglobeBestTarget.playerName} (${snowglobeBestTarget.starCost}★, ${perCardChancePct.toFixed(1)}%)`
-        : null;
-
-      let primaryAction: LiveCraftPostPickSummary["primaryAction"];
-      let primaryActionLabel: string;
-      let primaryActionReason: string;
-
-      if (canReshuffle && snowglobeDetected && reshuffleVerdict === "SHUFFLE") {
-        primaryAction = "USE_SNOWGLOBE";
-        primaryActionLabel = "Use Snowglobe";
-        const parts = [
-          `${Math.round(snowglobeUpgradeChancePct)}% chance to upgrade`,
-          avgSummaryParts.length > 0
-            ? `globe avg ${avgSummaryParts.join(" · ")} vs ${pickedStars ?? "?"}★`
-            : null,
-          bestTargetSummary ? `best hit ${bestTargetSummary}` : null,
-          `+${refundEssence}E refund safety net if worse`,
-        ].filter(Boolean);
-        primaryActionReason = parts.join(" | ");
-      } else if (
-        refundVerdict === "REFUND" ||
-        (refundVerdict === "NEED_PRICES" &&
-          pickedStars !== null &&
-          pickedStars <= 1.5 &&
-          (pickedL10 === null || pickedL10 <= 14))
-      ) {
-        primaryAction = "REFUND_ESSENCE";
-        primaryActionLabel = `Return & Get +${refundEssence}E`;
-        primaryActionReason =
-          refundVerdict === "REFUND"
-            ? `${pickedName} floor is below your +${refundEssence}E (${refundPct}%) refund break-even.`
-            : `Low ${pickedStars ?? 1}★ card: taking +${refundEssence}E (${refundPct}%) back toward the next craft beats keeping.`;
-      } else {
-        primaryAction = "CLAIM_PLAYER";
-        primaryActionLabel = `Claim ${pickedName}`;
-        if (reshuffled) {
-          primaryActionReason = `Snowglobe used (${pickedStars ?? ""}★${pickedL10 !== null ? ` · L10 ${pickedL10}` : ""}). Claim your card above the +${refundEssence}E refund floor.`;
-        } else if (canReshuffle && snowglobeDetected) {
-          primaryActionReason = `Only ${Math.round(snowglobeUpgradeChancePct)}% chance of a better card than ${pickedName}${bestTargetSummary ? ` (best ${bestTargetSummary})` : ""}. Keep the stronger pull!`;
-        } else {
-          primaryActionReason = `${pickedName} clears your +${refundEssence}E refund floor - claim to roster.`;
-        }
-      }
-
+      const pickedNeeded = pickedSlug !== "" && collectionNeedSlugs.has(pickedSlug);
       postPick = {
-        pickedSlotIndex: pickedCard.index,
-        pickedPlayerName: pickedName,
+        pickedPlayerName: picked.revealedCard?.playerName ?? indexedBySlug.get(pickedSlug)?.player.playerName ?? "Your card",
         pickedPlayerSlug: pickedSlug,
-        pickedTeamName: pickedRev?.teamName ?? matchedPicked?.player.teamName ?? null,
         pickedFloorCents,
-        pickedL10,
-        pickedStars,
-        pickedGameplayTier,
-        pickedQuestLabels,
+        pickedStars: starsOf(picked),
+        pickedNeeded,
         boardCount: boardCards.length,
-        boardAvgFloorCents,
-        boardMaxFloorCents,
+        boardPricedCount: prices.length,
+        boardAvgFloorCents: prices.length > 0 ? Math.round(average(prices)) : null,
+        boardAvgStars: stars.length > 0 ? round1(average(stars)) : null,
         refundEssence,
-        refundPct,
-        refundBreakEvenCents,
+        refundPct: Math.round(refundRatio * 100),
+        refundBreakEvenCents: refundCents,
         refundVerdict,
         canReshuffle,
-        reshuffleCostEssence: reshuffleCost.essenceCost,
-        reshuffleFreeCluesReady,
-        reshuffleNetGainCents,
-        reshuffleBetterChancePct,
-        reshuffleVerdict,
-        snowglobeDetected,
-        snowglobeAlreadyUsed: reshuffled,
-        snowglobePoolCount: poolCount,
-        snowglobePerCardChancePct: perCardChancePct,
-        snowglobeUpgradeChancePct,
-        snowglobeDowngradeChancePct,
-        snowglobeStarPlusChancePct,
-        snowglobeKeyPlusChancePct,
-        snowglobeAvgL10,
-        snowglobeAvgStars,
-        snowglobeBestTarget,
-        snowglobeTopTargets,
-        primaryAction,
-        primaryActionLabel,
-        primaryActionReason,
+        shuffleIsFree,
+        shuffleGainCents,
+        shuffleVerdict,
+        primaryAction: pickedNeeded
+          ? "KEEP"
+          : shuffleVerdict === "SHUFFLE"
+            ? "SHUFFLE"
+            : shuffleVerdict === "NEED_PRICES" || refundVerdict === "NEED_PRICES"
+              ? "NEED_PRICES"
+              : refundVerdict === "REFUND"
+                ? "RETURN"
+                : "KEEP",
       };
     }
   }
+
+  // Before a craft.
+  let before: LiveCraftBefore | null = null;
+  if (mode === "pre_craft" && indexed.length > 0) {
+    const chanceOverDraws = (match: (it: IndexedPoolPlayer) => boolean): number =>
+      DRAW_TYPES.reduce((sum, draw) => {
+        const shares = playerPullShares(poolPlayers, draw, table);
+        return sum + drawMix[draw] * indexed.reduce((s, it) => (match(it) ? s + (shares.get(it.player.playerSlug) ?? 0) : s), 0);
+      }, 0);
+    const shuffleReady = !shuffleIsOver && isFree("RESHUFFLE");
+    const withClues =
+      freePick.length === 0 && !shuffleReady
+        ? null
+        : memoFresh(`before:${freePick.join()}:${scoutFree}:${shuffleReady}:${freshKey}`, () =>
+            DRAW_TYPES.reduce((sum, draw) => {
+              if (drawMix[draw] <= 0) return sum;
+              const slot = freshPool(draw);
+              const sim = simulateClues(
+                { slots: Array.from({ length: 10 }, () => slot), bestRank: null, sureFourStar: draw === "special_star" },
+                [toClueSet(freePick, shuffleReady)],
+                scoutFree,
+              );
+              return sum + drawMix[draw] * (sim?.outcomes[0].fourStarPlus ?? 0);
+            }, 0),
+          );
+    const needs = (it: IndexedPoolPlayer): boolean => collectionNeedSlugs.has(it.player.playerSlug);
+    const event = getCraftEventsForRarity(snapshot, rarity, nowMs).matchingEvents[0];
+    const eventLabel = event ? formatCraftEventCountdown(event, nowMs).label : null;
+    before = {
+      craftsAffordable: essence === null ? null : Math.floor(essence / craftCostEssence),
+      fourStarPct: round1(chanceOverDraws((it) => isStarPlusTier(it.gameplayTier)) * 100),
+      fourStarWithCluesPct: withClues === null ? null : round1(withClues * 100),
+      averageCents: craftValue,
+      neededCount: indexed.filter(needs).length,
+      neededPct: round1(chanceOverDraws(needs) * 100),
+      event: event ? `${event.name || event.title || event.slug}${eventLabel ? `: ${eventLabel}` : ""}` : null,
+      fullClues: Array.from(clueBalances.values())
+        .filter((b) => b.cap !== null && b.amount + getClueCost(b.clueType).clueCost > b.cap)
+        .map((b) => `${LIVE_CRAFT_CLUE_CONFIGS[b.clueType].label} (${b.amount} of ${b.cap})`),
+    };
+  }
+
+  const leftMs = pull?.expiresAt ? Date.parse(pull.expiresAt) - nowMs : NaN;
+  const closes = leftMs > 0
+    ? {
+        // Whole minutes: with seconds the overlay would be drawn again on every page read.
+        label: `This draw closes in ${leftMs < 3_600_000 ? `${Math.ceil(leftMs / 60_000)} min` : formatCountdown(leftMs)}`,
+        soon: leftMs < 3_600_000,
+      }
+    : null;
+  const makeStep = (
+    stage: LiveCraftStep["stage"],
+    tone: LiveCraftStep["tone"],
+    title: string,
+    why: string,
+    facts: Array<string | null> = [],
+    extra: Partial<Pick<LiveCraftStep, "slotIndex" | "needsPrices">> = {},
+  ): LiveCraftStep => ({
+    stage,
+    tone,
+    title,
+    why,
+    facts: facts.filter((f): f is string => Boolean(f)).slice(0, 2),
+    slotIndex: null,
+    needsPrices: false,
+    ...extra,
+    closes,
+  });
+
+  const beforeStep = (b: LiveCraftBefore): LiveCraftStep => {
+    const chance = `4★ or better: ${b.fourStarPct}%${b.fourStarWithCluesPct !== null ? `, with your free clues ${b.fourStarWithCluesPct}%` : ""}`;
+    if (essence === null || b.craftsAffordable === null) {
+      return makeStep(0, "attention", "Essence not read yet", "Open the craft page on Sorare to read your Essence and clues.", [chance]);
+    }
+    const firstClue = scoutFirst ? "BEST_STAR_RANK" : freePick.find((c) => useNow.has(c));
+    const first = firstClue
+      ? `After the draw, use your ${LIVE_CRAFT_CLUE_CONFIGS[firstClue].label} clue first.`
+      : freePick.length > 0
+        ? "After the draw, look here before you use a clue."
+        : "You have no free clue to help you choose, so pick any card.";
+    return b.craftsAffordable > 0
+      ? makeStep(0, "do", `You can afford ${b.craftsAffordable} craft${b.craftsAffordable === 1 ? "" : "s"} (${essence.toLocaleString("en-US")} Essence)`, first, [chance])
+      : makeStep(0, "attention", "Not enough Essence yet", `You have ${essence.toLocaleString("en-US")} of the ${craftCostEssence.toLocaleString("en-US")} Essence for a craft.`, [chance]);
+  };
+
+  const drawStep = (): LiveCraftStep => {
+    if (reshuffled) {
+      const n = Math.max(1, selectableSlotCount);
+      return makeStep(2, "do", "Pick any card", "The cards are shuffled. They are the same cards as before, and all are equal now.", [`Each card: 1 in ${n}`]);
+    }
+    const next = clueAdvice.find((a) => !a.used && a.verdict === "RECOMMENDED");
+    if (next?.clueType === "BEST_STAR_RANK") {
+      return makeStep(0, "do", "Use your Best Star clue", "It shows the best star on the board. Then you know if your other clues are worth using.", [
+        `You have ${next.clueBalance} clues, it costs ${next.clueCost}`,
+      ]);
+    }
+    if (next) {
+      const paid = !next.canUseFreeClues;
+      const why = paid
+        ? next.reason
+        : isFull(next.clueType)
+          ? "You cannot hold more of these clues, so saving them gains nothing."
+          : bestIsHidden && bestGameplayTier
+            ? `The best card here has ${starText(NBA_GAMEPLAY_TIER_META[bestGameplayTier].stars)}. This clue is worth using on this board.`
+            : "It helps you find a better card.";
+      return makeStep(1, "do", `Use your ${next.label} clue${paid ? ` for ${next.essenceCost.toLocaleString("en-US")} Essence` : ""}`, why, [
+        effectText(paid ? [next.clueType] : [...useNow]),
+      ]);
+    }
+    const target = slotAnalyses.find((s) => s.index === bestSlotIndex) ?? slotAnalyses.find((s) => s.status === "selectable");
+    const saved = freePick.length > 0 ? " Save your other clues for a better board." : "";
+    const fact = target
+      ? target.bestCardPct !== null && bestGameplayTier
+        ? `Chance that it is the ${starText(NBA_GAMEPLAY_TIER_META[bestGameplayTier].stars)} card: ${pct(target.bestCardPct / 100)}`
+        : `4★ or better: ${pct(target.starPlusPct / 100)}`
+      : null;
+    return bestSlotIndex !== null
+      ? makeStep(2, "do", `Pick card ${bestSlotIndex + 1}`, `It has the best odds with what you know now.${saved}`, [fact], { slotIndex: bestSlotIndex })
+      : makeStep(2, "do", "All cards are equal. Pick any.", `Nothing tells them apart.${saved}`, [fact]);
+  };
+
+  const keepStep = (pp: LiveCraftPostPickSummary): LiveCraftStep => {
+    const name = pp.pickedPlayerName;
+    const refund = `${pp.refundEssence} Essence`;
+    const cardPrice = pp.pickedFloorCents !== null ? `Your card: ${money(pp.pickedFloorCents)}` : null;
+    if (pp.pickedNeeded) return makeStep(3, "good", `Keep ${name}`, "You need this card for a collection.", [cardPrice]);
+    if (pp.primaryAction === "SHUFFLE") {
+      return makeStep(
+        3,
+        "do",
+        pp.shuffleIsFree === null ? "Shuffle, if it is free" : "Shuffle",
+        `Your card is worth less than the average of these cards. It goes back in, and you pick 1 of ${pp.boardCount}.${pp.shuffleIsFree === null ? " Do not pay Essence for it." : ""}`,
+        [cardPrice, pp.boardAvgFloorCents !== null ? `Average card: ${money(pp.boardAvgFloorCents)}` : null],
+      );
+    }
+    if (pp.primaryAction === "RETURN" && pp.refundBreakEvenCents !== null) {
+      return makeStep(3, "attention", `Return it for ${refund}`, `${name} sells for less than that Essence is worth to you.`, [
+        cardPrice,
+        `${refund}: about ${money(pp.refundBreakEvenCents)}`,
+      ]);
+    }
+    if (pp.primaryAction === "NEED_PRICES") {
+      const starFacts = [
+        cardPrice ?? (pp.pickedStars !== null ? `Your card: ${starText(pp.pickedStars)}` : null),
+        pp.canReshuffle && pp.boardAvgStars !== null ? `Average card: ${starText(pp.boardAvgStars)}` : null,
+      ];
+      const asked = new Set(options.pricedSlugs ?? []);
+      const stillToAsk = pickPlayersToPrice(poolPlayers, cards.flatMap((c) => c.revealedCard?.playerSlug ?? []), [...asked]).length > 0;
+      if (indexed.length > 0 && !stillToAsk) {
+        return makeStep(3, "attention", "Your call: some prices are missing", `Not enough of these cards are for sale to compare. A return gives you ${refund}.`, starFacts);
+      }
+      return makeStep(3, "attention", "Check the prices first", `Then you see if you should keep ${name}${pp.canReshuffle ? ", shuffle" : ""} or return it for ${refund}.`, starFacts, { needsPrices: indexed.length > 0 });
+    }
+    return makeStep(3, "good", `Keep ${name}`, `It is worth more than the ${refund} for a return${pp.shuffleVerdict === "KEEP" && pp.shuffleGainCents !== null && pp.shuffleGainCents <= 0 ? " and more than an average card of this board" : ""}.`, [cardPrice]);
+  };
+
+  const step = postPick ? keepStep(postPick) : indexed.length === 0 ? null : before ? beforeStep(before) : mode === "active_draw" ? drawStep() : null;
 
   return {
     mode,
@@ -1597,25 +1040,19 @@ export function evaluateLiveCraftBoard(
     drawName,
     totalPoolCount: indexed.length,
     selectableSlotCount,
-    activeClueLabels,
     bestGameplayTier,
     fiftyFiftyActive,
     reshuffled,
     slotsDifferentiated,
     bestSlotIndex,
-    boardGoatPct: boardSummary.goatPct,
-    boardStarPlusPct: boardSummary.starPlusPct,
-    boardKeyPlusPct: boardSummary.keyPlusPct,
-    boardExpectedValueCents: boardSummary.expectedValueCents,
+    boardGoatPct: boardPct((t) => t === "GOAT"),
+    boardStarPlusPct: boardPct(isStarPlusTier),
     pricedPlayerCount,
-    topTeams: boardSummary.topTeams,
-    ruledOutTeams: boardSummary.ruledOutTeams,
-    topBestPlayers: boardSummary.topBestPlayers,
-    mostLikelyPlayers: boardSummary.mostLikelyPlayers,
     slots: slotAnalyses,
     clueAdvice,
-    cluePlan,
     postPick,
-    tierProbabilities: tierProbabilitiesPct,
+    tierProbabilities,
+    step,
+    before,
   };
 }

@@ -1071,7 +1071,8 @@ export class SorareClient {
   }
 
   /**
-   * Hydrates live Instant Buy floor prices for up to 10 selected craft-pool candidates.
+   * Cheapest Instant Buy price of this season for up to 30 craft-pool players. A craft gives a card of this
+   * season, and older cards are much cheaper. Offers in crypto have no price in euros or dollars: skipped.
    */
   async priceCraftPlayers(
     players: CraftPoolPlayer[],
@@ -1079,6 +1080,7 @@ export class SorareClient {
     currency: Currency,
     signal?: AbortSignal,
   ): Promise<Record<string, { floorCents: number | null; floorCardSlug: string | null }>> {
+    const seasonYear = getActiveNbaSeasonYear();
     const query = `
       query CraftPlayerFloor($filters: [SearchFilterInput!], $query: String) {
         searchCards(
@@ -1086,7 +1088,7 @@ export class SorareClient {
           query: $query
           onSaleOnly: true
           sorts: [{ field: "price", direction: ASC }]
-          pageSize: 5
+          pageSize: 20
         ) {
           hits {
             slug
@@ -1107,6 +1109,8 @@ export class SorareClient {
     const filters = [
       { field: "sport", operator: "EQUAL", values: [{ stringValue: "nba" }] },
       { field: "rarity", operator: "EQUAL", values: [{ stringValue: rarity }] },
+      { field: "sale.type", operator: "EQUAL", values: [{ stringValue: "SingleSaleOffer" }] },
+      { field: "season", operator: "EQUAL", values: [{ stringValue: String(seasonYear) }] },
     ];
 
     const out: Record<
@@ -1114,7 +1118,7 @@ export class SorareClient {
       { floorCents: number | null; floorCardSlug: string | null }
     > = {};
 
-    await this.runWithFastPipelining(players.slice(0, 10), signal, async (player) => {
+    await this.runWithFastPipelining(players.slice(0, 30), signal, async (player) => {
       try {
         const res = await this.postGraphQL<{
           searchCards: {
@@ -1130,7 +1134,7 @@ export class SorareClient {
         }>(
           query,
           { filters, query: player.playerName },
-          `craft_floor:${player.playerSlug}:${rarity}`,
+          `craft_floor:${player.playerSlug}:${rarity}:${seasonYear}`,
           signal,
         );
 

@@ -3,7 +3,6 @@ import type {
   CraftChestRarity,
   LiveCraftPromoEvent,
   LiveCraftSnapshot,
-  Rarity,
   So5FixtureSummary,
 } from "../shared/types";
 
@@ -74,22 +73,6 @@ export function formatCountdown(ms: number): string {
   if (minutes > 0) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
   return `${seconds}s`;
 }
-
-const CHEST_RARITY_LABELS: Record<CraftChestRarity, string> = {
-  limited: "Limited",
-  rare: "Rare",
-  super_rare: "Super Rare",
-  unique: "Unique",
-  common: "Set",
-};
-
-const CHEST_RARITY_ORDER: readonly CraftChestRarity[] = [
-  "limited",
-  "rare",
-  "super_rare",
-  "unique",
-  "common",
-];
 
 export interface CraftEventCountdownInfo {
   status: "upcoming" | "active" | "ended" | "ongoing";
@@ -166,60 +149,4 @@ export function getCraftEventsForRarity(
   matchingEvents.sort(sortEvents);
   otherRarityEvents.sort((a, b) => sortEvents(a.event, b.event));
   return { matchingEvents, otherRarityEvents };
-}
-
-export interface OtherRarityCraftHighlight {
-  rarity: CraftChestRarity;
-  label: string;
-  balance: number | null;
-  eventLabel: string | null;
-  countdownLabel: string | null;
-}
-
-/**
- * Builds compact per-rarity highlights for OTHER Essence rarities (including Common/Set chests)
- * whenever they have rarity-specific promo events, expiring Set timers, or non-zero balances.
- */
-export function getOtherRarityCraftHighlights(
-  snapshot: LiveCraftSnapshot | null,
-  activeRarity: Rarity,
-  nowMs: number = Date.now(),
-): OtherRarityCraftHighlight[] {
-  if (!snapshot) return [];
-  const chests = snapshot.chestsByRarity ?? {};
-  const { otherRarityEvents } = getCraftEventsForRarity(snapshot, activeRarity, nowMs);
-  const out: OtherRarityCraftHighlight[] = [];
-
-  for (const r of CHEST_RARITY_ORDER) {
-    if (r === activeRarity) continue;
-    const chest = chests[r] ?? null;
-    const rarityEvent = otherRarityEvents.find((e) => e.rarities.includes(r))?.event ?? null;
-    const setCd =
-      chest?.cardSetEndDate
-        ? formatCraftEventCountdown({ endDate: chest.cardSetEndDate }, nowMs)
-        : null;
-    const activeSetTimer = setCd && setCd.status === "active" ? setCd.label : null;
-    const eventCd = rarityEvent ? formatCraftEventCountdown(rarityEvent, nowMs) : null;
-    const balance = chest?.balance ?? null;
-
-    if (!rarityEvent && !activeSetTimer && (balance === null || balance <= 0)) {
-      continue;
-    }
-
-    const baseLabel =
-      r === "common" && chest?.cardSetName
-        ? `Set (${chest.cardSetName})`
-        : CHEST_RARITY_LABELS[r];
-    const eventLabel = rarityEvent ? (rarityEvent.name || rarityEvent.title || rarityEvent.slug) : null;
-    const countdownLabel = eventCd?.label ?? activeSetTimer ?? null;
-
-    out.push({
-      rarity: r,
-      label: baseLabel,
-      balance,
-      eventLabel,
-      countdownLabel,
-    });
-  }
-  return out;
 }

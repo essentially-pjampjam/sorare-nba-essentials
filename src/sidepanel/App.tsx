@@ -35,6 +35,7 @@ import {
   API_KEY_SPEEDUP,
   DEFAULT_CLOUD_SYNC_WORKER_URL,
   DEFAULT_SETTINGS,
+  getActiveNbaSeasonYear,
   RARITIES,
   RARITY_META,
   RESERVED_USER_SLUGS,
@@ -1397,6 +1398,13 @@ export function App() {
     }
     return set;
   }, [scanResult]);
+  // A craft gives a card of this season, so it cannot fill a slot of an older one.
+  const craftNeedSlugs = useMemo(() => {
+    const slots = scanResult?.rarity === activeRarity ? Object.values(scanResult.missingSlotsByCollection).flat() : [];
+    return new Set(
+      slots.filter((s) => s.seasonYear === null || s.seasonYear === getActiveNbaSeasonYear()).map((s) => s.playerSlug),
+    );
+  }, [activeRarity, scanResult]);
 
   const analysis = useMemo(() => {
     if (!scanResult || scanResult.rarity !== activeRarity) {
@@ -2601,11 +2609,10 @@ export function App() {
               currency={settings.currency}
               isLoading={isCraftLoading}
               isPricing={isCraftPricing}
-              collectionNeedSlugs={collectionNeedSlugs}
+              collectionNeedSlugs={craftNeedSlugs}
               injuriesByName={galleryResult?.injuriesByName ?? {}}
-              essenceBalance={activeEssence}
+              essenceBalance={essenceKnown ? activeEssence : undefined}
               craftThreshold={settings.craftThreshold}
-              cluesCount={settings.walletBalance?.cluesCount ?? null}
               liveCraft={liveCraft}
               isLiveCraftSyncing={isLiveCraftSyncing}
               onSyncLiveCraft={() => {
