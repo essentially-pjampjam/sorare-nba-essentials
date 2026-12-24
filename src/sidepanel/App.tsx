@@ -305,7 +305,7 @@ export function App() {
   const [isHeaderOAuthBusy, setIsHeaderOAuthBusy] = useState<boolean>(false);
   const [oauthExpired, setOAuthExpired] = useState<boolean>(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    "appearance" | "gameplay" | "account" | "data" | undefined
+    "account" | undefined
   >(undefined);
   const scanResultRef = useRef<ScanResult | null>(null);
   scanResultRef.current = scanResult;

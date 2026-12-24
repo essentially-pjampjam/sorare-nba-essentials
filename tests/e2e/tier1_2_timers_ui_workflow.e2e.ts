@@ -1672,7 +1672,7 @@ describe("Feature 16: Multi-Event Alert & Price Tracker with Browser Notificatio
 
       const combined = `${settingsHtml}\n${bargainsHtml}\n${appHtml}`;
       expect(
-        /price surge|price tracker|sell opportunity/i.test(combined),
+        /went up in price/i.test(combined),
         "[F16] UI must surface Price Surge / Sell Opportunity alert toggle",
       ).toBe(true);
       expect(
