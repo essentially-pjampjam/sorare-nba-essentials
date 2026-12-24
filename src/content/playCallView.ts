@@ -21,9 +21,9 @@ const TONE_CLASS: Record<PlayCallTone, string> = {
 };
 
 export const PLAY_CALL_CSS = `
-  .daily-pill.call-pill { color: #e2e8f0; border-color: rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.07); }
-  .daily-pill.call-pill.go { color: #a7f3d0; border-color: rgba(52, 211, 153, 0.5); background: rgba(16, 185, 129, 0.16); }
-  .daily-pill.call-pill.hold { color: #fde68a; border-color: rgba(251, 191, 36, 0.45); background: rgba(245, 158, 11, 0.15); }
+  .daily-pill.call-pill { color: #e2e8f0; background: rgba(255, 255, 255, 0.09); }
+  .daily-pill.call-pill.go { color: #a7f3d0; background: rgba(16, 185, 129, 0.18); }
+  .daily-pill.call-pill.hold { color: #fde68a; background: rgba(245, 158, 11, 0.17); }
   .call-box { padding: 8px 9px; border-radius: 10px; background: rgba(17, 23, 38, 0.75); border: 1px solid rgba(255, 255, 255, 0.09); }
   .call-box + .call-box { margin-top: 6px; }
   .call-mode { font-size: 11px; font-weight: 600; color: #94a3b8; }
@@ -59,6 +59,11 @@ function box(mode: string, call: PlayCall): HTMLElement {
   return el;
 }
 
+/** The same words as the panel, so the player sees how old the advice is. */
+export function readAtLine(readAt: number): string {
+  return `Read from Sorare at ${new Date(readAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
+}
+
 /** Fills the popover: the page's own mode first. */
 export function renderPlayCalls(host: HTMLElement, calls: SetPlayCalls, page: "solo" | "squad"): void {
   const solo = calls.solo ? box("Solo", calls.solo) : null;
@@ -66,6 +71,6 @@ export function renderPlayCalls(host: HTMLElement, calls: SetPlayCalls, page: "s
   const note = document.createElement("div");
   note.className = "call-line";
   note.style.marginTop = "6px";
-  note.textContent = "Chances use the best teams from your own cards. Advice only: nothing is set or changed for you.";
+  note.textContent = `Chances use the best teams from your own cards. Advice only: nothing is set or changed for you. ${readAtLine(calls.readAt)}`;
   host.replaceChildren(...(page === "squad" ? [squad, solo] : [solo, squad]).filter((n): n is HTMLElement => n !== null), note);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlayCall } from "../calculators/playOrSkipMath";
-import { playCallPage, playCallPill } from "./playCallView";
+import { playCallPage, playCallPill, readAtLine } from "./playCallView";
 
 const call = (over: Partial<PlayCall> = {}): PlayCall => ({
   tone: "play",
@@ -20,6 +20,10 @@ describe("playCallView", () => {
     expect(playCallPage("/nba/series/squad/members")).toBe("squad");
     expect(playCallPage("/nba/series/shop")).toBeNull();
     expect(playCallPage("/nba/essence/limited")).toBeNull();
+  });
+
+  it("says when the Sorare data was read", () => {
+    expect(readAtLine(Date.UTC(2026, 11, 24, 9, 5))).toMatch(/^Read from Sorare at .*05.*\.$/);
   });
 
   it("labels the pill by mode and advice", () => {

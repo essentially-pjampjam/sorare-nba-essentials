@@ -142,7 +142,7 @@ export function DuplicateAdvisorSection({
         targetUrl,
       });
       setHelperStatus(
-        `Opened the scrap page for ${scrapPlan.totalCards} card${scrapPlan.totalCards === 1 ? "" : "s"}. Check them, then press Scrap on Sorare.`,
+        `Opened the scrap helper on Sorare for ${scrapPlan.totalCards} card${scrapPlan.totalCards === 1 ? "" : "s"} of ${scrapPlan.targets.length} player${scrapPlan.targets.length === 1 ? "" : "s"}. Start it there; you press the final Scrap button yourself.`,
       );
     } catch (err) {
       setHelperStatus(

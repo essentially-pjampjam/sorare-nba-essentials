@@ -157,7 +157,9 @@ const SETTINGS_KEY = "jamassist_settings_v2";
 const LEGACY_SETTINGS_KEY = "jamassist_settings_v1";
 const API_KEY_STORAGE = "jamassist_api_key_v1";
 const CONTENT_FLAGS_KEY = "jamassist_content_flags_v1";
-const DETECTED_USER_KEY = "jamassist_detected_username";
+const DETECTED_USER_KEY = "jamassist_detected_username_v2";
+/** Up to 3.1.4-exp2 this could hold a badge name ("star") or another manager. Never shown again. */
+const OLD_DETECTED_USER_KEY = "jamassist_detected_username";
 const DETECTED_LINEUPS_KEY = "jamassist_detected_lineups_v1";
 const PENDING_TAB_KEY = "jamassist_pending_tab";
 const PENDING_LINEUP_HUD_KEY = "jamassist_pending_lineup_hud";
@@ -2856,11 +2858,14 @@ async function handleMessage(
             ? msg.username.trim().toLowerCase()
             : "";
         if (isValidUsernameSlug(slug)) {
+          const wrong = (await chrome.storage.local.get(OLD_DETECTED_USER_KEY))[OLD_DETECTED_USER_KEY];
           await chrome.storage.local.set({ [DETECTED_USER_KEY]: slug });
           const current = await loadSettings();
-          if (!current.usernameLockedByUser && !current.username) {
+          // An empty name, or one that the old detection filled in by itself, follows the signed-in user.
+          if (!current.usernameLockedByUser && (!current.username || current.username === wrong)) {
             await saveSettings({ username: slug });
           }
+          await chrome.storage.local.remove(OLD_DETECTED_USER_KEY);
           return { ok: true, data: slug };
         }
         return { ok: true, data: "" };
@@ -4006,6 +4011,26 @@ async function handleMessage(
                 }
                 return "";
               };
+              // Sorare reuses page elements for other cards, and such an element can still point at its
+              // previous card. Only React's current tree says which card it shows now.
+              const currentFiber = new Map<unknown, Rec>();
+              const currentParent = new Map<Rec, Rec>();
+              for (const el of Array.from(document.querySelectorAll("main, main *"))) {
+                const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+                let top = key ? (el as unknown as Record<string, Rec | null>)[key] : null;
+                while (top?.return) top = top.return as Rec;
+                const root = (top?.stateNode as { current?: Rec } | null | undefined)?.current;
+                if (!root) continue;
+                const open: Rec[] = [root];
+                for (let fiber = open.pop(); fiber; fiber = open.pop()) {
+                  if (typeof fiber.type === "string") currentFiber.set(fiber.stateNode, fiber);
+                  for (let kid = fiber.child as Rec | null; kid; kid = kid.sibling as Rec | null) {
+                    currentParent.set(kid, fiber);
+                    open.push(kid);
+                  }
+                }
+                break;
+              }
               const findCardPropsInFiber = (
                 el: Element,
               ): {
@@ -4018,13 +4043,7 @@ async function handleMessage(
                 uuid: string;
                 sealed: boolean;
               } | null => {
-                const keys = Object.keys(el);
-                const fiberKey =
-                  keys.find((k) => k.startsWith("__reactFiber$")) ??
-                  keys.find((k) => k.startsWith("__reactInternalInstance$")) ??
-                  keys.find((k) => k.startsWith("__reactProps$"));
-                if (!fiberKey) return null;
-                let cur: Rec | null = (el as unknown as Record<string, Rec | null>)[fiberKey];
+                let cur: Rec | null = currentFiber.get(el) ?? null;
                 for (let hops = 0; hops < 22 && cur; hops += 1) {
                   const props = (cur.memoizedProps ?? cur.pendingProps ?? cur) as Rec | undefined;
                   const bench = deref(props?.benchObject);
@@ -4126,7 +4145,7 @@ async function handleMessage(
                       sealed: Boolean(cand.sealed),
                     };
                   }
-                  cur = (cur.return as Rec | null) ?? null;
+                  cur = currentParent.get(cur) ?? null;
                 }
                 return null;
               };
@@ -4156,6 +4175,15 @@ async function handleMessage(
                   });
                 return keys.size;
               };
+              // Copies of one card share the same picture, so only their slugs tell them apart.
+              const holdsOtherCards = (container: Element): boolean => {
+                const slugs = new Set<string>();
+                for (const el of Array.from(container.querySelectorAll("img, video, button, a"))) {
+                  const slug = findCardPropsInFiber(el)?.slug;
+                  if (slug) slugs.add(slug);
+                }
+                return slugs.size > 1;
+              };
               let stamped = 0;
               const seenCells = new Set<HTMLElement>();
               const nodes = document.querySelectorAll(
@@ -4171,7 +4199,7 @@ async function handleMessage(
                   if (tag === "main" || tag === "body" || tag === "html") break;
                   const r = cell.getBoundingClientRect();
                   if (r.width > 460 || r.height > 760) break;
-                  if (distinctCardsIn(cell) > 1) break;
+                  if (distinctCardsIn(cell) > 1 || holdsOtherCards(cell)) break;
                   if (r.width >= 100 && r.height >= 150) {
                     bestCell = cell;
                   }
@@ -4698,16 +4726,20 @@ async function handleMessage(
                   typeof t.playerName === "string" &&
                   t.playerName.trim().length > 0 &&
                   typeof t.count === "number" &&
-                  t.count >= 1,
+                  t.count >= 1 &&
+                  Array.isArray(t.cardSlugs) &&
+                  t.cardSlugs.length > 0,
               )
-              .slice(0, 100)
           : [];
         if (safeTargets.length === 0) {
           return { ok: false, error: "No eligible duplicate cards to scrap." };
         }
+        if (safeTargets.length > 5000) {
+          return { ok: false, error: `The scrap helper takes up to 5000 players at once, this list has ${safeTargets.length}.` };
+        }
         const payload = {
           targets: safeTargets,
-          totalCards: msg.totalCards,
+          totalCards: safeTargets.reduce((sum, t) => sum + t.count, 0),
           totalEssence: msg.totalEssence,
           hasEstimates: Boolean(msg.hasEstimates),
           createdAt: Date.now(),

@@ -2497,6 +2497,14 @@ export interface ParsedCollectModalRow {
   rewardEssence?: number;
 }
 
+/** True for Sorare's Collect window. No fixed season, so it keeps working after the next draft. */
+export function isCollectModalText(text: string): boolean {
+  return (
+    /\bcollect\b/i.test(text) &&
+    /Draft\s*\d{2}|Full Collection|Non[ -]?Playoffs|Conference Finals/.test(text)
+  );
+}
+
 /**
  * Classifies one NBA League Collect modal row/card into its canonical quest id + progress.
  * Careful with descriptions that mention other quests (e.g. "did not qualify for the 26' NBA
