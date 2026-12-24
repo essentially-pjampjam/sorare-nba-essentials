@@ -33,6 +33,7 @@ import type {
   PortfolioPnlResult,
   PortfolioRarityScope,
   PortfolioSnapshot,
+  RecentScoresByTeam,
   SeasonEligibility,
   ScanProgress,
   ScanResult,
@@ -542,6 +543,10 @@ export function getSetPlayCalls(): Promise<SetPlayCalls | null> {
 /** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */
 export function getDailyPickerPool(refresh = false, withRosters = true): Promise<DailyPickerPool> {
   return sendBackground<DailyPickerPool>({ type: "GET_DAILY_PICKER_POOL", refresh, withRosters });
+}
+
+export function getRecentScores(teamSlugs: string[]): Promise<RecentScoresByTeam> {
+  return sendBackground<RecentScoresByTeam>({ type: "GET_RECENT_SCORES", teamSlugs });
 }
 
 export function getUpdateStatus(force = false): Promise<UpdateCheckState> {

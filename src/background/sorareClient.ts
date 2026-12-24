@@ -24,6 +24,7 @@ import {
   SORARE_NBA_CARD_URL,
   SORARE_NBA_MARKET_URL,
 } from "../shared/constants";
+import type { RawPlayerGames } from "./recentScores";
 import type {
   AccountCashFlowSummary,
   SeasonEligibility,
@@ -2088,6 +2089,36 @@ export class SorareClient {
     return { cards, teamsLoaded, teamsRequested: slugs.length, error };
   }
 
+  /** Last 15 team games of every player of one team: score (null = did not play) and tip-off time. */
+  async fetchTeamRecentGames(teamSlug: string): Promise<RawPlayerGames[]> {
+    if (!/^[a-z0-9-]+$/.test(teamSlug)) return [];
+    // Scores and dates in one request, so a new game can never shift only one of the two lists.
+    const data = await this.postGraphQL<{
+      team: {
+        activePlayers?: {
+          nodes?: Array<{
+            slug: string;
+            displayName: string;
+            rawPlayerGameScores?: (number | null)[] | null;
+            playerGameScores?: Array<{ anyGame: { date: string } } | null> | null;
+          }>;
+        } | null;
+      } | null;
+    }>(
+      `query TeamRecentGames { team(slug: "${teamSlug}") { activePlayers(first: 18) { nodes {
+        slug displayName rawPlayerGameScores(last: 15) playerGameScores(last: 15) { anyGame { date } }
+      } } } }`,
+      {},
+      `team_recent_games_v1:${teamSlug}`,
+    );
+    return (data.team?.activePlayers?.nodes ?? []).map((p) => ({
+      playerSlug: p.slug,
+      playerName: p.displayName,
+      scores: p.rawPlayerGameScores ?? [],
+      dates: (p.playerGameScores ?? []).map((g) => g?.anyGame.date ?? ""),
+    }));
+  }
+
   private async fetchTeamRosterBatch(slugs: string[], signal?: AbortSignal): Promise<{ cards: GalleryCard[]; teams: number }> {
     const blocks = slugs.map(
       (slug, i) => `
@@ -2103,7 +2134,6 @@ export class SorareClient {
               l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
               daily: nextDailyFixtureProjectedScore
               classic: nextClassicFixtureProjectedScore
-              rawPlayerGameScores(last: 15)
             }
           }
         }`,
@@ -2120,7 +2150,6 @@ export class SorareClient {
           l5?: number | null;
           daily?: number | null;
           classic?: number | null;
-          rawPlayerGameScores?: (number | null)[] | null;
         }>;
       } | null;
     }
@@ -2158,7 +2187,6 @@ export class SorareClient {
           positions,
           l10,
           ...readL5(round1(p.l5), l10),
-          ...(p.rawPlayerGameScores ? { recentScores: p.rawPlayerGameScores } : {}),
           // A 0 can belong to another Game Week, so only a real projection counts.
           sorareClassicProjected: (p.classic ?? 0) > 0 ? round1(p.classic) : null,
           sorareDailyProjected: round1(p.daily),

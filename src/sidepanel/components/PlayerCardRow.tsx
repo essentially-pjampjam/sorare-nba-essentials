@@ -17,6 +17,8 @@ interface PlayerCardRowProps {
   heroRight: ReactNode;
   subRight?: ReactNode;
   actionRight?: ReactNode;
+  /** One short line over the full width, under the row. */
+  note?: ReactNode;
   onToggleExpand?: () => void;
   expandedContent?: ReactNode;
   /** Narrow panel: price and buttons go on their own line, so name and numbers keep the full width. */
@@ -62,6 +64,7 @@ export function PlayerCardRow({
   heroRight,
   subRight,
   actionRight,
+  note,
   onToggleExpand,
   expandedContent,
   stackActions = false,
@@ -137,6 +140,8 @@ export function PlayerCardRow({
           {rightBadge && <div className="shrink-0 self-start">{rightBadge}</div>}
         </div>
       </div>
+
+      {note && <div className="px-2.5 pb-1.5 text-[11px] tabular-nums text-slate-300">{note}</div>}
 
       {expandedContent && (
         <div className="border-t border-white/6 bg-black/25 px-2.5 py-1.5 text-[11px] text-slate-300">

@@ -3757,7 +3757,7 @@ async function handleMessage(
         const running = slate && teamsWithRunningGame(slate, Date.now());
         return {
           ok: true,
-          data: await getRecentScores(msg.teamSlugs, (teams) => sorareClient.fetchTeamRosterCards(teams), running),
+          data: await getRecentScores(msg.teamSlugs, (team) => sorareClient.fetchTeamRecentGames(team), running, Date.now()),
         };
       }
       case "GET_DAILY_PICKER_POOL": {

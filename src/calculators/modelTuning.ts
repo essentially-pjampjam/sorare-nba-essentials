@@ -26,6 +26,10 @@ export const MODEL = {
   minutes: { recentGames: 3, minRecentGames: 2, recentWeight: 0.5 },
   /** Boost for rotation teammates when 1 or 2+ stars are out. */
   starOutUsageBoost: { one: 0.05, twoPlus: 0.08 },
+  /** Role word next to a lineup player (estimate, words only: no effect on projections). */
+  lineupRole: { starFrom: 4.5, cheapTo: 2, benchBelowMinutes: 20 },
+  /** An injured player below this average score is no real loss for the team (estimate). */
+  missedPlayerMinScore: 14,
   /** Reward line forecast from past closed Game Weeks. */
   cutoff: {
     /** Past Game Weeks averaged. */
