@@ -122,15 +122,9 @@ export function DuplicateAdvisorSection({
 
   const flagged = groups.reduce((s, g) => s + g.extras, 0);
   const held = groups.reduce((s, g) => s + g.held, 0);
-  const cardCount = gallery
-    ? pool === "pro"
-      ? gallery.cards.length
-      : gallery.commonCards.length
-    : 0;
   const sellValue = groups.reduce((s, g) => s + g.sellValueCents, 0);
   const scrapEssenceTotal = scrapPlan?.totalEssence ?? 0;
   const scrapHasEstimates = scrapPlan?.hasEstimates ?? false;
-  const exactScannedCount = Object.keys(exactScrapBySlug).length;
   const depressedGroups = groups.filter((g) => g.depressedTier && g.held > 0);
   const depressedHeldCount = depressedGroups.reduce((s, g) => s + g.held, 0);
   const totalHealthyRecoverableE = depressedGroups.reduce(
@@ -156,16 +150,31 @@ export function DuplicateAdvisorSection({
         targetUrl,
       });
       setHelperStatus(
-        `Opened Sorare Set Scrap Helper for ${scrapPlan.totalCards} card${scrapPlan.totalCards === 1 ? "" : "s"}. Review & click Scrap on Sorare.`,
+        `Opened the scrap page for ${scrapPlan.totalCards} card${scrapPlan.totalCards === 1 ? "" : "s"}. Check them, then press Scrap on Sorare.`,
       );
     } catch (err) {
       setHelperStatus(
-        err instanceof Error ? err.message : "Could not launch Set Scrap Helper.",
+        err instanceof Error ? err.message : "Could not open the scrap page.",
       );
     } finally {
       setHelperBusy(false);
     }
   }
+
+  const copies = `${keepN[pool]} cop${keepN[pool] === 1 ? "y" : "ies"}`;
+  const keepRule =
+    pool === "common" && keepStrategy === "keep_one_best"
+      ? "Keeps only the best copy of each player."
+      : pool === "common" && keepStrategy === "keep_boosted_only"
+        ? "Keeps boosted cards and at least 1 card of each player."
+        : pool === "common" && smartStarterKeep
+          ? `Keeps ${copies} of good players and 1 of bench players.`
+          : `Keeps the best ${copies} of each player.`;
+  const keepsAllShiny =
+    pool === "pro" ||
+    keepStrategy === "keep_boosted_only" ||
+    (keepStrategy === "smart_default" && !scrapExcessShiny);
+  const severalSets = new Set(groups.map((g) => g.setSlug).filter(Boolean)).size > 1;
 
   return (
     <details className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
@@ -173,7 +182,7 @@ export function DuplicateAdvisorSection({
         <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
           <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-300" />
           <Copy className="h-3.5 w-3.5 text-amber-300" />
-          {pool === "common" ? "Set Duplicate Scrap Advisor" : "Duplicate Sell Advisor"}
+          {pool === "common" ? "Extra Set copies to scrap" : "Extra copies to sell"}
         </span>
         <span className="text-[11px] text-slate-400">
           {flagged} to {pool === "pro" ? "sell" : "scrap"} • {held} hold
@@ -228,15 +237,15 @@ export function DuplicateAdvisorSection({
         {pool === "common" && (
           <div className="space-y-2 rounded-xl border border-set-400/20 bg-set-500/5 p-2.5">
             <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="text-slate-400">Strategy:</span>
+              <span className="text-slate-400">Keep:</span>
               {(
                 [
-                  ["smart_default", "Smart (2/1)", "Keep up to 2 copies for starters, 1 for bench"],
-                  ["keep_one_best", "Keep 1 Best", "Keep only the single best copy per player"],
+                  ["smart_default", "Good players more", "Keep more copies of good players than of bench players"],
+                  ["keep_one_best", "Best copy only", "Keep only the best copy of each player"],
                   [
                     "keep_boosted_only",
-                    "Boosted (>=+5%) Only",
-                    "Keep +5% Shiny/Holo/boosted cards; scrap unboosted copies while protecting >=1 card per player so collection coverage stays intact",
+                    "Boosted cards only",
+                    "Keep Shiny, Holo and other boosted cards, and always at least 1 card of each player",
                   ],
                 ] as const
               ).map(([id, label, hint]) => (
@@ -265,7 +274,7 @@ export function DuplicateAdvisorSection({
                     onChange={(e) => setSmartStarterKeep(e.target.checked)}
                     className="accent-sky-400"
                   />
-                  <span>Cap bench to 1 / stars to 2</span>
+                  <span>Keep only 1 of bench players</span>
                 </label>
                 <label className="inline-flex cursor-pointer items-center gap-1.5">
                   <input
@@ -274,7 +283,7 @@ export function DuplicateAdvisorSection({
                     onChange={(e) => setCountSpecialTowardKeep(e.target.checked)}
                     className="accent-sky-400"
                   />
-                  <span>Count Shiny/Holo toward keep</span>
+                  <span>Count Shiny and Holo as kept copies</span>
                 </label>
                 <label className="inline-flex cursor-pointer items-center gap-1.5">
                   <input
@@ -283,14 +292,14 @@ export function DuplicateAdvisorSection({
                     onChange={(e) => setScrapExcessShiny(e.target.checked)}
                     className="accent-sky-400"
                   />
-                  <span>Scrap 3rd+ Shiny</span>
+                  <span>Scrap Shiny copies after the 2nd</span>
                 </label>
               </div>
             )}
 
             <label
               className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-amber-200"
-              title="Prevents scrapping injured superstars whose live Sorare tier temporarily dropped to DNP (5E) while L10 remains star-level"
+              title="Sorare can lower the rating of an injured star for a while, and his scrap value drops with it"
             >
               <input
                 type="checkbox"
@@ -298,15 +307,15 @@ export function DuplicateAdvisorSection({
                 onChange={(e) => setProtectInjuredAndDepressed(e.target.checked)}
                 className="accent-sky-400"
               />
-              <span>Hold injured / DNP-drop stars (5E trap)</span>
+              <span>Hold injured stars, they scrap for very little now</span>
             </label>
 
             {depressedGroups.length > 0 && (
               <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-100">
-                Protected <span className="font-bold">{depressedHeldCount}</span> injured/DNP star duplicate
-                {depressedHeldCount === 1 ? "" : "s"} from 5E scrap traps (worth ~
-                <span className="font-bold">{totalHealthyRecoverableE.toLocaleString()}E</span> once Sorare
-                restores healthy star ratings).
+                Holding <span className="font-bold">{depressedHeldCount}</span> cop
+                {depressedHeldCount === 1 ? "y" : "ies"} of injured stars. They scrap for about{" "}
+                <span className="font-bold">{totalHealthyRecoverableE.toLocaleString()} Essence</span> once
+                Sorare restores their rating.
               </div>
             )}
 
@@ -316,27 +325,21 @@ export function DuplicateAdvisorSection({
                   <Sparkles className="h-3.5 w-3.5 text-set-300" />
                   <span className="font-semibold text-set-200">
                     {scrapHasEstimates ? "~" : ""}
-                    {scrapEssenceTotal.toLocaleString()}E
+                    {scrapEssenceTotal.toLocaleString()} Essence
                   </span>
                   <span className="text-slate-400">
-                    ({scrapPlan.totalCards} card{scrapPlan.totalCards === 1 ? "" : "s"}
-                      {scrapHasEstimates
-                      ? exactScannedCount > 0
-                        ? `, ${exactScannedCount} exact cached + tier est.`
-                        : ", tier-calibrated est."
-                      : ", exact (live)"}
-                    )
+                    from {scrapPlan.totalCards} card{scrapPlan.totalCards === 1 ? "" : "s"}
+                    {scrapHasEstimates ? " (estimate)" : ""}
                   </span>
                 </div>
                 <button
                   type="button"
                   disabled={helperBusy}
                   onClick={() => void handleLaunchScrapHelper()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-set-300/50 bg-gradient-to-r from-set-500/30 to-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg jam-btn-primary px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
                 >
                   <Wand2 className="h-3 w-3" />
-                  Auto-Select to Scrap ({scrapPlan.totalCards}, {scrapHasEstimates ? "~" : ""}
-                  {scrapEssenceTotal.toLocaleString()}E)
+                  Auto-Select to scrap ({scrapPlan.totalCards})
                 </button>
               </div>
             )}
@@ -344,8 +347,8 @@ export function DuplicateAdvisorSection({
             <div className="flex items-center gap-1 text-[11px] text-slate-400">
               <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-400" />
               <span>
-                Never selects Holo/Legendary, Sealed, or In-Lineup cards, and never clicks Sorare's
-                final Scrap confirmation button.
+                Never selects Holo, Legendary, sealed or lineup cards. You press Sorare&apos;s final Scrap
+                button yourself.{severalSets ? " It does one Set at a time." : ""}
               </span>
             </div>
 
@@ -358,39 +361,21 @@ export function DuplicateAdvisorSection({
         )}
 
         <div className="text-[11px] text-slate-400">
-          {pool === "common" && keepStrategy === "keep_one_best" ? (
-            <>
-              Keeps only the single best copy (plus Holo / Legendary, sealed and in-lineup cards) per
-              player, scrapping extras.
-            </>
-          ) : pool === "common" && keepStrategy === "keep_boosted_only" ? (
-            <>
-              Keeps +5% Shiny / Holo / Legendary / boosted copies and always protects at least 1 copy per
-              player so collection coverage is never lost; extra unboosted copies flag to scrap.
-            </>
-          ) : (
-            <>
-              Keeps the best {keepN[pool]} cop{keepN[pool] === 1 ? "y" : "ies"} of each player
-              {pool === "common" && smartStarterKeep ? " (1 for bench, up to 2 for starters)" : ""} plus
-              every Holo / Legendary
-              {scrapExcessShiny && pool === "common" ? " (and up to 2 Shiny)" : " / Shiny"}, sealed and
-              in-lineup card.
-            </>
-          )}{" "}
-          Extra copies of injured, DNP-dropped stars, or young / rookie players are on{" "}
-          <span className="font-semibold text-slate-200">Hold</span>. Checked {cardCount} cards.
+          {keepRule} Sealed, lineup, Holo and Legendary cards are always kept
+          {keepsAllShiny ? ", Shiny too" : ""}. Extra copies of injured or very young
+          players are on <span className="font-semibold text-slate-200">Hold</span>.
           {pool === "pro" ? " Prices are the lowest Instant Buy listing." : ""}
         </div>
 
         {!gallery ? (
           <div className="text-slate-400">Load your gallery first.</div>
         ) : groups.length === 0 ? (
-          <div className="text-slate-400">No duplicate players in this pool.</div>
+          <div className="text-slate-400">You have no extra copies here.</div>
         ) : (
           <ul className="space-y-1.5">
             {groups.map((g) => (
               <li
-                key={`${g.rarity}:${g.playerSlug}`}
+                key={`${g.rarity}:${g.setSlug ?? ""}:${g.playerSlug}`}
                 className={`rounded-lg border border-white/6 bg-card px-2 py-1.5 ${
                   g.rarity === "common" ? "jam-attn-set" : "jam-attn-info"
                 }`}
@@ -398,7 +383,10 @@ export function DuplicateAdvisorSection({
                 <div className="flex items-center justify-between font-semibold text-slate-100">
                   <span>
                     {g.playerName}{" "}
-                    <span className="font-normal text-slate-400">x{g.cards.length}</span>
+                    <span className="font-normal text-slate-400">
+                      x{g.cards.length}
+                      {severalSets && g.setSlug ? ` (${g.setSlug})` : ""}
+                    </span>
                   </span>
                   {g.extras > 0 || g.held > 0 ? (
                     <span className="text-amber-300">
@@ -425,9 +413,8 @@ export function DuplicateAdvisorSection({
                 {g.depressedTier && (
                   <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-[1px] text-[11px] font-semibold text-amber-200">
                     <span>
-                      Temp {g.depressedTier.liveStars}★ ({g.depressedTier.liveEssence}E now) -&gt; norm ~
-                      {g.depressedTier.healthyStars}★ (~
-                      {g.depressedTier.healthyEssence.toLocaleString()}E healthy) • HOLD
+                      {g.depressedTier.liveStars}★ for now ({g.depressedTier.liveEssence} Essence), normally about{" "}
+                      {g.depressedTier.healthyStars}★ ({g.depressedTier.healthyEssence.toLocaleString()} Essence)
                     </span>
                   </div>
                 )}

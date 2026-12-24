@@ -499,4 +499,30 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     const proGroups = buildDuplicateAdvice(proLimitedDupes, { keepPerPlayer: 1 });
     expect(proGroups[0].cards.map((a) => a.action)).toEqual(["keep", "sell"]);
   });
+
+  it("does not treat copies from two Sets as duplicates, and scraps one Set at a time", () => {
+    const old = (slug: string) => makeCommonCard(slug, { cardEditionName: "ignition_standard_base" });
+    expect(buildDuplicateAdvice([old("old-1"), makeCommonCard("new-1")], { keepPerPlayer: 1 })).toEqual([]);
+
+    const groups = buildDuplicateAdvice(
+      [old("old-1"), old("old-2"), makeCommonCard("new-1"), makeCommonCard("new-2"), makeCommonCard("new-3")],
+      { keepPerPlayer: 1 },
+    );
+    expect(groups.map((g) => [g.setSlug, g.extras]).sort()).toEqual([["divination", 2], ["ignition", 1]]);
+    const plan = buildScrapHelperPlan(groups);
+    expect(plan.primarySetSlug).toBe("divination");
+    expect(plan.totalCards).toBe(2);
+    expect(plan.targets.flatMap((t) => t.cardSlugs ?? [])).toEqual(["new-2", "new-3"]);
+  });
+
+  it("keeps 3 copies of good players and 1 of bench players when 3 is chosen", () => {
+    const copies = (id: string, stars: number, l10: number) =>
+      [1, 2, 3, 4].map((n) => makeCommonCard(`${id}-${n}`, { playerSlug: id, playerName: id, starCost: stars, l10 }));
+    const groups = buildDuplicateAdvice([...copies("star", 3.5, 34), ...copies("bench", 1.5, 14)], {
+      keepPerPlayer: 3,
+      smartStarterKeep: true,
+    });
+    expect(groups.find((g) => g.playerSlug === "star")?.extras).toBe(1);
+    expect(groups.find((g) => g.playerSlug === "bench")?.extras).toBe(3);
+  });
 });

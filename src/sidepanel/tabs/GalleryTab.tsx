@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   Banknote,
+  ChevronRight,
   Download,
   ExternalLink,
   Flame,
@@ -9,12 +10,8 @@ import {
   Loader2,
   Lock,
   RefreshCw,
-  ShieldCheck,
   Snowflake,
   Tag,
-  Target,
-  TrendingUp,
-  Wallet,
 } from "lucide-react";
 import { VaultGuide } from "../components/VaultGuide";
 import { PortfolioTrackerSection } from "../components/PortfolioTrackerSection";
@@ -33,6 +30,7 @@ import {
   type VaultAdviceContext,
   isInactiveThisSeason,
 } from "../../calculators/lineupOptimizerMath";
+import { countSellable, sellScore } from "../../calculators/gallerySellMath";
 import { detectDepressedStarTier } from "../../calculators/starRatings";
 import {
   evaluateSealCandidates,
@@ -41,6 +39,8 @@ import {
   type SealedBaselineMap,
 } from "../../calculators/vaultSealingMath";
 import {
+  activeSeasonLabel,
+  formatCardSeasonLabel,
   NBA_POSITION_LABELS,
   RARITY_META,
   SORARE_NBA_CARD_URL,
@@ -54,7 +54,6 @@ import type {
   PortfolioPnlResult,
   Rarity,
   StarDisplayMode,
-  WalletBalanceInfo,
 } from "../../shared/types";
 import { openInActiveTab } from "../api";
 import { HeadToHeadCompareBox } from "../components/HeadToHeadCompareBox";
@@ -95,7 +94,6 @@ interface GalleryTabProps {
   gallery: GalleryResult | null;
   /** Global Set | Pro switch: "common" shows Set cards. When set, the tab's own toggle is hidden. */
   pool?: "pro" | "common";
-  walletBalance?: WalletBalanceInfo;
   rarity: Rarity;
   currency: Currency;
   hasUsername: boolean;
@@ -118,19 +116,15 @@ function escapeCsvCell(val: string | number | null | undefined): string {
   return s;
 }
 
-function computeSellLiquidityScore(card: GalleryCard): number {
-  const ask = card.lowestAskCents ?? 0;
-  const isLocked = (card.openedLineupIds?.length ?? 0) > 0;
-  if (isLocked || ask <= 0) return -1;
-  // Favor cards with solid market ask that aren't core 4★-5★ in-season starters
-  const inSeasonPenalty = card.inSeasonEligible ? 0.85 : 1.15;
-  const starPenalty = card.starCost >= 4 ? 0.65 : 1.1;
-  return ask * inSeasonPenalty * starPenalty;
-}
+/** Sorts that need a market price: Set cards cannot be sold, so they are hidden there. */
+const PRICE_SORTS: ReadonlySet<GallerySortBy> = new Set(["ask_desc", "ask_asc", "sell_priority"]);
+const SEASON_SHORT = activeSeasonLabel().slice(2);
+const FILTER_CHIP = "inline-flex min-h-6 items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition";
+const chipClass = (on: boolean) =>
+  `${FILTER_CHIP} ${on ? "border-sky-400/50 bg-sky-500/20 text-sky-100" : "border-white/8 bg-inset text-slate-300"}`;
 
 export function GalleryTab({
   gallery,
-  walletBalance,
   rarity,
   currency,
   hasUsername,
@@ -147,7 +141,8 @@ export function GalleryTab({
 }: GalleryTabProps) {
   const [localPoolMode, setPoolMode] = useState<"pro" | "common">("pro");
   const poolMode = pool ?? localPoolMode;
-  const [sortBy, setSortBy] = useState<GallerySortBy>("stars_desc");
+  const [chosenSort, setSortBy] = useState<GallerySortBy>("stars_desc");
+  const sortBy = poolMode === "common" && PRICE_SORTS.has(chosenSort) ? "stars_desc" : chosenSort;
   const [inSeasonOnly, setInSeasonOnly] = useState<boolean>(false);
   const [firstOwnerOnly, setFirstOwnerOnly] = useState<boolean>(false);
   const [unlockedOnly, setUnlockedOnly] = useState<boolean>(false);
@@ -254,32 +249,6 @@ export function GalleryTab({
     return { hot, cold, proj, shift, seal };
   }, [sourceCards, vaultContextBySlug]);
 
-  const vaultSummary = useMemo(() => {
-    let sealableCards = 0;
-    let totalVaultPoints = 0;
-    let sellRecommendedCards = 0;
-    let totalFloorCents = 0;
-    for (const c of sourceCards) {
-      if (c.inSeasonEligible || (c.openedLineupIds?.length ?? 0) > 0 || vaultContext(c).locked) continue;
-      const advice = evaluateVaultVsSellRoi(c, vaultContext(c));
-      if (advice.action === "SEAL_VAULT") {
-        sealableCards += 1;
-        totalVaultPoints += advice.vaultPoints;
-      } else if (advice.action === "SELL_CASH") {
-        sellRecommendedCards += 1;
-      }
-      if (typeof c.lowestAskCents === "number" && c.lowestAskCents > 0) {
-        totalFloorCents += c.lowestAskCents;
-      }
-    }
-    return {
-      sealableCards,
-      totalVaultPoints,
-      sellRecommendedCards,
-      totalFloorCents,
-    };
-  }, [sourceCards, vaultContextBySlug]);
-
   const sealedCount = useMemo(() => sourceCards.filter((c) => c.sealed).length, [sourceCards]);
 
   // Local baseline SP snapshots for sealed cards (persisted in chrome.storage.local)
@@ -311,10 +280,17 @@ export function GalleryTab({
 
   const unsealResealOpps = useMemo(() => {
     if (!gallery) return [];
-    return evaluateUnsealResealOpportunities(gallery.cards, sealedBaselines);
+    return evaluateUnsealResealOpportunities(gallery.cards, sealedBaselines).filter((o) => o.netSpGain > 0);
   }, [gallery, sealedBaselines]);
 
-  const tagCounts = useMemo(() => countCardTags(cardTags), [cardTags]);
+  // Only the cards of this rarity, so a tag chip never promises more cards than it shows.
+  const tagCounts = useMemo(
+    () =>
+      countCardTags(
+        Object.fromEntries(sourceCards.filter((c) => cardTags[c.slug]).map((c) => [c.slug, cardTags[c.slug]])),
+      ),
+    [cardTags, sourceCards],
+  );
   const [openTagPickerSlug, setOpenTagPickerSlug] = useState<string | null>(null);
 
   useEffect(() => {
@@ -332,12 +308,14 @@ export function GalleryTab({
   }, [openTagPickerSlug]);
 
   const filteredAndSorted = useMemo(() => {
+    const sellRank = (c: GalleryCard) =>
+      sellScore(c, { syncedInLineup: vaultContext(c).locked, tag: cardTags[c.slug] });
     const q = searchQuery.trim().toLowerCase();
     const filtered = sourceCards.filter((c) => {
       if (hideSealed && c.sealed) return false;
       if (inSeasonOnly && !c.inSeasonEligible) return false;
       if (firstOwnerOnly && !c.isFirstOwner) return false;
-      if (unlockedOnly && (c.openedLineupIds?.length ?? 0) > 0) return false;
+      if (unlockedOnly && ((c.openedLineupIds?.length ?? 0) > 0 || vaultContext(c).locked)) return false;
       if (poolMode === "pro" && tagFilter !== "all" && cardTags[c.slug] !== tagFilter) return false;
       if (formFilter !== "all") {
         const fd = getFormDelta(c);
@@ -376,7 +354,7 @@ export function GalleryTab({
           return aa - bb;
         }
         case "sell_priority":
-          return computeSellLiquidityScore(b) - computeSellLiquidityScore(a);
+          return sellRank(b) - sellRank(a);
         case "stars_desc":
         default:
           if (b.starCost !== a.starCost) return b.starCost - a.starCost;
@@ -389,49 +367,37 @@ export function GalleryTab({
     formFilter,
     hideSealed,
     inSeasonOnly,
+    poolMode,
     searchQuery,
     sortBy,
     sourceCards,
     tagFilter,
     unlockedOnly,
+    vaultContextBySlug,
   ]);
 
-  const portfolioStats = useMemo(() => {
-    let pricedCount = 0;
-    let totalAskCents = 0;
-    let firstOwnerCount = 0;
-    let lockedCount = 0;
-
-    for (const c of sourceCards) {
-      if (c.isFirstOwner) firstOwnerCount += 1;
-      if ((c.openedLineupIds?.length ?? 0) > 0) lockedCount += 1;
-      if (typeof c.lowestAskCents === "number" && c.lowestAskCents > 0) {
-        pricedCount += 1;
-        totalAskCents += c.lowestAskCents;
-      }
-    }
-
-    const bestToSell = [...sourceCards]
-      .filter(
-        (c) =>
-          (c.openedLineupIds?.length ?? 0) === 0 &&
-          typeof c.lowestAskCents === "number" &&
-          c.lowestAskCents > 0,
-      )
-      .sort(
-        (a, b) => computeSellLiquidityScore(b) - computeSellLiquidityScore(a),
-      )
-      .slice(0, 3);
-
-    return {
-      totalCards: sourceCards.length,
-      pricedCount,
-      totalAskCents,
-      firstOwnerCount,
-      lockedCount,
-      bestToSell,
-    };
-  }, [sourceCards, vaultContextBySlug]);
+  const firstOwnerCount = useMemo(() => sourceCards.filter((c) => c.isFirstOwner).length, [sourceCards]);
+  const sellable = useMemo(
+    () => countSellable(sourceCards, (c) => vaultContext(c).locked === true),
+    [sourceCards, vaultContextBySlug],
+  );
+  // The Vault filter and the tags do nothing for Set cards.
+  const activeFilterCount = [
+    formFilter !== "all" && !(formFilter === "seal" && poolMode === "common"),
+    inSeasonOnly,
+    firstOwnerOnly,
+    unlockedOnly,
+    poolMode === "pro" && tagFilter !== "all",
+  ].filter(Boolean).length;
+  const clearFilters = () => {
+    setSearchQuery("");
+    setFormFilter("all");
+    setTagFilter("all");
+    setInSeasonOnly(false);
+    setFirstOwnerOnly(false);
+    setUnlockedOnly(false);
+  };
+  const poolLabel = poolMode === "common" ? "Set" : rarityMeta.label;
 
   const handleExportCsv = () => {
     if (filteredAndSorted.length === 0) return;
@@ -498,11 +464,12 @@ export function GalleryTab({
       <div className="rounded-2xl border border-white/8 bg-card p-6 text-center">
         <Layers className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
         <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
-          My Gallery &amp; Sell Advisor ({pool === "common" ? "Set" : rarityMeta.label})
+          My {pool === "common" ? "Set" : rarityMeta.label} cards
         </h2>
         <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
-          Inspect your owned cards by Star tier, L10, L5, lowest live floor ask,
-          and identify unlocked cards to sell for Cash / ETH.
+          {hasUsername
+            ? "See what your cards are worth, which ones are in form and which extra copies you can let go."
+            : "Enter your Sorare username at the top to see your cards here."}
         </p>
         {hasUsername && (
           <button
@@ -510,7 +477,7 @@ export function GalleryTab({
             onClick={onRefreshGallery}
             className="mt-3.5 rounded-xl jam-btn-primary px-4 py-1.5 text-xs font-semibold text-slate-950 shadow-sm"
           >
-            Load My Gallery
+            Load my cards
           </button>
         )}
       </div>
@@ -521,114 +488,12 @@ export function GalleryTab({
     <div className="space-y-3">
       <JumpBar
         items={[
-          { id: "sec-g-value", label: "Value" },
-          { id: "sec-g-duplicates", label: "Duplicates" },
-          { id: "sec-g-filters", label: "Filters" },
-          ...(poolMode === "pro" ? [{ id: "sec-g-vault", label: "Vault" }] : []),
+          ...(poolMode === "pro" ? [{ id: "sec-g-portfolio", label: "Portfolio" }] : []),
           { id: "sec-g-cards", label: "Cards" },
+          { id: "sec-g-duplicates", label: "Duplicates" },
+          ...(poolMode === "pro" ? [{ id: "sec-g-vault", label: "Vault" }] : []),
         ]}
       />
-      {/* Portfolio & Wallet Liquidity Overview */}
-      <div id="sec-g-value" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-white/8 bg-card p-2.5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            {poolMode === "pro" ? `${rarityMeta.label} Cards` : "Common / Set"}
-          </div>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-base font-semibold text-slate-100">
-              {portfolioStats.totalCards}
-            </span>
-            <span className="text-[11px] text-emerald-300">
-              {portfolioStats.firstOwnerCount} 1ST
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-white/8 bg-card p-2.5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Floor Value ({portfolioStats.pricedCount}/{portfolioStats.totalCards})
-          </div>
-          <div className="mt-1 text-base font-semibold text-amber-300">
-            {portfolioStats.pricedCount > 0
-              ? formatMoney(portfolioStats.totalAskCents, currency)
-              : "--"}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-white/8 bg-card p-2.5">
-          <div className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            <Wallet className="h-3 w-3 text-emerald-400" />
-            Live Wallet
-          </div>
-          <div className="mt-1 text-xs font-semibold text-slate-100">
-            {walletBalance &&
-            (walletBalance.cashAmount !== null || walletBalance.ethAmount !== null) ? (
-              <>
-                {walletBalance.cashAmount !== null &&
-                  `${walletBalance.cashSymbol ?? "€"}${walletBalance.cashAmount.toFixed(2)}`}
-                {walletBalance.cashAmount !== null &&
-                  walletBalance.ethAmount !== null &&
-                  " • "}
-                {walletBalance.ethAmount !== null &&
-                  `${walletBalance.ethAmount} ETH`}
-              </>
-            ) : (
-              <span className="text-[11px] text-slate-400">
-                Open sorare.com to sync
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-white/8 bg-card p-2.5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Safe to Sell (Unlocked)
-          </div>
-          <div className="mt-1 text-xs font-semibold text-sky-300">
-            {Math.max(0, portfolioStats.totalCards - portfolioStats.lockedCount)}{" "}
-            available{" "}
-            <span className="text-[11px] text-slate-400">
-              ({portfolioStats.lockedCount} locked)
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Best Liquidity Candidates Banner */}
-      {poolMode === "pro" && portfolioStats.bestToSell.length > 0 && (
-        <div className="rounded-2xl border border-white/8 bg-card p-2.5 text-[11px]">
-          <div className="mb-1 flex items-center justify-between">
-            <span className="font-semibold text-emerald-300">
-              Fastest Liquidity (Sell Unlocked Cards for Cash / Quests)
-            </span>
-            <span className="text-[11px] text-slate-400">
-              Sorted by floor ask -3% undercut
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">
-            {portfolioStats.bestToSell.map((c) => {
-              const undercut = Math.round((c.lowestAskCents ?? 0) * 0.97);
-              return (
-                <button
-                  key={c.slug}
-                  type="button"
-                  onClick={() =>
-                    void openInActiveTab(`${SORARE_NBA_CARD_URL}/${c.slug}`)
-                  }
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-inset px-2 py-1 text-left hover:border-emerald-400/40"
-                >
-                  <span className="truncate font-medium text-slate-200" title={c.playerName}>
-                    {c.playerName}
-                  </span>
-                  <span className="shrink-0 font-semibold text-emerald-300">
-                    {formatMoney(undercut, currency)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {poolMode === "pro" && gallery && (
         <div id="sec-g-portfolio">
@@ -646,12 +511,7 @@ export function GalleryTab({
         </div>
       )}
 
-      <div id="sec-g-duplicates">
-        <DuplicateAdvisorSection gallery={gallery} currency={currency} pool={pool} />
-      </div>
-
-      {/* Pool, Actions, Filters & Sorting */}
-      <div id="sec-g-filters" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
+      <div id="sec-g-cards" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           {pool === undefined ? (
           <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-inset p-0.5 text-[11px]">
@@ -677,12 +537,12 @@ export function GalleryTab({
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              Common / Set
+              Set
             </button>
           </div>
           ) : (
             <span className={`jam-chip ${pool === "common" ? "jam-chip-set" : "jam-chip-info"}`}>
-              {pool === "common" ? "Set cards" : `${rarityMeta.label} cards`}
+              {`${poolLabel} cards`}
             </span>
           )}
 
@@ -699,7 +559,7 @@ export function GalleryTab({
                 ) : (
                   <Tag className="h-3 w-3" />
                 )}
-                Price Floor Asks
+                Load prices
               </button>
             )}
             <button
@@ -725,249 +585,131 @@ export function GalleryTab({
           </div>
         </div>
 
+        {gallery && (
+          <p className="text-[11px] text-slate-400">
+            <span className="font-semibold text-slate-100">{sourceCards.length} cards</span>, {firstOwnerCount} first-owner
+            {poolMode === "pro" && (
+              <>
+                . <span className="font-semibold text-slate-100">{sellable.free} free to sell</span> (
+                {sellable.inLineups} in lineups, {sellable.sealed} sealed)
+              </>
+            )}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter player, team, edition..."
-            aria-label="Filter gallery cards"
+            placeholder="Search player, team, edition"
+            aria-label="Search your cards"
             className="min-w-[120px] flex-1 rounded-xl border border-white/8 bg-inset px-2.5 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-400"
           />
           <select
             value={sortBy}
             aria-label="Sort gallery by"
             onChange={(e) => setSortBy(e.target.value as GallerySortBy)}
-            className="rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] font-medium text-amber-200 focus:border-sky-400"
+            className="rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-400"
           >
-            <option value="stars_desc">Sort: Stars (★ High → Low)</option>
-            <option value="l10_desc">Sort: L10 Avg (High → Low)</option>
-            <option value="l5_desc">Sort: L5 Last Week</option>
-            <option value="form_hot">Sort: On Fire (L5 - L10)</option>
-            <option value="form_cold">Sort: Underperforming (Cold)</option>
-            <option value="proj_edge">Sort: Proj Edge (Proj - L10)</option>
-            <option value="ask_desc">Sort: Floor Ask (High → Low)</option>
-            <option value="ask_asc">Sort: Floor Ask (Low → High)</option>
-            <option value="sell_priority">Sort: Best to Sell (Safe)</option>
+            <option value="stars_desc">Most stars</option>
+            <option value="l10_desc">Best last 10 games</option>
+            <option value="l5_desc">Best last 5 games</option>
+            <option value="form_hot">Rising form</option>
+            <option value="form_cold">Falling form</option>
+            <option value="proj_edge">Predicted above average</option>
+            {poolMode === "pro" && (
+              <>
+                <option value="ask_desc">Highest price</option>
+                <option value="ask_asc">Lowest price</option>
+                <option value="sell_priority">Best to sell first</option>
+              </>
+            )}
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setFormFilter((v) => (v === "hot" ? "all" : "hot"))}
-            aria-pressed={formFilter === "hot"}
-            className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
-              formFilter === "hot"
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-300"
-            }`}
-          >
-            <Flame className="h-2.5 w-2.5 text-amber-400" />
-            On Fire ({formCounts.hot})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFormFilter((v) => (v === "cold" ? "all" : "cold"))}
-            aria-pressed={formFilter === "cold"}
-            className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
-              formFilter === "cold"
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-300"
-            }`}
-          >
-            <Snowflake className="h-2.5 w-2.5 text-sky-300" />
-            Cold ({formCounts.cold})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFormFilter((v) => (v === "proj" ? "all" : "proj"))}
-            aria-pressed={formFilter === "proj"}
-            className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
-              formFilter === "proj"
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-300"
-            }`}
-          >
-            <Target className="h-2.5 w-2.5 text-emerald-300" />
-            Proj Beat ({formCounts.proj})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFormFilter((v) => (v === "shift" ? "all" : "shift"))}
-            aria-pressed={formFilter === "shift"}
-            className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
-              formFilter === "shift"
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-300"
-            }`}
-          >
-            <TrendingUp className="h-2.5 w-2.5 text-sky-300" />
-            ★ Shift ({formCounts.shift})
-          </button>
-          {poolMode === "pro" && (
-          <button
-            type="button"
-            onClick={() => setFormFilter((v) => (v === "seal" ? "all" : "seal"))}
-            aria-pressed={formFilter === "seal"}
-            className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition ${
-              formFilter === "seal"
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-300"
-            }`}
-          >
-            <ShieldCheck className="h-2.5 w-2.5 text-violet-300" />
-            Vault ({formCounts.seal})
-          </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setInSeasonOnly((v) => !v)}
-            aria-pressed={inSeasonOnly}
-            className={`rounded-lg border px-2 py-0.5 font-medium transition ${
-              inSeasonOnly
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-400"
-            }`}
-          >
-            26-27 Only
-          </button>
-          <button
-            type="button"
-            onClick={() => setFirstOwnerOnly((v) => !v)}
-            aria-pressed={firstOwnerOnly}
-            className={`rounded-lg border px-2 py-0.5 font-medium transition ${
-              firstOwnerOnly
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-400"
-            }`}
-          >
-            1ST-Owner Only
-          </button>
-          {poolMode === "pro" &&
-            CARD_TAG_VALUES.map((t) => (
+        <details className="cascade-section text-[11px]">
+          <summary className="flex min-h-6 cursor-pointer items-center justify-between gap-2 text-slate-300">
+            <span className="inline-flex items-center gap-1 font-medium">
+              <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-400" />
+              Filters{activeFilterCount > 0 && <span className="text-sky-300"> ({activeFilterCount} on)</span>}
+            </span>
+            <span className="text-slate-400">
+              Showing {filteredAndSorted.length} of {sourceCards.length}
+            </span>
+          </summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {(
+              [
+                ["hot", `In form (${formCounts.hot})`],
+                ["cold", `Out of form (${formCounts.cold})`],
+                ["proj", `Predicted above average (${formCounts.proj})`],
+                ["shift", `Stars may change (${formCounts.shift})`],
+                ...(poolMode === "pro" ? [["seal", `Good to seal (${formCounts.seal})`]] : []),
+              ] as Array<[typeof formFilter, string]>
+            ).map(([id, label]) => (
               <button
-                key={t}
+                key={id}
                 type="button"
-                onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
-                className={`rounded-lg border px-2 py-0.5 font-medium transition ${
-                  tagFilter === t
-                    ? CARD_TAG_META[t].activeClass
-                    : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
-                }`}
+                onClick={() => setFormFilter((v) => (v === id ? "all" : id))}
+                aria-pressed={formFilter === id}
+                className={chipClass(formFilter === id)}
               >
-                {CARD_TAG_META[t].label} ({tagCounts[t]})
+                {label}
               </button>
             ))}
-          <button
-            type="button"
-            onClick={() => setUnlockedOnly((v) => !v)}
-            aria-pressed={unlockedOnly}
-            className={`rounded-lg border px-2 py-0.5 font-medium transition ${
-              unlockedOnly
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/8 bg-inset text-slate-400"
-            }`}
-          >
-            Unlocked Only
-          </button>
-          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/8 bg-inset px-2 py-0.5 font-medium text-slate-300">
-            <input
-              type="checkbox"
-              checked={hideSealed}
-              onChange={(e) => toggleHideSealed(e.target.checked)}
-              className="h-3 w-3 accent-sky-400"
-            />
-            Hide sealed ({sealedCount})
-          </label>
-          <span className="ml-auto text-slate-400">
-            Showing {filteredAndSorted.length} of {sourceCards.length}
-          </span>
-        </div>
-      </div>
-
-      {/* Sorare has no Common Vault: the sealing guide is for Pro cards only. */}
-      {gallery && poolMode === "pro" && (
-        <div id="sec-g-vault" className="space-y-2">
-        <VaultGuide
-          cards={gallery.cards}
-          candidates={gallery.cards.filter((c) => !c.sealed && isSealCandidate(c, vaultContext(c)))}
-        />
-        {unsealResealOpps.length > 0 && (
-          <div className="rounded-2xl border border-violet-400/25 bg-card p-2.5 text-[11px]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-violet-200">
-                Vault Unseal &amp; Reseal Profit Detector
-              </span>
-              <span className="jam-chip jam-chip-seal">
-                {unsealResealOpps.filter((o) => o.netSpGain > 0).length} SP gain
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Tracks local baseline SP snapshots against live sealableFor SP while respecting Sorare&apos;s 14-day cooldown (max 1 unseal / 14d per scarcity).
-            </p>
-            <div className="mt-1.5 space-y-1">
-              {unsealResealOpps.slice(0, 5).map((opp) => (
-                <div
-                  key={opp.cardSlug}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-inset px-2 py-1 text-[11px]"
+            <button
+              type="button"
+              onClick={() => setInSeasonOnly((v) => !v)}
+              aria-pressed={inSeasonOnly}
+              className={chipClass(inSeasonOnly)}
+            >
+              {SEASON_SHORT} only
+            </button>
+            <button
+              type="button"
+              onClick={() => setFirstOwnerOnly((v) => !v)}
+              aria-pressed={firstOwnerOnly}
+              className={chipClass(firstOwnerOnly)}
+            >
+              First-owner only
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnlockedOnly((v) => !v)}
+              aria-pressed={unlockedOnly}
+              className={chipClass(unlockedOnly)}
+            >
+              Not in a lineup
+            </button>
+            {poolMode === "pro" &&
+              CARD_TAG_VALUES.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTagFilter((prev) => (prev === t ? "all" : t))}
+                  aria-pressed={tagFilter === t}
+                  className={
+                    tagFilter === t ? `${FILTER_CHIP} ${CARD_TAG_META[t].activeClass}` : chipClass(false)
+                  }
                 >
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-slate-100">
-                      {opp.playerName}{" "}
-                      <span className="text-[11px] font-normal text-slate-400">
-                        ({opp.rarity.replace("_", " ")})
-                      </span>
-                    </div>
-                    <div className="truncate text-[11px] text-slate-400">
-                      {opp.baselineSp} SP -&gt; {opp.liveSp} SP
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right tabular-nums">
-                    {opp.status === "PROFIT_READY" ? (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                        +{opp.netSpGain} SP · Ready
-                      </span>
-                    ) : opp.status === "PROFIT_COOLDOWN" ? (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-bold text-amber-200">
-                        +{opp.netSpGain} SP · {opp.cooldownDaysLeft}d CD
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-slate-400">
-                        {opp.netSpGain >= 0 ? `+${opp.netSpGain}` : opp.netSpGain} SP
-                      </span>
-                    )}
-                  </div>
-                </div>
+                  Tag: {CARD_TAG_META[t].label} ({tagCounts[t]})
+                </button>
               ))}
-            </div>
+            {sealedCount > 0 && (
+              <label className="inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-lg border border-white/8 bg-inset px-2 py-0.5 font-medium text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={hideSealed}
+                  onChange={(e) => toggleHideSealed(e.target.checked)}
+                  className="h-3 w-3 accent-sky-400"
+                />
+                Hide sealed ({sealedCount})
+              </label>
+            )}
           </div>
-        )}
-        </div>
-      )}
-
-
-      {/* Vault vs. Sell ROI Summary Banner */}
-      {formFilter === "seal" && poolMode === "pro" && (
-        <div className="rounded-2xl border border-white/8 jam-attn-seal bg-card px-3 py-2 text-[11px]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-violet-200">
-              Vault vs. Sell ROI Advisor
-            </span>
-            <span className="tabular-nums text-[11px] text-slate-300">
-              <strong className="text-violet-300">
-                +{vaultSummary.totalVaultPoints} VP
-              </strong>{" "}
-              across {vaultSummary.sealableCards} sealable •{" "}
-              <strong className="text-emerald-300">
-                {vaultSummary.sellRecommendedCards} Sell &gt; Seal
-              </strong>
-              {vaultSummary.totalFloorCents > 0 &&
-                ` (${formatMoney(vaultSummary.totalFloorCents, currency)} total floor)`}
-            </span>
-          </div>
-        </div>
-      )}
+        </details>
+      </div>
 
       {/* 2-Player Head-to-Head Compare Matrix */}
       <HeadToHeadCompareBox
@@ -981,12 +723,40 @@ export function GalleryTab({
         onClear={() => setCompareSlugs([])}
       />
 
-      {/* Cards Grid / List */}
-      <div id="sec-g-cards" className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
+      {filteredAndSorted.length === 0 && !isLoading && (
+        <div className="rounded-2xl border border-white/8 bg-card p-4 text-center text-xs text-slate-300">
+          {sourceCards.length === 0 ? (
+            <p>You have no {poolLabel} cards yet.</p>
+          ) : searchQuery.trim() || activeFilterCount > 0 ? (
+            <>
+              <p>No cards match these filters.</p>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="jam-btn-secondary mt-2 rounded-lg px-3 py-1 text-[11px] font-semibold"
+              >
+                Clear filters
+              </button>
+            </>
+          ) : (
+            <>
+              <p>All your {poolLabel} cards are sealed in the Vault.</p>
+              <button
+                type="button"
+                onClick={() => toggleHideSealed(false)}
+                className="jam-btn-secondary mt-2 rounded-lg px-3 py-1 text-[11px] font-semibold"
+              >
+                Show sealed cards
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
         {filteredAndSorted.map((c) => {
           const posLabel =
             c.positions.map((p) => NBA_POSITION_LABELS[p]).join("/") || "--";
-          const isLocked = (c.openedLineupIds?.length ?? 0) > 0;
+          const isLocked = (c.openedLineupIds?.length ?? 0) > 0 || vaultContext(c).locked === true;
           const isRookie = c.cardEditionName === "rookie";
           const hasAsk =
             typeof c.lowestAskCents === "number" && c.lowestAskCents > 0;
@@ -1132,7 +902,7 @@ export function GalleryTab({
               }
               subline={
                 <>
-                  <span>{c.inSeasonEligible ? "26-27" : c.seasonYear}</span>
+                  <span>{formatCardSeasonLabel(c.seasonYear, c.inSeasonEligible)}</span>
                   <span>• {posLabel}</span>
                   <span>• L10 {c.l10?.toFixed(1) ?? "--"}</span>
                   {c.l5 !== null && (
@@ -1288,9 +1058,9 @@ export function GalleryTab({
                       void openInActiveTab(`${SORARE_NBA_CARD_URL}/${c.slug}`)
                     }
                     className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-amber-400/20 hover:text-amber-200"
-                    title="Open this card on sorare.com to list/sell"
+                    title="Open this card on sorare.com"
                   >
-                    Sell
+                    {poolMode === "common" ? "Open" : "Sell"}
                     <ExternalLink className="h-2.5 w-2.5" />
                   </button>
                 </div>
@@ -1299,6 +1069,59 @@ export function GalleryTab({
           );
         })}
       </div>
+
+      <div id="sec-g-duplicates">
+        <DuplicateAdvisorSection gallery={gallery} currency={currency} pool={pool} />
+      </div>
+
+      {/* Sorare has no Common Vault: the sealing guide is for Pro cards only. */}
+      {gallery && poolMode === "pro" && (
+        <div id="sec-g-vault" className="space-y-2">
+        <VaultGuide
+          cards={gallery.cards}
+          candidates={gallery.cards.filter((c) => !c.sealed && isSealCandidate(c, vaultContext(c)))}
+        />
+        {unsealResealOpps.length > 0 && (
+          <div className="rounded-2xl border border-violet-400/25 bg-card p-2.5 text-[11px]">
+            <div className="font-semibold text-violet-200">Worth more Sealing Points now</div>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              Unseal and seal these again to gain points. You can unseal 1 card per rarity every 14 days.
+            </p>
+            <div className="mt-1.5 space-y-1">
+              {unsealResealOpps.slice(0, 5).map((opp) => (
+                <div
+                  key={opp.cardSlug}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-inset px-2 py-1 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-slate-100">
+                      {opp.playerName}{" "}
+                      <span className="text-[11px] font-normal text-slate-400">
+                        ({opp.rarity.replace("_", " ")})
+                      </span>
+                    </div>
+                    <div className="truncate text-[11px] text-slate-400">
+                      {opp.baselineSp} to {opp.liveSp} points
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
+                    {opp.status === "PROFIT_READY" ? (
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                        +{opp.netSpGain} points, ready
+                      </span>
+                    ) : (
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-bold text-amber-200">
+                        +{opp.netSpGain} points, in {opp.cooldownDaysLeft} days
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        </div>
+      )}
     </div>
   );
 }

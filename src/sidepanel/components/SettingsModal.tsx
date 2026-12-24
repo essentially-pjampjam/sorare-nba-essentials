@@ -1085,7 +1085,7 @@ export function SettingsModal({
               </div>
               <div>
                 <p className="mb-1.5 text-slate-400">
-                  Something looks old? Cards load fresh next time, and you may need to press Price again.
+                  Something looks old? Cards load fresh next time, and you may need to load prices again.
                 </p>
                 <button type="button" onClick={() => void handleClearTemporaryData()} className={GREY_BUTTON}>
                   <RefreshCw className="h-3 w-3" />

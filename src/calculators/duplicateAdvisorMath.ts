@@ -303,6 +303,26 @@ export function estimateScrapEssence(
   return { essence: applyScrapEditionMultiplier(base, rank), isEstimated: true };
 }
 
+/** Set a Common card belongs to (e.g. "divination"), or null when Sorare does not say. */
+function commonSetSlug(card: GalleryCard): string | null {
+  if (card.rarity !== "common") return null;
+  return card.cardSet?.slug?.trim().toLowerCase() || deriveSetSlugFromEdition(card.cardEditionName);
+}
+
+/**
+ * Copies of a player from different Sets are not duplicates: cards of an ended Set cannot play in the
+ * next one. Copies whose Set is unknown stay with the others unless the player has several Sets.
+ */
+function splitBySet(copies: GalleryCard[]): GalleryCard[][] {
+  const bySet = new Map<string | null, GalleryCard[]>();
+  for (const c of copies) {
+    const slug = commonSetSlug(c);
+    bySet.set(slug, [...(bySet.get(slug) ?? []), c]);
+  }
+  const knownSets = [...bySet.keys()].filter((slug) => slug !== null).length;
+  return knownSets > 1 ? [...bySet.values()] : [copies];
+}
+
 /** Set cards: highest numeric boost & edition tier first (Collection bonus). Pro cards: in-season and power first (lineup value). */
 const betterCard = (a: GalleryCard, b: GalleryCard) => {
   const boostDiff = (b.powerMultiplier ?? 1) - (a.powerMultiplier ?? 1);
@@ -318,10 +338,10 @@ const betterCard = (a: GalleryCard, b: GalleryCard) => {
 };
 
 /**
- * Duplicate players per rarity:
+ * Duplicate players per rarity (and per Set for Common cards):
  * - Always keeps Sealed, In-Lineup, Holo, and Legendary copies.
  * - Keeps Shiny copies by default, or up to `scrapExcessShinyCap` when explicitly opted in.
- * - Keeps `keepPerPlayer` Standard copies (or smart starter-aware 2 for starters / 1 for bench when `smartStarterKeep` is enabled).
+ * - Keeps `keepPerPlayer` Standard copies (only 1 of bench players when `smartStarterKeep` is enabled).
  * - Optionally counts Shiny / Holo / Legendary copies toward the keep cap (`countSpecialEditionsTowardKeep`).
  * - Holds extra copies of injured or young / rookie players (value / scrap value may rise).
  * - Flags remaining extras to sell (Pro, Instant Buy floor) or scrap for Set Essence.
@@ -340,7 +360,7 @@ export function buildDuplicateAdvice(
     exactScrapBySlug?: Record<string, number>;
     /** When true, Shiny / Holo / Legendary copies count toward the per-player keep quota. */
     countSpecialEditionsTowardKeep?: boolean;
-    /** When true (Set mode), keeps 2 copies for strong/starter players and 1 copy for ordinary/bench players. */
+    /** When true (Set mode), keeps `keepPerPlayer` copies of good players and only 1 of bench players. */
     smartStarterKeep?: boolean;
     /** Optional protective cap for Shiny copies (e.g. 2 -> flags 3rd+ Shiny for scrap). Null/undefined = never scrap Shiny. */
     scrapExcessShinyCap?: number | null;
@@ -361,7 +381,7 @@ export function buildDuplicateAdvice(
   }
 
   const out: DuplicateGroup[] = [];
-  for (const list of groups.values()) {
+  for (const list of [...groups.values()].flatMap(splitBySet)) {
     if (list.length < 2) continue;
     const sorted = [...list].sort(betterCard);
     const first = sorted[0];
@@ -374,7 +394,9 @@ export function buildDuplicateAdvice(
     const baseKeepN = Math.max(1, options.keepPerPlayer ?? defaultKeep);
     const keepN =
       options.smartStarterKeep && first.rarity === "common"
-        ? Math.min(baseKeepN, isStrongStarter ? 2 : 1)
+        ? isStrongStarter
+          ? baseKeepN
+          : 1
         : baseKeepN;
 
     const injury = options.injuriesByName?.[normalizePlayerName(first.playerName)];
@@ -541,12 +563,7 @@ export function buildDuplicateAdvice(
 
     const flagged = advice.filter((a) => a.action === "sell" || a.action === "scrap");
     const scrapFlagged = advice.filter((a) => a.action === "scrap");
-    const setSlug =
-      first.rarity === "common"
-        ? sorted
-            .map((c) => c.cardSet?.slug?.trim().toLowerCase() || deriveSetSlugFromEdition(c.cardEditionName))
-            .find(Boolean) ?? null
-        : null;
+    const setSlug = sorted.map(commonSetSlug).find(Boolean) ?? null;
     const depressedTier =
       first.rarity === "common" && depressed !== null
         ? {
@@ -588,9 +605,12 @@ export function buildDuplicateAdvice(
   );
 }
 
-/** Builds the verified safe target plan for the on-page Set Semi-Auto Scrap Selector. */
+/**
+ * Target plan for the on-page scrap selector. The scrap page opens for one Set, so the
+ * plan covers the Set with the most cards to scrap (plus cards whose Set is unknown).
+ */
 export function buildScrapHelperPlan(groups: DuplicateGroup[]): ScrapHelperPlan {
-  const targets: ScrapTargetPlayer[] = [];
+  const plans: Array<{ setSlug: string | null; target: ScrapTargetPlayer }> = [];
   const setCounts = new Map<string, number>();
 
   for (const g of groups) {
@@ -617,15 +637,18 @@ export function buildScrapHelperPlan(groups: DuplicateGroup[]): ScrapHelperPlan 
           .filter((u): u is string => Boolean(u)),
       ),
     );
-    targets.push({
-      playerSlug: g.playerSlug,
-      playerName: g.playerName,
-      count: toScrap.length,
-      allowExcessShiny: toScrap.some((a) => editionRank(a.card) === 2),
-      cardSlugs: toScrap.map((a) => a.card.slug),
-      ...(pictureUuids.length > 0 ? { pictureUuids } : {}),
-      estimatedEssence: toScrap.reduce((s, a) => s + (a.scrapEssence ?? 0), 0),
-      hasEstimates: toScrap.some((a) => a.scrapEssenceEstimated),
+    plans.push({
+      setSlug: g.setSlug,
+      target: {
+        playerSlug: g.playerSlug,
+        playerName: g.playerName,
+        count: toScrap.length,
+        allowExcessShiny: toScrap.some((a) => editionRank(a.card) === 2),
+        cardSlugs: toScrap.map((a) => a.card.slug),
+        ...(pictureUuids.length > 0 ? { pictureUuids } : {}),
+        estimatedEssence: toScrap.reduce((s, a) => s + (a.scrapEssence ?? 0), 0),
+        hasEstimates: toScrap.some((a) => a.scrapEssenceEstimated),
+      },
     });
   }
 
@@ -637,6 +660,10 @@ export function buildScrapHelperPlan(groups: DuplicateGroup[]): ScrapHelperPlan 
       primarySetSlug = slug;
     }
   }
+
+  const targets = plans
+    .filter((p) => p.setSlug === null || p.setSlug === primarySetSlug)
+    .map((p) => p.target);
 
   return {
     targets,
