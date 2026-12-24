@@ -4523,9 +4523,10 @@ import type {
             activeTimers.push(tId);
           } else {
             stepBusy = false;
-            if (!typedInSearch || isDrawerLoadingCards()) {
-              // Without a finished search nothing is known about the player.
-              const failMsg = typedInSearch
+            const pickerOpen = typedInSearch && getVisibleDrawerRoots().length > 0;
+            if (!pickerOpen || isDrawerLoadingCards()) {
+              // Without a finished search in an open picker nothing is known about the player.
+              const failMsg = pickerOpen
                 ? "Sorare's card list is still loading. Try again in a moment."
                 : `Open a Sorare slot drawer for ${slot.playerName} first.`;
               statusEl.textContent = failMsg;
@@ -5294,7 +5295,7 @@ import type {
     if (countDistinctCardsInContainer(cell) > 1) return null;
     // Before scrap mode there is no button below each card yet: the same picture twice means two copies.
     const pictures = Array.from(cell.querySelectorAll('img[src*="cardsamplepicture"]')).map((img) => img.getAttribute("src"));
-    if (new Set(pictures).size < pictures.length) return null;
+    if (!inMultiSelectMode && new Set(pictures).size < pictures.length) return null;
     if (isTileSelectedBySorareDom(cell)) return null;
 
     const allCellButtons = Array.from(cell.querySelectorAll('button, [role="button"]')).filter(

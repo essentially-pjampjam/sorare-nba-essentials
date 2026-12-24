@@ -5,6 +5,15 @@ import { type MiniHTMLElement, runContentScriptInVm } from "./helpers/domHarness
 interface Card { player: string; slug: string }
 const card = (player: string, id: string): Card => ({ player, slug: `${player.toLowerCase().replace(" ", "-")}-2026-limited-${id}` });
 
+/** Chrome always answers after the call; the mock alone answers during it. */
+function answerLater(mock: ReturnType<typeof installChromeAndFetchMock>): void {
+  mock.chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if ((msg as { type?: string }).type !== "STAMP_DRAWER_CARD_CELLS") return;
+    globalThis.setTimeout(() => reply({ ok: true, data: 0 }), 5);
+    return true;
+  });
+}
+
 /** A stand-in for Sorare's team page: slots on the field, a picker with a search, and the next empty slot opens by itself. */
 async function buildTeam(offered: Card[], plan: Card[]): Promise<{ field: Array<string | null>; status: string; skipped: string[]; search: string; button: string }> {
   const mock = installChromeAndFetchMock({});
@@ -45,11 +54,7 @@ async function buildTeam(offered: Card[], plan: Card[]): Promise<{ field: Array<
       fields.forEach((btn, i) => btn.addEventListener("click", () => { active = i; }));
       search.addEventListener("input", () => { globalThis.setTimeout(render, 150); });
       render();
-      mock.chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-        if ((msg as { type?: string }).type !== "STAMP_DRAWER_CARD_CELLS") return;
-        globalThis.setTimeout(() => reply({ ok: true, data: 0 }), 5);
-        return true;
-      });
+      answerLater(mock);
       await mock.triggerRuntimeMessage({
         type: "SHOW_LINEUP_CHECKLIST",
         playerNames: plan.map((c) => c.player),
@@ -76,6 +81,26 @@ async function buildTeam(offered: Card[], plan: Card[]): Promise<{ field: Array<
 }
 
 describe("Lineup helper", () => {
+  it("pauses, and claims nothing about the player, while no picker is open", async () => {
+    const mock = installChromeAndFetchMock({});
+    try {
+      const html = '<html><body><main><input type="search" placeholder="Search player"></main></body></html>';
+      const res = await runContentScriptInVm(html, "https://sorare.com/nba/play", mock, async (page) => {
+        answerLater(mock);
+        await mock.triggerRuntimeMessage({ type: "SHOW_LINEUP_CHECKLIST", playerNames: ["Derrick White"], formatLabel: "Arena", projectedTotal: 30 });
+        const root = page.doc.getElementById("jamassist-lineup-hud")?.shadowRoot;
+        root?.querySelectorAll("button").find((b) => b.textContent === "Auto-Fill All")?.click();
+        const status = () => root?.querySelector(".status")?.textContent ?? "";
+        for (let i = 0; i < 100 && !/Paused|placed\./.test(status()); i += 1) await page.wait(100);
+        expect(status()).toBe("Paused at Derrick White: Open a Sorare slot drawer for Derrick White first.");
+        expect(root?.querySelectorAll(".row.skipped")).toEqual([]);
+      });
+      expect(res.errors).toEqual([]);
+    } finally {
+      mock.restore();
+    }
+  }, 60_000);
+
   const plan = [card("Jalen Johnson", "1"), card("Derrick White", "1"), card("Franz Wagner", "1"), card("Alex Sarr", "1")];
 
   it("goes on without a player Sorare does not offer, and leaves that slot open", async () => {

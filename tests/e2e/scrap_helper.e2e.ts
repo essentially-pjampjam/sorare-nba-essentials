@@ -24,6 +24,8 @@ interface Gallery {
   clicked: string[];
   searches: string[];
   finalScrapClicks: number;
+  /** Pictures drawn per card. */
+  layers: number;
   /** False: the exact slugs cannot be read from the page. */
   readable: boolean;
   render(): void;
@@ -57,7 +59,7 @@ async function inGallery(
       if (!scrapMode) doc.getElementById("bar")?.remove();
       const search = doc.querySelector("input") as MiniHTMLElement & { value: string };
       const gallery: Gallery = {
-        cards, clicked: [], searches: [], finalScrapClicks: 0, readable: true,
+        cards, clicked: [], searches: [], finalScrapClicks: 0, layers: 1, readable: true,
         render() {
           const list = gallery.cards.filter((c) => c.player.toLowerCase().includes(search.value.toLowerCase()));
           while (tiles.length < list.length) {
@@ -82,9 +84,14 @@ async function inGallery(
             if (!card) return tile.remove();
             if (tile.parentElement !== grid) grid.appendChild(tile);
             shown.set(tile, card);
-            const [img, button] = tile.children;
-            img.setAttribute("src", `https://assets.sorare.com/cardsamplepicture/${card.player === "Derrick White" ? "aaaaaaaa" : "bbbbbbbb"}/x.png`);
-            img.setAttribute("alt", card.player);
+            const button = tile.children[tile.children.length - 1];
+            while (tile.children.length <= gallery.layers) {
+              tile.replaceChildren(doc.createElement("img"), ...tile.children);
+            }
+            for (const img of tile.children.slice(0, -1)) {
+              img.setAttribute("src", `https://assets.sorare.com/cardsamplepicture/${card.player === "Derrick White" ? "aaaaaaaa" : "bbbbbbbb"}/x.png`);
+              img.setAttribute("alt", card.player);
+            }
             button.className = inMode ? "fullWidth" : "";
             const icon = doc.createElement("svg");
             if (!inMode) icon.setAttribute("viewBox", "0 0 17 16");
@@ -147,6 +154,16 @@ describe("Scrap helper", () => {
       expect(t.gallery.searches.filter(Boolean)).toEqual(["Derrick White", "Jalen Johnson"]);
       expect(t.rows()).toEqual(["done: Derrick White3/3 • 30E", "done: Jalen Johnson3/3 • 30E"]);
       expect(t.status()).toContain("All 6 cards selected");
+    });
+  }, 60_000);
+
+  it("also selects cards that draw their picture twice", async () => {
+    await inGallery(copies("Derrick White", "keep", "1", "2"), [target("Derrick White", "1", "2")], async (t) => {
+      t.gallery.layers = 2;
+      t.gallery.render();
+      t.press("Auto-Select All");
+      await t.until(() => t.status().startsWith("All 2"));
+      expect(t.gallery.clicked.map((s) => s.slice(-1))).toEqual(["1", "2"]);
     });
   }, 60_000);
 
