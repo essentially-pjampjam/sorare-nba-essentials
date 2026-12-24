@@ -196,6 +196,8 @@ export interface ScanResult {
   pricedCollectionSlugs: string[];
   /** Lightweight first-owner/team summary for live NBA League Quest progress */
   questCards?: QuestCardSummary[];
+  /** The quest cards could not be read, so quest counts are too low. */
+  questCardsFailed?: boolean;
   /** Previously owned 1st-owner active-season cards recorded before a sale (still count on Sorare Collect) */
   soldFirstOwnerQuestCards?: QuestCardSummary[];
   /** Exact Collect modal / Apollo progress snapshot synced from open Sorare tabs */
@@ -737,6 +739,10 @@ export interface CurrentLineupEntry {
   score?: number | null;
   /** Lineups in its leaderboard, when the source knows it (page data). */
   totalEntries?: number | null;
+  /** Page data only: the Game Week is closed, so rank and score are final. */
+  final?: boolean;
+  /** Page data only: end of the Game Week (ms). */
+  weekEndMs?: number;
 }
 
 /** One lineup read from Sorare's own page data (Apollo cache) on a logged-in sorare.com tab. */
@@ -782,6 +788,10 @@ export interface ProProgressRecord {
   paidPlaces: number | null;
   cashPlaces: number | null;
   updatedAt: number;
+  /** true = Game Week closed, final rank. false = last seen while games ran. Missing = saved before 3.1.4. */
+  final?: boolean;
+  /** End of the Game Week (ms), when Sorare's page gave it. */
+  weekEndMs?: number;
 }
 
 export interface LeaderboardBenchmark {
@@ -1332,6 +1342,8 @@ export interface UserSettings {
   cloudSyncUserId?: string;
   /** ISO timestamp of the last successful Cloud Sync pull or push. */
   cloudLastSyncedAtIso?: string;
+  /** Why the last Cloud Sync failed ("" after a good one). */
+  cloudSyncError?: string;
   /** Latest GitHub release version dismissed by the user. */
   dismissedUpdateVersion?: string;
   /** Show subtle 25% / 50% / 75% etched milestone lines on the Essence progress tube (default false). */
@@ -1537,11 +1549,6 @@ export type BackgroundRequest =
       challengeCode: string;
       workerUrl: string;
     }
-  | {
-      type: "CLOUD_PUSH_TAGS";
-      tags: Record<string, CardTag>;
-      workerUrl: string;
-    }
   | { type: "CLOUD_DELETE_ACCOUNT" }
   | { type: "CLOUD_LOGOUT" }
   | {
@@ -1550,10 +1557,6 @@ export type BackgroundRequest =
     }
   | {
       type: "CLOUD_SYNC_NOW";
-      workerUrl?: string;
-    }
-  | {
-      type: "CLOUD_PULL_STATE";
       workerUrl?: string;
     }
   | {
@@ -1682,7 +1685,10 @@ export interface PriceBaselineRecord {
   playerSlug: string;
   playerName: string;
   currency: Currency;
+  /** Lowest price of the last 7 days. */
   baselineFloorCents: number;
+  /** Lowest price per UTC day (YYYY-MM-DD), oldest first, at most 7 days back. */
+  dailyLows?: Array<{ date: string; cents: number }>;
   recordedAtMs: number;
   updatedAtMs: number;
 }

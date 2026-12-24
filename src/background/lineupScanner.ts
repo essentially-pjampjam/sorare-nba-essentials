@@ -146,12 +146,23 @@ export function mergePageLineups(
   return { userSlug: read.userSlug, lineups: pruneFinished([...kept, ...read.lineups], nowMs), scannedAt: nowMs };
 }
 
+let onLineupsRead: ((lineups: PageLineup[]) => void) | null = null;
+
+/**
+ * Called with every page reading before finished Game Weeks are dropped from the saved snapshot.
+ * It is the only place that sees final ranks.
+ */
+export function setLineupsReadListener(listener: (lineups: PageLineup[]) => void): void {
+  onLineupsRead = listener;
+}
+
 async function readTab(tabId: number, tabUrl?: string): Promise<PageLineupSnapshot | null> {
   const [result] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: readLineupsFromPage });
   const data = result?.result as PageReadResult | undefined;
   if (!data || "error" in data) return null;
   // An empty read on a non-lineup page says nothing about the manager's lineups.
   if (data.lineups.length === 0) return null;
+  onLineupsRead?.(data.lineups);
   const next = mergePageLineups(await getSavedPageLineups(), data, Date.now(), isFullLineupsOverviewUrl(tabUrl));
   await chrome.storage.local.set({ [PAGE_LINEUPS_KEY]: next });
   return next;

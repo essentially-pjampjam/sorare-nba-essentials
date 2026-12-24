@@ -57,7 +57,7 @@ function formatAgo(ms: number, nowMs: number): string {
   return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
-/** Settings block for the background Alert & Price Tracker (alarm every 15 min, no extra API calls). */
+/** Settings block for the background Alert & Price Tracker (alarm every 15 min, no Sorare calls). */
 export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettingsSectionProps) {
   const prefs: AlertPreferences = {
     ...UI_DEFAULT_ALERT_PREFERENCES,
@@ -88,7 +88,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
       setStatus(
         sent
           ? "Test notification sent."
-          : "Not sent: turn on Alerts and Browser notifications first.",
+          : "Not sent: turn on Alerts or the cutoff reminder, and Browser notifications.",
       );
     } catch {
       setStatus("Could not send the test notification.");
@@ -123,19 +123,19 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         />
       </div>
       <p className="text-[11px] text-slate-400">
-        Checks every 15 min using your last panel load (no extra Sorare calls). Open the panel to
-        refresh prices and injuries.
+        Checks every 15 min while Chrome is open. Each check reads the newest injury news. Your cards, lineups
+        and prices are from the last time you opened the panel.
       </p>
 
       <ToggleRow
-        title="Price surge / sell opportunity"
-        description="Your card's Instant Buy floor rose past the threshold."
+        title="Price went up"
+        description="Your card's lowest Instant Buy price rose by this much in 7 days (at least 0.50)."
         checked={prefs.priceSurgeEnabled}
         disabled={!alertsOn}
         onChange={(v) => setPref({ priceSurgeEnabled: v })}
       />
       <div className={`flex items-center justify-between gap-3 px-2.5 ${alertsOn ? "" : "opacity-50"}`}>
-        <span className="text-slate-300">Surge threshold</span>
+        <span className="text-slate-300">Price rise</span>
         <select
           value={prefs.priceSurgePctThreshold}
           disabled={!alertsOn}
@@ -175,12 +175,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         title="Game Week cutoff reminder"
         description="Reminds you before lock and flags OUT, Doubtful, or 0G starters in your lineups."
         checked={settings.cutoffReminderEnabled === true}
-        onChange={(v) =>
-          onUpdateSettings({
-            cutoffReminderEnabled: v,
-            alertPreferences: { ...prefs, cutoffAlertEnabled: v || prefs.cutoffAlertEnabled },
-          })
-        }
+        onChange={(v) => onUpdateSettings({ cutoffReminderEnabled: v })}
       />
       <div className="flex items-center justify-between gap-3 px-2.5">
         <span className="text-slate-300">Cutoff lead time</span>
@@ -208,7 +203,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         title="Browser notifications"
         description="Show desktop notifications; off keeps alerts in the feed only."
         checked={prefs.browserNotificationsEnabled}
-        disabled={!alertsOn}
+        disabled={!alertsOn && settings.cutoffReminderEnabled !== true}
         onChange={(v) => setPref({ browserNotificationsEnabled: v })}
       />
       <div className={`flex items-center justify-between gap-3 px-2.5 ${alertsOn ? "" : "opacity-50"}`}>

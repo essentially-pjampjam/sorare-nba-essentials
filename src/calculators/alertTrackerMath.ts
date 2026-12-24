@@ -5,6 +5,8 @@ import type {
   AlertEventKind,
   AlertTrackerConfig,
   BargainListing,
+  Currency,
+  GalleryCard,
   InjuryReportEntry,
   InjuryStatus,
   PriceBaselineRecord,
@@ -17,6 +19,15 @@ import { computeCountdownSnapshot } from "./countdownMath";
 export const DEFAULT_CUTOFF_REMINDER_MINUTES = 60;
 /** Daily reset reminder fires inside this window before the reset. */
 export const DAILY_RESET_ALERT_WINDOW_MINUTES = 30;
+
+/** Price alerts compare with the lowest price of this many days. */
+export const PRICE_BASELINE_DAYS = 7;
+/** Smaller rises (0.50) are noise on cheap cards. */
+export const MIN_PRICE_RISE_CENTS = 50;
+/** The same listing stays up for hours: one alert per card per day. */
+const BARGAIN_COOLDOWN_MS = 24 * 3_600_000;
+/** More alerts of one kind in one check become one notification. */
+const MAX_SINGLE_NOTIFICATIONS = 3;
 
 const INJURY_SEVERITY: Record<InjuryStatus, number> = {
   ACTIVE: 0,
@@ -76,6 +87,79 @@ export function computePriceChangePct(baselineCents: number | null | undefined, 
   return Math.round(((currentCents - baselineCents) / baselineCents) * 10_000) / 100;
 }
 
+/**
+ * Adds a card's price to its record of daily lows. The baseline is the lowest of the last 7 days;
+ * a change of currency starts a new record. Returns null when the card has no price.
+ */
+export function updatePriceBaseline(
+  previous: PriceBaselineRecord | undefined,
+  card: Pick<GalleryCard, "slug" | "playerSlug" | "playerName" | "lowestAskCents" | "lowestAskCurrency">,
+  fallbackCurrency: Currency,
+  pricedAtMs: number,
+): PriceBaselineRecord | null {
+  const cents = card.lowestAskCents;
+  if (typeof cents !== "number" || !Number.isFinite(cents) || cents <= 0) return null;
+  const currency = card.lowestAskCurrency ?? fallbackCurrency;
+  const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const today = dayKey(pricedAtMs);
+  const oldest = dayKey(pricedAtMs - PRICE_BASELINE_DAYS * 86_400_000);
+  const lows = (previous?.currency === currency ? (previous.dailyLows ?? []) : []).filter((d) => d.date >= oldest);
+  const todayLow = Math.min(cents, ...lows.filter((d) => d.date === today).map((d) => d.cents));
+  const dailyLows = [...lows.filter((d) => d.date !== today), { date: today, cents: todayLow }];
+  return {
+    cardSlug: card.slug,
+    playerSlug: card.playerSlug,
+    playerName: card.playerName,
+    currency,
+    baselineFloorCents: Math.min(...dailyLows.map((d) => d.cents)),
+    dailyLows,
+    recordedAtMs: previous?.currency === currency ? previous.recordedAtMs : pricedAtMs,
+    updatedAtMs: pricedAtMs,
+  };
+}
+
+export interface AlertNotification {
+  id: string;
+  title: string;
+  message: string;
+  targetUrl?: string;
+}
+
+const GROUP_TITLE: Partial<Record<AlertEventKind, (count: number) => string>> = {
+  injury_risk: (n) => `Injury news for ${n} of your players`,
+  price_surge: (n) => `${n} of your cards went up in price`,
+  bargain_match: (n) => `${n} cards match your watchlist`,
+};
+
+/** One notification per alert, or one with the names when a check finds more than 3 of a kind. */
+export function groupNotifications(events: TrackedAlertEvent[]): AlertNotification[] {
+  const out: AlertNotification[] = [];
+  for (const kind of new Set(events.map((e) => e.kind))) {
+    const list = events.filter((e) => e.kind === kind);
+    const groupTitle = GROUP_TITLE[kind];
+    if (list.length <= MAX_SINGLE_NOTIFICATIONS || !groupTitle) {
+      out.push(...list.map(({ id, title, message, targetUrl }) => ({ id, title, message, targetUrl })));
+      continue;
+    }
+    const names = [
+      ...new Set(
+        list.map((e) =>
+          e.kind === "injury_risk" && e.currentStatus
+            ? `${e.playerName} (${e.currentStatus.replace(/_/g, " ").toLowerCase()})`
+            : (e.playerName ?? e.title),
+        ),
+      ),
+    ];
+    out.push({
+      id: `${kind}:group@${list[0].createdAtMs}`,
+      title: groupTitle(list.length),
+      message: `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}. Open the panel for the list.`,
+      ...(kind === "injury_risk" ? { targetUrl: list[0].targetUrl } : {}),
+    });
+  }
+  return out;
+}
+
 function isCoolingDown(key: string, lastAt: Record<string, number>, nowMs: number, cooldownMs: number): boolean {
   const last = lastAt[key];
   return typeof last === "number" && Number.isFinite(last) && nowMs - last < cooldownMs;
@@ -97,9 +181,14 @@ export function evaluateAlertEvents(
   const prefs = config.alertPreferences;
   const cooldownMs = Math.max(0, prefs.cooldownMinutes) * 60_000;
   const events: TrackedAlertEvent[] = [];
-  const push = (kind: AlertEventKind, key: string, e: Omit<TrackedAlertEvent, "id" | "dedupeKey" | "kind" | "createdAtMs" | "notifyBrowser">) => {
+  const push = (
+    kind: AlertEventKind,
+    key: string,
+    e: Omit<TrackedAlertEvent, "id" | "dedupeKey" | "kind" | "createdAtMs" | "notifyBrowser">,
+    minCooldownMs = 0,
+  ) => {
     const dedupeKey = `${kind}:${key}`;
-    if (isCoolingDown(dedupeKey, inputs.lastAlertAtByKey, nowMs, cooldownMs)) return;
+    if (isCoolingDown(dedupeKey, inputs.lastAlertAtByKey, nowMs, Math.max(cooldownMs, minCooldownMs))) return;
     events.push({
       ...e,
       id: `${dedupeKey}@${nowMs}`,
@@ -118,9 +207,10 @@ export function evaluateAlertEvents(
       const pct = computePriceChangePct(base.baselineFloorCents, card.lowestAskCents);
       if (pct === null || pct < threshold) continue;
       const current = card.lowestAskCents ?? 0;
+      if (current - base.baselineFloorCents < MIN_PRICE_RISE_CENTS) continue;
       push("price_surge", card.slug, {
-        title: `${card.playerName} floor +${pct.toFixed(1)}%`,
-        message: `Instant Buy floor for your ${card.playerName} ${card.rarity} rose from ${(base.baselineFloorCents / 100).toFixed(2)} to ${(current / 100).toFixed(2)} ${base.currency}: possible sell opportunity.`,
+        title: `${card.playerName} +${Math.round(pct)}% in ${PRICE_BASELINE_DAYS} days`,
+        message: `The cheapest ${card.playerName} ${card.rarity.replace("_", " ")} (Instant Buy) went from ${(base.baselineFloorCents / 100).toFixed(2)} to ${(current / 100).toFixed(2)} ${base.currency}. You may want to sell.`,
         cardSlug: card.slug,
         playerSlug: card.playerSlug,
         playerName: card.playerName,
@@ -179,7 +269,7 @@ export function evaluateAlertEvents(
         playerName: listing.playerName,
         currentCents: listing.priceCents ?? undefined,
         targetUrl: listing.marketUrl,
-      });
+      }, BARGAIN_COOLDOWN_MS);
     }
   }
 

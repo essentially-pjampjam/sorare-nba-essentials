@@ -168,6 +168,40 @@ function slateRangeMs(window?: GameWeekWindow | null): [number, number] {
   return [start, end];
 }
 
+function readEspnInjuries(payload: EspnInjuriesPayload): Record<string, InjuryReportEntry> {
+  const out: Record<string, InjuryReportEntry> = {};
+  for (const team of payload.injuries ?? []) {
+    const teamName = team.displayName ?? "NBA";
+    for (const item of team.injuries ?? []) {
+      const name = item.athlete?.displayName?.trim();
+      if (!name) continue;
+      const normalizedName = normalizePlayerName(name);
+      const rawStatus = typeof item.status === "string" ? item.status : "Active";
+      out[normalizedName] = {
+        playerName: name,
+        normalizedName,
+        teamName,
+        status: mapInjuryStatus(rawStatus),
+        rawStatus,
+        comment: item.shortComment ?? "",
+      };
+    }
+  }
+  return out;
+}
+
+/** The current injury list (one ESPN request), or null when ESPN gave no usable answer. */
+export async function fetchInjuriesOnly(): Promise<Record<string, InjuryReportEntry> | null> {
+  try {
+    const res = await fetch(ESPN_INJURIES_URL, { credentials: "omit", signal: AbortSignal.timeout(12_000) });
+    if (!res.ok) return null;
+    const injuries = readEspnInjuries((await res.json()) as EspnInjuriesPayload);
+    return Object.keys(injuries).length > 0 ? injuries : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fetches live NBA injuries & 4-day Gameweek scoreboard matchups from ESPN's unauthenticated JSON endpoints
  * (cached 10 minutes in chrome.storage.local, zero Sorare API impact).
@@ -227,24 +261,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
 
   if (injRes.status === "fulfilled" && injRes.value?.injuries) {
     injuriesAt = nowMs;
-    for (const team of injRes.value.injuries) {
-      const teamName = team.displayName ?? "NBA";
-      for (const item of team.injuries ?? []) {
-        const name = item.athlete?.displayName?.trim();
-        if (!name) continue;
-        const normalizedName = normalizePlayerName(name);
-        const rawStatus =
-          typeof item.status === "string" ? item.status : "Active";
-        injuriesByName[normalizedName] = {
-          playerName: name,
-          normalizedName,
-          teamName,
-          status: mapInjuryStatus(rawStatus),
-          rawStatus,
-          comment: item.shortComment ?? "",
-        };
-      }
-    }
+    Object.assign(injuriesByName, readEspnInjuries(injRes.value));
   }
 
   if (sbRes.status === "fulfilled" && sbRes.value?.events) {

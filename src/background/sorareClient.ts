@@ -71,6 +71,19 @@ function combineWithTimeout(signal: AbortSignal | undefined, timeoutMs = 20_000)
 
 let liveEurToUsdRate = DEFAULT_EUR_TO_USD;
 
+/** Value of 1 ETH in cents. These start values (Sorare, 2026-12-24) are used until the first daily read. */
+let ethCents: Record<Currency, number> = { EUR: 143_087, USD: 152_930 };
+
+export interface ExchangeRates {
+  eurToUsd: number;
+  ethCents: Record<Currency, number>;
+}
+
+export function setExchangeRates(rates: ExchangeRates): void {
+  liveEurToUsdRate = rates.eurToUsd;
+  ethCents = rates.ethCents;
+}
+
 /** Returns the latest live EUR->USD ratio observed from Sorare GraphQL monetary amounts. */
 export function getLiveEurToUsdRate(): number {
   return liveEurToUsdRate;
@@ -119,6 +132,8 @@ interface CardDetailsRaw {
   latestEnglishAuction?: AuctionRaw | null;
 }
 
+/** Pack names Sorare does not know that one load may drop, each with a new request. */
+const MAX_UNKNOWN_PACKS = 3;
 const MAX_REALISTIC_AUCTION_REMAINING_MS = 60 * 60 * 1000;
 
 export function extractSeasonFromFilters(
@@ -211,9 +226,7 @@ function parseAuctionPriceCents(
       if (auction.currency === "WEI") {
         const eth = num / 1e18;
         if (Number.isFinite(eth) && eth > 0) {
-          const ethCents =
-            targetCurrency === "EUR" ? Math.round(eth * 166_000) : Math.round(eth * 182_500);
-          return Math.max(1, ethCents);
+          return Math.max(1, Math.round(eth * ethCents[targetCurrency]));
         }
       }
     }
@@ -390,6 +403,19 @@ export class SorareClient {
       dedupeKey,
       signal,
     );
+  }
+
+  /** Sorare's own exchange rates (public). Null when the answer makes no sense. */
+  async fetchExchangeRates(): Promise<ExchangeRates | null> {
+    const data = await this.postGraphQL<{
+      config?: { exchangeRate?: { rates?: { eth?: { eur?: number; usd?: number } } } | null } | null;
+    }>(`query ExchangeRates { config { exchangeRate { rates } } }`, {}, "exchange_rates_v1");
+    const eth = data.config?.exchangeRate?.rates?.eth;
+    const eur = Number(eth?.eur);
+    const usd = Number(eth?.usd);
+    const eurToUsd = Math.round((usd / eur) * 10_000) / 10_000;
+    if (!(eur > 0) || !(eurToUsd >= 0.8 && eurToUsd <= 1.5)) return null;
+    return { eurToUsd, ethCents: { EUR: Math.round(eur * 100), USD: Math.round(usd * 100) } };
   }
 
   async fetchUserCollections(
@@ -1914,34 +1940,36 @@ export class SorareClient {
   /**
    * Set shop packs (public `market`): today's Live Today packs from `setSections`, plus the set's
    * standard Gold / Silver / Bronze packs (slug pattern `<set>-nba-<quality>-pack`, set taken from
-   * the Live Today slug). Slot odds (`slotGameplayTierOdds`) need an API key (complexity ~1000 per slot).
+   * the active Set, else from a pack slug). Slot odds (`slotGameplayTierOdds`) need an API key (complexity ~1000 per slot).
    */
   async fetchSetPacks(
     discovered: Array<{ slug: string; firstSeen: number }> = [],
     signal?: AbortSignal,
   ): Promise<SetPackInfo[]> {
     interface Sections {
+      cardSets?: { nodes?: Array<{ slug: string }> | null } | null;
       market?: { setSections?: Array<{ __typename?: string; cardPacks?: Array<{ slug: string }> | null }> | null } | null;
     }
     const sections = await this.postGraphQL<Sections>(
-      `query SetShopSections { market { setSections(sport: NBA) { __typename ... on MarketLiveOps { cardPacks { slug } } } } }`,
+      `query SetShopSections { cardSets(active: true, first: 2, sport: NBA) { nodes { slug } } market { setSections(sport: NBA) { __typename ... on MarketLiveOps { cardPacks { slug } } } } }`,
       {},
-      "set_shop_sections_v1",
+      "set_shop_sections_v2",
       signal,
     );
     const liveSlugs = (sections.market?.setSections ?? [])
       .flatMap((s) => s.cardPacks ?? [])
       .map((p) => p.slug)
       .filter((slug) => /^[a-z0-9-]+$/.test(slug));
+    // Two active Sets (the days of a change) do not say which one the shop sells.
+    const activeSets = (sections.cardSets?.nodes ?? []).map((s) => s.slug).filter((s) => /^[a-z0-9-]+$/.test(s));
     const setPrefix =
-      liveSlugs[0]?.split("-nba-")[0] ??
-      discovered[0]?.slug.split("-nba-")[0] ??
-      "divination";
+      (activeSets.length === 1 ? activeSets[0] : undefined) ??
+      [...liveSlugs, ...discovered.map((d) => d.slug)].find((s) => s.includes("-nba-"))?.split("-nba-")[0];
     const standard = setPrefix ? ["gold", "silver", "bronze"].map((q) => `${setPrefix}-nba-${q}-pack`) : [];
     // Special offers (e.g. "Emirates Cup Platinum") are only listed for logged-in users: the
     // extension finds them on the user's Shop page, then reads price and odds publicly by slug.
     const special = discovered.map((d) => d.slug).filter((slug) => /^[a-z0-9-]+$/.test(slug));
-    const slugs = Array.from(new Set([...special, ...liveSlugs, ...standard])).slice(0, 10);
+    let slugs = Array.from(new Set([...special, ...liveSlugs, ...standard])).slice(0, 10);
     if (slugs.length === 0) return [];
     const withOdds = this.hasElevatedAuth();
     type Odds = Array<{ gameplayTier: string; probabilityBasisPoint: number }> | null;
@@ -1959,14 +1987,27 @@ export class SorareClient {
       s3?: Odds;
       s4?: Odds;
     }
-    const plain = await this.postGraphQL<{ market?: Record<string, RawPack | null> | null }>(
-      `query SetShopPacks { market { ${slugs
-        .map((slug, i) => `p${i}: cardPack(slug: "${slug}") { slug title price currency category endDate cardsCount }`)
-        .join(" ")} } }`,
-      {},
-      `set_shop_packs_v2:${slugs.join(",")}`,
-      signal,
-    );
+    const fetchPlain = () =>
+      this.postGraphQL<{ market?: Record<string, RawPack | null> | null }>(
+        `query SetShopPacks { market { ${slugs
+          .map((slug, i) => `p${i}: cardPack(slug: "${slug}") { slug title price currency category endDate cardsCount }`)
+          .join(" ")} } }`,
+        {},
+        `set_shop_packs_v2:${slugs.join(",")}`,
+        signal,
+      );
+    // One unknown name makes Sorare refuse the whole query: leave that name out and ask again.
+    let plain: Awaited<ReturnType<typeof fetchPlain>> | null = null;
+    for (let attempt = 0; plain === null; attempt += 1) {
+      try {
+        plain = await fetchPlain();
+      } catch (err) {
+        const unknown = /PackConfig\(slug=([a-z0-9-]+)\) not found/.exec(err instanceof Error ? err.message : "")?.[1];
+        if (!unknown || !slugs.includes(unknown) || attempt >= MAX_UNKNOWN_PACKS) throw err;
+        slugs = slugs.filter((s) => s !== unknown);
+        if (slugs.length === 0) return [];
+      }
+    }
     // Only packs you can buy: Squad / mission reward packs (price 0) are rewards, not shop offers.
     const rawPacks = Object.values(plain.market ?? {}).filter(
       (p): p is RawPack => p !== null && Number(p.price ?? 0) > 0 && Boolean(p.currency),

@@ -39,6 +39,7 @@ import {
   evaluateUnsealResealOpportunities,
   mergeSealedBaselineSnapshots,
   type SealedBaselineMap,
+  unsealCooldownDays,
 } from "../../calculators/vaultSealingMath";
 import {
   NBA_POSITION_LABELS,
@@ -282,7 +283,7 @@ export function GalleryTab({
 
   const sealedCount = useMemo(() => sourceCards.filter((c) => c.sealed).length, [sourceCards]);
 
-  // Local baseline SP snapshots for sealed cards (persisted in chrome.storage.local)
+  // Sealing Points last seen before a card was sealed (persisted in chrome.storage.local)
   const [sealedBaselines, setSealedBaselines] = useState<SealedBaselineMap>({});
   useEffect(() => {
     if (!gallery?.cards?.length) return;
@@ -896,15 +897,11 @@ export function GalleryTab({
         {unsealResealOpps.length > 0 && (
           <div className="rounded-2xl border border-violet-400/25 bg-card p-2.5 text-[11px]">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-violet-200">
-                Vault Unseal &amp; Reseal Profit Detector
-              </span>
-              <span className="jam-chip jam-chip-seal">
-                {unsealResealOpps.filter((o) => o.netSpGain > 0).length} SP gain
-              </span>
+              <span className="font-semibold text-violet-200">Unseal and seal again for more points</span>
             </div>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              Tracks local baseline SP snapshots against live sealableFor SP while respecting Sorare&apos;s 14-day cooldown (max 1 unseal / 14d per scarcity).
+              These cards give more Sealing Points now than when you sealed them. You can unseal 1
+              card per rarity every {unsealCooldownDays()} days.
             </p>
             <div className="mt-1.5 space-y-1">
               {unsealResealOpps.slice(0, 5).map((opp) => (
@@ -920,21 +917,17 @@ export function GalleryTab({
                       </span>
                     </div>
                     <div className="truncate text-[11px] text-slate-400">
-                      {opp.baselineSp} SP -&gt; {opp.liveSp} SP
+                      {opp.baselineSp} points when sealed, {opp.liveSp} now
                     </div>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
                     {opp.status === "PROFIT_READY" ? (
                       <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                        +{opp.netSpGain} SP · Ready
-                      </span>
-                    ) : opp.status === "PROFIT_COOLDOWN" ? (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-bold text-amber-200">
-                        +{opp.netSpGain} SP · {opp.cooldownDaysLeft}d CD
+                        +{opp.netSpGain} points now
                       </span>
                     ) : (
-                      <span className="text-[11px] text-slate-400">
-                        {opp.netSpGain >= 0 ? `+${opp.netSpGain}` : opp.netSpGain} SP
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-bold text-amber-200">
+                        +{opp.netSpGain} points in {opp.cooldownDaysLeft}d
                       </span>
                     )}
                   </div>

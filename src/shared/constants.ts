@@ -411,6 +411,9 @@ export const APP_THEMES: Array<{
   },
 ];
 
+/** Highest Essence balance the input box, the page reader and the saved settings accept. */
+export const MAX_ESSENCE_BALANCE = 1_000_000;
+
 export const DEFAULT_SETTINGS: UserSettings = {
   username: "",
   usernameLockedByUser: false,

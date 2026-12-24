@@ -102,23 +102,61 @@ export function mergeProProgressHistory(
     if (!l.leaderboardSlug || l.draft || l.source === "dom") continue;
     const b = benchmarks.find((x) => x.leaderboardSlug === l.leaderboardSlug);
     const prev = byId.get(l.id);
+    if (prev?.final && !l.final) continue;
     const bm = benchmarkFor(l.leaderboardSlug, benchmarks, l.totalEntries ?? b?.totalEntries ?? prev?.totalEntries ?? null);
-    byId.set(l.id, {
+    const next: ProProgressRecord = {
       lineupId: l.id,
       fixtureSlug: b?.fixtureSlug ?? fixtureFromLeaderboard(l.leaderboardSlug),
       leaderboardSlug: l.leaderboardSlug,
-      leaderboardName: b?.displayName ?? l.leaderboardName,
+      leaderboardName: b?.displayName ?? prev?.leaderboardName ?? l.leaderboardName,
       rank: l.rank ?? prev?.rank ?? null,
       score: l.score ?? prev?.score ?? null,
       totalEntries: l.totalEntries ?? b?.totalEntries ?? prev?.totalEntries ?? null,
       paidPlaces: bm.paid ?? prev?.paidPlaces ?? null,
       cashPlaces: bm.cash ?? prev?.cashPlaces ?? null,
-      updatedAt: nowMs,
+      updatedAt: prev?.updatedAt ?? nowMs,
+      final: l.final === true,
+      ...(l.weekEndMs ?? prev?.weekEndMs ? { weekEndMs: l.weekEndMs ?? prev?.weekEndMs } : {}),
+    };
+    // Same reading as before: keep its time, so nothing is saved or synced again.
+    const isSame = prev && (Object.keys(next) as Array<keyof ProProgressRecord>).every((k) => next[k] === prev[k]);
+    byId.set(l.id, isSame ? prev : { ...next, updatedAt: nowMs });
+  }
+  // A page reading has no reward places; the benchmarks of a closed Game Week have them exactly.
+  for (const r of byId.values()) {
+    const exact = benchmarks.find((b) => b.leaderboardSlug === r.leaderboardSlug);
+    if (!exact || (r.paidPlaces && r.totalEntries)) continue;
+    byId.set(r.lineupId, {
+      ...r,
+      totalEntries: r.totalEntries ?? exact.totalEntries,
+      paidPlaces: r.paidPlaces ?? (exact.paidPlaces || null),
+      cashPlaces: r.cashPlaces ?? exact.cashPlaces ?? null,
     });
   }
-  return Array.from(byId.values())
+  return newestFirst(byId.values());
+}
+
+const MAX_HISTORY_RECORDS = 300;
+
+function newestFirst(records: Iterable<ProProgressRecord>): ProProgressRecord[] {
+  return Array.from(records)
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, 300);
+    .slice(0, MAX_HISTORY_RECORDS);
+}
+
+/** Joins the histories of two devices: per lineup a final result wins, else the newer reading. */
+export function combineProHistories(a: ProProgressRecord[], b: ProProgressRecord[]): ProProgressRecord[] {
+  const byId = new Map<string, ProProgressRecord>();
+  for (const r of [...a, ...b]) {
+    if (!r?.lineupId || !r.fixtureSlug) continue;
+    const other = byId.get(r.lineupId);
+    const wins =
+      !other || (r.final === true) !== (other.final === true)
+        ? !other || r.final === true
+        : r.updatedAt > other.updatedAt;
+    if (wins) byId.set(r.lineupId, r);
+  }
+  return newestFirst(byId.values());
 }
 
 export interface ProGameWeekSummary {
@@ -128,12 +166,16 @@ export interface ProGameWeekSummary {
   cash: number;
   bestTopPct: number | null;
   totalScore: number;
+  /** False while a rank was only seen during the games: it can still change. */
+  isFinal: boolean;
 }
 
 /** Per Game Week: lineups played, how many finished in rewards / cash, best placement. */
 export function summarizeProHistory(history: ProProgressRecord[]): ProGameWeekSummary[] {
   const byFixture = new Map<string, ProProgressRecord[]>();
   for (const r of history) {
+    // No rank = not played yet, so it is no miss.
+    if (!r.rank) continue;
     const list = byFixture.get(r.fixtureSlug);
     if (list) list.push(r);
     else byFixture.set(r.fixtureSlug, [r]);
@@ -150,13 +192,13 @@ export function summarizeProHistory(history: ProProgressRecord[]): ProGameWeekSu
         cash: recs.filter((r) => r.rank && r.cashPlaces && r.rank <= r.cashPlaces).length,
         bestTopPct: pcts.length ? Math.min(...pcts) : null,
         totalScore: Math.round(recs.reduce((s, r) => s + (r.score ?? 0), 0) * 10) / 10,
+        isFinal: recs.every((r) => r.final !== false),
+        // A finished week can be opened on Sorare much later: its own end date orders it.
+        orderMs: Math.max(...recs.map((r) => r.weekEndMs ?? r.updatedAt)),
       };
     })
-    .sort((a, b) => {
-      const ta = Math.max(...history.filter((r) => r.fixtureSlug === a.fixtureSlug).map((r) => r.updatedAt));
-      const tb = Math.max(...history.filter((r) => r.fixtureSlug === b.fixtureSlug).map((r) => r.updatedAt));
-      return tb - ta;
-    });
+    .sort((a, b) => b.orderMs - a.orderMs)
+    .map(({ orderMs: _orderMs, ...week }) => week);
 }
 
 export interface ProSeasonPulse {
@@ -171,9 +213,9 @@ export interface ProSeasonPulse {
   currentRewardStreak: number;
 }
 
-/** Aggregated hit rates, best finish, and active reward streak from local Pro history. */
+/** Aggregated hit rates, best finish, and active reward streak. Ranks that can still change do not count. */
 export function summarizeProSeasonPulse(history: ProProgressRecord[]): ProSeasonPulse | null {
-  const weeks = summarizeProHistory(history);
+  const weeks = summarizeProHistory(history.filter((r) => r.final !== false));
   if (weeks.length === 0) return null;
   const totalLineups = weeks.reduce((s, w) => s + w.lineups, 0);
   const rewardedLineups = weeks.reduce((s, w) => s + w.rewarded, 0);

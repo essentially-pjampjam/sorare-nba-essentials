@@ -1,4 +1,5 @@
 import {
+  MAX_SAVED_ROSTERS,
   normalizeCloudWorkerUrl,
   sanitizeCardTagsMap,
 } from "../calculators/cardTagsMath";
@@ -7,8 +8,8 @@ import {
   SORARE_OAUTH_CALLBACK_PATH,
   SORARE_OAUTH_CLIENT_ID,
 } from "../shared/constants";
+import { MAX_CLOUD_HISTORY } from "./cloudSyncMerge";
 import type {
-  CardTag,
   CloudAuthChallenge,
   CloudAuthVerifyResult,
   CloudOAuthLoginResult,
@@ -28,7 +29,22 @@ export interface StoredSorareOAuthTokens {
 }
 
 let inFlightOAuthLogin: Promise<CloudOAuthLoginResult> | null = null;
-let inFlightSorareRefresh: Promise<string | null> | null = null;
+let inFlightSorareRefresh: Promise<OAuthRefreshResult> | null = null;
+/** After a failed refresh, no new try until this time (ms). */
+let refreshPausedUntil = 0;
+
+export type OAuthRefreshResult =
+  | { status: "ok"; accessToken: string }
+  /** This session is over: the stored tokens are deleted and a new sign-in is needed. */
+  | { status: "rejected" }
+  /** Timeout, rate limit or server fault: the stored tokens stay for a later try. */
+  | { status: "temporary" };
+
+const REFRESH_RETRY_PAUSE_MS = 60_000;
+/** Longest time an action waits for a token refresh. The refresh itself runs on. */
+const REFRESH_MAX_WAIT_MS = 5_000;
+/** The sync server refuses more than 65,536 characters. */
+const MAX_STATE_BODY_CHARS = 65_000;
 
 export function extractSyncablePreferences(settings: UserSettings): CloudSyncPreferences {
   return {
@@ -168,6 +184,7 @@ export async function loginWithSorareOAuth(
 export async function saveSorareOAuthTokens(
   tokens: StoredSorareOAuthTokens | null,
 ): Promise<void> {
+  refreshPausedUntil = 0;
   if (!tokens || !tokens.accessToken) {
     await chrome.storage.local.remove(SORARE_OAUTH_TOKENS_STORAGE_KEY);
     return;
@@ -206,13 +223,22 @@ export async function loadSorareOAuthTokens(): Promise<StoredSorareOAuthTokens |
 
 export async function refreshSorareOAuthAccessToken(
   workerUrlRaw: string | undefined,
-): Promise<string | null> {
+): Promise<OAuthRefreshResult> {
   if (inFlightSorareRefresh) return inFlightSorareRefresh;
-  const run = (async (): Promise<string | null> => {
+  if (Date.now() < refreshPausedUntil) return { status: "temporary" };
+  const temporary = (): OAuthRefreshResult => {
+    refreshPausedUntil = Date.now() + REFRESH_RETRY_PAUSE_MS;
+    return { status: "temporary" };
+  };
+  const rejected = async (): Promise<OAuthRefreshResult> => {
+    await saveSorareOAuthTokens(null);
+    return { status: "rejected" };
+  };
+  const run = (async (): Promise<OAuthRefreshResult> => {
     const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw ?? "");
     const jwt = await loadCloudJwt();
     const existing = await loadSorareOAuthTokens();
-    if (!baseUrl || !jwt || !existing?.refreshToken) return null;
+    if (!baseUrl || !jwt || !existing?.refreshToken) return rejected();
     try {
       const res = await fetch(`${baseUrl}/api/auth/oauth/refresh`, {
         method: "POST",
@@ -224,17 +250,17 @@ export async function refreshSorareOAuthAccessToken(
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
-        if (res.status === 401) {
-          await saveSorareOAuthTokens(null);
-        }
-        return null;
+        if (res.status !== 401) return temporary();
+        // The sync server answers 401 for every failure at Sorare and names Sorare's own status.
+        const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+        return /\(5\d\d\)/.test(error ?? "") ? temporary() : rejected();
       }
       const payload = (await res.json().catch(() => ({}))) as {
         sorareAccessToken?: string;
         sorareRefreshToken?: string;
         sorareExpiresIn?: number;
       };
-      if (!payload.sorareAccessToken?.trim()) return null;
+      if (!payload.sorareAccessToken?.trim()) return temporary();
       const expiresAtMs =
         typeof payload.sorareExpiresIn === "number" && payload.sorareExpiresIn > 0
           ? Date.now() + payload.sorareExpiresIn * 1000
@@ -244,9 +270,9 @@ export async function refreshSorareOAuthAccessToken(
         refreshToken: payload.sorareRefreshToken?.trim() || existing.refreshToken,
         ...(expiresAtMs ? { expiresAtMs } : {}),
       });
-      return payload.sorareAccessToken.trim();
+      return { status: "ok", accessToken: payload.sorareAccessToken.trim() };
     } catch {
-      return null;
+      return temporary();
     }
   })();
 
@@ -262,14 +288,28 @@ export async function refreshSorareOAuthAccessToken(
 
 export async function loadSorareOAuthAccessToken(
   workerUrlRaw?: string,
+  onRejected?: () => void,
 ): Promise<string | null> {
   const stored = await loadSorareOAuthTokens();
   if (!stored) return null;
   // Refresh proactively if within 2 minutes of expiry; keep still-valid token if refresh transiently fails.
   if (stored.expiresAtMs && stored.expiresAtMs - Date.now() < 120_000) {
-    if (stored.refreshToken && workerUrlRaw) {
-      const refreshed = await refreshSorareOAuthAccessToken(workerUrlRaw);
-      if (refreshed) return refreshed;
+    if (stored.refreshToken && workerUrlRaw && Date.now() >= refreshPausedUntil) {
+      const refresh = refreshSorareOAuthAccessToken(workerUrlRaw).then((result) => {
+        if (result.status === "rejected") onRejected?.();
+        return result;
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<OAuthRefreshResult>((resolve) => {
+        timer = setTimeout(() => {
+          refreshPausedUntil = Date.now() + REFRESH_RETRY_PAUSE_MS;
+          resolve({ status: "temporary" });
+        }, REFRESH_MAX_WAIT_MS);
+      });
+      const result = await Promise.race([refresh, timeout]);
+      clearTimeout(timer);
+      if (result.status === "ok") return result.accessToken;
+      if (result.status === "rejected") return null;
     }
     if (stored.expiresAtMs <= Date.now()) {
       return null;
@@ -386,48 +426,6 @@ export async function verifyCloudBioAuth(
   };
 }
 
-export async function pushCloudCardTags(
-  workerUrlRaw: string,
-  tags: Record<string, CardTag>,
-): Promise<{ count: number; updatedAtIso: string }> {
-  const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
-  if (!baseUrl) {
-    throw new Error("Configure a valid HTTPS Cloudflare Worker URL first.");
-  }
-  const token = await loadCloudJwt();
-  if (!token) {
-    throw new Error("Not authenticated. Sign in with Sorare first.");
-  }
-  const sanitized = sanitizeCardTagsMap(tags);
-
-  const res = await fetch(`${baseUrl}/api/tags`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ tags: sanitized }),
-    signal: AbortSignal.timeout(12_000),
-  });
-
-  const payload = (await res.json().catch(() => ({}))) as {
-    count?: number;
-    updatedAtIso?: string;
-    error?: string;
-  };
-  if (res.status === 401) {
-    await clearCloudSession();
-    throw new Error("Cloud session expired. Click Sign in to reconnect with Sorare.");
-  }
-  if (!res.ok) {
-    throw new Error(payload.error || `Failed to sync tags (${res.status}).`);
-  }
-  return {
-    count: payload.count ?? Object.keys(sanitized).length,
-    updatedAtIso: payload.updatedAtIso ?? new Date().toISOString(),
-  };
-}
-
 /** Deletes everything the sync server stores for this manager, then signs out here. */
 export async function deleteCloudAccount(workerUrlRaw: string | undefined): Promise<boolean> {
   const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
@@ -451,6 +449,24 @@ export async function deleteCloudAccount(workerUrlRaw: string | undefined): Prom
   return true;
 }
 
+/** The upload, with as much of the newest lineup history as fits in the server's size limit. */
+function buildStateBody(state: Omit<CloudSyncStatePayload, "username" | "updatedAtIso">): string {
+  let proProgressHistory = (state.proProgressHistory ?? []).slice(0, MAX_CLOUD_HISTORY);
+  for (;;) {
+    const body = JSON.stringify({
+      tags: state.tags,
+      preferences: state.preferences ?? {},
+      savedRosters: (state.savedRosters ?? []).slice(0, MAX_SAVED_ROSTERS),
+      proProgressHistory,
+    });
+    if (body.length <= MAX_STATE_BODY_CHARS) return body;
+    if (proProgressHistory.length === 0) {
+      throw new Error("Too many card tags and saved lineups to sync. Remove some and try again.");
+    }
+    proProgressHistory = proProgressHistory.slice(0, Math.floor(proProgressHistory.length * 0.8));
+  }
+}
+
 export async function pushCloudSyncState(
   workerUrlRaw: string,
   state: Omit<CloudSyncStatePayload, "username" | "updatedAtIso">,
@@ -465,20 +481,14 @@ export async function pushCloudSyncState(
   }
 
   const sanitizedTags = sanitizeCardTagsMap(state.tags);
+  const body = buildStateBody({ ...state, tags: sanitizedTags });
   const res = await fetch(`${baseUrl}/api/state`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({
-      tags: sanitizedTags,
-      preferences: state.preferences ?? {},
-      savedRosters: Array.isArray(state.savedRosters) ? state.savedRosters.slice(0, 25) : [],
-      proProgressHistory: Array.isArray(state.proProgressHistory)
-        ? state.proProgressHistory.slice(0, 120)
-        : [],
-    }),
+    body,
     signal: AbortSignal.timeout(15_000),
   });
 
