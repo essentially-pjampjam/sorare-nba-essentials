@@ -7,7 +7,7 @@ export const SETTLE_MS = 10_000;
 export const AUTO_GAP_MS = 2 * 60_000;
 /** After this many failed automatic loads the player is asked to press Refresh. */
 const MAX_FAILURES = 3;
-/** Sorare's card list can lag behind its own page for a moment after a scrap. */
+/** A precaution: a card list read this soon after a scrap may still hold the scrapped cards. */
 const SCRAP_LAG_MS = 60_000;
 /** Time for the player to answer Sorare's own confirmation after pressing Scrap. */
 const SCRAP_CONFIRM_MS = 120_000;
@@ -197,7 +197,7 @@ export async function withoutScrapped(cards: GalleryCard[], readAtMs: number): P
   });
 }
 
-/** Sorare's page keeps showing scrapped cards as owned for a while: never add those again. */
+/** Data left in an open Sorare tab may still call a scrapped card owned: never add it again. */
 export async function notScrapped(slugs: string[]): Promise<string[]> {
   const scrapped = await readScrapped();
   return slugs.filter((s) => scrapped[s.toLowerCase()] === undefined);

@@ -18,6 +18,7 @@ let mock: ChromeMockHandle;
 let common = [node(1, "common"), node(2, "common"), node(3, "common")];
 let galleryRequests: string[] = [];
 let got: Message[] = [];
+const tabListeners: Array<(id: number, info: object, tab: object) => void> = [];
 let port: chrome.runtime.Port | null = null;
 
 const page = () =>
@@ -49,6 +50,8 @@ beforeAll(async () => {
       return new Response(JSON.stringify({ data: { user: { cards }, so5: { featuredSo5Fixtures: [] } } }));
     },
   });
+  Object.assign(mock.chrome, { scripting: { executeScript: async () => [{ result: { error: "not ready" } }] } });
+  Object.assign(mock.chrome.tabs, { onUpdated: { addListener: (fn: (typeof tabListeners)[number]) => tabListeners.push(fn) } });
   await requireContractModule("src/background/index.ts");
   vi.useFakeTimers({ now: Date.UTC(2026, 11, 24, 12) });
   await send({ type: "SAVE_SETTINGS", settings: { username: "me", commonEssence: 6000 } });
@@ -111,6 +114,31 @@ describe("cards follow Sorare's page", () => {
     openPanel();
     await pass(30_000);
     expect(reloads()).toHaveLength(1);
+  });
+
+  it("waits while no Sorare tab is open and goes on when one opens again", async () => {
+    await pass(300_000);
+    got = [];
+    galleryRequests = [];
+    const tabs = mock.openedTabs.splice(0);
+    await essence(650);
+    await pass(600_000);
+    expect(galleryRequests).toEqual([]);
+    expect(got.filter((m) => m.type === "GALLERY_LIVE_STATUS").at(-1)?.status?.updating).toBe(false);
+    mock.openedTabs.push(...tabs);
+    for (const fn of tabListeners) fn(1, { status: "complete" }, { id: 1, url: PAGE });
+    await pass(30_000);
+    expect(reloads()).toHaveLength(1);
+  });
+
+  it("never cancels the player's own Refresh", async () => {
+    await pass(300_000);
+    const mine = send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", forceRefresh: true, scope: "pro" });
+    await pass(0);
+    const auto = send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", forceRefresh: true, scope: "set", automatic: true });
+    await pass(20_000);
+    await auto;
+    expect(await mine).toMatchObject({ ok: true, data: { username: "me" } });
   });
 
   it("lets only one of two automatic loads by the panel through", async () => {

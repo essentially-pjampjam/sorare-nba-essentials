@@ -360,7 +360,7 @@ const galleryLive = createGalleryLive({
   load: async (username, scope) => {
     let gallery: GalleryResult | null;
     try {
-      gallery = await fetchGalleryForLineups(username, true, false, scope);
+      gallery = await fetchGalleryForLineups(username, true, false, scope, true);
     } catch (err) {
       if (err instanceof RateLimitedError && err.status === 429) await recordRateLimitCooldown(err.retryAfterMs);
       throw err;
@@ -613,7 +613,11 @@ async function syncAccountStateFromTabsHelper(): Promise<{
     },
   });
 }
-watchAccountStatePages(() => syncAccountStateFromTabsHelper());
+watchAccountStatePages(async () => {
+  await syncAccountStateFromTabsHelper();
+  // A change that waited for a Sorare tab can load now.
+  await galleryLive.check();
+});
 
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
@@ -2204,6 +2208,7 @@ async function fetchGalleryForLineups(
   forceRefresh = false,
   cacheOnly = false,
   requestedScope: GalleryFetchScope = "all",
+  automatic = false,
 ): Promise<GalleryResult | null> {
   const cleanUser = username.trim().toLowerCase();
   if (!cleanUser) {
@@ -2268,6 +2273,8 @@ async function fetchGalleryForLineups(
   ) {
     return existingFlight.promise;
   }
+  // Starting now would cancel the load the player asked for.
+  if (existingFlight && automatic) return null;
 
   const task = (async (): Promise<GalleryResult | null> => {
     await loadSettings();
@@ -3415,6 +3422,7 @@ async function handleMessage(
           msg.forceRefresh,
           msg.cacheOnly,
           scope,
+          msg.automatic,
         );
         if (result && result.cards.length > 0 && result.username) {
           void recordGalleryXpToLedger(result.username, result.cards).catch(() => {});
