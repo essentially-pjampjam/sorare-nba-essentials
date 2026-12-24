@@ -6485,7 +6485,7 @@ import type {
     const title = craftHudShadowRoot.querySelector<HTMLElement>(".title");
     if (title && craftOverlayCollapsed) title.textContent = `Craft helper: ${late ? step.clock.lateTitle : step.short}`;
     if (late) scheduleCraftCardBadgePositionUpdate();
-    if (clock.short !== null && clock.level !== "over") craftClockTimer = window.setTimeout(updateCraftClock, 1000);
+    if (step.clock.expiresAtMs !== null && clock.level !== "over") craftClockTimer = window.setTimeout(updateCraftClock, 1000);
   }
 
   function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
@@ -6533,6 +6533,9 @@ import type {
       } else {
         renderLiveCraftOverlay();
       }
+    } else if (!craftOverlayDragging && !craftOverlayPos) {
+      // Sorare can add its buttons a moment after the step changed.
+      clampCraftOverlayPositionToViewport();
     }
     scheduleCraftCardBadgePositionUpdate();
   }
