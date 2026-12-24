@@ -16,7 +16,7 @@ export interface DuplicateCardAdvice {
   card: GalleryCard;
   action: DuplicateAction;
   reason: string;
-  /** Instant Buy floor for the player (cents), as a selling reference; never an auction price. */
+  /** Instant Buy floor for this player and season (cents), as a selling reference; never an auction price. */
   floorCents: number | null;
   /** Expected Set Essence returned when scrapping this Common copy (null for Pro cards). */
   scrapEssence: number | null;
@@ -311,16 +311,16 @@ function commonSetSlug(card: GalleryCard): string | null {
 
 /**
  * Copies of a player from different Sets are not duplicates: cards of an ended Set cannot play in the
- * next one. Copies whose Set is unknown stay with the others unless the player has several Sets.
+ * next one. When a player has several Sets, copies whose Set is unknown get no advice: nobody can
+ * tell which Set they would be an extra copy in.
  */
 function splitBySet(copies: GalleryCard[]): GalleryCard[][] {
-  const bySet = new Map<string | null, GalleryCard[]>();
+  const bySet = new Map<string, GalleryCard[]>();
   for (const c of copies) {
     const slug = commonSetSlug(c);
-    bySet.set(slug, [...(bySet.get(slug) ?? []), c]);
+    if (slug) bySet.set(slug, [...(bySet.get(slug) ?? []), c]);
   }
-  const knownSets = [...bySet.keys()].filter((slug) => slug !== null).length;
-  return knownSets > 1 ? [...bySet.values()] : [copies];
+  return bySet.size > 1 ? [...bySet.values()] : [copies];
 }
 
 /** Set cards: highest numeric boost & edition tier first (Collection bonus). Pro cards: in-season and power first (lineup value). */
@@ -408,9 +408,11 @@ export function buildDuplicateAdvice(
     const young =
       (age !== null && age <= (options.youngMaxAge ?? 22)) ||
       sorted.some((c) => c.cardEditionName === "rookie");
-    const floor =
-      sorted.map((c) => c.lowestAskCents).find((v): v is number => typeof v === "number" && v > 0) ??
-      null;
+    // Older seasons sell for less, so a price only counts for copies of the same season.
+    const floorBySeason = new Map<number, number>();
+    for (const c of [...sorted].reverse()) {
+      if (typeof c.lowestAskCents === "number" && c.lowestAskCents > 0) floorBySeason.set(c.seasonYear, c.lowestAskCents);
+    }
     const shinyCap =
       typeof options.scrapExcessShinyCap === "number" && options.scrapExcessShinyCap >= 1
         ? Math.floor(options.scrapExcessShinyCap)
@@ -441,7 +443,7 @@ export function buildDuplicateAdvice(
           card,
           action,
           reason,
-          floorCents: action === "scrap" ? null : floor,
+          floorCents: action === "scrap" ? null : (floorBySeason.get(card.seasonYear) ?? null),
           scrapEssence,
           healthyScrapEssence,
           scrapEssenceEstimated,
@@ -603,6 +605,17 @@ export function buildDuplicateAdvice(
       b.sellValueCents - a.sellValueCents ||
       a.playerName.localeCompare(b.playerName),
   );
+}
+
+/**
+ * Copies held because Sorare lowered an injured player's rating for now, and what they scrap for once
+ * it is back. Special editions are left out: they are never scrapped.
+ */
+export function summarizeInjuredHolds(groups: DuplicateGroup[]): { copies: number; healthyEssence: number } {
+  const held = groups
+    .filter((g) => g.depressedTier)
+    .flatMap((g) => g.cards.filter((a) => a.action === "hold" && editionRank(a.card) < 5));
+  return { copies: held.length, healthyEssence: held.reduce((s, a) => s + (a.healthyScrapEssence ?? 0), 0) };
 }
 
 /**

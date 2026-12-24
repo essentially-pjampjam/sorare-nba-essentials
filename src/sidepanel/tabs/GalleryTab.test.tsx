@@ -67,6 +67,12 @@ describe("GalleryTab", () => {
     expect(html).toContain("Tag: Keep (1)");
   });
 
+  it("leaves hidden sealed cards out of the filter counts", () => {
+    const html = render([card("a"), card("s", { sealed: true, l5: 40 })], { cardTags: { a: "keep", s: "keep" } });
+    expect(html).toContain("Tag: Keep (1)");
+    expect(html).toContain("In form (0)");
+  });
+
   it("explains an empty list and offers the way out", () => {
     expect(render([])).toContain("You have no Limited cards yet.");
     const sealed = render([card("a", { sealed: true })]);

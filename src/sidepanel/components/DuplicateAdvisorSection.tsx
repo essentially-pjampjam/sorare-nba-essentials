@@ -5,6 +5,7 @@ import {
   buildScrapHelperPlan,
   editionLabel,
   editionRank,
+  summarizeInjuredHolds,
   type SetKeepStrategy,
 } from "../../calculators/duplicateAdvisorMath";
 import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
@@ -125,16 +126,7 @@ export function DuplicateAdvisorSection({
   const sellValue = groups.reduce((s, g) => s + g.sellValueCents, 0);
   const scrapEssenceTotal = scrapPlan?.totalEssence ?? 0;
   const scrapHasEstimates = scrapPlan?.hasEstimates ?? false;
-  const depressedGroups = groups.filter((g) => g.depressedTier && g.held > 0);
-  const depressedHeldCount = depressedGroups.reduce((s, g) => s + g.held, 0);
-  const totalHealthyRecoverableE = depressedGroups.reduce(
-    (s, g) =>
-      s +
-      g.cards
-        .filter((a) => a.action === "hold")
-        .reduce((cs, a) => cs + (a.healthyScrapEssence ?? g.depressedTier?.healthyEssence ?? 0), 0),
-    0,
-  );
+  const injuredHolds = protectInjuredAndDepressed ? summarizeInjuredHolds(groups) : { copies: 0, healthyEssence: 0 };
 
   async function handleLaunchScrapHelper(): Promise<void> {
     if (!scrapPlan || scrapPlan.totalCards === 0 || helperBusy) return;
@@ -190,7 +182,7 @@ export function DuplicateAdvisorSection({
             ? ` • ~${formatMoney(sellValue, currency)} at floor`
             : ""}
           {pool === "common" && scrapEssenceTotal > 0
-            ? ` • ${scrapHasEstimates ? "~" : ""}${scrapEssenceTotal.toLocaleString()}E${scrapHasEstimates ? " est." : ""}`
+            ? ` • ${scrapHasEstimates ? "~" : ""}${scrapEssenceTotal.toLocaleString()} Essence`
             : ""}
         </span>
       </summary>
@@ -310,11 +302,11 @@ export function DuplicateAdvisorSection({
               <span>Hold injured stars, they scrap for very little now</span>
             </label>
 
-            {depressedGroups.length > 0 && (
+            {injuredHolds.copies > 0 && (
               <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-100">
-                Holding <span className="font-bold">{depressedHeldCount}</span> cop
-                {depressedHeldCount === 1 ? "y" : "ies"} of injured stars. They scrap for about{" "}
-                <span className="font-bold">{totalHealthyRecoverableE.toLocaleString()} Essence</span> once
+                Holding <span className="font-bold">{injuredHolds.copies}</span> cop
+                {injuredHolds.copies === 1 ? "y" : "ies"} of injured stars. They scrap for about{" "}
+                <span className="font-bold">{injuredHolds.healthyEssence.toLocaleString()} Essence</span> once
                 Sorare restores their rating.
               </div>
             )}

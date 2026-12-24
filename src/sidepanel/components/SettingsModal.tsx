@@ -184,7 +184,7 @@ export function SettingsModal({
   const [showKey, setShowKey] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [backupStatus, setBackupStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [pendingBackup, setPendingBackup] = useState<ParsedBackup | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<(ParsedBackup & { text: string }) | null>(null);
   const [storageUsage, setStorageUsage] = useState<StorageUsageInfo | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [dataStatus, setDataStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -285,8 +285,9 @@ export function SettingsModal({
 
   const handleChooseBackup = async (file: File | null | undefined) => {
     if (!file) return;
-    const parsed = parseSettingsBackup(await file.text().catch(() => ""), settings);
-    setPendingBackup(parsed);
+    const text = await file.text().catch(() => "");
+    const parsed = parseSettingsBackup(text, settings);
+    setPendingBackup(parsed && { ...parsed, text });
     setBackupStatus(parsed ? null : { ok: false, text: NOT_A_BACKUP_MESSAGE });
   };
 
@@ -1042,8 +1043,10 @@ export function SettingsModal({
                     <button
                       type="button"
                       onClick={() => {
-                        onUpdateSettings(pendingBackup.patch);
-                        setBackupStatus({ ok: true, text: `Restored ${backupContents(pendingBackup)}.` });
+                        // Read again: tags or lineups may have changed (cloud sync) since the file was chosen.
+                        const fresh = parseSettingsBackup(pendingBackup.text, settings) ?? pendingBackup;
+                        onUpdateSettings(fresh.patch);
+                        setBackupStatus({ ok: true, text: `Restored ${backupContents(fresh)}.` });
                         setPendingBackup(null);
                       }}
                       className="jam-btn-primary min-h-6 cursor-pointer rounded-lg px-2.5 py-1 font-semibold text-slate-950"

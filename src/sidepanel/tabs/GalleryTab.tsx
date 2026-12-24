@@ -230,13 +230,20 @@ export function GalleryTab({
   }, [gallery]);
   const vaultContext = (c: GalleryCard): VaultAdviceContext => vaultContextBySlug.get(c.slug) ?? {};
 
+  const sealedCount = useMemo(() => sourceCards.filter((c) => c.sealed).length, [sourceCards]);
+  // Filter chips count what the list can show, so hidden sealed cards are left out.
+  const listCards = useMemo(
+    () => (hideSealed ? sourceCards.filter((c) => !c.sealed) : sourceCards),
+    [hideSealed, sourceCards],
+  );
+
   const formCounts = useMemo(() => {
     let hot = 0;
     let cold = 0;
     let proj = 0;
     let shift = 0;
     let seal = 0;
-    for (const c of sourceCards) {
+    for (const c of listCards) {
       const fd = getFormDelta(c);
       const pe = getProjEdge(c);
       const st = evaluateStarTierShift(c.l10, isInactiveThisSeason(c) ? null : c.l5);
@@ -247,9 +254,8 @@ export function GalleryTab({
       if (isSealCandidate(c, vaultContext(c))) seal += 1;
     }
     return { hot, cold, proj, shift, seal };
-  }, [sourceCards, vaultContextBySlug]);
+  }, [listCards, vaultContextBySlug]);
 
-  const sealedCount = useMemo(() => sourceCards.filter((c) => c.sealed).length, [sourceCards]);
 
   // Local baseline SP snapshots for sealed cards (persisted in chrome.storage.local)
   const [sealedBaselines, setSealedBaselines] = useState<SealedBaselineMap>({});
@@ -283,13 +289,12 @@ export function GalleryTab({
     return evaluateUnsealResealOpportunities(gallery.cards, sealedBaselines).filter((o) => o.netSpGain > 0);
   }, [gallery, sealedBaselines]);
 
-  // Only the cards of this rarity, so a tag chip never promises more cards than it shows.
   const tagCounts = useMemo(
     () =>
       countCardTags(
-        Object.fromEntries(sourceCards.filter((c) => cardTags[c.slug]).map((c) => [c.slug, cardTags[c.slug]])),
+        Object.fromEntries(listCards.filter((c) => cardTags[c.slug]).map((c) => [c.slug, cardTags[c.slug]])),
       ),
-    [cardTags, sourceCards],
+    [cardTags, listCards],
   );
   const [openTagPickerSlug, setOpenTagPickerSlug] = useState<string | null>(null);
 
@@ -445,7 +450,7 @@ export function GalleryTab({
         escapeCsvCell(ask),
         escapeCsvCell(fastSell),
         escapeCsvCell(bid),
-        escapeCsvCell((c.openedLineupIds?.length ?? 0) > 0 ? "Yes" : "No"),
+        escapeCsvCell((c.openedLineupIds?.length ?? 0) > 0 || vaultContext(c).locked ? "Yes" : "No"),
         escapeCsvCell(`${SORARE_NBA_CARD_URL}/${c.slug}`),
       ].join(",");
     });

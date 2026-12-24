@@ -460,10 +460,10 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 <div className="font-bold text-slate-100">Changing stars and bonuses</div>
                 <ul className="list-disc space-y-1 pl-4 text-[11px]">
                   <li>
-                    <strong className="text-emerald-300">Form:</strong> the last 5 games were better than the last 10, so the player may soon cost more stars.
+                    <strong className="text-emerald-300">May rise:</strong> the last 5 games were better than the last 10, so the player may soon cost more stars.
                   </li>
                   <li>
-                    <strong className="text-sky-300">Drop:</strong> the last 5 games were worse, so the player may soon cost fewer stars.
+                    <strong className="text-sky-300">May drop:</strong> the last 5 games were worse, so the player may soon cost fewer stars.
                   </li>
                   <li>
                     <strong className="text-slate-100">Bonuses add up:</strong> +5% for {activeSeasonLabel()} cards, +1% to +5% for your Team Collection and +1% per card level, up to +10%. A sold card loses half its XP. Rare cards get +10% in Champion.
@@ -511,7 +511,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                     <strong className="text-slate-100">Every day:</strong> open the free Daily Pack and play the Daily Picker. The day starts at 07:00 UTC.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Solo:</strong> up to 4 teams with 16 stars or less. Each team uses one of your 4 lives. Lives you do not use stay for a later day.
+                    <strong className="text-slate-100">Solo:</strong> up to 4 teams with 16 stars or less. A team that misses the target costs one of your 4 lives. Lives you do not use stay for a later day.
                   </li>
                   <li>
                     <strong className="text-slate-100">Squad:</strong> 1 team per manager, up to 10 managers. The 3 best teams count together. If they miss the target, the squad starts again at level 1.
