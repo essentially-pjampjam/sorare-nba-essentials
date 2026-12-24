@@ -665,7 +665,7 @@ export function CollectionsTab({
         )}
       </div>
 
-      {/* Nearing Goal Progress Radar */}
+      {/* Goals that already have progress */}
       {nearingGoals.length > 0 && (
         <div className="rounded-2xl border border-white/8 bg-card p-3">
           <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">

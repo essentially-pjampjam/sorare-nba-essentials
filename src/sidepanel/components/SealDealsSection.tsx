@@ -6,6 +6,8 @@ import { getSealDeals, openInActiveTab } from "../api";
 import { formatMoney } from "../utils/format";
 
 const BUDGETS = [200, 500, 1000, 2500];
+/** A big budget can buy dozens of cards: the rest of the plan stays folded. */
+const PLAN_ROWS = 8;
 
 /** Badge color by Sealing Points tier (1 / 2 / 5 / 20 / 50 / 200). */
 function pointsBadge(points: number): string {
@@ -149,7 +151,15 @@ export function SealDealsSection({ gallery, rarity, currency }: { gallery: Galle
               Buy {plan.deals.length === 1 ? "this one" : `these ${plan.deals.length}`} for{" "}
               {formatMoney(plan.totalCents, currency)}: {plan.totalPoints} Sealing Points
             </div>
-            <DealList deals={plan.deals} currency={currency} />
+            <DealList deals={plan.deals.slice(0, PLAN_ROWS)} currency={currency} />
+            {plan.deals.length > PLAN_ROWS && (
+              <details>
+                <summary className="cursor-pointer py-1 text-[11px] font-semibold text-violet-200 hover:text-white">
+                  The other {plan.deals.length - PLAN_ROWS} to buy
+                </summary>
+                <DealList deals={plan.deals.slice(PLAN_ROWS)} currency={currency} />
+              </details>
+            )}
           </>
         )}
         {listings && deals.length > 0 && plan.deals.length === 0 && (

@@ -476,9 +476,6 @@ export function GameweekSuggestorPanel({
                 </div>
               )}
             </dl>
-            {activePlan.whyBetterThanSingle && !activePlan.promotedFallback && (
-              <p className="leading-relaxed text-slate-300">{activePlan.whyBetterThanSingle}</p>
-            )}
           </div>
         </details>
       )}

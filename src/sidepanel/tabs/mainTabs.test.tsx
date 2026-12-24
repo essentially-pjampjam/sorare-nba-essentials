@@ -104,7 +104,7 @@ describe("Suggested plan", () => {
     fullRosterCardsUsedCount: 5,
     unusedActiveCards: [],
     unusedBenchReason: "all_placed",
-    whyBetterThanSingle: null,
+    whyBetterThanSingle: "Splitting raises EV from 1.0 to 2.0",
     atLeastOneRewardPct: 40,
     expectedRewardsCount: 0.4,
     totalExpectedCashUsd: 0,
@@ -138,6 +138,7 @@ describe("Suggested plan", () => {
     expect(html.match(/Recommended Entry/g)).toHaveLength(1);
     expect(html.indexOf("Arena Champion")).toBeLessThan(html.indexOf("active cards placed"));
     expect(html).toContain("150 Energy");
+    expect(html).not.toMatch(/\bEV\b/);
     expect(html).toContain("+120 Essence");
     expect(html).not.toMatch(/\d+E\b/);
     expect(html).toContain("Skip used cards (3)");

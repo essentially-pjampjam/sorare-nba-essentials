@@ -1737,7 +1737,7 @@ export function LineupsTab({
                       .finally(() => setXpSyncBusy(false));
                   }}
                   title="Sync XP Reserve, Gems, Cooldowns & Credits from open Sorare tab"
-                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-inset text-slate-400 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
+                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-inset text-slate-400 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
                   aria-label="Sync XP Reserve from Sorare tab"
                 >
                   <RefreshCw className={`h-2.5 w-2.5 ${xpSyncBusy ? "animate-spin" : ""}`} />
@@ -4085,7 +4085,7 @@ export function LineupsTab({
             {(
               [
                 { id: "proj", label: "Max projection", hint: "Highest projected total" },
-                { id: "floor", label: "Safe floor", hint: "Best 10th-percentile score: least likely to bust" },
+                { id: "floor", label: "Safe floor", hint: "The best score on a bad night" },
                 { id: "ceiling", label: "High ceiling", hint: "Best 90th-percentile score: for podium chasing" },
               ] as const
             ).map((o) => (

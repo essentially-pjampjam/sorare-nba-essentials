@@ -182,6 +182,8 @@ export function App() {
   >({});
   /** The list asked for last; `bargainsResult.mode` is the list on screen. */
   const [bargainMode, setBargainMode] = useState<BargainMode>("instant_value");
+  /** Counts live deal scans and cancels: an older scan that ends late must not change the screen. */
+  const bargainScanId = useRef(0);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isCollectionsInitialScan, setIsCollectionsInitialScan] =
     useState<boolean>(false);
@@ -498,8 +500,9 @@ export function App() {
       forceRefresh = false,
       cacheOnly = false,
     ) => {
-      setBargainMode(mode);
+      const scanId = cacheOnly ? bargainScanId.current : ++bargainScanId.current;
       if (!cacheOnly) {
+        setBargainMode(mode);
         setProgress(null);
         setIsBargainsLoading(true);
         setError(null);
@@ -512,18 +515,18 @@ export function App() {
           forceRefresh,
           cacheOnly,
         );
-        if (res) {
+        if (res && scanId === bargainScanId.current) {
           setBargainsResult(res);
           const poolKey = `${res.rarity}:${res.currency}:${res.mode}`;
           setBargainPoolByKey((prev) => ({ ...prev, [poolKey]: res }));
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.toLowerCase().includes("cancelled")) {
+        if (scanId === bargainScanId.current && !msg.toLowerCase().includes("cancelled")) {
           setError(msg);
         }
       } finally {
-        if (!cacheOnly) {
+        if (!cacheOnly && scanId === bargainScanId.current) {
           setIsBargainsLoading(false);
         }
       }
@@ -1244,6 +1247,7 @@ export function App() {
   };
 
   const handleCancelScan = async () => {
+    bargainScanId.current += 1;
     await cancelScan();
     setProgress(null);
     setIsLoading(false);

@@ -704,7 +704,7 @@ export function BargainsTab({
                 ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                 : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
             }`}
-            title="Hide players who are injured or have not played this season"
+            title="Hide players who will probably not play: out, doubtful, or no games this season"
           >
             Hide OUT / inactive
             {hiddenInactiveCount > 0 ? ` (${hiddenInactiveCount})` : ""}
@@ -789,12 +789,18 @@ export function BargainsTab({
                       </span>
                     ) : null}
                     {item.isPrimaryOffer ? (
-                      <span className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1 text-[11px] font-bold text-emerald-200">
-                        1ST INSTANT (+20)
+                      <span
+                        className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1 text-[11px] font-bold text-emerald-200"
+                        title="You are the first owner, which counts for quests"
+                      >
+                        1ST INSTANT
                       </span>
                     ) : item.isFirstOwnerEligible ? (
-                      <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-300">
-                        1ST AUCTION (+20)
+                      <span
+                        className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1 text-[11px] font-bold text-emerald-300"
+                        title="You are the first owner, which counts for quests"
+                      >
+                        1ST AUCTION
                       </span>
                     ) : null}
                     {tierShift.direction === "value_lock" && tierShift.label && (
@@ -861,8 +867,8 @@ export function BargainsTab({
                       className={creditEval.netProfitCents >= 0 ? "text-emerald-300" : "text-rose-300"}
                       title={
                         creditEval.estimatedRef
-                          ? "Estimated resale after 14d lock & 5% fee (no live secondary floor in scan)"
-                          : "Based on live secondary floor & 5% fee after 14d lock"
+                          ? "What you could earn if you resell it, after your credit and the 5% Sorare fee. A rough guess: no resale price was found"
+                          : "What you could earn if you resell it at the lowest price now, after your credit and the 5% Sorare fee"
                       }
                     >
                       Resell {creditEval.netProfitCents >= 0 ? "+" : ""}
