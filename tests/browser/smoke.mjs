@@ -39,7 +39,7 @@ if (!existsSync(join(DIST, "manifest.json"))) {
   process.exit(2);
 }
 // Only the pictures of this width, so two widths can run at the same time.
-if (existsSync(OUT)) for (const f of readdirSync(OUT)) if (f.endsWith(".png") && (!process.argv.includes("--overlay") || f.startsWith("80-"))) rmSync(join(OUT, f));
+if (existsSync(OUT)) for (const f of readdirSync(OUT)) if (f.endsWith(".png") && (!process.argv.includes("--overlay") || /^8\d-/.test(f))) rmSync(join(OUT, f));
 mkdirSync(OUT, { recursive: true });
 const profile = mkdtempSync(join(tmpdir(), "sorare-ext-test-"));
 // Chrome only lets a test load an extension over a private pipe, so there is no open debugging port.
@@ -253,7 +253,7 @@ try {
     input.form.requestSubmit();`);
   const scanStart = Date.now();
   let idle = 0;
-  while (Date.now() - scanStart < 150_000 && idle < 6) {
+  while (Date.now() - scanStart < 300_000 && idle < 6) {
     const s = await run(panel, `return document.body.innerText.match(/Step (\\d+) of (\\d+)/)?.[0] ?? (document.querySelector('progress') ? 'loading' : '')`);
     if (s && s !== steps.at(-1)) steps.push(s);
     if (steps.length === 4) await shot(panel, "01-loading");
@@ -321,7 +321,9 @@ try {
   }
 
   let n = 2;
-  for (const mode of ["limited", "set"]) {
+  // --set looks at the Set tabs only.
+  const setOnly = process.argv.includes("--set");
+  for (const mode of setOnly ? ["set"] : ["limited", "set"]) {
     await click(`document.querySelector('button[data-rarity="${mode}"]')`);
     for (const tab of mode === "set" ? ["lineups", "collections", "gallery"] : ["lineups", "collections", "craft", "bargains", "gallery"]) {
       await click(`document.getElementById('tab-${tab}')`);
@@ -329,14 +331,25 @@ try {
       const subs = await run(panel, `return ${visible}.map(e => e.textContent.trim())`);
       for (const sub of subs.length ? subs : [null]) {
         if (sub) await click(`${visible}.find(e => e.textContent.trim() === ${JSON.stringify(sub)})`);
+        const waiting = "return /Loading (packs|your collections|who you miss)/i.test(document.querySelector('main').innerText)";
+        if (mode === "set") for (let i = 0; i < 180 && (await run(panel, waiting)); i += 1) await sleep(500);
+        if (mode === "set" && (await run(panel, waiting))) note(`set > ${tab}`, "still loading after 90 seconds");
         // Open every folded section, so its content is checked too.
         await run(panel, "document.querySelectorAll('main details:not([open])').forEach(d => { if (d.checkVisibility()) d.open = true }); await new Promise(r => setTimeout(r, 250))");
         const name = `${mode} > ${tab}${sub ? ` > ${sub}` : ""}`;
         await check(name);
         await shot(panel, `${String(n++).padStart(2, "0")}-${name.replace(/[^a-z0-9]+/gi, "-")}`);
+        if (mode === "set" && (tab === "collections" || sub === "Packs")) {
+          for (const part of [2, 3]) {
+            await run(panel, `scrollTo(0, ${(part - 1) * 700}); await new Promise(r => setTimeout(r, 150))`);
+            await shot(panel, `61-set-${sub ?? tab}-${part}`);
+          }
+          await run(panel, "scrollTo(0, 0)");
+        }
       }
     }
   }
+  if (setOnly) throw DONE;
 
   // The screens that stay empty until something is scanned, and the builder behind a switch.
   const press = (text) => click(`[...document.querySelectorAll('main button')].find(e => e.checkVisibility() && !e.disabled && new RegExp(${JSON.stringify(text)}).test(e.textContent))`);
@@ -486,6 +499,84 @@ try {
     if (!text?.startsWith(label)) note(name, `the advice did not appear (${text})`);
     await checkOverlay(DOCK, name);
     await escape();
+  }
+  // Set shop: our button beside each price, the pane, and a pack that is ready to open. Prices come from Sorare,
+  // the odds per card need a sign-in, so the ones read on 2026-12-24 are put in as "last loaded".
+  const TIERS = ["GOAT", "STAR_PLUS", "STAR", "IMPACT_PLUS", "IMPACT", "ROSTER_PLUS", "ROSTER", "DNP_PLUS", "DNP"];
+  const odds = (...slots) => ({ at: Date.now(), slots: slots.map((pct) => pct.flatMap((v, i) => (v > 0 ? [{ tier: TIERS[i], basisPoints: Math.round(v * 100) }] : []))) });
+  const first = [1.5, 1.5, 7, 7, 14, 24, 45], third = [6, 3, 19, 17, 25, 15, 15], silver = [0, 0, 0.5, 1, 7.5, 18, 45, 10, 18];
+  const solstice = "divination-special-offers-f6153d24-151a-455c-9056-1109c9552bea-december-solstice-b6399b4f-96cf-4fc8-973c-b4a35ec29433";
+  const lastOdds = {
+    [solstice]: odds(first, first, third, [16, 6.4, 49.6, 13, 15]),
+    "divination-nba-gold-pack": odds(first, first, third, [14, 8, 50, 13, 15]),
+    "divination-nba-silver-pack": odds(silver, silver, silver, [3.5, 1.5, 13, 24, 58]),
+    "divination-nba-bronze-pack": odds([0, 0, 0, 0, 0, 4.5, 25.5, 10.5, 59.5], [0, 0, 0, 0, 0, 6, 34, 9, 51], [0, 0, 0, 1.2, 6.8, 13.8, 78.2], [0.1, 0.4, 1.5, 2.76, 15.64, 11.94, 67.66]),
+  };
+  await run(worker, `
+    const saved = (await chrome.storage.local.get("jamassist_settings_v2"))["jamassist_settings_v2"] ?? {};
+    await chrome.storage.local.set({ set_pack_last_odds_v1: ${JSON.stringify(lastOdds)}, jamassist_settings_v2: { ...saved, commonEssence: 6000, walletBalance: { ...(saved.walletBalance ?? {}), gemsAmount: 70 } } });
+  `);
+  const pack = (title, price, width, extra = "") =>
+    `<div class="pack" style="width:${width}px"><div><button class="pic"><img alt="${title}" src="data:,"></button></div><div>${extra}<h3>${title}</h3><p>4 cards</p></div><div><div></div><button class="pill">${price}</button></div></div>`;
+  fakePage = `<!doctype html><title>Stand-in shop</title><style>body{margin:0;background:#050505;color:#eee;font:14px sans-serif}
+    main{padding:20px 40px}section{display:flex;gap:16px;justify-content:center;margin:24px 0;padding:16px;background:#1c1030;border-radius:12px}
+    .pack{height:300px;border:1px solid #444;border-radius:10px;text-align:center;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:12px}
+    .pic{width:90px;height:150px;margin-top:12px;background:#7a5a1a;border:0}h3{margin:4px}p{margin:0}
+    .pill{height:32px;min-width:76px;border-radius:16px;border:1px solid #64f;background:#2a0f49;color:#fff}
+    #layer{position:fixed;inset:0;background:#000c}[role=dialog]{position:absolute;left:50%;top:40px;width:400px;height:800px;margin-left:-200px;background:#6b4bb5;border-radius:16px;text-align:center}
+    #open{position:absolute;bottom:20px;left:80px;width:240px;height:40px}</style>
+    <main><section>${pack("December Solstice", "60", 461, "<span>1 left</span>")}</section>
+    <section>${pack("Gold", "50", 282)}${pack("Silver", "10", 282)}${pack("Bronze", "1000", 282)}</section></main>
+    <script>
+      const cache = { 'CardPack:{"slug":"divination-nba-bronze-pack"}': { slug: "divination-nba-bronze-pack", title: "Bronze", price: 1000 } };
+      window.__APOLLO_CLIENT__ = { cache: { extract: () => ({ ...cache }) } };
+      const buy = [...document.querySelectorAll(".pill")].at(-1);
+      buy.onclick = () => {
+        if (buy.textContent !== "Confirm") { buy.textContent = "Confirm"; return; }
+        cache['Pack:{"id":"new"}'] = { id: "new", __typename: "Pack", cardPack: { __ref: 'CardPack:{"slug":"divination-nba-bronze-pack"}' } };
+        document.body.insertAdjacentHTML("beforeend", '<div id="layer"><div role="dialog"><h2>Your pack is ready!</h2><button id="open">Open</button></div></div>');
+        document.getElementById("layer").onclick = (e) => { if (e.target.id === "layer") e.target.remove(); };
+        document.getElementById("open").onclick = (e) => { e.target.remove(); document.querySelector("h2").textContent = "Your cards: 1 / 4"; };
+      };
+    </script>`;
+  await goFake("/nba/series/market");
+  const worth = `[...document.querySelectorAll('*')].flatMap(e => e.shadowRoot ? [...e.shadowRoot.querySelectorAll('.worth')] : [])`;
+  const buttonNames = () => run(fake, `return ${worth}.map(b => (b.getAttribute('aria-label') || b.textContent).trim())`);
+  for (let i = 0; i < 170 && (await buttonNames()).length < 3; i += 1) await sleep(500); // 12 requests a minute without a sign-in
+  const names = await buttonNames();
+  if (names.length < 3) note("shop", `only ${names.length} pack buttons: ${names.join(", ")}`);
+  const overlap = `const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const pills = [...document.querySelectorAll('.pill')].map(p => p.getBoundingClientRect());`;
+  const covers = () => run(fake, `${overlap} return ${worth}.some(b => pills.some(p => hit(b.getBoundingClientRect(), p)))`);
+  if (await covers()) note("shop", "a pack button covers a price");
+  await shot(fake, "81-shop-buttons");
+  for (const [i, name] of ["special", "gold", "silver", "bronze"].entries()) {
+    if (!(await run(fake, `const b = ${worth}[${i}]; b?.click(); return !!b`))) continue;
+    await sleep(500);
+    await inOverlay("jamassist-pack-pane", "for (const d of root.querySelectorAll('details')) d.open = true");
+    await sleep(200);
+    const bad = await inOverlay("jamassist-pack-pane", OVERLAY_CHECK);
+    if (bad === null) note(`shop pane ${name}`, "did not appear");
+    else for (const b of bad) note(`shop pane ${name}`, b);
+    await shot(fake, `82-shop-pane-${name}`);
+    await escape();
+  }
+  await run(fake, "[...document.querySelectorAll('.pill')].at(-1).click()");
+  await sleep(600);
+  if (await covers()) note("shop", "a pack button covers Confirm");
+  await shot(fake, "83-shop-confirm");
+  await sleep(6000);
+  await run(fake, "[...document.querySelectorAll('.pill')].at(-1).click()");
+  const inside = "return document.getElementById('jamassist-owned-pack')?.shadowRoot?.querySelector('button')?.textContent ?? ''";
+  for (let i = 0; i < 24 && !(await run(fake, inside)); i += 1) await sleep(500);
+  if (!(await run(fake, inside))) note("pack ready", "What's inside? did not appear");
+  else {
+    await inOverlay("jamassist-owned-pack", "root.querySelector('button').click(); await new Promise(r => setTimeout(r, 600))");
+    await shot(fake, "84-pack-ready");
+    if (await run(fake, "return !document.getElementById('layer')")) note("pack ready", "our click closed Sorare's window");
+    await escape();
+    await run(fake, "document.getElementById('open').click()");
+    await sleep(1500);
+    if (await run(fake, inside)) note("pack ready", "the button stays after Open");
   }
   fakePage = plainPage;
   await goFake("/nba/club/test/cards");

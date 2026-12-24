@@ -3354,6 +3354,8 @@ import type {
       if (!retireOldScript() && !document.hidden) {
         // Page changes already trigger a scan; this only covers quiet pages.
         if (Date.now() - lastPageScanAt >= PAGE_SCAN_IDLE_MS) reportEssenceFast();
+        // A quiet shop page gives no changes to react to, and a failed request must be tried again.
+        packAdvisor.sync();
         if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
           pollLiveCraftAnalysis(false);
         }

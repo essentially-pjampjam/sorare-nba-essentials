@@ -801,7 +801,7 @@ export function GalleryTab({
           return (
             <PlayerCardRow
               key={c.slug}
-              stackActions={poolMode === "pro"}
+              stackActions
               playerName={c.playerName}
               teamSlug={c.teamSlug}
               teamName={c.teamName}
