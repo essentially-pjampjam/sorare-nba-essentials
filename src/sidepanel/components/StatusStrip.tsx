@@ -8,7 +8,6 @@ interface StatusStripProps {
   gallery: GalleryResult | null;
   mode?: "pro" | "set_common";
   dailyGamesCount?: number;
-  commonPoolCount?: number;
   reminderEnabled?: boolean;
   onToggleReminder?: (enabled: boolean) => void;
   /** Jumps to Current Pro Progress (switches to Pro first). */
@@ -17,7 +16,7 @@ interface StatusStripProps {
 
 const chip = "inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 tabular-nums";
 
-/** Injury count, or an honest warning when ESPN could not be read. */
+/** Only a warning: nothing is shown while the ESPN injury list is fresh. */
 function InjuryChip({ gallery }: { gallery: GalleryResult | null }) {
   if (!gallery) return null;
   const feed = gallery.nbaFeed;
@@ -39,12 +38,7 @@ function InjuryChip({ gallery }: { gallery: GalleryResult | null }) {
       </span>
     );
   }
-  return (
-    <span className={`${chip} border-white/10 bg-card text-slate-300`} title="Players on the ESPN injury report">
-      <HeartPulse className="h-3 w-3 text-rose-300" />
-      {Object.keys(gallery.injuriesByName).length}
-    </span>
-  );
+  return null;
 }
 
 /** One line of what matters now: Pro GW cutoff/live status OR Set daily reset/slate status. */
@@ -52,7 +46,6 @@ export function StatusStrip({
   gallery,
   mode = "pro",
   dailyGamesCount,
-  commonPoolCount,
   reminderEnabled = false,
   onToggleReminder,
   onShowProgress,
@@ -94,15 +87,7 @@ export function StatusStrip({
             className={`${chip} border-white/10 bg-card text-slate-200`}
             title="NBA games scheduled before the next 07:00 UTC daily reset"
           >
-            Slate <strong className="font-semibold text-emerald-300">{dailyGamesCount}G</strong>
-          </span>
-        )}
-        {typeof commonPoolCount === "number" && (
-          <span
-            className={`${chip} border-white/10 bg-card text-slate-300`}
-            title="Common / Set cards loaded in your gallery"
-          >
-            {commonPoolCount} Common
+            <strong className="font-semibold text-emerald-300">{dailyGamesCount}</strong> game{dailyGamesCount === 1 ? "" : "s"}
           </span>
         )}
         <InjuryChip gallery={gallery} />
@@ -114,7 +99,7 @@ export function StatusStrip({
     <div className="flex items-start gap-1.5 text-[11px]">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
       {live && (
-        <button type="button" onClick={onShowProgress} className={`${chip} border-rose-400/40 bg-rose-500/10 text-rose-200 hover:border-rose-300`}>
+        <button type="button" onClick={onShowProgress} className={`${chip} min-h-6 border-rose-400/40 bg-rose-500/10 text-rose-200 hover:border-rose-300`}>
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
           LIVE {live.fixtureName.replace(/^Game Week /, "GW")} • {live.rows.length} lineup{live.rows.length === 1 ? "" : "s"}
           {best ? ` • best #${best.toLocaleString()}` : ""}
@@ -143,7 +128,7 @@ export function StatusStrip({
         aria-label="Cutoff reminder"
         onClick={() => onToggleReminder?.(!reminderEnabled)}
         aria-pressed={reminderEnabled}
-        title={reminderEnabled ? "Cutoff reminder on (click to turn off)" : "Cutoff reminder off (click to turn on)"}
+        title={reminderEnabled ? "Reminder before the Game Week cutoff is on: click to turn it off" : "Remind me before the Game Week cutoff"}
         className={`${chip} h-6 shrink-0 ${reminderEnabled ? "border-sky-400/50 bg-sky-500/20 text-sky-100" : "border-white/10 bg-card text-slate-400"}`}
       >
         {reminderEnabled ? <BellRing className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}

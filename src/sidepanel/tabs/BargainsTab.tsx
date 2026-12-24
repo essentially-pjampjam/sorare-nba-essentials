@@ -39,7 +39,7 @@ import type {
 } from "../../shared/types";
 import { openInActiveTab } from "../api";
 import { PlayerCardRow } from "../components/PlayerCardRow";
-import { QUEST_LABEL } from "../../shared/seasonData";
+import { activeSeasonLabel, QUEST_LABEL } from "../../shared/seasonData";
 import { formatMoney, formatTimeLeft } from "../utils/format";
 
 interface BargainsTabProps {
@@ -49,6 +49,8 @@ interface BargainsTabProps {
   currency: Currency;
   walletBalance?: WalletBalanceInfo | null;
   isLoading: boolean;
+  /** The list being loaded now, null when none is. */
+  loadingMode?: BargainMode | null;
   watchlist?: WatchlistEntry[];
   watchlistAlerts?: WatchlistAlert[];
   onScanBargains: (mode: BargainMode, force?: boolean) => void;
@@ -60,12 +62,33 @@ interface BargainsTabProps {
 }
 
 const SORT_OPTIONS: Array<{ id: BargainSortBy; label: string }> = [
-  { id: "value_score", label: "Best Deal ($/L10)" },
+  { id: "value_score", label: "Best value" },
   { id: "l10_desc", label: "Highest L10 Avg" },
   { id: "l5_desc", label: "Last Week (L5)" },
   { id: "price_asc", label: "Lowest Price" },
   { id: "ending_soon", label: "Ending Soon" },
 ];
+
+const CREDIT_GOALS: Array<{ id: CreditGoalMode; label: string }> = [
+  { id: "resale_profit", label: "Best to resell" },
+  { id: "lineup_upgrade", label: "Best for lineups" },
+  { id: "quest_value", label: "Best for quests" },
+];
+
+/** Kept while the panel is open: the tab itself is rebuilt on every first load and tab switch. */
+let creditsTurnedOn = false;
+
+type DealList = "primary_instant" | "ending_auctions" | "instant_value";
+
+const LIST_INFO: Record<DealList, { sort: BargainSortBy; count: string; loading: string }> = {
+  primary_instant: { sort: "price_asc", count: "sold by Sorare, you are the first owner", loading: "Loading 1ST Instant cards..." },
+  ending_auctions: { sort: "ending_soon", count: "auctions ending within 1 hour", loading: "Loading 1ST auctions..." },
+  instant_value: { sort: "value_score", count: "Instant Buy, best value", loading: "Loading value deals..." },
+};
+
+function toDealList(mode: BargainMode | null | undefined): DealList {
+  return mode === "primary_instant" || mode === "ending_auctions" ? mode : "instant_value";
+}
 
 export function BargainsTab({
   bargains,
@@ -74,6 +97,7 @@ export function BargainsTab({
   currency,
   walletBalance = null,
   isLoading,
+  loadingMode = null,
   watchlist = [],
   watchlistAlerts = [],
   onScanBargains,
@@ -82,8 +106,14 @@ export function BargainsTab({
   onClearWatchlistAlerts,
   gallery = null,
 }: BargainsTabProps) {
-  const [mode, setMode] = useState<BargainMode>("instant_value");
-  const [sortBy, setSortBy] = useState<BargainSortBy>("value_score");
+  // The list on screen is always the loaded one, so buttons and texts cannot describe another list:
+  // not after a tab switch, and not after a scan that was cancelled or failed.
+  const shownList = toDealList(bargains?.mode);
+  const mode = loadingMode ? toDealList(loadingMode) : shownList;
+  const isSwitchingList = mode !== shownList;
+  // Every list starts with its own best sort; a sort picked by hand counts for that list only.
+  const [sortChoice, setSortChoice] = useState<{ list: DealList; sort: BargainSortBy } | null>(null);
+  const sortBy = sortChoice?.list === shownList ? sortChoice.sort : LIST_INFO[shownList].sort;
   const [minL10, setMinL10] = useState<number>(12);
   const [inSeasonOnly, setInSeasonOnly] = useState<boolean>(false);
   const [firstOwnerEligibleOnly, setFirstOwnerEligibleOnly] = useState<boolean>(false);
@@ -98,9 +128,14 @@ export function BargainsTab({
   );
   const detectedDefaultPct = detectedCredits[0]?.discountPct ?? 50;
   const creditManuallyEdited = useRef(false);
-  const [useCreditsHelper, setUseCreditsHelper] = useState<boolean>(false);
+  const [creditsWanted, setCreditsWanted] = useState<boolean>(creditsTurnedOn);
+  const setUseCreditsHelper = (on: boolean) => {
+    creditsTurnedOn = on;
+    setCreditsWanted(on);
+  };
+  const useCreditsHelper = creditsWanted && shownList !== "instant_value";
   const [creditBalanceDraft, setCreditBalanceDraft] = useState<string>(() =>
-    detectedTotalCents > 0 ? (detectedTotalCents / 100).toFixed(2).replace(/\.00$/, "") : "25",
+    detectedTotalCents > 0 ? (detectedTotalCents / 100).toFixed(2).replace(/\.00$/, "") : "",
   );
   const [creditDiscountPct, setCreditDiscountPct] = useState<number>(() => detectedDefaultPct);
   const [creditGoal, setCreditGoal] = useState<CreditGoalMode>("resale_profit");
@@ -110,6 +145,19 @@ export function BargainsTab({
     setCreditBalanceDraft((detectedTotalCents / 100).toFixed(2).replace(/\.00$/, ""));
     setCreditDiscountPct(detectedDefaultPct);
   }, [detectedTotalCents, detectedDefaultPct]);
+
+  const openList = (next: DealList) => {
+    setSortChoice(null);
+    // Credits cannot pay for cards of other managers, which are most of the Value list.
+    if (next === "instant_value") setUseCreditsHelper(false);
+    onScanBargains(next, false);
+  };
+  /** Credits only work on Sorare's own cards, so every way to turn them on also loads that list. */
+  const enableCredits = () => {
+    setUseCreditsHelper(true);
+    if (!bargains || mode === "instant_value") openList("primary_instant");
+    document.getElementById("sec-deals")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const rarityMeta = RARITY_META[rarity];
 
@@ -325,11 +373,11 @@ export function BargainsTab({
         <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
           <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-400" />
           <Bell className="h-3.5 w-3.5 text-amber-400" />
-          Quest &amp; Auction Sniper Watchlist ({watchlist.length})
+          Watchlist ({watchlist.length})
         </span>
         <span className="text-[11px] font-semibold text-emerald-300">
           {combinedAlerts.length > 0
-            ? `${combinedAlerts.length} live hit${combinedAlerts.length === 1 ? "" : "s"}`
+            ? `${combinedAlerts.length} match${combinedAlerts.length === 1 ? "" : "es"} now`
             : "Checks every 10 min"}
         </span>
       </summary>
@@ -400,7 +448,8 @@ export function BargainsTab({
                     onClick={() =>
                       onUpdateWatchlist(watchlist.filter((w) => w.id !== rule.id))
                     }
-                    className="text-slate-400 hover:text-rose-300"
+                    title="Remove"
+                    className="-my-1 p-1.5 text-slate-400 hover:text-rose-300"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -412,15 +461,15 @@ export function BargainsTab({
 
         {combinedAlerts.length > 0 && (
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-              <span>Sniper Hits ({combinedAlerts.length})</span>
+            <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
+              <span>Matches ({combinedAlerts.length})</span>
               {watchlistAlerts.length > 0 && onClearWatchlistAlerts && (
                 <button
                   type="button"
                   onClick={onClearWatchlistAlerts}
-                  className="text-slate-400 hover:text-slate-200"
+                  className="px-1 py-1 text-slate-400 hover:text-slate-200"
                 >
-                  Clear Badge
+                  Clear
                 </button>
               )}
             </div>
@@ -449,7 +498,7 @@ export function BargainsTab({
                   onClick={() => void openInActiveTab(hit.marketUrl)}
                   className="jam-btn-secondary inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold"
                 >
-                  Snipe {formatMoney(hit.priceCents, currency)}
+                  Open {formatMoney(hit.priceCents, currency)}
                   <ExternalLink className="h-2.5 w-2.5" />
                 </button>
               </div>
@@ -463,49 +512,34 @@ export function BargainsTab({
   if (!bargains && !isLoading) {
     return (
       <div className="space-y-3">
-        {sniperWatchlistPanel}
-        {detectedTotalCents > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px]">
-            <div className="text-amber-100">
-              <strong className="font-semibold">
-                {formatMoney(detectedTotalCents, currency)} in Primary Market Credits synced.
-              </strong>{" "}
-              <span className="text-amber-200/80">Scan 1ST Primary deals to rank flips &amp; lineups.</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMode("primary_instant");
-                setSortBy("price_asc");
-                setUseCreditsHelper(true);
-                onScanBargains("primary_instant", false);
-              }}
-              className="jam-btn-secondary rounded-lg px-2.5 py-1 text-[11px] font-bold"
-            >
-              Scan 1ST &amp; Apply Credits
-            </button>
-          </div>
-        )}
         <div className="rounded-2xl border border-white/8 bg-card p-6 text-center">
           <TrendingDown className="mx-auto mb-2.5 h-7 w-7 text-amber-400" />
           <h2 className="jam-heading-balance text-sm font-semibold text-slate-100">
-            NBA Bargain &amp; Auction Hunter ({rarityMeta.label})
+            Cheap {rarityMeta.label} cards for sale now
           </h2>
           <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
-            Scans live {rarityMeta.label} Instant Buys and ending-soon auctions
-            and ranks underpriced fantasy value by $/L10
-            point.
+            Finds the cards that give the most points for their price.
           </p>
-          <div className="mt-3.5 flex justify-center gap-2">
+          <div className="mt-3.5 flex flex-wrap justify-center gap-2">
             <button
               type="button"
-              onClick={() => onScanBargains(mode, false)}
+              onClick={() => openList("instant_value")}
               className="rounded-xl jam-btn-primary px-4 py-1.5 text-xs font-semibold text-slate-950 shadow-sm"
             >
               Scan Live Market Deals
             </button>
+            {detectedTotalCents > 0 && (
+              <button
+                type="button"
+                onClick={enableCredits}
+                className="jam-btn-secondary rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+              >
+                Use my {formatMoney(detectedTotalCents, currency)} credit
+              </button>
+            )}
           </div>
         </div>
+        {sniperWatchlistPanel}
       </div>
     );
   }
@@ -516,189 +550,55 @@ export function BargainsTab({
         items={[
           { id: "sec-deals", label: "Deals" },
           { id: "sec-watchlist", label: "Watchlist" },
-          { id: "sec-seal-deals", label: "Sealing deals" },
+          { id: "sec-credits", label: "Credits" },
+          { id: "sec-seal-deals", label: "Cards to seal" },
         ]}
       />
-      <div id="sec-watchlist">{sniperWatchlistPanel}</div>
-
-      {/* Market Credits Helper (Primary Market Only: Auctions & 1ST Instant) */}
-      <div
-        id="sec-credits"
-        className="space-y-2 rounded-2xl border border-amber-400/25 bg-card p-3 text-[11px]"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Zap className="h-3.5 w-3.5 text-amber-300" />
-            <span className="font-semibold text-amber-100">Market Credits Helper</span>
-            <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-px text-[11px] font-semibold text-emerald-200">
-              Primary Only (1ST &amp; Auctions)
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !useCreditsHelper;
-              setUseCreditsHelper(next);
-              if (next && mode === "instant_value") {
-                setMode("primary_instant");
-                onScanBargains("primary_instant", false);
-              }
-            }}
-            aria-pressed={useCreditsHelper}
-            className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-bold transition ${
-              useCreditsHelper
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/10 bg-inset text-slate-300 hover:border-amber-400/40"
-            }`}
-          >
-            Use Market Credits
-          </button>
-        </div>
-
-        {detectedCredits.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-emerald-200">
-            <span>Synced from Sorare:</span>
-            {detectedCredits.slice(0, 3).map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => {
-                  const converted = convertCardPriceCents(c.amountCents, c.currency, currency, fx) ?? c.amountCents;
-                  creditManuallyEdited.current = true;
-                  setCreditBalanceDraft((converted / 100).toFixed(2).replace(/\.00$/, ""));
-                  setCreditDiscountPct(c.discountPct);
-                  setUseCreditsHelper(true);
-                }}
-                className="jam-btn-secondary rounded px-1.5 py-0.5 font-semibold"
-              >
-                {c.label}: {formatMoney(c.amountCents, c.currency)} ({c.discountPct}%)
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-inset px-2 py-0.5 text-slate-300">
-            <span>Credit ({currency}):</span>
-            <input
-              type="number"
-              min={0}
-              step={1}
-              value={creditBalanceDraft}
-              onChange={(e) => {
-                creditManuallyEdited.current = true;
-                setCreditBalanceDraft(e.target.value);
-              }}
-              className="w-14 bg-transparent text-right font-semibold tabular-nums text-amber-300"
-              aria-label="Market Credit balance"
-            />
-          </label>
-          {[50, 100].map((pct) => (
-            <button
-              key={pct}
-              type="button"
-              onClick={() => {
-                creditManuallyEdited.current = true;
-                setCreditDiscountPct(pct);
-              }}
-              aria-pressed={creditDiscountPct === pct}
-              className={`rounded-lg border px-2 py-0.5 font-semibold ${
-                creditDiscountPct === pct
-                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                  : "border-white/10 bg-inset text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {pct}% off
-            </button>
-          ))}
-          {(
-            [
-              ["resale_profit", "Best Resale Flip"],
-              ["lineup_upgrade", "Best for Lineups"],
-              ["quest_value", "Best 1ST Quests"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setCreditGoal(id);
-                setUseCreditsHelper(true);
-              }}
-              aria-pressed={creditGoal === id && useCreditsHelper}
-              className={`rounded-lg border px-2 py-0.5 font-semibold ${
-                creditGoal === id && useCreditsHelper
-                  ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                  : "border-white/10 bg-inset text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="text-[11px] text-slate-400">
-          Credits only discount Sorare Primary Market purchases (Auctions &amp; 1ST Instant; cannot be used on manager-to-manager Secondary sales). Bought cards carry a 14-day resale lock (45d for Welcome credits); resale profit models Sorare&apos;s 5% selling fee.
-        </div>
-      </div>
-
       {/* Mode & Filters */}
       <div id="sec-deals" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="grid flex-1 grid-cols-3 gap-1">
             <button
               type="button"
-              onClick={() => {
-                setMode("primary_instant");
-                setSortBy("price_asc");
-                onScanBargains("primary_instant", false);
-              }}
+              onClick={() => openList("primary_instant")}
               aria-pressed={mode === "primary_instant"}
               className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-medium transition ${
                 mode === "primary_instant"
                   ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                   : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
-              title="Direct Sorare Primary Instant Buys - counts as 1st-Owner for Quests (+20 Collection pts)"
+              title="Sold by Sorare at a fixed price. You are the first owner, which counts for quests"
             >
               <Tag className="hidden h-3 w-3 shrink-0 min-[440px]:block" />
               <span>1ST Instant</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode("ending_auctions");
-                setSortBy("ending_soon");
-                onScanBargains("ending_auctions", false);
-              }}
+              onClick={() => openList("ending_auctions")}
               aria-pressed={mode === "ending_auctions"}
               className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-medium transition ${
                 mode === "ending_auctions"
                   ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                   : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
-              title="Live NBA auctions ending within 1 hour (filters out unrealistic early 0-bid starting prices)"
+              title="Sorare auctions that end within 1 hour. The price is the bid now and can still go up"
             >
               <Gavel className="hidden h-3 w-3 shrink-0 min-[440px]:block" />
               <span>1ST Auctions</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode("instant_value");
-                if (sortBy === "ending_soon") setSortBy("value_score");
-                onScanBargains("instant_value", false);
-              }}
+              onClick={() => openList("instant_value")}
               aria-pressed={mode === "instant_value"}
               className={`inline-flex items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-medium transition ${
                 mode === "instant_value"
                   ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                   : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
               }`}
-              title="Cheapest $/L10 market deals (includes secondary & primary Instant Buys)"
+              title="Cards for sale now with the lowest price per point (L10 = average of the last 10 games)"
             >
               <TrendingDown className="hidden h-3 w-3 shrink-0 min-[440px]:block" />
-              <span>Value $/L10</span>
+              <span>Best value</span>
             </button>
           </div>
           <button
@@ -706,7 +606,8 @@ export function BargainsTab({
             disabled={isLoading}
             onClick={() => onScanBargains(mode, true)}
             className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40 disabled:opacity-50"
-            title="Refresh live bargains"
+            title="Refresh this list"
+            aria-label="Refresh this list"
           >
             <RefreshCw className={`h-3 w-3 ${isLoading ? "animate-spin" : ""}`} />
           </button>
@@ -732,18 +633,36 @@ export function BargainsTab({
               className="w-9 bg-transparent text-right font-semibold text-amber-300"
             />
           </label>
-          <select
-            value={sortBy}
-            aria-label="Sort deals by"
-            onChange={(e) => setSortBy(e.target.value as BargainSortBy)}
-            className="rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] font-medium text-amber-200 focus:border-sky-400"
-          >
-            {SORT_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                Sort: {opt.label}
-              </option>
-            ))}
-          </select>
+          {useCreditsHelper ? (
+            <select
+              value={creditGoal}
+              aria-label="Sort deals by"
+              onChange={(e) => {
+                const goal = CREDIT_GOALS.find((g) => g.id === e.target.value);
+                if (goal) setCreditGoal(goal.id);
+              }}
+              className="rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] font-medium text-amber-200 focus:border-sky-400"
+            >
+              {CREDIT_GOALS.map((g) => (
+                <option key={g.id} value={g.id}>
+                  Sort: {g.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              value={sortBy}
+              aria-label="Sort deals by"
+              onChange={(e) => setSortChoice({ list: shownList, sort: e.target.value as BargainSortBy })}
+              className="rounded-xl border border-white/8 bg-inset px-2 py-1 text-[11px] font-medium text-amber-200 focus:border-sky-400"
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  Sort: {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => setInSeasonOnly((v) => !v)}
@@ -754,18 +673,14 @@ export function BargainsTab({
                 : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
             }`}
           >
-            IN-S Only
+            In-season only
           </button>
           <button
             type="button"
             onClick={() => {
               const next = !firstOwnerEligibleOnly;
               setFirstOwnerEligibleOnly(next);
-              if (next && mode === "instant_value") {
-                setMode("primary_instant");
-                setSortBy("price_asc");
-                onScanBargains("primary_instant", false);
-              }
+              if (next && mode === "instant_value") openList("primary_instant");
             }}
             aria-pressed={firstOwnerEligibleOnly}
             className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
@@ -773,9 +688,9 @@ export function BargainsTab({
                 ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                 : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
             }`}
-            title="Show live 1st-Owner Sorare listings (Primary Instant Buys & Primary Auctions) for League Quests (+20 Collection pts)"
+            title="Only cards where you are the first owner, which count for quests"
           >
-            1ST Quest Only
+            For quests
           </button>
           <button
             type="button"
@@ -786,40 +701,34 @@ export function BargainsTab({
                 ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                 : "border-white/8 bg-inset text-slate-400 hover:text-slate-200"
             }`}
-            title="Hide inactive/hiatus players (0 games played this season with stale L10), OUT, DOUBTFUL, and Proj-0 DNP cards"
+            title="Hide players who are injured or have not played this season"
           >
-            Hide Inactive/OUT
+            Hide OUT / inactive
             {hiddenInactiveCount > 0 ? ` (${hiddenInactiveCount})` : ""}
           </button>
         </div>
 
-        <div className="flex items-center justify-between text-[11px] text-slate-400">
-          <span>
-            {displayListings.length} matches (
-            {useCreditsHelper && creditSummary
-              ? `Primary only • ${creditSummary.excludedSecondaryCount} secondary excluded`
-              : mode === "primary_instant"
-                ? "direct Sorare 1st-owner Instant Buys"
-                : mode === "instant_value"
-                  ? "includes 2026 In-Season"
-                  : "active live & primary auctions"}
-            )
-          </span>
-          <span className="text-amber-300">
-            {useCreditsHelper ? `Ranked: ${creditGoal.replace("_", " ")}` : "Sorted by $/L10 & L5"}
-          </span>
-        </div>
+        {!isSwitchingList && (
+          <div className="text-[11px] text-slate-400">
+            {displayListings.length} cards (
+            {useCreditsHelper && creditSummary ? "sold by Sorare, prices after your credit" : LIST_INFO[shownList].count})
+          </div>
+        )}
       </div>
 
       {/* Results List */}
       <div className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
-        {displayListings.length === 0 ? (
+        {isSwitchingList ? (
+          <div role="status" className="rounded-2xl border border-white/8 bg-card p-5 text-center text-xs text-slate-400">
+            {LIST_INFO[mode].loading}
+          </div>
+        ) : displayListings.length === 0 ? (
           <div className="rounded-2xl border border-white/8 bg-card p-5 text-center text-xs text-slate-400">
             {isLoading
-              ? "Scanning live Sorare NBA marketplace..."
+              ? "Loading cards for sale..."
               : useCreditsHelper
-                ? "No Primary Market (1ST Instant / Auction) listings in this scan yet. Click 1ST Instant or 1ST Auctions (<1h) above."
-                : "No listings match your filters. Try lowering Min L10 or clicking Refresh."}
+                ? "No cards sold by Sorare fit your filters. Try 1ST Instant or 1ST Auctions above."
+                : "No cards fit your filters. Lower Min L10 or press Refresh."}
           </div>
         ) : (
           displayListings.map((item) => {
@@ -905,11 +814,15 @@ export function BargainsTab({
                         <Flame className="h-2.5 w-2.5" />
                         HOT
                       </span>
-                    ) : item.inSeasonEligible ? (
-                      <span className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-300">
-                        26-27
-                      </span>
                     ) : null}
+                    {item.inSeasonEligible && (
+                      <span
+                        className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-300"
+                        title="In-season card"
+                      >
+                        {activeSeasonLabel()}
+                      </span>
+                    )}
                   </div>
                 }
                 subline={
@@ -918,7 +831,7 @@ export function BargainsTab({
                     <span>• {posLabel}</span>
                     <span>• L10 {item.l10}</span>
                     {item.l5 !== null && (
-                      <span className="text-emerald-300">
+                      <span className={isHot ? "text-emerald-300" : item.l5 < item.l10 - 3 ? "text-rose-300" : undefined}>
                         • L5 {item.l5.toFixed(1)}
                       </span>
                     )}
@@ -949,7 +862,7 @@ export function BargainsTab({
                           : "Based on live secondary floor & 5% fee after 14d lock"
                       }
                     >
-                      Flip {creditEval.netProfitCents >= 0 ? "+" : ""}
+                      Resell {creditEval.netProfitCents >= 0 ? "+" : ""}
                       {formatMoney(creditEval.netProfitCents, currency)} ({creditEval.creditEfficiencyPct}%)
                     </span>
                   ) : item.saleType === "auction" ? (
@@ -976,15 +889,15 @@ export function BargainsTab({
                           )
                         }
                         aria-pressed={activePlayerRuleSlugs.has(item.playerSlug)}
-                        className={`rounded-lg border p-1 transition ${
+                        className={`rounded-lg border p-1.5 transition ${
                           activePlayerRuleSlugs.has(item.playerSlug)
                             ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                             : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
                         }`}
                         title={
                           activePlayerRuleSlugs.has(item.playerSlug)
-                            ? "Remove player from Sniper Watchlist"
-                            : "Alert me on Sniper Watchlist"
+                            ? "Remove this player from your watchlist"
+                            : "Tell me when this player is this cheap again"
                         }
                         aria-label={`Watch ${item.playerName}`}
                       >
@@ -1007,6 +920,101 @@ export function BargainsTab({
           })
         )}
       </div>
+      <div id="sec-watchlist">{sniperWatchlistPanel}</div>
+
+      <div id="sec-credits">
+        <details
+          open={useCreditsHelper || detectedTotalCents > 0}
+          className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card text-[11px]"
+        >
+          <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-white/[0.03]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
+              <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-amber-400" />
+              Pay with market credits
+            </span>
+            <span className="text-slate-400">
+              {detectedTotalCents > 0 ? `${formatMoney(detectedTotalCents, currency)} found` : "none found"}
+            </span>
+          </summary>
+          <div className="space-y-2 border-t border-white/8 bg-inset p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => (useCreditsHelper ? setUseCreditsHelper(false) : enableCredits())}
+                aria-pressed={useCreditsHelper}
+                className={`rounded-lg border px-2.5 py-1 font-bold transition ${
+                  useCreditsHelper
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                    : "border-white/10 bg-card text-slate-300 hover:border-white/25"
+                }`}
+              >
+                Show prices with credits
+              </button>
+              <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-card px-2 py-1 text-slate-300">
+                <span>Credit ({currency}):</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={creditBalanceDraft}
+                  placeholder="0"
+                  onChange={(e) => {
+                    creditManuallyEdited.current = true;
+                    setCreditBalanceDraft(e.target.value);
+                  }}
+                  className="w-14 bg-transparent text-right font-semibold tabular-nums text-amber-300"
+                  aria-label="Market Credit balance"
+                />
+              </label>
+              {[50, 100].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => {
+                    creditManuallyEdited.current = true;
+                    setCreditDiscountPct(pct);
+                  }}
+                  aria-pressed={creditDiscountPct === pct}
+                  className={`rounded-lg border px-2 py-1 font-semibold ${
+                    creditDiscountPct === pct
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+                      : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {pct}% off
+                </button>
+              ))}
+            </div>
+            {creditAmountCents === 0 && <div className="text-amber-200">Enter your credit first, else prices stay the same.</div>}
+            {detectedCredits.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
+                <span>Your credits:</span>
+                {detectedCredits.slice(0, 3).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      const converted = convertCardPriceCents(c.amountCents, c.currency, currency, fx) ?? c.amountCents;
+                      creditManuallyEdited.current = true;
+                      setCreditBalanceDraft((converted / 100).toFixed(2).replace(/\.00$/, ""));
+                      setCreditDiscountPct(c.discountPct);
+                      enableCredits();
+                    }}
+                    className="jam-btn-secondary rounded px-1.5 py-1 font-semibold"
+                  >
+                    {c.label}: {formatMoney(c.amountCents, c.currency)} ({c.discountPct}%)
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="text-slate-400">
+              Credits only work on cards sold by Sorare (1ST Instant and 1ST Auctions). You cannot resell those cards for 14
+              days (45 days with a Welcome credit).
+            </div>
+          </div>
+        </details>
+      </div>
+
       <div id="sec-seal-deals">
         <SealDealsSection gallery={gallery} rarity={rarity} currency={currency} />
       </div>
