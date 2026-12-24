@@ -342,7 +342,6 @@ export function App() {
     currency: Currency;
     inSeasonOnly: boolean;
     activeTab: ActiveTab;
-    playMode: "pro" | "set";
     isLoading: boolean;
   }>({
     username: "",
@@ -350,7 +349,6 @@ export function App() {
     currency: "EUR",
     inSeasonOnly: true,
     activeTab: "lineups",
-    playMode: "pro",
     isLoading: false,
   });
 
@@ -799,12 +797,6 @@ export function App() {
           const now = Date.now();
           if (now - lastAutoRefreshAtRef.current < 15_000) return;
           lastAutoRefreshAtRef.current = now;
-          if (event.reason === "collect_progress") {
-            if (cur.activeTab === "collections" && !cur.isLoading) {
-              void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
-            }
-            return;
-          }
           // The background loads the cards again by itself (galleryLive.ts).
           if (cur.activeTab === "collections" && !cur.isLoading) {
             void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
@@ -1334,7 +1326,6 @@ export function App() {
     currency: settings.currency,
     inSeasonOnly: settings.inSeasonOnly,
     activeTab,
-    playMode,
     isLoading,
   };
 

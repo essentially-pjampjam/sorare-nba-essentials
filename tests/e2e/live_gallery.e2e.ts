@@ -18,6 +18,8 @@ let mock: ChromeMockHandle;
 let common = [node(1, "common"), node(2, "common"), node(3, "common")];
 let galleryRequests: string[] = [];
 let got: Message[] = [];
+let hold: Promise<void> | null = null;
+let pages: Array<Record<string, unknown>> = [{ error: "not ready" }];
 const tabListeners: Array<(id: number, info: object, tab: object) => void> = [];
 let port: chrome.runtime.Port | null = null;
 
@@ -41,16 +43,22 @@ const reloads = () => got.filter((m) => m.type === "GALLERY_REFRESHED");
 beforeAll(async () => {
   const fallback = createDefaultFetchHandler();
   mock = installChromeAndFetchMock({
-    fetchHandler: (input, init) => {
+    fetchHandler: async (input, init) => {
       const body = String(init?.body);
       if (!body.includes("GalleryAndFixtures")) return fallback(input, init);
       const isCommon = body.includes("rarities: [common]");
       galleryRequests.push(isCommon ? "common" : "pro");
+      await hold;
       const cards = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: isCommon ? common : [node(9, "limited")] };
       return new Response(JSON.stringify({ data: { user: { cards }, so5: { featuredSo5Fixtures: [] } } }));
     },
   });
-  Object.assign(mock.chrome, { scripting: { executeScript: async () => [{ result: { error: "not ready" } }] } });
+  Object.assign(mock.chrome, { scripting: {
+      executeScript: async ({ target }: { target: { tabId: number } }) => {
+        const at = mock.openedTabs.findIndex((t) => t.id === target.tabId);
+        return [{ result: pages[at] ?? pages[0] }];
+      },
+    } });
   Object.assign(mock.chrome.tabs, { onUpdated: { addListener: (fn: (typeof tabListeners)[number]) => tabListeners.push(fn) } });
   await requireContractModule("src/background/index.ts");
   vi.useFakeTimers({ now: Date.UTC(2026, 11, 24, 12) });
@@ -154,5 +162,75 @@ describe("cards follow Sorare's page", () => {
     expect(after).toBeGreaterThan(0);
     await auto();
     expect(galleryRequests).toHaveLength(after);
+  });
+
+  it("does not use up the automatic turn when saved cards are enough", async () => {
+    await pass(300_000);
+    await manual();
+    got = [];
+    await send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", automatic: true });
+    await essence(660);
+    await pass(20_000);
+    expect(reloads()).toHaveLength(1);
+  });
+
+  it("loads the Set cards when the page shows fewer gems", async () => {
+    await pass(300_000);
+    await manual();
+    const wallet = (gemsAmount: number) => send({ type: "DETECTED_WALLET_FROM_CONTENT", wallet: { gemsAmount } }, page());
+    await wallet(500);
+    got = [];
+    await pass(30_000);
+    expect(reloads()).toHaveLength(0);
+    await wallet(400);
+    await pass(30_000);
+    expect(reloads()).toHaveLength(1);
+  });
+
+  it("follows the card count of the page, but not a count the panel already has or an old second tab", async () => {
+    const count = (common: number, total = common + 1) => ({ userSlug: "me", essenceByRarity: {}, xpReserveByRarity: {}, cooldowns: [], marketCredits: [], gemsAmount: null, energyAmount: null, advent: {}, ownedCardSlugs: [], ownedCardCount: total, ownedCommonCount: common });
+    const sync = () => send({ type: "SYNC_ACCOUNT_STATE_FROM_TABS" });
+    await pass(300_000);
+    await manual();
+    pages = [count(3)];
+    await sync();
+    got = [];
+    // The panel already holds one Set and one Pro card: Sorare's page only catches up.
+    pages = [count(1)];
+    await sync();
+    await pass(30_000);
+    expect(reloads()).toHaveLength(0);
+
+    mock.openedTabs.push({ id: 77, url: PAGE });
+    pages = [count(1), count(3)];
+    await sync();
+    await pass(30_000);
+    expect(reloads()).toHaveLength(0);
+    mock.openedTabs.pop();
+
+    pages = [count(2)];
+    await sync();
+    await pass(30_000);
+    expect(reloads()).toHaveLength(1);
+    pages = [{ error: "not ready" }];
+  });
+
+  it("prices the new cards when a load is still running", async () => {
+    await pass(300_000);
+    await manual();
+    common = [node(5, "common"), node(6, "common")];
+    let release = () => {};
+    hold = new Promise((resolve) => (release = resolve));
+    const loading = send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", forceRefresh: true, scope: "set" });
+    await pass(5000);
+    const pricing = send({ type: "PRICE_GALLERY_CARDS", username: "me", rarity: "limited", currency: "EUR" });
+    await pass(1000);
+    hold = null;
+    release();
+    await pass(60_000);
+    await loading;
+    expect(((await pricing).data as GalleryResult).commonCards).toHaveLength(2);
+    const saved = await send({ type: "FETCH_GALLERY_FOR_LINEUPS", username: "me", cacheOnly: true });
+    expect((saved.data as GalleryResult).commonCards).toHaveLength(2);
   });
 });

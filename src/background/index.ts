@@ -380,6 +380,15 @@ async function markGalleryChanged(...pools: GalleryPool[]): Promise<void> {
   await galleryLive.markChanged(...pools);
 }
 
+/** Gems only go down when something is bought with them: Set packs. */
+function markGemsSpent(before: WalletBalanceInfo, after: WalletBalanceInfo): void {
+  if ((after.gemsAmount ?? 0) < (before.gemsAmount ?? 0)) void markGalleryChanged("set").catch(() => {});
+}
+
+/** All zero means the Pro balances were not read yet. */
+const hasProEssence = (settings: UserSettings): boolean =>
+  Object.values(settings.essenceByRarity).some((amount) => amount > 0);
+
 /** Essence moves when cards are scrapped, crafted, or bought with it. The first reading is not a change. */
 function markEssenceChange(changedPro: boolean, changedCommon: boolean): void {
   const pools: GalleryPool[] = [...(changedPro ? (["pro"] as const) : []), ...(changedCommon ? (["set"] as const) : [])];
@@ -481,7 +490,7 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         ...(changedCommon ? { commonEssence: nextCommon } : {}),
       }));
       await removeScrappedCards(nextCommon).catch(() => {});
-      markEssenceChange(changedPro, changedCommon && current.commonEssence !== undefined);
+      markEssenceChange(changedPro && hasProEssence(current), changedCommon && current.commonEssence !== undefined);
       if (current.username) {
         void recordEssenceBalancesToLedger(current.username, byRarity, "balance_sync").catch(() => {});
       }
@@ -545,7 +554,14 @@ async function syncAccountStateFromTabsHelper(): Promise<{
               ...(count.common !== prevCount.common ? (["set"] as const) : []),
               ...(count.total - count.common! !== prevCount.total - prevCount.common! ? (["pro"] as const) : []),
             ];
-        void markGalleryChanged(...pools).catch(() => {});
+        // Sorare's page can show the new number after the panel already loaded it.
+        const stale = pools.filter((pool) => {
+          if (!cached || count.common === null) return true;
+          return pool === "set"
+            ? (cached.value.commonCards ?? []).length !== count.common
+            : cached.value.cards.length !== count.total - count.common;
+        });
+        void markGalleryChanged(...stale).catch(() => {});
       }
       candidateMissing = await notScrapped(candidateMissing);
 
@@ -608,13 +624,12 @@ async function syncAccountStateFromTabsHelper(): Promise<{
         ...(xpChanged && latest.energyBalance !== null ? { energyBalance: null } : {}),
       }));
       broadcastMessage({ type: "WALLET_UPDATED", walletBalance: saved.walletBalance });
-      // Gems only go down when something is bought with them: Set packs.
-      if ((nextWallet.gemsAmount ?? 0) < (prev.gemsAmount ?? 0)) void markGalleryChanged("set").catch(() => {});
+      markGemsSpent(prev, nextWallet);
     },
   });
 }
 watchAccountStatePages(async () => {
-  await syncAccountStateFromTabsHelper();
+  await syncAccountStateFromTabsHelper().catch(() => {});
   // A change that waited for a Sorare tab can load now.
   await galleryLive.check();
 });
@@ -2436,7 +2451,10 @@ async function fetchGalleryForLineups(
     const result: GalleryResult = {
       username: cleanUser,
       cards: annotatedProCards,
-      commonCards: await withoutScrapped(annotateSeasonActivity(commonCards, seasonStats), startedAt),
+      commonCards: await withoutScrapped(
+        annotateSeasonActivity(commonCards, seasonStats),
+        effectiveScope === "pro" && snapPoolAt ? snapPoolAt.set : startedAt,
+      ),
       fixtures,
       currentLineups: withPageLineups(
         mergeCurrentLineups(currentLineups, domLineups, openGw?.fixture.slug ?? null),
@@ -2509,6 +2527,12 @@ async function fetchGalleryForLineups(
   return task;
 }
 
+/** The cards to price. A load that is still running is awaited: its new cards must not be overwritten. */
+async function galleryForPricing(cleanUser: string): Promise<GalleryResult | null> {
+  await inFlightGalleryByKey.get(`${GALLERY_CACHE_PREFIX}:${cleanUser}`)?.promise.catch(() => null);
+  return (await fetchGalleryForLineups(cleanUser, false, true)) ?? (await fetchGalleryForLineups(cleanUser, false, false));
+}
+
 /** The part of a saved price that says when it was checked and whether it still counts. */
 function pickFloorCheck(
   source: GalleryCard | CardOwnershipRecord,
@@ -2579,7 +2603,10 @@ async function priceGalleryRaritiesAndRecordSnapshots(
   const updatedGallery: GalleryResult = {
     ...gallery,
     cards: workingCards,
-    commonCards: await withoutScrapped(gallery.commonCards ?? [], gallery.fetchedAt),
+    commonCards: await withoutScrapped(
+      gallery.commonCards ?? [],
+      gallery.poolFetchedAt?.set ?? gallery.fetchedAt,
+    ),
     floorsCurrency: currency,
     fxEurToUsd: fxRate,
     fetchedAt: Date.now(),
@@ -3163,6 +3190,7 @@ async function handleMessage(
             type: "WALLET_UPDATED",
             walletBalance: saved.walletBalance,
           });
+          markGemsSpent(prev, nextWallet);
           if (xpChanged) {
             void syncAccountStateFromTabsHelper().catch(() => {});
             scheduleEssenceFollowUpSync(950);
@@ -3228,7 +3256,7 @@ async function handleMessage(
             ...(commonChanged ? { commonEssence: nextCommon } : {}),
           }));
           await removeScrappedCards(approximateKeys.has("common") ? undefined : nextCommon).catch(() => {});
-          markEssenceChange(changed, commonChanged && current.commonEssence !== undefined);
+          markEssenceChange(changed && hasProEssence(current), commonChanged && current.commonEssence !== undefined);
           if (current.username) {
             void recordEssenceBalancesToLedger(
               current.username,
@@ -3412,6 +3440,11 @@ async function handleMessage(
         }
         const scope =
           msg.scope === "pro" || msg.scope === "set" ? msg.scope : "all";
+        if (msg.automatic && !msg.forceRefresh) {
+          // Saved cards ask Sorare for nothing, so they do not use up the turn.
+          const saved = await fetchGalleryForLineups(msg.username, false, true, scope);
+          if (saved) return { ok: true, data: saved };
+        }
         if (msg.automatic && !(await galleryLive.takeAutoTurn(msg.username.trim().toLowerCase()))) {
           // Too soon after the last automatic load: it runs by itself when its turn comes.
           if (msg.forceRefresh) await galleryLive.markChanged(...(scope === "all" ? (["pro", "set"] as const) : [scope]));
@@ -3444,9 +3477,7 @@ async function handleMessage(
         if (!cleanUser) {
           throw new Error("Enter a Sorare username or slug first.");
         }
-        const gallery =
-          (await fetchGalleryForLineups(cleanUser, false, true)) ??
-          (await fetchGalleryForLineups(cleanUser, false, false));
+        const gallery = await galleryForPricing(cleanUser);
         if (!gallery) {
           throw new Error("No gallery data found.");
         }
@@ -3817,9 +3848,7 @@ async function handleMessage(
           const cached = await getCached<PortfolioPnlResult>(cacheKey);
           if (cached) return { ok: true, data: cached.value };
         }
-        let gallery =
-          (await fetchGalleryForLineups(cleanUser, false, true)) ??
-          (await fetchGalleryForLineups(cleanUser, false, false));
+        let gallery = await galleryForPricing(cleanUser);
         if (!gallery) {
           throw new Error("Load your gallery first, then sync your portfolio.");
         }

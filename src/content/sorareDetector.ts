@@ -147,6 +147,7 @@ import type {
   let lastSentLineupsSig = "";
   let lastPurchaseOrClaimSig = "";
   let lastPurchaseOrClaimAt = 0;
+  let lastPurchaseOrClaimNode: HTMLElement | null = null;
   const PAGE_SCAN_MIN_GAP_MS = 700;
   const PAGE_SCAN_IDLE_MS = 3000;
   let lastPageScanAt = 0;
@@ -816,10 +817,12 @@ import type {
       const kind = detectPurchaseOrClaimConfirmationText(text);
       if (!kind) continue;
       const sig = `${kind}:${text.slice(0, 80)}`;
-      if (sig === lastPurchaseOrClaimSig && now - lastPurchaseOrClaimAt < 4_000) return;
+      // The same message still on screen is one event, however long it stays.
+      if (sig === lastPurchaseOrClaimSig && (node === lastPurchaseOrClaimNode || now - lastPurchaseOrClaimAt < 4_000)) return;
       if (now - lastPurchaseOrClaimAt < 1_500) return;
       lastPurchaseOrClaimSig = sig;
       lastPurchaseOrClaimAt = now;
+      lastPurchaseOrClaimNode = node;
       try {
         chrome.runtime.sendMessage({
           type: "SORARE_PURCHASE_OR_CLAIM_DETECTED",
@@ -831,6 +834,7 @@ import type {
       }
       return;
     }
+    lastPurchaseOrClaimNode = null;
   }
 
   function reportContext(): void {

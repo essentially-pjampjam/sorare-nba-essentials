@@ -55,6 +55,7 @@ export function createGalleryLive(deps: GalleryLiveDeps) {
   const enqueue = createSerialQueue();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
+  let checks = 0;
 
   const read = async (): Promise<GalleryLiveState> => {
     const raw = await chrome.storage.local.get(STATE_KEY);
@@ -67,16 +68,29 @@ export function createGalleryLive(deps: GalleryLiveDeps) {
       return next;
     });
 
+  /** Takes the one automatic load per AUTO_GAP_MS, shared with the loads the panel starts by itself. */
+  async function claimTurn(): Promise<boolean> {
+    let mine = false;
+    await update((s) => {
+      mine = Date.now() - s.lastAutoAt >= AUTO_GAP_MS;
+      return mine ? { ...s, lastAutoAt: Date.now() } : s;
+    });
+    return mine;
+  }
+
   /** Tells the panel where things stand and plans the next automatic load, if one is due. */
   async function check(): Promise<void> {
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    const checkId = ++checks;
     const [state, username] = await Promise.all([read(), deps.username()]);
     const mine = Boolean(username) && state.username === username;
     const plan = mine ? planAutoRefresh(state, Date.now()) : null;
     const open = plan !== null && (await deps.isOpen());
+    // A later check read newer data: this one must not tell the panel something older.
+    if (checkId !== checks) return;
     deps.announce({ username, changed: mine ? state.changedAt : {}, updating: open });
-    if (!plan || !open || running || timer !== null) return;
+    if (!plan || !open || running) return;
     const waitMs = Math.max(plan.waitMs, deps.busyMs(username));
     if (waitMs > 0) {
       timer = setTimeout(() => void check().catch(() => {}), waitMs);
@@ -89,7 +103,7 @@ export function createGalleryLive(deps: GalleryLiveDeps) {
       const now = planAutoRefresh(await read(), Date.now());
       if (!now || now.waitMs > 0 || deps.busyMs(username) > 0 || !(await deps.isOpen())) return;
       if ((await deps.username()) !== username) return;
-      await update((s) => ({ ...s, lastAutoAt: Date.now() }));
+      if (!(await claimTurn())) return;
       try {
         await deps.load(username, now.scope);
       } catch {
@@ -131,12 +145,7 @@ export function createGalleryLive(deps: GalleryLiveDeps) {
     /** For loads the panel starts by itself. False: too soon after the last one, so not now. */
     async takeAutoTurn(username: string): Promise<boolean> {
       if (deps.busyMs(username) > 0) return false;
-      let mayRun = false;
-      await update((s) => {
-        mayRun = Date.now() - s.lastAutoAt >= AUTO_GAP_MS;
-        return mayRun ? { ...s, lastAutoAt: Date.now() } : s;
-      });
-      return mayRun;
+      return claimTurn();
     },
   };
 }

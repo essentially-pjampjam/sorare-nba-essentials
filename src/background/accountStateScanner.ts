@@ -539,6 +539,7 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
   let detectedUserSlug = "";
   let ownedCardCount: number | null = null;
   let ownedCommonCount: number | null = null;
+  const countsSeen = new Set<string>();
   let gemsAmount: number | null = null;
   let energyAmount: number | null = null;
   let nextAdvent: AdventCalendarStatus = {};
@@ -561,9 +562,9 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
       if (typeof data.gemsAmount === "number") gemsAmount = data.gemsAmount;
       if (typeof data.energyAmount === "number") energyAmount = data.energyAmount;
       if (typeof data.ownedCardCount === "number") {
-        // The tab used last wins, as for the balances: after a scrap the count goes down.
         ownedCardCount = data.ownedCardCount;
         ownedCommonCount = data.ownedCommonCount ?? null;
+        countsSeen.add(`${ownedCardCount}:${ownedCommonCount}`);
       }
       if (Array.isArray(data.ownedCardSlugs)) {
         for (const s of data.ownedCardSlugs) ownedSlugsMerged.add(s);
@@ -596,8 +597,9 @@ export async function syncAccountStateFromOpenTabs(onApply?: {
     await onApply.onOwnedCards({
       userSlug: detectedUserSlug,
       ownedCardSlugs: Array.from(ownedSlugsMerged),
-      ownedCardCount,
-      ownedCommonCount,
+      // Tabs that disagree: one of them is old, and switching tabs is not a change of cards.
+      ownedCardCount: countsSeen.size === 1 ? ownedCardCount : null,
+      ownedCommonCount: countsSeen.size === 1 ? ownedCommonCount : null,
     });
   }
   if (

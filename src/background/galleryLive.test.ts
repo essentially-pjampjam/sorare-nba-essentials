@@ -91,6 +91,40 @@ describe("automatic gallery load", () => {
     expect(await live.takeAutoTurn("me")).toBe(false);
   });
 
+  it("does not load on top of a load the panel just started by itself", async () => {
+    const { loads, make } = setup();
+    const live = make();
+    await live.noteLoaded("me", "all", T0);
+    await live.markChanged("set");
+    await pass(SETTLE_MS - 1000);
+    expect(await live.takeAutoTurn("me")).toBe(true);
+    await pass(AUTO_GAP_MS - 1);
+    expect(loads).toEqual([]);
+    await pass(1);
+    expect(loads).toEqual([{ scope: "set", at: SETTLE_MS - 1000 + AUTO_GAP_MS }]);
+  });
+
+  it("does not let a slow older check overwrite the newest status", async () => {
+    const { env, said } = setup();
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const live = createGalleryLive({
+      username: async () => env.user,
+      isOpen: () => slow.then(() => true),
+      busyMs: () => 0,
+      whenQuiet: async () => {},
+      load: async () => {},
+      announce: (s) => void said.push(s),
+    });
+    await live.noteLoaded("me", "all", T0);
+    const marked = live.markChanged("set");
+    await pass(1);
+    await live.noteLoaded("me", "all", T0 + 1);
+    release();
+    await marked;
+    expect(said.at(-1)).toMatchObject({ changed: {}, updating: false });
+  });
+
   it("does nothing while closed and loads on the next open, also after a worker restart", async () => {
     const { env, loads, said, make } = setup();
     const live = make();
