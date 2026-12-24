@@ -1,0 +1,38 @@
+import type { GalleryCard } from "../shared/types";
+import { getCached, setCached } from "./cache";
+
+/** Scores only change after a game day, so half a day is fresh enough. */
+const RECENT_SCORES_TTL_MS = 12 * 3_600_000;
+
+export type RecentScoresByPlayer = Record<string, (number | null)[]>;
+
+const cacheKey = (teamSlug: string) => `recent_scores_v1:${teamSlug}`;
+
+/**
+ * Last 15 team games per player slug (newest first, null = did not play) for the given NBA teams.
+ * Kept per team, so only teams that are not known yet cost a Sorare request. A team that could not
+ * be loaded is simply missing from the answer.
+ */
+export async function getRecentScores(
+  teamSlugs: string[],
+  loadRosters: (teamSlugs: string[]) => Promise<{ cards: GalleryCard[] }>,
+): Promise<RecentScoresByPlayer> {
+  const wanted = [...new Set(teamSlugs)].slice(0, 30);
+  const known = await Promise.all(wanted.map((t) => getCached<RecentScoresByPlayer>(cacheKey(t), RECENT_SCORES_TTL_MS)));
+  const out: RecentScoresByPlayer = Object.assign({}, ...known.map((k) => k?.value ?? {}));
+  const missing = wanted.filter((_, i) => !known[i]);
+  if (missing.length === 0) return out;
+
+  const byTeam = new Map<string, RecentScoresByPlayer>();
+  for (const c of (await loadRosters(missing)).cards) {
+    if (!c.teamSlug || !c.recentScores) continue;
+    const team = byTeam.get(c.teamSlug) ?? {};
+    team[c.playerSlug] = c.recentScores;
+    byTeam.set(c.teamSlug, team);
+  }
+  for (const [team, scores] of byTeam) {
+    await setCached(cacheKey(team), scores, RECENT_SCORES_TTL_MS);
+    Object.assign(out, scores);
+  }
+  return out;
+}

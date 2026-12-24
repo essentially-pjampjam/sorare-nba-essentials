@@ -7,7 +7,14 @@
  */
 export const MODEL = {
   /** Blend of Sorare's projection, L5 and L10. */
-  blend: { sorare: 0.55, l5: 0.25, l10: 0.2 },
+  blend: {
+    sorare: 0.55,
+    l5: 0.25,
+    l10: 0.2,
+    /** L5 more than this share away from L10 (often one or two games) gets the small weight. */
+    unsteadyGap: 0.4,
+    l5Unsteady: 0.05,
+  },
   /** Single-game spread: sd = base + slope x projected points. */
   spread: { base: 7.5, slope: 0.115, minCv: 0.16, maxCv: 0.75 },
   /** Extra relative spread for special situations. */
@@ -52,6 +59,8 @@ export const MODEL = {
     /** Squad chance gap between two days that counts as clearly better. */
     clearGap: 0.1,
     goodSquadChance: 0.5,
+    /** Most the next day's squad total may differ from the usual one. */
+    maxDayEffect: 0.05,
   },
   /** Reward odds (%) from which a suggested lineup is called strong / solid. */
   confidence: { strong: 45, solidInSeason: 25, solidClassic: 15 },

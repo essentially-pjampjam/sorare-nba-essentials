@@ -274,3 +274,11 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - The picked card goes back in with the others (Sorare's own text, 2026-12-24: "Your card goes back into the globe - you may not get it back. Revealed clues are cleared (best 5 stays)."). So each card has 1 in 10, or 1 in 5 after a 50/50.
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.
+
+## Card XP, recent scores and the running Set (public API, no key, 2026-12-24)
+- XP needed per level (`grade`, `xpNeededForCurrentGrade`, `xpNeededForNextGrade` on live cards): 200, 400, 600, 1,000, 1,500, 2,000, 3,000, 5,000, 7,500, 10,000. Level 10 = 31,200 XP in total. Limited and Rare are the same.
+- `rawPlayerGameScores(last: 15)` = the team's last games, newest first, null = did not play. It also has 0 for players who sat out the newest game (LeBron James, out on Dec 23). It fits in the team roster query with 18 players without a key.
+- L5 is 0 when a player missed the last 5 team games. An L5 far from L10 is often one or two games (Jaylen Brown: L10 33, L5 10.6).
+- `cardSets(active: true, sport: NBA)` gives the running Set. Divination: `endDate` 2027-01-07T15:00Z, `lastGameDate` 2027-01-07T03:00Z.
+- UNCONFIRMED: which game `nextClassicFixtureProjectedScore` describes while one Game Week runs and the next one is open. It looks like the next Game Week.
+- L5 weight when L5 is more than 40% away from L10 (115 of 2,125 player games of 30 teams, L5 and L10 parts only): average miss 6.55 with 20% L5, 6.71 with the usual 55%.

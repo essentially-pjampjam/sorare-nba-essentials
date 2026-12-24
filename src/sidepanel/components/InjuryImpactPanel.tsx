@@ -1,4 +1,4 @@
-import { Activity, ArrowUpRight, UserMinus } from "lucide-react";
+import { Activity, UserMinus } from "lucide-react";
 import type { TeamInjuryImpact } from "../../calculators/injuryImpactMath";
 import { NBA_POSITION_LABELS, NBA_TEAM_META } from "../../shared/constants";
 
@@ -7,8 +7,8 @@ interface InjuryImpactPanelProps {
 }
 
 /**
- * Position-aware "Who Steps Up" injury impact card showing OUT/DOUBTFUL players
- * and healthy teammates weighted by exact/adjacent position match.
+ * "Who Steps Up": missing players and the healthy teammates most likely to get more minutes,
+ * best match first.
  */
 export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
   if (impacts.length === 0) return null;
@@ -16,20 +16,19 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
   return (
     <details
       id="sec-injury-impact"
-      open
       className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
     >
       <summary className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-semibold text-slate-100 hover:bg-white/3">
         <span className="flex items-center gap-1.5">
           <Activity className="h-3.5 w-3.5 text-rose-400" />
-          Who Steps Up (Position-Aware Injury Impact)
+          Who Steps Up
         </span>
-        <span className="jam-chip jam-chip-live">{impacts.length} teams</span>
+        <span className="jam-chip jam-chip-live">{impacts.length} {impacts.length === 1 ? "team" : "teams"}</span>
       </summary>
 
       <div className="space-y-2 border-t border-white/6 p-2.5">
         <p className="text-[11px] text-slate-400">
-          Healthy teammates ranked by position overlap with OUT/DOUBTFUL starters. Exact position matches (G/F/C) absorb the biggest usage bump.
+          Teammates who may play more while someone is missing, most likely first. Not tested against real results yet.
         </p>
 
         {impacts.map((team) => {
@@ -47,7 +46,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                 <span className="font-semibold text-slate-100">
                   {team.teamName}{" "}
                   <span className="text-[11px] font-normal text-slate-400">
-                    ({team.gamesInSlate}G)
+                    ({team.gamesInSlate} {team.gamesInSlate === 1 ? "game" : "games"})
                   </span>
                 </span>
                 <div className="flex flex-wrap items-center gap-1">
@@ -58,7 +57,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                       title={inj.comment || `${inj.playerName} ${inj.status}`}
                     >
                       <UserMinus className="h-2.5 w-2.5" />
-                      {inj.playerName} ({inj.status === "OUT" ? "OUT" : "DBT"}
+                      {inj.playerName} ({inj.status === "OUT" ? "out" : "doubtful"}
                       {inj.positions.length > 0
                         ? ` · ${inj.positions.map((p) => NBA_POSITION_LABELS[p] ?? p).join("/")}`
                         : ""})
@@ -94,38 +93,13 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                           </span>
                           {b.isOwned && (
                             <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[11px] font-semibold text-emerald-300">
-                              OWNED
+                              Owned
                             </span>
                           )}
-                          <span
-                            className={`rounded px-1 py-0.2 text-[11px] font-semibold ${
-                              b.positionMatch === "EXACT"
-                                ? "bg-sky-500/20 text-sky-200"
-                                : b.positionMatch === "ADJACENT"
-                                  ? "bg-amber-500/15 text-amber-200"
-                                  : "bg-white/8 text-slate-400"
-                            }`}
-                          >
-                            {b.card.positions.map((p) => NBA_POSITION_LABELS[p] ?? p).join("/") || "UTIL"} ·{" "}
-                            {b.positionMatch === "EXACT"
-                              ? "Exact"
-                              : b.positionMatch === "ADJACENT"
-                                ? "Adj"
-                                : "Team"}
-                          </span>
                         </div>
                         <div className="truncate text-[11px] text-slate-400">
                           {b.reason}
                         </div>
-                      </div>
-                    </div>
-
-                    <div className="shrink-0 text-right tabular-nums">
-                      <div className="inline-flex items-center gap-0.5 font-bold text-emerald-300">
-                        <ArrowUpRight className="h-3 w-3" />+{b.estimatedBoostPts.toFixed(1)}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {b.boostedProjPts.toFixed(1)} est
                       </div>
                     </div>
                   </div>

@@ -1,7 +1,7 @@
 import type { GalleryCard, InjuryReportEntry, PlayerSeasonStats, DailyPickerPool } from "../shared/types";
 import { dailySlateState } from "./dailySlateMath";
 import { rankDailyPickerCandidates } from "./commonSetMath";
-import { evaluateCardForLineup, normalCdf, normalizePlayerName } from "./lineupOptimizerMath";
+import { evaluateCardForLineup, injuryFactor, normalCdf, normalizePlayerName, readL5 } from "./lineupOptimizerMath";
 import { singleGameCv } from "./modelTuning";
 import { buildTeamOutStarMap } from "./questOptimizerMath";
 
@@ -426,7 +426,8 @@ function tagPlayer(
   const upside: string[] = [];
   const risk: string[] = [];
   const l10 = card.l10 ?? 0;
-  const l5 = card.l5 ?? 0;
+  // No recent games is not a cold streak.
+  const l5 = readL5(card.l5 ?? null, card.l10).l5 ?? l10;
   if (l5 - l10 >= 5) upside.push(`Hot: L5 ${l5.toFixed(0)} vs L10 ${l10.toFixed(0)}`);
   if (usageTag) upside.push(usageTag);
   if (stats && stats.avgMinutes >= 30) upside.push(`${stats.avgMinutes.toFixed(0)} min/game`);
@@ -646,14 +647,17 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
       const key = normalizePlayerName(card.playerName);
       const injury = args.injuriesByName[key];
       if (injury && (injury.status === "OUT" || injury.status === "DOUBTFUL")) continue;
-      const ev = evaluateCardForLineup(card, "blended_smart", new Map(), args.injuriesByName, gamesMap);
+      const ev = evaluateCardForLineup(card, "blended_smart", new Map(), args.injuriesByName, gamesMap, undefined, {
+        singleGameScoring: true,
+      });
+      if (ev.injuryAdjustedBase <= 0) continue;
       const daily = slate && typeof card.sorareDailyProjected === "number" ? card.sorareDailyProjected : null;
-      const expected = round1(daily ?? ev.injuryAdjustedBase);
+      const expected = round1(daily ?? ev.baseProjection);
       if (expected <= 0) continue;
       const target = info.kind === "fantasy_threshold" && info.target ? info.target : 30;
       const sigma = expected * singleGameCv(expected);
       const z = (expected - target) / sigma;
-      const hitPct = Math.round(Math.max(1, Math.min(95, (1 - normalCdf(-z)) * 100)));
+      const hitPct = Math.round(Math.max(1, Math.min(95, (1 - normalCdf(-z)) * 100 * injuryFactor(ev.injuryStatus))));
       const usageTag = card.teamSlug ? usageByTeam[card.teamSlug] : undefined;
       const { upside, risk } = tagPlayer(card, injury, usageTag, args.statsByName[key]);
       ideas.push({
@@ -684,7 +688,11 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
       args.injuriesByName,
       {},
       200,
-      slate ? { allowedTeamSlugs: Array.from(slate), extraPlayers: scoreExtra } : { extraPlayers: scoreExtra },
+      {
+        ...(slate ? { allowedTeamSlugs: Array.from(slate) } : {}),
+        extraPlayers: scoreExtra,
+        overperformBy: info.overperformBy ?? undefined,
+      },
     );
     for (const c of ranked) {
       const key = normalizePlayerName(c.card.playerName);

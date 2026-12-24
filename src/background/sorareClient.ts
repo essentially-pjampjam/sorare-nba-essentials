@@ -9,6 +9,7 @@ import {
 } from "../shared/gameRules";
 import { scoreBargainListing } from "../calculators/bargainHunterMath";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
+import { readL5 } from "../calculators/lineupOptimizerMath";
 import { DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
 import { classifyListingQuestLabels } from "../calculators/questOptimizerMath";
 import { summarizeRewardTiers, type RawRankReward } from "../calculators/rewardTiersMath";
@@ -1398,7 +1399,7 @@ export class SorareClient {
       playerName: n.anyPlayer.displayName,
       positions,
       l10: n.anyPlayer.l10,
-      l5: n.anyPlayer.l5,
+      ...readL5(n.anyPlayer.l5, n.anyPlayer.l10),
       sorareClassicProjected: n.anyPlayer.nextClassicFixtureProjectedScore,
       sorareDailyProjected: n.anyPlayer.nextDailyFixtureProjectedScore,
       starCost: rating.stars,
@@ -2051,6 +2052,8 @@ export class SorareClient {
               l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
               l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
               daily: nextDailyFixtureProjectedScore
+              classic: nextClassicFixtureProjectedScore
+              rawPlayerGameScores(last: 15)
             }
           }
         }`,
@@ -2066,13 +2069,15 @@ export class SorareClient {
           l10?: number | null;
           l5?: number | null;
           daily?: number | null;
+          classic?: number | null;
+          rawPlayerGameScores?: (number | null)[] | null;
         }>;
       } | null;
     }
     const data = await this.postGraphQL<Record<string, RosterTeam | null>>(
       `query DailyPickerRosters { ${blocks.join("\n")} }`,
       {},
-      `daily_rosters_v4:${slugs.slice().sort().join(",")}`,
+      `daily_rosters_v5:${slugs.slice().sort().join(",")}`,
       signal,
     );
     const round1 = (v: number | null | undefined): number | null =>
@@ -2102,8 +2107,10 @@ export class SorareClient {
           playerName: p.displayName,
           positions,
           l10,
-          l5: round1(p.l5),
-          sorareClassicProjected: null,
+          ...readL5(round1(p.l5), l10),
+          ...(p.rawPlayerGameScores ? { recentScores: p.rawPlayerGameScores } : {}),
+          // A 0 can belong to another Game Week, so only a real projection counts.
+          sorareClassicProjected: (p.classic ?? 0) > 0 ? round1(p.classic) : null,
           sorareDailyProjected: round1(p.daily),
           starCost: rating.stars,
           starSource: rating.source,

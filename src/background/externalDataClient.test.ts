@@ -60,6 +60,94 @@ describe("ESPN feed failures", () => {
   });
 });
 
+describe("ESPN schedule", () => {
+  const store = new Map<string, unknown>();
+  const failing = new Set<string>();
+  let asked: string[] = [];
+  const window = { startIso: "2026-12-25T17:00:00Z", endIso: "2026-12-29T06:00:00Z" };
+  const tips: Record<string, string[]> = {
+    "20261224": ["2026-12-25T01:00Z|Utah Jazz"],
+    "20261225": ["2026-12-26T01:00Z|Utah Jazz"],
+    "20261226": ["2026-12-26T20:30Z|Atlanta Hawks"],
+    "20261227": ["2026-12-27T20:30Z|Oklahoma City Thunder", "2026-12-28T00:00Z|Atlanta Hawks"],
+  };
+
+  beforeEach(() => {
+    store.clear();
+    failing.clear();
+    asked = [];
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-24T12:00:00Z"));
+    vi.stubGlobal("chrome", {
+      storage: {
+        local: {
+          get: async (key: string | null) =>
+            key === null ? Object.fromEntries(store) : store.has(key) ? { [key]: store.get(key) } : {},
+          set: async (obj: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(obj)) store.set(k, v);
+          },
+          remove: async (keys: string | string[]) => {
+            for (const k of [keys].flat()) store.delete(k);
+          },
+        },
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("injuries")) return Response.json(injuries);
+        const day = url.match(/dates=(\d+)/)![1];
+        asked.push(day);
+        if (failing.has(day)) return new Response("no", { status: 500 });
+        const events = (tips[day] ?? []).map((g) => {
+          const [date, name] = g.split("|");
+          return { date, competitions: [{ date, competitors: [{ homeAway: "home", team: { displayName: name } }, { homeAway: "away", team: { displayName: "Miami Heat" } }] }] };
+        });
+        return Response.json({ events });
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("finds back-to-backs by US game day, also with a game the night before the Game Week", async () => {
+    const { scheduleByTeam } = await fetchExternalNbaContext(window);
+    expect(scheduleByTeam["atlanta-hawks"].gameContexts?.map((g) => [g.date, g.isBackToBack])).toEqual([
+      ["2026-12-26", false],
+      ["2026-12-27", true],
+    ]);
+    expect(scheduleByTeam["oklahoma-city-thunder"].hasBackToBack).toBe(false);
+    expect(scheduleByTeam["utah-jazz"]).toMatchObject({ games: 1, hasBackToBack: true });
+  });
+
+  it("asks a failed day again and never saves a schedule with a missing day", async () => {
+    failing.add("20261227");
+    const partial = await fetchExternalNbaContext(window);
+    expect(asked.filter((d) => d === "20261227")).toHaveLength(2);
+    expect(partial.nbaFeed.scheduleIncomplete).toBe(true);
+    failing.clear();
+    const full = await fetchExternalNbaContext(window);
+    expect(full.gamesPerTeam["atlanta-hawks"]).toBe(2);
+    expect(full.nbaFeed.scheduleIncomplete).toBeUndefined();
+    // Later the same day one day fails: the last full schedule of this Game Week is used.
+    vi.setSystemTime(Date.parse("2026-12-24T15:00:00Z"));
+    failing.add("20261227");
+    const old = await fetchExternalNbaContext(window);
+    expect(old.gamesPerTeam["atlanta-hawks"]).toBe(2);
+    expect(old.nbaFeed.scheduleAt).toBe(full.nbaFeed.scheduleAt);
+  });
+
+  it("does not keep a daily slate with a missing day", async () => {
+    failing.add("20261225");
+    const first = await fetchDailySlateGames(Date.now());
+    failing.clear();
+    const second = await fetchDailySlateGames(Date.now());
+    expect(second!.length).toBe(first!.length + 1);
+  });
+});
+
 describe("minutes follow the current role", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
