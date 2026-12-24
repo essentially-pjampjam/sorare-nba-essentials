@@ -1,9 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { NOW, shopData } from "../../../tests/fixtures/packShop";
-import type { SetShopData } from "../../calculators/packChoiceMath";
+import { applyStorageChange, type SetShopData } from "../../calculators/packChoiceMath";
 import type { SetCollectionsData, SetTeam } from "../../calculators/setCollectionsMath";
-import { applyStorageChange } from "../utils/useSetShop";
 import { PackChoiceCard } from "./PackChoiceCard";
 import { SetCollectionsView } from "./SetCollectionsSection";
 
@@ -66,6 +65,15 @@ describe("Which pack to open", () => {
   });
 });
 
+describe("old odds", () => {
+  it("are shown with their date", () => {
+    expect(pack(live())).not.toContain("Odds loaded on");
+    const d = live();
+    const old = { ...d, packs: d.packs.map((p) => ({ ...p, oddsAt: Date.parse("2026-12-01T10:00:00Z") })) };
+    expect(pack(old)).toContain("Odds loaded on 1 Dec.");
+  });
+});
+
 describe("Set collections tab", () => {
   const teams = [team("Bulls", 16, []), team("Suns", 15, ["Royce O'Neale"]), team("Jazz", 11, null)];
 
@@ -77,6 +85,24 @@ describe("Set collections tab", () => {
     expect(t).toContain("5 players left|");
     expect(t).toContain("1 complete team|Bulls");
     expect(t).toContain("51 of 150 versions");
+  });
+
+  it("reads well with no, some and all teams complete", () => {
+    const league = (complete: number) =>
+      data(Array.from({ length: 30 }, (_, i) => (i < complete ? team(`Full ${i}`, 16, []) : team(`Open ${i}`, 15, ["A Player"]))));
+    const shop = live({ missingCount: 22 });
+    const none = view(league(0), { shop });
+    expect(none).toContain("0 of 30 teams complete");
+    expect(none).not.toMatch(/complete teams?\|/);
+    expect(none).toContain("24 more teams");
+    const some = view(league(8), { shop });
+    expect(some).toContain("8 of 30 teams complete");
+    expect(some).toContain("8 complete teams|");
+    const all = view(league(30), { shop: live({ missingCount: 0 }) });
+    expect(all).toContain("480 of 480 players, 30 of 30 teams complete");
+    expect(all).not.toContain("Nearest to complete");
+    expect(all).toContain("Most 4★ cards for your gems");
+    expect(view(data(league(23).teams), { shop })).toContain("|1 more team|");
   });
 
   it("offers to load names only for teams that have none yet", () => {

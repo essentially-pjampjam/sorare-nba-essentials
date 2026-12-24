@@ -56,6 +56,7 @@ import { lineupEndText, pickerMissText, type PickerMiss } from "./lineupHelperVi
 import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
 import { createShopPackAdvisor } from "./shopPackAdvisor";
+import { createOwnedPackOdds } from "./ownedPackOdds";
 import { isCraftControlText, pickFreeSpot, type Box } from "./craftOverlaySpot";
 import { craftClock } from "../calculators/craftClock";
 import { isPageErrorText, scrapEndText, scrapRowText, type ScrapRowState, scrapTimeLeft } from "./scrapView";
@@ -193,6 +194,11 @@ import type {
   let activeHudCleanup: (() => void) | null = null;
   let activeScrapCleanup: (() => void) | null = null;
   const packAdvisor = createShopPackAdvisor();
+  const ownedPackOdds = createOwnedPackOdds({
+    isNbaPage: () => isNbaSorareUrl(window.location.href),
+    raise: (host) => promoteHostToTopLayer(host),
+    dock: () => launcherWrapEl,
+  });
   /** True once the extension was updated and this page still runs the old script. */
   let scriptRetired = false;
   let pageObserver: MutationObserver | null = null;
@@ -689,6 +695,7 @@ import type {
     activeHudCleanup?.();
     activeScrapCleanup?.();
     packAdvisor.destroy();
+    ownedPackOdds.destroy();
     teardownLiveCraftOverlay();
     clearDecoratedCardOverlays();
     renderDailyChecklistOverlay();
@@ -3191,6 +3198,7 @@ import type {
       return;
     }
     packAdvisor.sync();
+    ownedPackOdds.sync();
     const pathnameChanged = window.location.pathname !== lastPathname;
     if (pathnameChanged) {
       lastPathname = window.location.pathname;

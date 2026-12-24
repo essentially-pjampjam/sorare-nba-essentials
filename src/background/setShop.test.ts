@@ -116,6 +116,18 @@ describe("Set shop data", () => {
     expect(shop.packs[0]).toMatchObject({ pageTitle: "Solstice de décembre", buysLeft: 0 });
   });
 
+  it("counts bought packs against the manager's limit, not against Sorare's supply", async () => {
+    const client = fakeClient(true);
+    const ask = client.postGraphQL;
+    client.postGraphQL = (async (query: string, vars: Record<string, unknown>) => {
+      const data = await ask(query, vars);
+      if (query.includes("SetPackDetails")) Object.assign(Object.values((data as { market: Record<string, object> }).market)[0], { maxPurchasePerPack: 3, remainingSupply: 2 });
+      return data;
+    }) as typeof ask;
+    pageCache = { [`CardPack:${SOLSTICE.slug}`]: { slug: SOLSTICE.slug, title: "December Solstice", price: 60, userPurchaseCount: 1 } };
+    expect((await loadSetShop(client, settings, { tabId: 7 })).packs[0].buysLeft).toBe(2);
+  });
+
   it("without a key keeps prices and special versions and asks for no odds", async () => {
     const client = fakeClient(false);
     const shop = await loadSetShop(client, settings, { full: true });

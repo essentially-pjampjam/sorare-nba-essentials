@@ -284,6 +284,8 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `user.cardCollections(sport: NBA, rarities: [common], cardSetSlug: "divination", first: 8)`: 30 teams. `ownedPlayersCount` / `totalPlayersCount` = players, `fulfilledSlotsCount` / `slotsCount` = card versions.
 - `userCardCollection.slots(onlyFulfilled: false, stackByPlayer: true)` lists every player; missing ones have `cardCollectionCardsCount` 0.
 - `cardSets(active: true, sport: NBA)`: Divination ends 2027-01-07 15:00 UTC.
+- Odds per card, read on the live site: Bronze AND Daily Pack: #1 Roster+ 4.5, Roster 25.5, Reserve+ 10.5, Reserve 59.5; #2 Roster+ 6, Roster 34, Reserve+ 9, Reserve 51; #3 Key+ 1.2, Key 6.8, Roster+ 13.8, Roster 78.2; #4 as in the table above. Whole pack: 26.8% for 3 stars or better, 2.0% for 4. The Daily Pack is quality GOLD in the data, so quality says nothing about odds.
+- Opening a pack (seen live once, English page): the first click on the price turns the button into "Confirm"; then a `div[role=dialog]` (444 x 888 px, centered) says "Your pack is ready!" with one "Open" button. "Your cards: 1 / 4" is already in it, hidden. The pack is an Apollo entity `Pack:{"id":...}` with `cardPack` pointing to `CardPack:{"slug":...}`.
 - UNCONFIRMED by Sorare: rewards for completing Set collections (other sites name Essence and gems). Not shown in the extension.
 
 ## Card XP, recent scores and the running Set (public API, no key, 2026-12-24)

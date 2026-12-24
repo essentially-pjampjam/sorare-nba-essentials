@@ -108,6 +108,7 @@ import {
   ScanCancelledError,
 } from "./rateLimitQueue";
 import { loadSetCollections } from "./setCollections";
+import { loadOwnedPack, readPagePacks } from "./ownedPack";
 import { loadSetShop } from "./setShop";
 import { type ExchangeRates, getLiveEurToUsdRate, setExchangeRates, SorareClient } from "./sorareClient";
 import { getRecentScores, teamsWithRunningGame } from "./recentScores";
@@ -218,6 +219,8 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "GET_LIVE_CRAFT_ANALYSIS",
   "GET_SET_PLAY_CALLS",
   "GET_SET_SHOP",
+  "GET_PAGE_PACKS",
+  "GET_OWNED_PACK",
   "SCAN_LIVE_CRAFT_STATE",
 ]);
 
@@ -3576,6 +3579,13 @@ async function handleMessage(
         // The panel can run in a tab of its own: only a Sorare tab has pack data to read.
         const tabId = isAllowedSorareUrl(sender?.tab?.url) ? sender?.tab?.id : undefined;
         return { ok: true, data: await loadSetShop(sorareClient, settings, { full: msg.full, refresh: msg.refresh, tabId }) };
+      }
+      case "GET_PAGE_PACKS": {
+        const tabId = isAllowedSorareUrl(sender?.tab?.url) ? sender?.tab?.id : undefined;
+        return { ok: true, data: tabId === undefined ? [] : await readPagePacks(tabId) };
+      }
+      case "GET_OWNED_PACK": {
+        return { ok: true, data: await loadOwnedPack(sorareClient, (await loadSettings()).username, msg.slug, msg.full === true) };
       }
       case "GET_SET_COLLECTIONS": {
         await loadSettings();

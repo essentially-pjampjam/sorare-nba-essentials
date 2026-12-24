@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SetShopData } from "../../src/calculators/packChoiceMath";
-import { createShopPackAdvisor, isSetShopUrl, placePane, type ShopPackAdvisor } from "../../src/content/shopPackAdvisor";
+import { placePane } from "../../src/content/packPane";
+import { createShopPackAdvisor, isSetShopUrl, type ShopPackAdvisor } from "../../src/content/shopPackAdvisor";
 import { shopData } from "../fixtures/packShop";
 import { installChromeAndFetchMock } from "./helpers/chromeMock";
 import { createMiniDocument, type MiniDocument, MiniHTMLElement, runContentScriptInVm } from "./helpers/domHarness";
@@ -25,6 +26,9 @@ let focused: MiniHTMLElement | null;
 let runtime: { id?: string };
 let advisor: ShopPackAdvisor;
 let location: { href: string };
+type StorageListener = (changes: Record<string, { newValue: unknown }>, area: string) => void;
+let storageListeners: Set<StorageListener>;
+let resized: (() => void) | null;
 
 const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top });
 /** Card 282 px wide with an 80 px buy pill in its middle; the pane is 320 x 300. */
@@ -58,8 +62,24 @@ beforeEach(() => {
     for (const cb of now) cb(data ? { ok: true, data } : { ok: false });
   };
   vi.stubGlobal("document", doc);
-  vi.stubGlobal("window", { location, innerWidth: 1316, innerHeight: 900, addEventListener: () => {}, removeEventListener: () => {} });
+  vi.stubGlobal("window", {
+    location,
+    innerWidth: 1316,
+    innerHeight: 900,
+    addEventListener: (type: string, fn: (e: unknown) => void) => type === "keydown" && doc.addEventListener(type, fn),
+    removeEventListener: (type: string, fn: (e: unknown) => void) => doc.removeEventListener(type, fn),
+  });
+  resized = null;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(cb: () => void) {
+      resized = cb;
+    }
+    observe() {}
+    unobserve() {}
+  });
+  storageListeners = new Set();
   vi.stubGlobal("chrome", {
+    storage: { onChanged: { addListener: (fn: StorageListener) => storageListeners.add(fn), removeListener: (fn: StorageListener) => storageListeners.delete(fn) } },
     runtime: Object.assign(runtime, {
       getURL: (p: string) => p,
       sendMessage: (msg: { type: string }, cb?: (r: unknown) => void) => {
@@ -81,7 +101,7 @@ const buttonFor = (title: string) => buttonOf(hosts().find((h) => h.closest(".ca
 const pane = () => doc.getElementById("jamassist-pack-pane");
 const paneText = () => pane()?.shadowRoot?.querySelector(".pane")?.textContent ?? "";
 const fire = (type: string, ev: Record<string, unknown>) => {
-  for (const fn of [...(docListeners.get(type) ?? [])]) fn({ type, stopPropagation: () => {}, ...ev });
+  for (const fn of [...(docListeners.get(type) ?? [])]) fn({ type, stopPropagation: () => {}, stopImmediatePropagation: () => {}, ...ev });
 };
 const ready = (data = shopData()) => {
   advisor.sync();
@@ -144,6 +164,49 @@ describe("Shop page pack buttons", () => {
     old.remove();
     advisor.sync();
     expect(hosts()).toHaveLength(4);
+  });
+
+  it("stays beside Sorare's Confirm step and moves away from the wider button at once", () => {
+    ready();
+    const host = hosts()[1];
+    const pill = host.closest(".card")!.querySelector(".pill")!;
+    pill.textContent = "Confirm";
+    Object.assign(pill, { offsetLeft: 86, offsetWidth: 110 });
+    pill.getBoundingClientRect = () => box(320 + 86, 500, 110, 32);
+    resized?.();
+    expect(hosts()).toHaveLength(4);
+    expect(hosts()[1]).toBe(host);
+    expect(host.style.left).toBe("204px");
+    expect(buttonOf(host).textContent).toBe("Best pick");
+  });
+
+  it("leaves a card that now shows another pack", () => {
+    ready();
+    const gold = hosts()[1].closest(".card")!;
+    gold.querySelector("h3")!.textContent = "Platinum";
+    gold.querySelector(".pill")!.textContent = "Confirm";
+    advisor.sync();
+    expect(hosts()).toHaveLength(3);
+  });
+
+  it("removes buttons left by the script from before an update", () => {
+    const old = doc.createElement("div");
+    old.setAttribute("data-jamassist-pack", "x");
+    doc.body.appendChild(old);
+    ready();
+    expect(hosts()).toHaveLength(4);
+  });
+
+  it("counts spent gems right away, also in an open pane", () => {
+    ready();
+    buttonFor("Gold").click();
+    const asked = sent.length;
+    for (const fn of storageListeners) fn({ jamassist_settings_v2: { newValue: { walletBalance: { gemsAmount: 20 } } } }, "local");
+    expect(paneText()).toContain("You need 30 gems more");
+    expect(hosts().map((h) => buttonOf(h).textContent)).toEqual(["Worth it?", "Worth it?", "Best pick", "Worth it?"]);
+    expect(sent.length).toBe(asked + 1);
+    advisor.destroy();
+    expect(storageListeners.size).toBe(0);
   });
 
   it("goes away on another page and when the extension was reloaded", () => {

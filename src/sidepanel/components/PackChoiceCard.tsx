@@ -3,6 +3,7 @@ import {
   bestUse,
   bronzePlusText,
   canBuy,
+  oddsDateNote,
   type PackCurrency,
   type PackGoal,
   type PackPlan,
@@ -62,6 +63,9 @@ export function PackChoiceCard({ shop, firstGoal = "lineups" }: { shop: SetShopD
   const [goal, setGoal] = useState<PackGoal>(firstGoal);
   const now = Date.now();
   const bronzePlus = bronzePlusText(shop.shopStatus);
+  // Old odds are fine to use, but never without their date.
+  const oldest = shop.packs.reduce<number | null>((min, p) => (p.oddsAt !== null && (min === null || p.oddsAt < min) ? p.oddsAt : min), null);
+  const oldOdds = oddsDateNote(oldest, now);
   const specials = shop.packs.filter((p) => p.special && canBuy(p, now));
   return (
     <div className="space-y-2">
@@ -85,6 +89,7 @@ export function PackChoiceCard({ shop, firstGoal = "lineups" }: { shop: SetShopD
       )}
       <BalanceRow shop={shop} currency="COMMON_GEM" goal={goal} />
       <BalanceRow shop={shop} currency="COMMON_ESSENCE" goal={goal} />
+      {oldOdds && <div className="text-[11px] text-slate-400">{oldOdds}</div>}
       {bronzePlus && <div className="text-[11px] text-slate-300">{bronzePlus}</div>}
       {specials.map((p) => {
         const view = packPaneView(p, shop, now);

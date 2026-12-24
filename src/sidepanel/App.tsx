@@ -799,12 +799,17 @@ export function App() {
         }, 3200);
 
         if (autoRefreshTimerRef.current !== null) return;
-        autoRefreshTimerRef.current = window.setTimeout(() => {
+        const refresh = () => {
           autoRefreshTimerRef.current = null;
           const cur = appLiveRef.current;
           if (!cur.username) return;
           const now = Date.now();
-          if (now - lastAutoRefreshAtRef.current < 15_000) return;
+          const wait = 15_000 - (now - lastAutoRefreshAtRef.current);
+          if (wait > 0) {
+            // Scraps come one after the other: the last one must not be lost.
+            if (event.reason === "scrap") autoRefreshTimerRef.current = window.setTimeout(refresh, wait);
+            return;
+          }
           lastAutoRefreshAtRef.current = now;
           if (event.reason === "collect_progress") {
             if (cur.activeTab === "collections" && cur.playMode === "pro" && !cur.isLoading) {
@@ -814,6 +819,7 @@ export function App() {
           }
           if (event.reason === "scrap") {
             // Only Set cards are scrapped, whatever the panel shows right now.
+            if (cur.activeTab === "collections" && cur.playMode === "set") setSetCollectionsRefresh((n) => n + 1);
             if (cur.hasGallery && !cur.isGalleryLoading) void loadGallery(cur.username, true, false, "set");
             return;
           }
@@ -828,7 +834,8 @@ export function App() {
             const scoped = cur.playMode === "set" ? "set" : "pro";
             void loadGallery(cur.username, true, false, scoped);
           }
-        }, 1600);
+        };
+        autoRefreshTimerRef.current = window.setTimeout(refresh, 1600);
       },
       ({ gallery: updatedGallery, addedPlayerNames }) => {
         lastGalleryHydratedAtRef.current = Date.now();

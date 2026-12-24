@@ -10,7 +10,7 @@ const slot = (...pct: number[]): PackTierOdds[] => [
 const FIRST = slot(1.5, 1.5, 7, 7, 14, 24, 45);
 const THIRD = slot(6, 3, 19, 17, 25, 15, 15);
 const SILVER = slot(0, 0, 0.5, 1, 7.5, 18, 45, 10);
-const BRONZE = slot(0, 0, 0, 0, 0, 4.5, 25.5, 10.5);
+const BRONZE = [slot(0, 0, 0, 0, 0, 4.5, 25.5, 10.5), slot(0, 0, 0, 0, 0, 6, 34, 9), slot(0, 0, 0, 1.2, 6.8, 13.8, 78.2)];
 
 export const shopPack = (over: Partial<ShopPack> & Pick<ShopPack, "slug" | "title" | "price">): ShopPack => ({
   currency: "COMMON_GEM",
@@ -42,13 +42,12 @@ export const SOLSTICE = shopPack({
   ],
   slots: [FIRST, FIRST, THIRD, slot(16, 6.4, 49.6, 13, 15)],
 });
-/** Cards 2 and 3 were not recorded; card 1 stands in for them. */
 export const BRONZE_PACK = shopPack({
   slug: "divination-nba-bronze-pack",
   title: "Bronze",
   price: 1000,
   currency: "COMMON_ESSENCE",
-  slots: [BRONZE, BRONZE, BRONZE, slot(0.1, 0.4, 1.5, 2.76, 15.64, 11.94, 67.66)],
+  slots: [...BRONZE, slot(0.1, 0.4, 1.5, 2.76, 15.64, 11.94, 67.66)],
 });
 
 export const NOW = Date.parse("2026-12-24T10:00:00Z");

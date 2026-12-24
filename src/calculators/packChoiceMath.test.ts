@@ -9,6 +9,7 @@ import {
   missingChances,
   packNumbers,
   packPaneView,
+  packContentsView,
   pctText,
   planText,
   playerChances,
@@ -142,8 +143,9 @@ describe("what the pane says", () => {
   it("judges an Essence pack by Essence only", () => {
     const v = view(BRONZE_PACK);
     expect(v.verdict).toBe("Good for missing players and spares to scrap, not for stars");
-    // 1 - (1 - 0.204)^6 and 1 - (1 - 0.02)^6
-    expect(v.together).toBe("You can open 6: 75% for a 3 star or better, 11% for a 4 star or better over all of them.");
+    // One pack: 1 - 0.92 * 0.796 = 26.8% for 3 stars, 2% for 4. Six packs: 1 - 0.7323^6 and 1 - 0.98^6.
+    expect(v.numbers.map((x) => x.value)).toEqual(["2%", "27%", "0.3"]);
+    expect(v.together).toBe("You can open 6: 85% for a 3 star or better, 11% for a 4 star or better over all of them.");
     expect(v.bronzePlus).toBe("4 more packs from the NBA Packs row unlock Bronze+.");
     expect(v.slots).toHaveLength(4);
     expect(v.slotsOpen).toBe(true);
@@ -157,6 +159,27 @@ describe("what the pane says", () => {
     expect(view({ ...SOLSTICE, buysLeft: 0 }).verdict).toBe("You already bought this one");
     expect(view(GOLD, { gems: 5 }).verdict).toBe("You need 45 gems more");
     expect(view(GOLD, { gems: null }).verdict).toContain("not read yet");
+  });
+});
+
+describe("a pack you already have", () => {
+  const owned = (over = {}) => packContentsView({ pack: { ...missing(BRONZE_PACK, 0.05), title: "Daily Pack" }, missingCount: 26, signedIn: true, ...over }, NOW);
+
+  it("says what can be inside and gives no buying advice", () => {
+    const v = owned();
+    // No card above 3 stars in 73% of the packs; at least one 2 star card is certain (cards 3 and 4).
+    expect(v.verdict).toBe("Your best card is usually a 2★");
+    expect(v.numbers.map((n) => n.value)).toEqual(["2%", "27%", "0.3"]);
+    expect(v.collections).toBe("19% for at least one of your 26 missing players.");
+    expect(v.slots).toHaveLength(4);
+    expect(JSON.stringify(v)).not.toMatch(/gems|essence|worth|best pick|buy/i);
+  });
+
+  it("shows the 5 star chance for strong packs and stays honest without odds", () => {
+    expect(owned({ pack: GOLD }).numbers[1]).toEqual({ value: "22%", label: "a 5★ card" });
+    expect(owned({ pack: GOLD }).verdict).toBe("Your best card is usually a 4★");
+    const bare = owned({ pack: { ...GOLD, slots: [] }, signedIn: false });
+    expect(bare).toMatchObject({ verdict: "Sign in to see the odds of this pack", numbers: [], slots: [] });
   });
 });
 

@@ -1,4 +1,4 @@
-import type { PackTierOdds, SetPackAdvisorData, SetPackInfo, SetShopStatus } from "../shared/types";
+import type { PackTierOdds, SetPackAdvisorData, SetPackInfo, SetShopStatus, UserSettings } from "../shared/types";
 import { slotChanceAtLeast, tierStars } from "./packAdvisorMath";
 
 /** A shop pack with everything needed to compare it. */
@@ -22,6 +22,25 @@ export interface SetShopData extends SetPackAdvisorData {
   /** Players still missing in the Set collections; null when not known. */
   missingCount: number | null;
   /** Signed in with Sorare or an API key: only then Sorare gives the odds per card. */
+  signedIn: boolean;
+}
+
+/** New balances and shop progress from storage, put into shop data that is already on screen. */
+export function applyStorageChange(shop: SetShopData, changes: Record<string, { newValue?: unknown }>): SetShopData {
+  const settings = changes.jamassist_settings_v2?.newValue as Partial<UserSettings> | undefined;
+  const status = changes.set_shop_status_v1?.newValue as SetShopStatus | undefined;
+  return {
+    ...shop,
+    gems: settings?.walletBalance?.gemsAmount ?? shop.gems,
+    essence: settings?.commonEssence ?? shop.essence,
+    shopStatus: status ?? shop.shopStatus,
+  };
+}
+
+/** A pack the manager already has and is about to open. */
+export interface OwnedPackData {
+  pack: ShopPack;
+  missingCount: number | null;
   signedIn: boolean;
 }
 
@@ -49,9 +68,11 @@ export interface PackPlan {
 const atLeastOne = (chances: number[]) => 1 - chances.reduce((miss, p) => miss * (1 - Math.min(1, Math.max(0, p))), 1);
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
-/** Null when the odds of any card are not known: half the odds would look like a weak pack. */
+/** False when the odds of any card are not known: half the odds would look like a weak pack. */
+export const hasAllOdds = (pack: Pick<SetPackInfo, "slots" | "cardsCount">) => pack.slots.length > 0 && pack.slots.length >= pack.cardsCount;
+
 export function packNumbers(pack: ShopPack): PackNumbers | null {
-  if (pack.slots.length === 0 || pack.slots.length < pack.cardsCount) return null;
+  if (!hasAllOdds(pack)) return null;
   const at = (stars: number) => pack.slots.map((s) => slotChanceAtLeast(s, stars));
   return {
     chance3: atLeastOne(at(3)),
@@ -245,6 +266,7 @@ function gemVerdict(pack: ShopPack, data: SetShopData, nowMs: number): string {
     const cost = more === 0 ? "same price" : `${priceText(Math.abs(more), pack.currency)} ${more > 0 ? "more" : "less"}`;
     return `About the same cards as ${twin.pack.title}, ${cost}`;
   }
+  if (gems !== null && pack.price > gems) return `You need ${priceText(pack.price - gems, pack.currency)} more`;
   const forMissing = gems === null ? null : bestUse(data.packs, "COMMON_GEM", gems, "collections", nowMs);
   if (forMissing?.items[0].pack.slug === pack.slug) return "Good for missing players, weaker for stars";
   if (plan) {
@@ -252,7 +274,7 @@ function gemVerdict(pack: ShopPack, data: SetShopData, nowMs: number): string {
       ? `Take it with ${plan.items[0].pack.title}, not instead of it`
       : `${plan.items[0].pack.title} gives you more 4 star cards for your gems`;
   }
-  return gems === null ? "Your gems are not read yet, so there is no best pick" : `You need ${priceText(pack.price - gems, pack.currency)} more`;
+  return gems === null ? "Your gems are not read yet, so there is no best pick" : "No best pick yet: the odds of some packs are missing";
 }
 
 function essenceVerdict(pack: ShopPack, numbers: PackNumbers): string {
@@ -277,10 +299,73 @@ function togetherText(pack: ShopPack, data: SetShopData, nowMs: number): string 
   return `Best use of your ${priceText(data.gems, pack.currency)}: ${planText(plan)} (${pctText(plan.totals.chance4)} for a 4 star or better).`;
 }
 
+const SIGN_IN_NOTE = "Sorare only gives the odds per card to signed-in managers. Sign in from the panel.";
+
+const specialText = (pack: ShopPack) => pack.boosted.map((b) => `${pctText(b.pct / 100)} ${boostedName(b.title)}`).join(" · ") || null;
+
+function missingText(n: PackNumbers, missingCount: number | null): string | null {
+  if (missingCount === 0) return "You already have every player of this Set.";
+  if (n.missing === null || !missingCount) return null;
+  return `${pctText(n.missing)} for at least one of your ${missingCount} missing player${missingCount === 1 ? "" : "s"}.`;
+}
+
+const slotRows = (pack: ShopPack): PackSlotRow[] =>
+  pack.slots.map((slot, i) => ({
+    name: `Card ${i + 1}`,
+    likely: likelyStars(slot),
+    chance3: pctText(slotChanceAtLeast(slot, 3)),
+    chance4: pctText(slotChanceAtLeast(slot, 4)),
+  }));
+
+/** "Odds loaded on 20 Dec." for odds older than a day. */
+export function oddsDateNote(oddsAt: number | null, nowMs: number): string | null {
+  if (oddsAt === null || nowMs - oddsAt <= 24 * 3600_000) return null;
+  return `Odds loaded on ${new Date(oddsAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.`;
+}
+
+/** The number of stars the best card of a pack most often has. */
+export function usualBestStars(pack: ShopPack): number {
+  const atLeast = [1, 2, 3, 4, 5].map((stars) => atLeastOne(pack.slots.map((s) => slotChanceAtLeast(s, stars))));
+  const exactly = atLeast.map((p, i) => p - (atLeast[i + 1] ?? 0));
+  return exactly.indexOf(Math.max(...exactly)) + 1;
+}
+
+/** For a pack the manager already has: what can be in it, without any buying advice. */
+export function packContentsView({ pack, missingCount, signedIn }: OwnedPackData, nowMs: number): PackPaneView {
+  const n = packNumbers(pack);
+  const view: PackPaneView = {
+    title: pack.title,
+    price: "",
+    verdict: signedIn ? "Sorare did not send the odds of this pack" : "Sign in to see the odds of this pack",
+    bestPick: false,
+    numbers: [],
+    special: specialText(pack),
+    specialNote: null,
+    together: null,
+    bronzePlus: null,
+    collections: null,
+    slots: [],
+    oddsNote: signedIn ? null : SIGN_IN_NOTE,
+    slotsOpen: true,
+  };
+  if (!n) return view;
+  return {
+    ...view,
+    verdict: `Your best card is usually a ${usualBestStars(pack)}★`,
+    numbers: [
+      { value: pctText(n.chance4), label: "4★ or better" },
+      n.chance4 >= 0.5 ? { value: pctText(n.chance5), label: "a 5★ card" } : { value: pctText(n.chance3), label: "3★ or better" },
+      { value: String(Math.round(n.avg3 * 10) / 10), label: "cards of 3★+ on average" },
+    ],
+    collections: missingText(n, missingCount),
+    slots: slotRows(pack),
+    oddsNote: oddsDateNote(pack.oddsAt, nowMs),
+  };
+}
+
 export function packPaneView(pack: ShopPack, data: SetShopData, nowMs: number): PackPaneView {
   const n = packNumbers(pack);
   const twin = pack.special ? closestRegularPack(pack, data.packs) : null;
-  const special = pack.boosted.map((b) => `${pctText(b.pct / 100)} ${boostedName(b.title)}`).join(" · ") || null;
   const topVersion = pack.boosted[0];
   const view: PackPaneView = {
     title: pack.pageTitle ?? pack.title,
@@ -288,7 +373,7 @@ export function packPaneView(pack: ShopPack, data: SetShopData, nowMs: number): 
     verdict: "",
     bestPick: bestPick(data, nowMs)?.slug === pack.slug,
     numbers: [],
-    special,
+    special: specialText(pack),
     specialNote:
       topVersion && twin?.same ? `Pick this only if you want a shot at the ${boostedName(topVersion.title).replace(/\s*\(.*\)$/, "")} card.` : null,
     together: null,
@@ -303,7 +388,7 @@ export function packPaneView(pack: ShopPack, data: SetShopData, nowMs: number): 
     return {
       ...view,
       verdict: data.signedIn ? "Sorare did not send the odds. Try again in a minute" : "Sign in to see the odds of this pack",
-      oddsNote: data.signedIn ? null : "Sorare only gives the odds per card to signed-in managers. Sign in from the panel.",
+      oddsNote: data.signedIn ? null : SIGN_IN_NOTE,
     };
   }
   const essence = pack.currency === "COMMON_ESSENCE";
@@ -316,20 +401,9 @@ export function packPaneView(pack: ShopPack, data: SetShopData, nowMs: number): 
   ];
   // The best pick already names the plan in its first line.
   view.together = view.bestPick ? null : together;
-  if (n.missing !== null && data.missingCount) {
-    view.collections = `${pctText(n.missing)} for at least one of your ${data.missingCount} missing player${data.missingCount === 1 ? "" : "s"}.`;
-  } else if (data.missingCount === 0) {
-    view.collections = "You already have every player of this Set.";
-  }
-  view.slots = pack.slots.map((slot, i) => ({
-    name: `Card ${i + 1}`,
-    likely: likelyStars(slot),
-    chance3: pctText(slotChanceAtLeast(slot, 3)),
-    chance4: pctText(slotChanceAtLeast(slot, 4)),
-  }));
-  if (pack.oddsAt !== null && nowMs - pack.oddsAt > 24 * 3600_000) {
-    view.oddsNote = `Odds loaded on ${new Date(pack.oddsAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.`;
-  }
+  view.collections = missingText(n, data.missingCount);
+  view.slots = slotRows(pack);
+  view.oddsNote = oddsDateNote(pack.oddsAt, nowMs);
   return view;
 }
 

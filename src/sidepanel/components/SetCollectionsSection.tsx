@@ -115,7 +115,7 @@ export function SetCollectionsView({
           </ul>
           {sum.open.length > TEAMS_SHOWN && (
             <details className="mt-1.5">
-              <summary className={FOLD}>{sum.open.length - TEAMS_SHOWN} more teams</summary>
+              <summary className={FOLD}>{sum.open.length - TEAMS_SHOWN} more team{sum.open.length - TEAMS_SHOWN === 1 ? "" : "s"}</summary>
               {unnamed > 0 && (
                 <button
                   type="button"
