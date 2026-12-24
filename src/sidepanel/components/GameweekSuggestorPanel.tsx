@@ -252,7 +252,7 @@ export function GameweekSuggestorPanel({
           <div className="min-w-0">
             <div className="text-[11px] font-semibold text-emerald-300">Recommended Entry</div>
             <div className="text-xs font-bold text-slate-100">
-              {!activePlan
+              {!activePlan || solidToDisplay.length === 0
                 ? "Not enough cards"
                 : activePlan.promotedFallback
                   ? "Your best lineup, but the chance is low"
