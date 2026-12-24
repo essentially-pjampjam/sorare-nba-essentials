@@ -20,6 +20,7 @@ import type {
   CurrentLineupEntry,
   PageLineupSnapshot,
   EssenceBalances,
+  GalleryLiveStatus,
   GalleryResult,
   GameDataSnapshot,
   LiveCollectQuestProgress,
@@ -34,6 +35,7 @@ import type {
   PortfolioPnlResult,
   PortfolioRarityScope,
   PortfolioSnapshot,
+  RecentScoresByTeam,
   SeasonEligibility,
   ScanProgress,
   ScanResult,
@@ -171,6 +173,7 @@ export function fetchGalleryForLineups(
   forceRefresh = false,
   cacheOnly = false,
   scope: "all" | "pro" | "set" = "all",
+  automatic = false,
 ): Promise<GalleryResult | null> {
   return sendBackground<GalleryResult | null>({
     type: "FETCH_GALLERY_FOR_LINEUPS",
@@ -178,6 +181,7 @@ export function fetchGalleryForLineups(
     forceRefresh,
     cacheOnly,
     scope,
+    automatic,
   });
 }
 
@@ -328,7 +332,7 @@ export function connectProgressPort(
   onOAuthExpired?: () => void,
   onLiveCraftUpdated?: (payload: LiveCraftOverlayPayload) => void,
   onAccountActivityDetected?: (event: {
-    reason: "purchase" | "collect_progress" | "claim" | "scrap";
+    reason: "purchase" | "collect_progress" | "claim";
     ts: number;
   }) => void,
   onGalleryUpdated?: (payload: {
@@ -338,6 +342,7 @@ export function connectProgressPort(
   }) => void,
   onGameData?: (data: GameDataSnapshot | null) => void,
   onSettingsChanged?: (settings: Partial<UserSettings>) => void,
+  onGalleryLive?: (event: { status?: GalleryLiveStatus; gallery?: GalleryResult; removedSlugs?: string[] }) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -354,7 +359,7 @@ export function connectProgressPort(
     essenceByRarity?: EssenceBalances;
     commonEssence?: number;
     deltasByRarity?: Partial<Record<Rarity | "set", number>>;
-    reason?: "purchase" | "collect_progress" | "claim" | "scrap";
+    reason?: "purchase" | "collect_progress" | "claim";
     ts?: number;
     walletBalance?: WalletBalanceInfo;
     alerts?: WatchlistAlert[];
@@ -364,6 +369,8 @@ export function connectProgressPort(
     addedPlayerNames?: string[];
     gameData?: GameDataSnapshot;
     settings?: Partial<UserSettings>;
+    status?: GalleryLiveStatus;
+    slugs?: string[];
   }) => {
     if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
@@ -428,6 +435,12 @@ export function connectProgressPort(
       onSettingsChanged(msg.settings);
     } else if (msg.type === "GAME_DATA_CHECKED" && onGameData) {
       onGameData(null);
+    } else if (msg.type === "GALLERY_LIVE_STATUS" && msg.status) {
+      onGalleryLive?.({ status: msg.status });
+    } else if (msg.type === "GALLERY_REFRESHED" && msg.gallery) {
+      onGalleryLive?.({ gallery: msg.gallery });
+    } else if (msg.type === "GALLERY_CARDS_REMOVED" && Array.isArray(msg.slugs)) {
+      onGalleryLive?.({ removedSlugs: msg.slugs });
     } else if (msg.type === "GALLERY_UPDATED" && msg.gallery && onGalleryUpdated) {
       onGalleryUpdated({
         gallery: msg.gallery,
@@ -543,6 +556,10 @@ export function getSetPlayCalls(): Promise<SetPlayCalls | null> {
 /** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */
 export function getDailyPickerPool(refresh = false, withRosters = true): Promise<DailyPickerPool> {
   return sendBackground<DailyPickerPool>({ type: "GET_DAILY_PICKER_POOL", refresh, withRosters });
+}
+
+export function getRecentScores(teamSlugs: string[]): Promise<RecentScoresByTeam> {
+  return sendBackground<RecentScoresByTeam>({ type: "GET_RECENT_SCORES", teamSlugs });
 }
 
 export function getUpdateStatus(force = false): Promise<UpdateCheckState> {

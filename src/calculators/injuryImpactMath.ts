@@ -4,6 +4,7 @@ import type {
   NbaPosition,
 } from "../shared/types";
 import { normalizePlayerName } from "./lineupOptimizerMath";
+import { MODEL } from "./modelTuning";
 
 export type PositionMatchKind = "EXACT" | "ADJACENT" | "TEAM";
 
@@ -144,7 +145,7 @@ export function evaluateInjuryBeneficiaries(
     if (hasSchedule && (gamesPerTeam[teamSlug] ?? 0) <= 0) continue;
 
     // Only players known to score: nothing can be said about an unknown one, and deep bench is no loss.
-    if (!knownCard || knownCard.l10 === null || knownCard.l10 < 14) continue;
+    if (!knownCard || knownCard.l10 === null || knownCard.l10 < MODEL.missedPlayerMinScore) continue;
 
     const bucket = injuredByTeam.get(teamSlug) ?? {
       teamName: knownCard.teamName ?? entry.teamName,

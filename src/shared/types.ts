@@ -595,6 +595,18 @@ export interface InjuryReportEntry {
   returnDate?: string;
 }
 
+/** One player's finished games out of his last 15 team games, newest first; null = did not play. */
+export interface PlayerRecentScores {
+  playerSlug: string;
+  playerName: string;
+  scores: (number | null)[];
+  /** On this team in all of these games. Only then the lists of two teammates line up. */
+  sameTeamThroughout: boolean;
+}
+
+/** Per team slug. A team that could not be loaded is missing. */
+export type RecentScoresByTeam = Record<string, PlayerRecentScores[]>;
+
 export interface GalleryCard {
   slug: string;
   rarity: CardRarity;
@@ -663,10 +675,6 @@ export interface GalleryCard {
   l5: number | null;
   /** Did not play in his team's last 5 games (Sorare's L5 is 0 then; `l5` is null here). */
   noRecentGames?: boolean;
-  /**
-   * Scores in the team's last 15 games, newest first; null = did not play. Team roster
-   * cards only. A running game is the first entry, with the score so far. */
-  recentScores?: (number | null)[];
   sorareClassicProjected: number | null;
   sorareDailyProjected: number | null;
   starCost: number;
@@ -1117,7 +1125,21 @@ export interface GalleryResult {
   floorsCurrency?: Currency;
   fxEurToUsd?: number;
   fetchedAt: number;
+  /** When Sorare's full card list was last read, per pool. Missing on older saves: use fetchedAt. */
+  poolFetchedAt?: Record<GalleryPool, number>;
   fromCache: boolean;
+}
+
+/** "set" = Common cards, "pro" = Limited and up. */
+export type GalleryPool = "pro" | "set";
+
+/** Whether the saved cards still match what Sorare's own page showed last. */
+export interface GalleryLiveStatus {
+  username: string;
+  /** When something changed on Sorare that the saved cards of this pool do not have yet. */
+  changed: Partial<Record<GalleryPool, number>>;
+  /** True while the extension will load the change by itself. */
+  updating: boolean;
 }
 
 /** seal_value = cheapest Instant Buy per player with live Sealing Points, for Vault sealing. */
@@ -1379,6 +1401,8 @@ export type BackgroundRequest =
       forceRefresh?: boolean;
       cacheOnly?: boolean;
       scope?: "all" | "pro" | "set";
+      /** Started by the panel, not by the player: at most one of these per 2 minutes. */
+      automatic?: boolean;
     }
   | {
       type: "FETCH_BARGAINS";
@@ -1561,6 +1585,12 @@ export type BackgroundRequest =
   | {
       type: "RECORD_WRAPPED_SCRAP_EVENT";
       count: number;
+      essence: number;
+    }
+  | {
+      /** The player pressed Sorare's Scrap button for exactly these cards. */
+      type: "SCRAP_PRESSED_ON_PAGE";
+      cardSlugs: string[];
       essence: number;
     }
   | { type: "STAMP_SCRAP_GALLERY_CELLS" }

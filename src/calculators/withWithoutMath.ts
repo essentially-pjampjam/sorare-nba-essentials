@@ -1,3 +1,7 @@
+import type { InjuryReportEntry, PlayerRecentScores } from "../shared/types";
+import { normalizePlayerName } from "./lineupOptimizerMath";
+import { MODEL } from "./modelTuning";
+
 /**
  * What a player scores when a teammate is missing. Input: `rawPlayerGameScores` of Sorare, the
  * team's last games, newest first, null = did not play. Leave out a game that is still running:
@@ -54,4 +58,68 @@ export function bestRecentScores(scores: (number | null)[]): { best: number; sec
   const top = scores.slice(0, 15).filter(played).sort((a, b) => b - a);
   if (top.length === 0) return null;
   return { best: round1(top[0]), secondBest: top.length > 1 ? round1(top[1]) : null, played: top.length };
+}
+
+const isMissing = (entry: InjuryReportEntry | undefined): boolean =>
+  entry?.status === "OUT" || entry?.status === "DOUBTFUL";
+
+/** ESPN's team name as Sorare's team slug. */
+const teamSlugOf = (teamName: string): string =>
+  teamName.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim().replace(/\s+/g, "-");
+
+/** Teams of these players that miss someone else: only their scores are worth loading. */
+export function teamsMissingSomeone(
+  players: { playerName: string; teamSlug: string | null }[],
+  injuriesByName: Record<string, InjuryReportEntry>,
+): string[] {
+  const missing = Object.values(injuriesByName).filter(isMissing);
+  const teams = players.flatMap(({ playerName, teamSlug }) => {
+    const name = normalizePlayerName(playerName);
+    return teamSlug && missing.some((m) => m.normalizedName !== name && teamSlugOf(m.teamName) === teamSlug) ? [teamSlug] : [];
+  });
+  return [...new Set(teams)];
+}
+
+/** "Embiid", or the full name when a teammate has the same last name. */
+function shortName(player: PlayerRecentScores, team: PlayerRecentScores[]): string {
+  const last = (name: string) => name.trim().split(/\s+/).slice(1).join(" ") || name;
+  const own = last(player.playerName);
+  return team.some((p) => p !== player && last(p.playerName) === own) ? player.playerName : own;
+}
+
+export interface MissingTeammateScores extends WithWithout {
+  missingName: string;
+}
+
+/**
+ * How this player scored without the best teammate who is out or doubtful now. The next best one is
+ * used when there are too few games. Null when nothing can be said safely, for example after a trade.
+ */
+export function scoresWithoutMissing(
+  playerSlug: string,
+  team: PlayerRecentScores[],
+  injuriesByName: Record<string, InjuryReportEntry>,
+): MissingTeammateScores | null {
+  const player = team.find((p) => p.playerSlug === playerSlug);
+  if (!player?.sameTeamThroughout) return null;
+  const missing = team
+    .filter((p) => p !== player && p.sameTeamThroughout && isMissing(injuriesByName[normalizePlayerName(p.playerName)]))
+    .map((p) => ({ p, usual: p.scores.some(played) ? summarize(p.scores.filter(played)).median : 0 }))
+    .filter((m) => m.usual >= MODEL.missedPlayerMinScore)
+    .sort((a, b) => b.usual - a.usual);
+  for (const { p } of missing) {
+    const split = withWithout(p.scores, player.scores);
+    if (split) return { missingName: shortName(p, team), ...split };
+  }
+  return null;
+}
+
+export type LineupRole = "Star" | "Starter" | "Cheap pick";
+
+/** The player's job in the lineup by his stars. Null for a bench player who is not cheap. */
+export function lineupRole(starCost: number, avgMinutes?: number | null): LineupRole | null {
+  const { starFrom, cheapTo, benchBelowMinutes } = MODEL.lineupRole;
+  if (starCost >= starFrom) return "Star";
+  if (starCost <= cheapTo) return "Cheap pick";
+  return avgMinutes && avgMinutes < benchBelowMinutes ? null : "Starter";
 }

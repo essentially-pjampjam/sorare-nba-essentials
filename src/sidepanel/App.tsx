@@ -51,6 +51,7 @@ import type {
   CraftPoolResult,
   Currency,
   EssenceMilestoneRule,
+  GalleryLiveStatus,
   GalleryResult,
   GameDataSnapshot,
   LiveCraftOverlayPayload,
@@ -94,6 +95,7 @@ import {
 import { LoadingStage } from "./components/LoadingStage";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { EssenceTubeBar } from "./components/EssenceTubeBar";
+import { GalleryAge } from "./components/GalleryAge";
 import { CollectionsTab } from "./tabs/CollectionsTab";
 import { formatRelativeAge } from "./utils/format";
 
@@ -328,7 +330,7 @@ export function App() {
   const [autoActivityNotice, setAutoActivityNotice] = useState<string | null>(null);
   const [galleryUpdateNote, setGalleryUpdateNote] = useState<string | null>(null);
   const galleryNoteTimerRef = useRef<number | null>(null);
-  const lastGalleryHydratedAtRef = useRef<number>(0);
+  const [galleryLive, setGalleryLive] = useState<GalleryLiveStatus | null>(null);
   const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
   const gainSeqRef = useRef(0);
   const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
@@ -347,8 +349,6 @@ export function App() {
     activeTab: ActiveTab;
     playMode: "pro" | "set";
     isLoading: boolean;
-    isGalleryLoading: boolean;
-    hasGallery: boolean;
   }>({
     username: "",
     activeRarity: "limited",
@@ -357,8 +357,6 @@ export function App() {
     activeTab: "lineups",
     playMode: "pro",
     isLoading: false,
-    isGalleryLoading: false,
-    hasGallery: false,
   });
 
   const isDashboardMode = useMemo(() => {
@@ -467,6 +465,7 @@ export function App() {
       forceRefresh = false,
       cacheOnly = false,
       scope: "all" | "pro" | "set" = "all",
+      automatic = false,
     ) => {
       const clean = username.trim().toLowerCase();
       if (!clean) return;
@@ -481,6 +480,7 @@ export function App() {
           forceRefresh,
           cacheOnly,
           scope,
+          automatic,
         );
         if (res) {
           setGalleryResult(res);
@@ -788,9 +788,7 @@ export function App() {
             ? "Collect synced"
             : event.reason === "claim"
               ? "Reward synced"
-              : event.reason === "scrap"
-                ? "Scrap synced"
-                : "New card synced";
+              : "New card synced";
         setAutoActivityNotice(label);
         if (autoNoticeTimerRef.current !== null) window.clearTimeout(autoNoticeTimerRef.current);
         autoNoticeTimerRef.current = window.setTimeout(() => {
@@ -799,46 +797,22 @@ export function App() {
         }, 3200);
 
         if (autoRefreshTimerRef.current !== null) return;
-        const refresh = () => {
+        autoRefreshTimerRef.current = window.setTimeout(() => {
           autoRefreshTimerRef.current = null;
           const cur = appLiveRef.current;
           if (!cur.username) return;
           const now = Date.now();
-          const wait = 15_000 - (now - lastAutoRefreshAtRef.current);
-          if (wait > 0) {
-            // Scraps come one after the other: the last one must not be lost.
-            if (event.reason === "scrap") autoRefreshTimerRef.current = window.setTimeout(refresh, wait);
-            return;
-          }
+          if (now - lastAutoRefreshAtRef.current < 15_000) return;
           lastAutoRefreshAtRef.current = now;
-          if (event.reason === "collect_progress") {
-            if (cur.activeTab === "collections" && cur.playMode === "pro" && !cur.isLoading) {
-              void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
-            }
-            return;
-          }
-          if (event.reason === "scrap") {
-            // Only Set cards are scrapped, whatever the panel shows right now.
-            if (cur.activeTab === "collections" && cur.playMode === "set") setSetCollectionsRefresh((n) => n + 1);
-            if (cur.hasGallery && !cur.isGalleryLoading) void loadGallery(cur.username, true, false, "set");
-            return;
-          }
-          const onProCollections = cur.activeTab === "collections" && cur.playMode === "pro";
-          if (cur.activeTab === "collections" && !onProCollections) setSetCollectionsRefresh((n) => n + 1);
-          if (Date.now() - lastGalleryHydratedAtRef.current < 8_000 && !onProCollections) {
-            return;
-          }
-          if (onProCollections && !cur.isLoading) {
+          // The background loads the cards again by itself (galleryLive.ts).
+          if (cur.activeTab === "collections" && cur.playMode === "set") {
+            if (event.reason !== "collect_progress") setSetCollectionsRefresh((n) => n + 1);
+          } else if (cur.activeTab === "collections" && !cur.isLoading) {
             void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
-          } else if (cur.hasGallery && !cur.isGalleryLoading) {
-            const scoped = cur.playMode === "set" ? "set" : "pro";
-            void loadGallery(cur.username, true, false, scoped);
           }
-        };
-        autoRefreshTimerRef.current = window.setTimeout(refresh, 1600);
+        }, 1600);
       },
       ({ gallery: updatedGallery, addedPlayerNames }) => {
-        lastGalleryHydratedAtRef.current = Date.now();
         setGalleryResult(updatedGallery);
         const note =
           addedPlayerNames.length > 0
@@ -858,6 +832,19 @@ export function App() {
       // Changed outside this panel: Cloud Sync, or a card tag set on a Sorare page.
       (changed) => {
         setSettings((prev) => ({ ...prev, ...changed }));
+      },
+      ({ status, gallery: reloaded, removedSlugs }) => {
+        if (status) setGalleryLive(status);
+        if (reloaded && reloaded.username === appLiveRef.current.username) {
+          setGalleryResult(reloaded);
+          setSetCollectionsRefresh((n) => n + 1);
+        }
+        if (removedSlugs) {
+          const gone = new Set(removedSlugs);
+          setGalleryResult((prev) =>
+            prev ? { ...prev, commonCards: prev.commonCards.filter((c) => !gone.has(c.slug.toLowerCase())) } : prev,
+          );
+        }
       },
     );
 
@@ -1078,7 +1065,7 @@ export function App() {
       const targetUser = (settings.username || detectedUsername || "").trim();
       if (!targetUser || isGalleryLoading || !galleryResult) return;
       if (Date.now() - galleryResult.fetchedAt >= STALE_MS) {
-        void loadGallery(targetUser, false, false);
+        void loadGallery(targetUser, false, false, "all", true);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -1357,8 +1344,6 @@ export function App() {
     activeTab,
     playMode,
     isLoading,
-    isGalleryLoading,
-    hasGallery: Boolean(galleryResult),
   };
 
   useEffect(() => {
@@ -2648,6 +2633,10 @@ export function App() {
           </div>
         )}
 
+        {!isActiveTabInitialLoading && galleryResult && (activeTab === "lineups" || activeTab === "gallery") && (
+          <GalleryAge gallery={galleryResult} pool={playMode === "set" ? "set" : "pro"} status={galleryLive} />
+        )}
+
         {!isActiveTabInitialLoading && activeTab === "lineups" && (
           <div
             role="tabpanel"
@@ -2698,7 +2687,7 @@ export function App() {
               onSaveCustomProjections={(raw: string) =>
                 void updateSettings({ customProjectionsRaw: raw })
               }
-              onLoadGallery={(force) => {
+              onLoadGallery={(force, automatic) => {
                 const scope =
                   force && galleryResult ? (playMode === "set" ? "set" : "pro") : "all";
                 void loadGallery(
@@ -2706,6 +2695,7 @@ export function App() {
                   Boolean(force),
                   false,
                   scope,
+                  Boolean(automatic),
                 );
               }}
               onTryDemo={() => {

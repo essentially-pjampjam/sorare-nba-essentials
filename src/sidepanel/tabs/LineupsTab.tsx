@@ -47,11 +47,13 @@ import { LineupCardStrip } from "../components/LineupCardStrip";
 import { LineupRangeBar } from "../components/LineupRangeBar";
 import { RewardPreviewStrip } from "../components/RewardPreviewStrip";
 import { InjuryImpactPanel } from "../components/InjuryImpactPanel";
+import { RecentScoreLines, bestScoresText, useRecentScores, withoutText } from "../components/RecentScoresNote";
 import { EnergyBoostAdvisorCard } from "../components/EnergyBoostAdvisorCard";
 import { FILTER_HINT, FilterChip } from "../components/FilterChip";
 import { GameweekSuggestorPanel } from "../components/GameweekSuggestorPanel";
 import { exportLineupSharePng } from "../utils/lineupShareCard";
 import { evaluateInjuryBeneficiaries } from "../../calculators/injuryImpactMath";
+import { lineupRole, teamsMissingSomeone } from "../../calculators/withWithoutMath";
 import {
   isValidBoostCooldownExpiry,
   lineupContextFromSuggestedLineup,
@@ -189,7 +191,8 @@ interface LineupsTabProps {
   isMarketLoading?: boolean;
   onUpdateProjectionSource: (source: ProjectionSource) => void;
   onSaveCustomProjections: (raw: string) => void;
-  onLoadGallery: (forceRefresh?: boolean) => void;
+  /** automatic = started by the panel itself, not by a click. */
+  onLoadGallery: (forceRefresh?: boolean, automatic?: boolean) => void;
   onScanMarketForBudget?: () => void;
   cutoffReminderEnabled?: boolean;
   /** Starting view (tests, deep links). */
@@ -245,6 +248,12 @@ function slotBadgeClass(slotLabel: LineupSlotPick["slotLabel"]): string {
       return "border-violet-400/45 bg-violet-500/15 text-violet-200";
   }
 }
+
+/** "Star • ", or nothing for a player without a clear role. */
+const roleText = (starCost: number, avgMinutes: number | null): string => {
+  const role = lineupRole(starCost, avgMinutes);
+  return role ? `${role} • ` : "";
+};
 
 function injuryBadge(status: InjuryStatus): {
   label: string;
@@ -792,7 +801,7 @@ export function LineupsTab({
     if (!lockedGwKey || isLoading || arenaMode !== "pro" || document.visibilityState !== "visible") return;
     if (reloadedGwKey === lockedGwKey) return;
     reloadedGwKey = lockedGwKey;
-    onLoadGallery(true);
+    onLoadGallery(true, true);
   }, [arenaMode, clockMs, isLoading, lockedGwKey, onLoadGallery]);
 
 
@@ -1008,6 +1017,22 @@ export function LineupsTab({
     () => (built?.lineups ?? []).slice(0, entryLimit),
     [built, entryLimit],
   );
+
+  // Real scores with and without a missing teammate: only for the teams of the lineups on screen.
+  const [setDetailsOpened, setSetDetailsOpened] = useState(false);
+  const recentScoreTeams = useMemo(() => {
+    const lineups =
+      arenaMode === "pro"
+        ? proSubTab === "suggested" && !gwLocked
+          ? shownLineups
+          : []
+        : setDetailsOpened && setAutoBuilt
+          ? [...setAutoBuilt.soloTeams, ...setAutoBuilt.squadTeamSummaries].map((t) => t.lineup)
+          : [];
+    const cards = lineups.flatMap((l) => l.slots.map((s) => s.evaluated.card));
+    return teamsMissingSomeone(cards, gallery?.injuriesByName ?? {});
+  }, [arenaMode, gallery?.injuriesByName, gwLocked, proSubTab, setAutoBuilt, setDetailsOpened, shownLineups]);
+  const recentScores = useRecentScores(recentScoreTeams);
 
   const openLineupBoostContexts = useMemo(() => {
     if (!gallery || openLineups.length === 0) return [];
@@ -3224,7 +3249,7 @@ export function LineupsTab({
                       </div>
 
                       {/* Expandable Slot Breakdown + Lock / Exclude Controls */}
-                      <details className="mt-2 rounded-lg border border-white/6 bg-card/70">
+                      <details className="mt-2 rounded-lg border border-white/6 bg-card/70" onToggle={(e) => e.currentTarget.open && setSetDetailsOpened(true)}>
                         <summary className="cursor-pointer px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white">
                           Player details, must play or skip
                         </summary>
@@ -3268,11 +3293,13 @@ export function LineupsTab({
                                     )}
                                   </div>
                                   <div className="text-[11px] text-slate-400">
+                                    {roleText(sl.evaluated.card.starCost, avgMin)}
                                     Proj {realScore.toFixed(1)} • L10 {sl.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
                                     {sl.evaluated.card.l5?.toFixed(1) ?? "-"}
                                     {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
                                     {sl.evaluated.injuryStatus !== "ACTIVE" ? ` • ${sl.evaluated.injuryStatus}` : ""}
                                   </div>
+                                  <RecentScoreLines player={sl.evaluated.card} byTeam={recentScores.byTeam} injuriesByName={gallery?.injuriesByName ?? {}} />
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
                                   <button
@@ -3549,7 +3576,7 @@ export function LineupsTab({
                         </div>
                       </div>
 
-                      <details className="mt-2 rounded-lg border border-white/6 bg-card/70">
+                      <details className="mt-2 rounded-lg border border-white/6 bg-card/70" onToggle={(e) => e.currentTarget.open && setSetDetailsOpened(true)}>
                         <summary className="cursor-pointer px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white">
                           Player details, must play or skip
                         </summary>
@@ -3592,11 +3619,13 @@ export function LineupsTab({
                                     )}
                                   </div>
                                   <div className="text-[11px] text-slate-400">
+                                    {roleText(s.evaluated.card.starCost, avgMin)}
                                     Proj {s.slotScore.toFixed(1)} • L10 {s.evaluated.card.l10?.toFixed(1) ?? "-"} • L5{" "}
                                     {s.evaluated.card.l5?.toFixed(1) ?? "-"}
                                     {typeof avgMin === "number" && avgMin > 0 ? ` • ${Math.round(avgMin)}m` : ""}
                                     {s.evaluated.injuryStatus !== "ACTIVE" ? ` • ${s.evaluated.injuryStatus}` : ""}
                                   </div>
+                                  <RecentScoreLines player={s.evaluated.card} byTeam={recentScores.byTeam} injuriesByName={gallery?.injuriesByName ?? {}} />
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
                                   <button
@@ -4528,6 +4557,8 @@ export function LineupsTab({
                   const isSlotOpen = expandedSlotSlug === `${lineup.rank}:${c.slug}`;
                   const isLockedCard = lockedCardSlugs.includes(c.slug);
                   const avgMinutes = dailyPool?.statsByName?.[normalizePlayerName(c.playerName)]?.avgMinutes;
+                  const role = lineupRole(c.starCost, avgMinutes);
+                  const bestScores = bestScoresText(c, recentScores.byTeam);
 
                   return (
                     <PlayerCardRow
@@ -4611,18 +4642,6 @@ export function LineupsTab({
                               {ev.staleZeroProjActiveForm ? "RW 0 · Active L5?" : "RW Proj 0 (DNP)"}
                             </span>
                           )}
-                          {!inj &&
-                            !ev.explicitZeroProjection &&
-                            c.starCost <= 2 &&
-                            ev.starSurplus >= 4 &&
-                            ev.effectiveScore >= 18 && (
-                              <span
-                                className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-200"
-                                title="High value-per-star starter (+star surplus): frees star cap in Main lineups so you can pair higher-star anchors."
-                              >
-                                Cap-Saver
-                              </span>
-                            )}
                           {isOnFire && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[11px] font-bold text-amber-200">
                               <Flame className="h-2.5 w-2.5" />
@@ -4644,6 +4663,7 @@ export function LineupsTab({
                       }
                       subline={
                         <>
+                          {role && <span className="font-semibold text-slate-200">{role} •</span>}
                           <span>{posLabel}</span>
                           <span>• {c.starCost}★</span>
                           <span
@@ -4705,6 +4725,7 @@ export function LineupsTab({
                           <ArrowLeftRight className="h-3 w-3" />
                         </button>
                       }
+                      note={withoutText(c, recentScores.byTeam, gallery?.injuriesByName ?? {})}
                       onToggleExpand={() =>
                         setExpandedSlotSlug((prev) =>
                           prev === `${lineup.rank}:${c.slug}`
@@ -4726,6 +4747,7 @@ export function LineupsTab({
                                   ? ` (S +${Math.round(c.powerBreakdown.season * 100)}%, C +${Math.round(c.powerBreakdown.collection * 100)}%, XP +${Math.round(c.powerBreakdown.xp * 100)}%)`
                                   : ""}
                               </div>
+                              {bestScores && <div>{bestScores}</div>}
                               {ev.injury && (
                                 <div className="text-amber-200">
                                   ESPN {ev.injury.rawStatus}: {ev.injury.comment}
@@ -4847,7 +4869,7 @@ export function LineupsTab({
             activeRarity={activeRarity}
             onUpdateEnergyBalance={onUpdateEnergyBalance}
           />
-          <InjuryImpactPanel impacts={injuryImpacts} />
+          <InjuryImpactPanel impacts={injuryImpacts} injuriesByName={gallery?.injuriesByName ?? {}} />
 
       {/* Dual Lineup Market Buy Advisor (Out-of-Season 1-Slot Classic vs. In-Season) */}
       <details id="sec-market"
