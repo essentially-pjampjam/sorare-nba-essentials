@@ -12,7 +12,7 @@ import type {
 } from "../shared/types";
 
 const WRAPPED_LEDGER_STORAGE_KEY = "wrapped_activity_ledger_v1";
-const MAX_ACQUISITIONS = 400;
+export const MAX_ACQUISITIONS = 2000;
 const MAX_SALES = 200;
 const MAX_DEALS = 500;
 const MAX_ESSENCE_EVENTS = 400;
@@ -31,6 +31,26 @@ function enqueueLedgerMutation<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return next;
+}
+
+/**
+ * Joins a saved ownership record with a newer one. An answer from Sorare replaces date, price and
+ * type together, so a card that was sold and bought back never keeps the first price.
+ */
+function mergeOwnershipRecord(
+  prev: CardOwnershipRecord,
+  next: CardOwnershipRecord,
+): CardOwnershipRecord {
+  const currentFloorCents = next.currentFloorCents ?? prev.currentFloorCents;
+  if (next.historyCheckedAtMs !== undefined) return { ...prev, ...next, currentFloorCents };
+  return {
+    ...prev,
+    ...next,
+    acquiredAtMs: next.acquiredAtMs ?? prev.acquiredAtMs,
+    acquiredPriceCents: next.acquiredPriceCents ?? prev.acquiredPriceCents,
+    acquisitionType: next.acquisitionType !== "unknown" ? next.acquisitionType : prev.acquisitionType,
+    currentFloorCents,
+  };
 }
 
 function normalizeUserKey(username: string): string {
@@ -168,15 +188,7 @@ export async function mergeWrappedAcquisitions(
       if (!prev) {
         bySlug.set(next.cardSlug, next);
       } else {
-        bySlug.set(next.cardSlug, {
-          ...prev,
-          ...next,
-          acquiredAtMs: next.acquiredAtMs ?? prev.acquiredAtMs,
-          acquiredPriceCents: next.acquiredPriceCents ?? prev.acquiredPriceCents,
-          acquisitionType:
-            next.acquisitionType !== "unknown" ? next.acquisitionType : prev.acquisitionType,
-          currentFloorCents: next.currentFloorCents ?? prev.currentFloorCents,
-        });
+        bySlug.set(next.cardSlug, mergeOwnershipRecord(prev, next));
       }
     }
     ledger.acquisitions = Array.from(bySlug.values()).sort(
@@ -214,6 +226,8 @@ export async function mergeWrappedPortfolioSync(
   username: string,
   patch: {
     acquisitions?: CardOwnershipRecord[];
+    /** Cards the manager owns now: their costs are kept first when the list is full. */
+    ownedCardSlugs?: ReadonlySet<string>;
     sales?: WrappedSaleRecord[];
     deals?: AccountDealRecord[];
     tradesTruncated?: boolean;
@@ -238,19 +252,15 @@ export async function mergeWrappedPortfolioSync(
         if (!prev) {
           bySlug.set(next.cardSlug, next);
         } else {
-          bySlug.set(next.cardSlug, {
-            ...prev,
-            ...next,
-            acquiredAtMs: next.acquiredAtMs ?? prev.acquiredAtMs,
-            acquiredPriceCents: next.acquiredPriceCents ?? prev.acquiredPriceCents,
-            acquisitionType:
-              next.acquisitionType !== "unknown" ? next.acquisitionType : prev.acquisitionType,
-            currentFloorCents: next.currentFloorCents ?? prev.currentFloorCents,
-          });
+          bySlug.set(next.cardSlug, mergeOwnershipRecord(prev, next));
         }
       }
+      const owned = patch.ownedCardSlugs;
+      const isFull = bySlug.size > MAX_ACQUISITIONS;
+      const ownedFirst = (r: CardOwnershipRecord) => (isFull && owned?.has(r.cardSlug) ? 1 : 0);
       ledger.acquisitions = Array.from(bySlug.values()).sort(
-        (a, b) => (b.acquiredAtMs ?? 0) - (a.acquiredAtMs ?? 0),
+        (a, b) =>
+          ownedFirst(b) - ownedFirst(a) || (b.acquiredAtMs ?? 0) - (a.acquiredAtMs ?? 0),
       );
     }
 

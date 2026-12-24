@@ -10,7 +10,7 @@ import {
 import { scoreBargainListing } from "../calculators/bargainHunterMath";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { readL5 } from "../calculators/lineupOptimizerMath";
-import { DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
+import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
 import { classifyListingQuestLabels } from "../calculators/questOptimizerMath";
 import { summarizeRewardTiers, type RawRankReward } from "../calculators/rewardTiersMath";
 import { buildTierStarMap, resolveStarRating } from "../calculators/starRatings";
@@ -26,6 +26,7 @@ import {
 } from "../shared/constants";
 import type {
   AccountCashFlowSummary,
+  SeasonEligibility,
   AccountDealKind,
   AccountDealRecord,
   BargainListing,
@@ -72,7 +73,7 @@ function combineWithTimeout(signal: AbortSignal | undefined, timeoutMs = 20_000)
 
 let liveEurToUsdRate = DEFAULT_EUR_TO_USD;
 
-/** Returns the latest live EUR->USD ratio observed from Sorare GraphQL monetary amounts. */
+/** Returns the latest EUR->USD ratio seen in today's market listings. */
 export function getLiveEurToUsdRate(): number {
   return liveEurToUsdRate;
 }
@@ -140,22 +141,20 @@ export function extractSeasonFromFilters(
   return null;
 }
 
+/** Only for prices of cards listed now: old deals carry the rate of their own day. */
+function rememberLiveRate(amounts: MonetaryAmountsRaw | null | undefined): void {
+  const eur = amounts?.eurCents ?? 0;
+  const usd = amounts?.usdCents ?? 0;
+  if (eur < 100 || usd < 100) return;
+  const ratio = usd / eur;
+  if (ratio >= 0.8 && ratio <= 1.5) liveEurToUsdRate = Math.round(ratio * 10000) / 10000;
+}
+
 export function convertAmountsToCurrencyCents(
   amounts: MonetaryAmountsRaw | null | undefined,
   targetCurrency: Currency,
 ): number | null {
   if (!amounts) return null;
-  if (
-    typeof amounts.eurCents === "number" &&
-    amounts.eurCents >= 100 &&
-    typeof amounts.usdCents === "number" &&
-    amounts.usdCents >= 100
-  ) {
-    const ratio = amounts.usdCents / amounts.eurCents;
-    if (ratio >= 0.8 && ratio <= 1.5) {
-      liveEurToUsdRate = Math.round(ratio * 10000) / 10000;
-    }
-  }
   if (targetCurrency === "USD") {
     if (typeof amounts.usdCents === "number" && amounts.usdCents > 0) {
       return amounts.usdCents;
@@ -646,6 +645,8 @@ export class SorareClient {
     currency: Currency,
     signal?: AbortSignal,
     onStep?: (done: number, total: number) => void,
+    /** Filled with teams whose listings did not fit on one page: a missing player proves nothing. */
+    fullPageTeams?: Set<string>,
   ): Promise<Record<string, CardMarketPrice>> {
     const uniqueGroups = new Map<
       string,
@@ -758,6 +759,9 @@ export class SorareClient {
         signal,
       );
 
+      if ((data.searchGroupedCards?.groups ?? []).length >= groupedPageSize) {
+        fullPageTeams?.add(`${group.teamName}::${group.seasonYear}`);
+      }
       for (const grp of data.searchGroupedCards?.groups ?? []) {
         const hit = grp.hits?.[0];
         if (!hit?.card?.assetId) continue;
@@ -849,6 +853,7 @@ export class SorareClient {
           (!sso.dealStatus ||
             sso.dealStatus === "opened" ||
             sso.dealStatus === "UNKNOWN");
+        rememberLiveRate(ssoOpen ? sso.receiverSide?.amounts : card.livePrimaryOffer?.price);
         const instantBuyCents =
           convertAmountsToCurrencyCents(
             ssoOpen ? sso.receiverSide?.amounts : null,
@@ -2485,15 +2490,17 @@ export class SorareClient {
   }
 
   /**
-   * Prices up to 30 owned Pro cards via grouped market floor lookup so the Gallery tab
-   * can sort and identify liquid cards to sell for Cash / ETH.
+   * Looks up the cheapest listing for every owned Pro card of one rarity, grouped by team and
+   * season. `checkedKeys` holds the cards Sorare gave a full answer for: a checked card without a
+   * price has no listing now.
    */
   async priceGalleryCards(
     cards: GalleryCard[],
     rarity: Rarity,
     currency: Currency,
     signal?: AbortSignal,
-  ): Promise<Record<string, CardMarketPrice>> {
+    onStep?: (done: number, total: number) => void,
+  ): Promise<{ prices: Record<string, CardMarketPrice>; checkedKeys: Set<string> }> {
     const seen = new Set<string>();
     const syntheticSlots: MissingSlot[] = [];
 
@@ -2518,15 +2525,30 @@ export class SorareClient {
         displayedRequirements: null,
         transferMarketFilters: "",
       });
-      if (syntheticSlots.length >= 30) break;
     }
 
-    if (syntheticSlots.length === 0) return {};
-    return this.fetchMarketPricesForMissingSlots(
+    if (syntheticSlots.length === 0) return { prices: {}, checkedKeys: new Set() };
+    const fullPageTeams = new Set<string>();
+    const prices = await this.fetchMarketPricesForMissingSlots(
       syntheticSlots,
       currency,
       signal,
+      onStep,
+      fullPageTeams,
     );
+    const checkedKeys = new Set(
+      syntheticSlots
+        .map((slot) => ({
+          key: buildMarketPriceKey(slot.playerSlug, slot.rarity, slot.seasonYear),
+          isPageFull: fullPageTeams.has(`${slot.teamName}::${slot.seasonYear}`),
+        }))
+        // A listing that was found but closed since: a dearer one may exist, so nothing is known.
+        .filter(({ key, isPageFull }) =>
+          prices[key] ? prices[key].instantBuyCents !== null : !isPageFull,
+        )
+        .map(({ key }) => key),
+    );
+    return { prices, checkedKeys };
   }
 
   /**
@@ -3158,8 +3180,8 @@ export class SorareClient {
   }
 
   /**
-   * Fetches ownership / acquisition history for owned cards (strictly batched under
-   * Sorare's 500 complexity / 7 depth caps) to power Portfolio P&L & historical timelines.
+   * Fetches how and when the manager got each card (strictly batched under Sorare's 500
+   * complexity / 7 depth caps). Cards of a failed batch are left out, so the next sync asks again.
    */
   async fetchCardAcquisitionHistory(
     cards: GalleryCard[],
@@ -3199,14 +3221,16 @@ export class SorareClient {
     const mapTransferType = (raw?: string | null): CardAcquisitionType => {
       const upper = (raw ?? "").toUpperCase();
       if (upper.includes("AUCTION")) return "auction";
-      if (upper.includes("SINGLE_SALE") || upper.includes("PRIMARY") || upper.includes("INSTANT")) {
+      // SINGLE_BUY_OFFER = the manager's own offer was accepted.
+      if (upper.includes("SINGLE_BUY") || upper.includes("SINGLE_SALE") || upper.includes("PRIMARY") || upper.includes("INSTANT")) {
         return "instant_buy";
       }
       if (upper.includes("DIRECT") || upper.includes("TRADE") || upper.includes("SWAP")) {
         return "trade";
       }
       if (upper.includes("REWARD")) return "reward";
-      if (upper.includes("CRAFT") || upper.includes("PACK") || upper.includes("MINT")) {
+      // SHARDS = made with essence.
+      if (upper.includes("SHARDS") || upper.includes("CRAFT") || upper.includes("PACK") || upper.includes("MINT")) {
         return "craft";
       }
       return "unknown";
@@ -3251,7 +3275,14 @@ export class SorareClient {
 
         for (const node of data.anyCards ?? []) {
           const hist = node.ownershipHistory ?? [];
-          if (hist.length === 0) continue;
+          if (hist.length === 0) {
+            bySlug.set(node.slug, {
+              acquiredAtMs: null,
+              acquiredPriceCents: null,
+              acquisitionType: "unknown",
+            });
+            continue;
+          }
           // Pick the entry with the most recent `from` timestamp (order-independent);
           // fall back to the last entry if timestamps are absent.
           let latest = hist[hist.length - 1];
@@ -3272,12 +3303,14 @@ export class SorareClient {
         }
       } catch (err) {
         if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
-        // Skip chunk gracefully if Sorare rejects or omits ownershipHistory
+        // Skip this batch: its cards are not in the result, so the next sync asks again.
       }
     }
 
-    return proCards.map((card) => {
+    const historyCheckedAtMs = Date.now();
+    return proCards.flatMap((card) => {
       const found = bySlug.get(card.slug);
+      if (!found) return [];
       return {
         cardSlug: card.slug,
         playerSlug: card.playerSlug,
@@ -3285,10 +3318,22 @@ export class SorareClient {
         teamSlug: card.teamSlug,
         rarity: card.rarity,
         seasonYear: card.seasonYear,
-        acquiredAtMs: found?.acquiredAtMs ?? null,
-        acquiredPriceCents: found?.acquiredPriceCents ?? null,
-        acquisitionType: found?.acquisitionType ?? "unknown",
-        currentFloorCents: card.lowestAskCents ?? null,
+        ...found,
+        historyCheckedAtMs,
+        currentFloorCents: convertCardPriceCents(
+          card.lowestAskCents,
+          card.lowestAskCurrency,
+          currency,
+          liveEurToUsdRate,
+        ),
+        // Without a price the saved one stays, together with its own check times.
+        ...(typeof card.lowestAskCents === "number"
+          ? {
+              floorCheckedAtMs: card.floorCheckedAtMs,
+              floorSeenAtMs: card.floorSeenAtMs,
+              floorIsOwnListing: card.floorIsOwnListing,
+            }
+          : {}),
         currency,
       };
     });
@@ -3817,6 +3862,7 @@ export class SorareClient {
     let feesCents = 0;
     let feeCount = 0;
     let sawAnyResponse = false;
+    let truncated = false;
     let after: string | null = null;
 
     for (let page = 0; page < maxPages; page += 1) {
@@ -3889,6 +3935,7 @@ export class SorareClient {
       if (!pageInfo?.hasNextPage || !pageInfo.endCursor || nodes.length === 0) {
         break;
       }
+      truncated = page === maxPages - 1;
       after = pageInfo.endCursor;
     }
 
@@ -3904,18 +3951,21 @@ export class SorareClient {
       feeCount,
       currency,
       source,
+      truncated,
       syncedAtMs: Date.now(),
     };
   }
 
   /**
-   * Fetches recent Sorare public sale price history (tokens.tokenPrices) for a player + rarity.
-   * Depth 4, complexity ~40, safe for unauthenticated and API-key modes.
+   * Fetches the last 20 public sales (Sorare's maximum) of a player's cards of one rarity, either
+   * this season's cards or older ones: they sell at very different prices. A failed request throws,
+   * so it is never shown or cached as "no sales". Depth 4, complexity ~40.
    */
   async fetchPlayerPriceHistory(
     playerSlug: string,
     rarity: Rarity,
     currency: Currency,
+    seasonEligibility: SeasonEligibility,
     signal?: AbortSignal,
   ): Promise<PlayerPricePoint[]> {
     const cleanSlug = playerSlug.trim();
@@ -3926,6 +3976,8 @@ export class SorareClient {
           tokenPrices(
             playerSlug: $playerSlug
             rarity: $rarity
+            first: 20
+            seasonEligibility: ${seasonEligibility}
           ) {
             date
             amounts {
@@ -3941,35 +3993,30 @@ export class SorareClient {
       }
     `;
 
-    try {
-      const data = await this.postGraphQL<{
-        tokens?: {
-          tokenPrices?: Array<{
-            date?: string | null;
-            amounts?: MonetaryAmountsRaw | null;
-            deal?: { __typename?: string | null } | null;
-          }> | null;
-        } | null;
-      }>(query, { playerSlug: cleanSlug, rarity }, `token_prices_${cleanSlug}_${rarity}`, signal);
+    const data = await this.postGraphQL<{
+      tokens?: {
+        tokenPrices?: Array<{
+          date?: string | null;
+          amounts?: MonetaryAmountsRaw | null;
+          deal?: { __typename?: string | null } | null;
+        }> | null;
+      } | null;
+    }>(query, { playerSlug: cleanSlug, rarity }, `token_prices_v2_${cleanSlug}_${rarity}_${seasonEligibility}`, signal);
 
-      const out: PlayerPricePoint[] = [];
-      for (const node of data.tokens?.tokenPrices ?? []) {
-        if (!node.date) continue;
-        const ts = Date.parse(node.date);
-        const cents = convertAmountsToCurrencyCents(node.amounts, currency);
-        if (!Number.isFinite(ts) || cents === null || cents <= 0) continue;
-        out.push({
-          date: node.date,
-          timestampMs: ts,
-          priceCents: cents,
-          currency,
-          source: node.deal?.__typename ?? undefined,
-        });
-      }
-      return out.sort((a, b) => a.timestampMs - b.timestampMs).slice(-60);
-    } catch (err) {
-      if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
-      return [];
+    const out: PlayerPricePoint[] = [];
+    for (const node of data.tokens?.tokenPrices ?? []) {
+      if (!node.date) continue;
+      const ts = Date.parse(node.date);
+      const cents = convertAmountsToCurrencyCents(node.amounts, currency);
+      if (!Number.isFinite(ts) || cents === null || cents <= 0) continue;
+      out.push({
+        date: node.date,
+        timestampMs: ts,
+        priceCents: cents,
+        currency,
+        source: node.deal?.__typename ?? undefined,
+      });
     }
+    return out.sort((a, b) => a.timestampMs - b.timestampMs);
   }
 }
