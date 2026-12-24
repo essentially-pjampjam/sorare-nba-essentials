@@ -2,7 +2,12 @@ import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
 import { isValidCardTagSlug, sanitizeCardTagsMap, setCardTagInMap } from "../calculators/cardTagsMath";
 import { annotateSeasonActivity, evaluateStarTierShift, isInactiveThisSeason } from "../calculators/lineupOptimizerMath";
-import { convertCardPriceCents, convertCurrencyCents } from "../calculators/portfolioMath";
+import {
+  convertCardPriceCents,
+  convertCurrencyCents,
+  getLiveFloorCents,
+  needsOwnershipCheck,
+} from "../calculators/portfolioMath";
 import { selectOpenGameWeek } from "../calculators/countdownMath";
 import { selectDailySlate } from "../calculators/dailySlateMath";
 import { loadGameData, raritiesToTrack, refreshGameData } from "./gameRulesStore";
@@ -45,6 +50,7 @@ import {
 } from "../calculators/liveCraftMath";
 import type {
   AccountCashFlowSummary,
+  CardOwnershipRecord,
   AccountDealRecord,
   BackgroundRequest,
   BackgroundResponse,
@@ -98,6 +104,7 @@ import { getSetPlayCalls, saveSetCardPool } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
+  MAX_ACQUISITIONS,
   mergeWrappedPortfolioSync,
   recordEssenceBalancesToLedger,
   recordGalleryXpToLedger,
@@ -125,11 +132,10 @@ import {
   UPDATE_CHECK_ALARM_NAME,
 } from "./updateChecker";
 import {
-  ensurePortfolioSnapshotAlarm,
   getPortfolioSnapshots,
-  PORTFOLIO_SNAPSHOT_ALARM_NAME,
+  PORTFOLIO_BASELINES_KEY,
+  PORTFOLIO_SNAPSHOTS_KEY,
   recordGalleryPortfolioSnapshots,
-  recordPortfolioSnapshot,
 } from "./portfolioStore";
 import {
   clearCloudSession,
@@ -163,7 +169,8 @@ const WATCHLIST_ALARM_NAME = "jamassist-watchlist-sniper";
 const COOLDOWN_KEY = "jamassist_cooldown_until";
 const LOCAL_HISTORY_STORAGE_KEYS = [
   "wrapped_activity_ledger_v1",
-  "jamassist_portfolio_snapshots_v1",
+  PORTFOLIO_SNAPSHOTS_KEY,
+  PORTFOLIO_BASELINES_KEY,
   "jamassist_quest_first_owner_history_v1",
   "jamassist_collect_quest_progress_v1",
   "pro_progress_history_v1",
@@ -558,7 +565,8 @@ function ensureWatchlistAlarm(): void {
 chrome.runtime.onInstalled.addListener(() => {
   ensureWatchlistAlarm();
   ensureUpdateCheckAlarm();
-  ensurePortfolioSnapshotAlarm();
+  // Value dots are saved by real price checks only, so the old hourly alarm goes.
+  void chrome.alarms?.clear("jamassist-portfolio-snapshot");
   void pruneExpiredCache().catch(() => {});
   void chrome.sidePanel
     .setPanelBehavior({ openPanelOnActionClick: true })
@@ -569,14 +577,12 @@ if (chrome.runtime?.onStartup) {
   chrome.runtime.onStartup.addListener(() => {
     ensureWatchlistAlarm();
     ensureUpdateCheckAlarm();
-    ensurePortfolioSnapshotAlarm();
     void pruneExpiredCache().catch(() => {});
   });
 }
 
 ensureWatchlistAlarm();
 ensureUpdateCheckAlarm();
-ensurePortfolioSnapshotAlarm();
 void pruneExpiredCache().catch(() => {});
 
 const GALLERY_CACHE_PREFIX = "gallery_v8";
@@ -604,15 +610,6 @@ async function refreshGameDataForUser(force = false): Promise<void> {
 
 void loadGameData().catch(() => {});
 
-async function recordDailyPortfolioSnapshotFromCache(): Promise<void> {
-  const settings = await loadSettings();
-  const cleanUser = settings.username?.trim().toLowerCase();
-  if (!cleanUser) return;
-  const cached = await getCached<GalleryResult>(`${GALLERY_CACHE_PREFIX}:${cleanUser}`);
-  if (!cached || !cached.value.cards.length) return;
-  await recordGalleryPortfolioSnapshots(cached.value.cards, settings.currency ?? "EUR");
-}
-
 async function runAlertTrackerFromStorage(): Promise<ReturnType<typeof runAlertTracker>> {
   const settings = await loadSettings();
   // The tracker makes no network calls: it reuses the last gallery load (cards, lineups,
@@ -639,9 +636,6 @@ if (chrome.alarms?.onAlarm) {
       return loadSettings()
         .then((s) => checkForExtensionUpdate(s.dismissedUpdateVersion, true))
         .then(() => undefined);
-    }
-    if (alarm.name === PORTFOLIO_SNAPSHOT_ALARM_NAME) {
-      return recordDailyPortfolioSnapshotFromCache().catch(() => undefined);
     }
     return undefined;
   });
@@ -2177,6 +2171,7 @@ async function fetchGalleryForLineups(
               ? staleFloorSnapshot?.value.floorsCurrency
               : undefined),
           lowestAskCardSlug: prev.lowestAskCardSlug ?? card.lowestAskCardSlug ?? null,
+          ...pickFloorCheck(prev),
           auctionBidCents: prev.auctionBidCents ?? card.auctionBidCents ?? null,
           auctionBidCurrency:
             prev.auctionBidCurrency ??
@@ -2191,6 +2186,7 @@ async function fetchGalleryForLineups(
           ...card,
           lowestAskCents: acq.currentFloorCents,
           lowestAskCurrency: acq.currency,
+          ...pickFloorCheck(acq),
         };
       }
       return card;
@@ -2275,9 +2271,21 @@ async function fetchGalleryForLineups(
   return task;
 }
 
+/** The part of a saved price that says when it was checked and whether it still counts. */
+function pickFloorCheck(
+  source: GalleryCard | CardOwnershipRecord,
+): Pick<GalleryCard, "floorCheckedAtMs" | "floorSeenAtMs" | "floorIsOwnListing"> {
+  return {
+    floorCheckedAtMs: source.floorCheckedAtMs,
+    floorSeenAtMs: source.floorSeenAtMs,
+    floorIsOwnListing: source.floorIsOwnListing,
+  };
+}
+
 /**
  * Prices the specified Pro rarities on `gallery`, caches the updated gallery (preserving existing
- * floor values across all other rarities), and records intraday + daily portfolio snapshots.
+ * floor values across all other rarities), and saves a portfolio value dot. A checked card without
+ * a listing keeps its old price as "last seen", which no total counts.
  */
 async function priceGalleryRaritiesAndRecordSnapshots(
   gallery: GalleryResult,
@@ -2287,27 +2295,42 @@ async function priceGalleryRaritiesAndRecordSnapshots(
   signal?: AbortSignal,
 ): Promise<{ updatedGallery: GalleryResult }> {
   let workingCards = gallery.cards;
-  for (const targetRarity of rarities) {
+  const ownSlugs = new Set(gallery.cards.map((c) => c.slug));
+  const rarityLabels = rarities.map((r) => r.replace("_", " "));
+  for (const [index, targetRarity] of rarities.entries()) {
     if (signal?.aborted) break;
-    const priceMap = await sorareClient.priceGalleryCards(
+    const { prices: priceMap, checkedKeys } = await sorareClient.priceGalleryCards(
       workingCards,
       targetRarity,
       currency,
       signal,
+      (done, total) =>
+        broadcastProgress({
+          phase: "market",
+          completed: done,
+          total,
+          message: `Checking ${rarityLabels[index]} prices: team ${Math.min(done, total - 1)} of ${total - 1}...`,
+        }),
     );
+    if (signal?.aborted) break;
+    const checkedAtMs = Date.now();
     workingCards = workingCards.map((card) => {
       if (card.rarity !== targetRarity) return card;
       const exactKey = buildMarketPriceKey(card.playerSlug, targetRarity, card.seasonYear);
       const anyKey = buildMarketPriceKey(card.playerSlug, targetRarity, null);
+      if (!checkedKeys.has(exactKey)) return card;
       const mp = priceMap[exactKey] ?? priceMap[anyKey];
-      if (!mp) return card;
-      const hasAsk = mp.instantBuyCents !== null && mp.instantBuyCents !== undefined;
-      const hasBid = mp.auctionBidCents !== null && mp.auctionBidCents !== undefined;
+      const hasAsk = typeof mp?.instantBuyCents === "number";
+      const hasBid = typeof mp?.auctionBidCents === "number";
+      const askSlug = hasAsk ? (mp.instantBuyCardSlug ?? null) : null;
       return {
         ...card,
         lowestAskCents: hasAsk ? mp.instantBuyCents : card.lowestAskCents ?? null,
         lowestAskCurrency: hasAsk ? currency : card.lowestAskCurrency,
-        lowestAskCardSlug: mp.instantBuyCardSlug ?? card.lowestAskCardSlug ?? null,
+        lowestAskCardSlug: askSlug,
+        floorCheckedAtMs: checkedAtMs,
+        floorSeenAtMs: hasAsk ? checkedAtMs : (card.floorSeenAtMs ?? 0),
+        floorIsOwnListing: askSlug !== null && ownSlugs.has(askSlug),
         auctionBidCents: hasBid ? mp.auctionBidCents : card.auctionBidCents ?? null,
         auctionBidCurrency: hasBid ? currency : card.auctionBidCurrency,
       };
@@ -2325,7 +2348,13 @@ async function priceGalleryRaritiesAndRecordSnapshots(
   };
   if (!signal?.aborted) {
     await setCached(`${GALLERY_CACHE_PREFIX}:${cleanUser}`, updatedGallery);
-    await recordGalleryPortfolioSnapshots(workingCards, currency);
+    await recordGalleryPortfolioSnapshots({
+      cards: workingCards,
+      username: cleanUser,
+      ownerUsername: (await loadSettings()).username,
+      currency,
+      eurToUsd: fxRate,
+    });
   }
   return { updatedGallery };
 }
@@ -2350,7 +2379,7 @@ function buildPortfolioPnlResultFromLedger(args: {
   const floorBySlug = new Map<string, number>();
   for (const c of targetCards) {
     const convertedFloor = convertCardPriceCents(
-      c.lowestAskCents,
+      getLiveFloorCents(c),
       c.lowestAskCurrency ?? gallery?.floorsCurrency,
       currency,
       fxRate,
@@ -2387,7 +2416,8 @@ function buildPortfolioPnlResultFromLedger(args: {
     return {
       ...r,
       acquiredPriceCents,
-      currentFloorCents: liveFloor !== undefined ? liveFloor : fallbackFloor,
+      // A loaded gallery knows best: no counted price there means no price today.
+      currentFloorCents: liveFloor ?? (targetCards.length > 0 ? null : fallbackFloor),
       currency,
     };
   });
@@ -3528,17 +3558,10 @@ async function handleMessage(
         return { ok: true, data: true };
       }
       case "GET_PORTFOLIO_SNAPSHOTS": {
-        const snapshots = await getPortfolioSnapshots();
-        return { ok: true, data: snapshots };
-      }
-      case "RECORD_PORTFOLIO_SNAPSHOT": {
-        const snapshots = await recordPortfolioSnapshot({
-          totalFloorCents: msg.totalFloorCents,
-          cardCount: msg.cardCount,
-          pricedCardCount: msg.pricedCardCount,
-          rarity: msg.rarity,
-          currency: msg.currency,
-        });
+        const snapshots = await getPortfolioSnapshots(
+          msg.username,
+          (await loadSettings()).username,
+        );
         return { ok: true, data: snapshots };
       }
       case "FETCH_PORTFOLIO_PNL": {
@@ -3562,7 +3585,7 @@ async function handleMessage(
           return { ok: true, data: result };
         }
 
-        const cacheKey = `portfolio_pnl_v2:${cleanUser}:${msg.rarity}:${msg.currency}`;
+        const cacheKey = `portfolio_pnl_v3:${cleanUser}:${msg.rarity}:${msg.currency}`;
         if (!msg.forceRefresh) {
           const cached = await getCached<PortfolioPnlResult>(cacheKey);
           if (cached) return { ok: true, data: cached.value };
@@ -3575,6 +3598,7 @@ async function handleMessage(
         }
         await loadSettings();
         await assertNoCooldown();
+        const { signal } = startDomainScan("portfolio");
 
         let updatedGallery: GalleryResult | null = null;
         if (msg.priceAllFloors !== false) {
@@ -3592,14 +3616,19 @@ async function handleMessage(
               cleanUser,
               raritiesToPrice,
               msg.currency,
+              signal,
             );
             gallery = priced.updatedGallery;
             updatedGallery = priced.updatedGallery;
-          } else {
-            // Even if floors were already present in memory, snap a fresh Live Value dot on sync.
-            await recordGalleryPortfolioSnapshots(gallery.cards, msg.currency);
           }
         }
+        if (signal.aborted) throw new ScanCancelledError();
+        broadcastProgress({
+          phase: "market",
+          completed: 0,
+          total: 1,
+          message: "Prices are saved. Reading your buys and sales...",
+        });
 
         const targetCards =
           msg.rarity === "all"
@@ -3609,29 +3638,42 @@ async function handleMessage(
         const existingBySlug = new Map(
           existingLedger.acquisitions.map((a) => [a.cardSlug, a] as const),
         );
-        const missingCards = targetCards.filter((c) => !existingBySlug.has(c.slug));
-        const maxFetch = Math.max(missingCards.length, 250);
-        const [newlyFetched, fetchedCreatedAtMs, tradeHistory, cashFlow] = await Promise.all([
-          missingCards.length > 0
-            ? sorareClient.fetchCardAcquisitionHistory(missingCards, msg.currency, undefined, maxFetch)
-            : Promise.resolve([]),
+        const [fetchedCreatedAtMs, tradeHistory, cashFlow] = await Promise.all([
           existingLedger.accountCreatedAtMs
             ? Promise.resolve(existingLedger.accountCreatedAtMs)
             : sorareClient.fetchUserCreatedAtMs(cleanUser),
           sorareClient
-            .fetchUserNbaTradeHistory(cleanUser, msg.currency)
+            .fetchUserNbaTradeHistory(cleanUser, msg.currency, signal)
             .catch(() => ({
               deals: [] as AccountDealRecord[],
               sales: [],
-              tradesTruncated: false,
+              tradesTruncated: existingLedger.tradesTruncated,
             })),
-          sorareClient.fetchCurrentUserCashFlow(msg.currency).catch(() => null),
+          sorareClient.fetchCurrentUserCashFlow(msg.currency, signal).catch(() => null),
         ]);
+        const lastBuyBySlug = new Map<string, number>();
+        for (const d of tradeHistory.deals) {
+          if (d.kind === "sale") continue;
+          lastBuyBySlug.set(d.cardSlug, Math.max(lastBuyBySlug.get(d.cardSlug) ?? 0, d.occurredAtMs));
+        }
+        const missingCards = targetCards.filter((c) =>
+          needsOwnershipCheck(existingBySlug.get(c.slug), lastBuyBySlug.get(c.slug)),
+        );
+        const newlyFetched =
+          missingCards.length > 0
+            ? await sorareClient.fetchCardAcquisitionHistory(
+                missingCards,
+                msg.currency,
+                signal,
+                missingCards.length,
+              )
+            : [];
 
         const fxRate = getLiveEurToUsdRate();
         // Also refresh stored floors on existing acquisitions so they persist past 10m cache expiry.
-        const floorUpdatedAcq = existingLedger.acquisitions.map((a) => {
-          const matchingCard = gallery!.cards.find((c) => c.slug === a.cardSlug);
+        const cardBySlug = new Map(gallery.cards.map((c) => [c.slug, c] as const));
+        const withLatestFloor = (a: CardOwnershipRecord): CardOwnershipRecord => {
+          const matchingCard = cardBySlug.get(a.cardSlug);
           const convertedFloor = matchingCard
             ? convertCardPriceCents(
                 matchingCard.lowestAskCents,
@@ -3640,9 +3682,10 @@ async function handleMessage(
                 fxRate,
               )
             : null;
-          return convertedFloor !== null && convertedFloor > 0
+          return matchingCard && convertedFloor !== null && convertedFloor > 0
             ? {
                 ...a,
+                ...pickFloorCheck(matchingCard),
                 acquiredPriceCents: convertCardPriceCents(
                   a.acquiredPriceCents,
                   a.currency,
@@ -3653,10 +3696,11 @@ async function handleMessage(
                 currency: msg.currency,
               }
             : a;
-        });
+        };
 
         const nextLedger = await mergeWrappedPortfolioSync(cleanUser, {
-          acquisitions: [...floorUpdatedAcq, ...newlyFetched],
+          acquisitions: [...existingLedger.acquisitions, ...newlyFetched].map(withLatestFloor),
+          ownedCardSlugs: new Set(cardBySlug.keys()),
           sales: tradeHistory.sales,
           deals: tradeHistory.deals,
           tradesTruncated: tradeHistory.tradesTruncated,
@@ -3680,12 +3724,13 @@ async function handleMessage(
           updatedGallery,
         });
         await setCached(cacheKey, result);
+        broadcastProgress({ phase: "done", completed: 1, total: 1, message: "Portfolio is up to date" });
         return { ok: true, data: result };
       }
       case "FETCH_PLAYER_PRICE_HISTORY": {
         const cleanSlug = msg.playerSlug.trim().toLowerCase();
         if (!cleanSlug) return { ok: true, data: [] };
-        const cacheKey = `player_price_hist_v1:${cleanSlug}:${msg.rarity}:${msg.currency}`;
+        const cacheKey = `player_price_hist_v2:${cleanSlug}:${msg.rarity}:${msg.seasonEligibility}:${msg.currency}`;
         if (!msg.forceRefresh) {
           const cached = await getCached(cacheKey);
           if (cached) return { ok: true, data: cached.value };
@@ -3696,6 +3741,7 @@ async function handleMessage(
           cleanSlug,
           msg.rarity,
           msg.currency,
+          msg.seasonEligibility,
         );
         await setCached(cacheKey, points);
         return { ok: true, data: points };
@@ -4577,7 +4623,7 @@ async function handleMessage(
         );
         const sinceLastSyncMs = ledger.lastSyncedAtMs ? Date.now() - ledger.lastSyncedAtMs : Infinity;
         const hasUnscannedBelowCap =
-          ledger.acquisitions.length < 400 &&
+          ledger.acquisitions.length < MAX_ACQUISITIONS &&
           sinceLastSyncMs > batchCooldownMs &&
           Boolean(
             gallery &&

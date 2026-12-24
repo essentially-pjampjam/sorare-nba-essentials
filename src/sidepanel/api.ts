@@ -33,6 +33,7 @@ import type {
   PortfolioPnlResult,
   PortfolioRarityScope,
   PortfolioSnapshot,
+  SeasonEligibility,
   ScanProgress,
   ScanResult,
   StorageUsageInfo,
@@ -536,21 +537,8 @@ export function dismissUpdate(version: string): Promise<boolean> {
   return sendBackground<boolean>({ type: "DISMISS_UPDATE", version });
 }
 
-export function getPortfolioSnapshots(): Promise<PortfolioSnapshot[]> {
-  return sendBackground<PortfolioSnapshot[]>({ type: "GET_PORTFOLIO_SNAPSHOTS" });
-}
-
-export function recordPortfolioSnapshotNow(params: {
-  totalFloorCents: number;
-  cardCount: number;
-  pricedCardCount: number;
-  rarity: PortfolioRarityScope;
-  currency: Currency;
-}): Promise<PortfolioSnapshot[]> {
-  return sendBackground<PortfolioSnapshot[]>({
-    type: "RECORD_PORTFOLIO_SNAPSHOT",
-    ...params,
-  });
+export function getPortfolioSnapshots(username: string): Promise<PortfolioSnapshot[]> {
+  return sendBackground<PortfolioSnapshot[]>({ type: "GET_PORTFOLIO_SNAPSHOTS", username });
 }
 
 export function fetchPortfolioPnl(
@@ -578,14 +566,14 @@ export function fetchPlayerPriceHistory(
   playerSlug: string,
   rarity: Rarity,
   currency: Currency,
-  forceRefresh = false,
+  seasonEligibility: SeasonEligibility,
 ): Promise<PlayerPricePoint[]> {
   return sendBackground<PlayerPricePoint[]>({
     type: "FETCH_PLAYER_PRICE_HISTORY",
     playerSlug,
     rarity,
     currency,
-    forceRefresh,
+    seasonEligibility,
   });
 }
 

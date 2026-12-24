@@ -1,147 +1,91 @@
 import {
-  convertCardPriceCents,
-  toUtcDateKey,
-  toUtcHourKey,
+  buildPortfolioDots,
   upsertPortfolioSnapshot,
+  type PriceBaselines,
 } from "../calculators/portfolioMath";
-import type {
-  Currency,
-  GalleryCard,
-  PortfolioRarityScope,
-  PortfolioSnapshot,
-  Rarity,
-} from "../shared/types";
+import type { Currency, GalleryCard, PortfolioSnapshot } from "../shared/types";
 
-const SNAPSHOTS_STORAGE_KEY = "jamassist_portfolio_snapshots_v1";
-export const PORTFOLIO_SNAPSHOT_ALARM_NAME = "jamassist-portfolio-snapshot";
+export const PORTFOLIO_SNAPSHOTS_KEY = "jamassist_portfolio_snapshots_v1";
+/** Last known price per card and manager, to tell price moves from added or sold cards. */
+export const PORTFOLIO_BASELINES_KEY = "jamassist_portfolio_last_prices_v1";
+const MAX_BASELINE_USERS = 4;
 
-const PRO_RARITIES: readonly Rarity[] = ["limited", "rare", "super_rare", "unique"];
-
-export function ensurePortfolioSnapshotAlarm(): void {
-  if (!chrome.alarms) return;
-  try {
-    // Hourly check records intraday 1H dots from the cached gallery with zero extra Sorare API calls.
-    chrome.alarms.create(PORTFOLIO_SNAPSHOT_ALARM_NAME, { periodInMinutes: 60 });
-  } catch {
-    // Ignore if alarms unavailable
-  }
+// One change at a time, so two price checks never overwrite each other's dots.
+let writeQueue: Promise<unknown> = Promise.resolve();
+function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  const next = writeQueue.then(fn, fn);
+  writeQueue = next.catch(() => undefined);
+  return next;
 }
 
-export async function getPortfolioSnapshots(): Promise<PortfolioSnapshot[]> {
-  try {
-    const res = await chrome.storage.local.get(SNAPSHOTS_STORAGE_KEY);
-    const list = res[SNAPSHOTS_STORAGE_KEY];
-    return Array.isArray(list) ? (list as PortfolioSnapshot[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export async function recordPortfolioSnapshot(params: {
-  totalFloorCents: number;
-  cardCount: number;
-  pricedCardCount: number;
-  rarity: PortfolioRarityScope;
-  currency: Currency;
-  nowMs?: number;
-}): Promise<PortfolioSnapshot[]> {
-  const nowMs = params.nowMs ?? Date.now();
-  const existing = await getPortfolioSnapshots();
-  const next: PortfolioSnapshot = {
-    date: toUtcDateKey(nowMs),
-    bucketKey: toUtcHourKey(nowMs),
-    totalFloorCents: Math.max(0, Math.round(params.totalFloorCents)),
-    cardCount: Math.max(0, Math.round(params.cardCount)),
-    pricedCardCount: Math.max(0, Math.round(params.pricedCardCount)),
-    rarity: params.rarity,
-    currency: params.currency,
-    capturedAtMs: nowMs,
-  };
-  const updated = upsertPortfolioSnapshot(existing, next, 900);
-  try {
-    await chrome.storage.local.set({ [SNAPSHOTS_STORAGE_KEY]: updated });
-  } catch {
-    // Ignore quota errors
-  }
-  return updated;
-}
+const userKey = (username: string): string => username.trim().toLowerCase().replace(/^@/, "");
 
 /**
- * Records intraday hourly + daily closing snapshots for every Pro rarity with priced cards
- * AND the combined `"all"` Pro portfolio snapshot atomically in a single storage write.
+ * Reads every dot. Dots saved before 3.1.4 have no manager name: they are given to `ownerUsername`
+ * (the manager in the settings) once.
  */
-export async function recordGalleryPortfolioSnapshots(
-  cards: GalleryCard[],
-  currency: Currency,
-  nowMs?: number,
+async function readSnapshots(ownerUsername: string): Promise<PortfolioSnapshot[]> {
+  const res = await chrome.storage.local.get(PORTFOLIO_SNAPSHOTS_KEY);
+  const raw = res[PORTFOLIO_SNAPSHOTS_KEY];
+  const list = Array.isArray(raw) ? (raw as PortfolioSnapshot[]) : [];
+  const owner = userKey(ownerUsername);
+  if (!owner || list.every((s) => s.username)) return list;
+  const named = list.map((s) => (s.username ? s : { ...s, username: owner }));
+  await chrome.storage.local.set({ [PORTFOLIO_SNAPSHOTS_KEY]: named });
+  return named;
+}
+
+/** Saved value dots of one manager. */
+export function getPortfolioSnapshots(
+  username: string,
+  ownerUsername: string,
 ): Promise<PortfolioSnapshot[]> {
-  const ts = nowMs ?? Date.now();
-  const date = toUtcDateKey(ts);
-  const bucketKey = toUtcHourKey(ts);
-  let updated = await getPortfolioSnapshots();
-
-  let allTotalFloorCents = 0;
-  let allCardCount = 0;
-  let allPricedCount = 0;
-
-  for (const rarity of PRO_RARITIES) {
-    const matching = cards.filter((c) => c.rarity === rarity);
-    if (matching.length === 0) continue;
-    let totalFloorCents = 0;
-    let pricedCardCount = 0;
-    for (const c of matching) {
-      const val =
-        c.lowestAskCurrency && c.lowestAskCurrency !== currency
-          ? convertCardPriceCents(c.lowestAskCents, c.lowestAskCurrency, currency)
-          : c.lowestAskCents ?? null;
-      if (val !== null && val > 0) {
-        totalFloorCents += val;
-        pricedCardCount += 1;
-      }
+  return enqueue(async () => {
+    try {
+      const all = await readSnapshots(ownerUsername);
+      return all.filter((s) => s.username === userKey(username));
+    } catch {
+      return [];
     }
-    allCardCount += matching.length;
-    allPricedCount += pricedCardCount;
-    allTotalFloorCents += totalFloorCents;
+  });
+}
 
-    if (pricedCardCount > 0) {
-      updated = upsertPortfolioSnapshot(
-        updated,
-        {
-          date,
-          bucketKey,
-          totalFloorCents: Math.round(totalFloorCents),
-          cardCount: matching.length,
-          pricedCardCount,
-          rarity,
-          currency,
-          capturedAtMs: ts,
-        },
-        900,
-      );
+/** Saves the value dots of one price check. Called after a real check only, never with old prices. */
+export function recordGalleryPortfolioSnapshots(args: {
+  cards: GalleryCard[];
+  username: string;
+  ownerUsername: string;
+  currency: Currency;
+  eurToUsd: number;
+  nowMs?: number;
+}): Promise<void> {
+  return enqueue(async () => {
+    const username = userKey(args.username);
+    if (!username) return;
+    try {
+      const existing = await readSnapshots(args.ownerUsername);
+      const res = await chrome.storage.local.get(PORTFOLIO_BASELINES_KEY);
+      const byUser = (res[PORTFOLIO_BASELINES_KEY] ?? {}) as Record<string, PriceBaselines>;
+      const { dots, baselines } = buildPortfolioDots({
+        cards: args.cards,
+        username,
+        currency: args.currency,
+        eurToUsd: args.eurToUsd,
+        nowMs: args.nowMs ?? Date.now(),
+        baselines: byUser[username] ?? {},
+      });
+      if (dots.length === 0) return;
+      const { [username]: _old, ...others } = byUser;
+      const keptUsers = Object.entries(others).slice(-(MAX_BASELINE_USERS - 1));
+      await chrome.storage.local.set({
+        [PORTFOLIO_SNAPSHOTS_KEY]: dots.reduce(
+          (list, dot) => upsertPortfolioSnapshot(list, dot),
+          existing,
+        ),
+        [PORTFOLIO_BASELINES_KEY]: Object.fromEntries([...keptUsers, [username, baselines]]),
+      });
+    } catch {
+      // Storage full: the chart keeps its older dots.
     }
-  }
-
-  if (allPricedCount > 0) {
-    updated = upsertPortfolioSnapshot(
-      updated,
-      {
-        date,
-        bucketKey,
-        totalFloorCents: Math.round(allTotalFloorCents),
-        cardCount: allCardCount,
-        pricedCardCount: allPricedCount,
-        rarity: "all",
-        currency,
-        capturedAtMs: ts,
-      },
-      900,
-    );
-  }
-
-  try {
-    await chrome.storage.local.set({ [SNAPSHOTS_STORAGE_KEY]: updated });
-  } catch {
-    // Ignore quota errors
-  }
-  return updated;
+  });
 }

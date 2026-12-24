@@ -274,3 +274,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - The picked card goes back in with the others (Sorare's own text, 2026-12-24: "Your card goes back into the globe - you may not get it back. Revealed clues are cleared (best 5 stays)."). So each card has 1 in 10, or 1 in 5 after a 50/50.
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.
+
+## Prices and card history (public API, no key, checked 2026-12-24)
+- `tokens.tokenPrices(playerSlug, rarity, first, seasonEligibility)`: without `first` it returns 5 sales, the maximum is 20. `seasonEligibility` is `IN_SEASON` or `CLASSIC`; without it both kinds are mixed.
+- `ownershipHistory.transferType`: `SHARDS` = crafted with Essence (amounts null), `SINGLE_BUY_OFFER` = a buy offer was accepted (has a price), `SINGLE_SALE_OFFER` = bought from a listing, `DIRECT_OFFER` = trade (amounts can be null), `INSTANT_BUY` can also have no amounts.

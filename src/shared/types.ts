@@ -665,6 +665,12 @@ export interface GalleryCard {
   lowestAskCents?: number | null;
   lowestAskCurrency?: Currency;
   lowestAskCardSlug?: string | null;
+  /** Last time Sorare answered a price check for this card, with or without a listing. */
+  floorCheckedAtMs?: number;
+  /** Last time a listing was found. Older than `floorCheckedAtMs` = nobody sells the card now. */
+  floorSeenAtMs?: number;
+  /** The cheapest listing is one of the manager's own cards, so it is not a market price. */
+  floorIsOwnListing?: boolean;
   auctionBidCents?: number | null;
   auctionBidCurrency?: Currency;
   powerBreakdown?: {
@@ -1501,15 +1507,7 @@ export type BackgroundRequest =
     }
   | { type: "GET_UPDATE_STATUS"; force?: boolean }
   | { type: "DISMISS_UPDATE"; version: string }
-  | { type: "GET_PORTFOLIO_SNAPSHOTS" }
-  | {
-      type: "RECORD_PORTFOLIO_SNAPSHOT";
-      totalFloorCents: number;
-      cardCount: number;
-      pricedCardCount: number;
-      rarity: PortfolioRarityScope;
-      currency: Currency;
-    }
+  | { type: "GET_PORTFOLIO_SNAPSHOTS"; username: string }
   | {
       type: "FETCH_PORTFOLIO_PNL";
       username: string;
@@ -1524,6 +1522,7 @@ export type BackgroundRequest =
       playerSlug: string;
       rarity: Rarity;
       currency: Currency;
+      seasonEligibility: SeasonEligibility;
       forceRefresh?: boolean;
     }
   | {
@@ -1738,7 +1737,8 @@ export interface UpdateCheckState {
 
 export type PortfolioRarityScope = Rarity | "all";
 export type PortfolioTimeRange = "24h" | "day" | "week" | "month" | "year" | "all";
-export type PortfolioBucketGranularity = "auto" | "hour" | "day" | "week" | "month" | "year";
+/** Sorare sells this season's cards and older cards at very different prices. */
+export type SeasonEligibility = "IN_SEASON" | "CLASSIC";
 
 export interface PortfolioSnapshot {
   /** YYYY-MM-DD (UTC) */
@@ -1751,6 +1751,13 @@ export interface PortfolioSnapshot {
   rarity: PortfolioRarityScope;
   currency: Currency;
   capturedAtMs: number;
+  /** Lowercase manager name. Missing on dots saved before 3.1.4. */
+  username?: string;
+  /**
+   * Price change since the dot before this one, only for cards that had a price both times.
+   * Missing on the first dot and on dots saved before 3.1.4.
+   */
+  priceChangeCents?: number;
 }
 
 export type CardAcquisitionType =
@@ -1773,6 +1780,12 @@ export interface CardOwnershipRecord {
   acquisitionType: CardAcquisitionType;
   currentFloorCents: number | null;
   currency: Currency;
+  /** When Sorare last answered for this card's ownership history. Missing = ask again if unknown. */
+  historyCheckedAtMs?: number;
+  /** Same meaning as on `GalleryCard`. */
+  floorCheckedAtMs?: number;
+  floorSeenAtMs?: number;
+  floorIsOwnListing?: boolean;
 }
 
 export interface PlayerPricePoint {
@@ -1813,6 +1826,8 @@ export interface AccountCashFlowSummary {
   feeCount: number;
   currency: Currency;
   source: "oauth" | "api_key" | "unavailable";
+  /** True when Sorare had more entries than the sync reads. */
+  truncated?: boolean;
   syncedAtMs: number;
 }
 

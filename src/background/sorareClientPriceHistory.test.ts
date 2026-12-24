@@ -41,13 +41,13 @@ describe("SorareClient.fetchPlayerPriceHistory (live schema contract)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("queries tokens.tokenPrices without invalid collection/last args, sorts ascending, and caps at 60", async () => {
+  it("queries tokens.tokenPrices without invalid collection/last args, asks for 20 sales of one season kind, and sorts ascending", async () => {
     let capturedBody: { query: string; variables: Record<string, unknown> } | null = null;
     const baseMs = Date.UTC(2026, 9, 1, 0, 0, 0);
-    // Return 75 sales newest-first (like live Sorare API), plus invalid entries to filter out
-    const rawSales = Array.from({ length: 75 }, (_, i) => ({
-      date: new Date(baseMs + (74 - i) * 3600_000).toISOString(),
-      amounts: { eurCents: 500 + (74 - i) * 10, usdCents: 550 + (74 - i) * 10, referenceCurrency: "WEI" },
+    // Return 20 sales newest-first (like live Sorare API), plus invalid entries to filter out
+    const rawSales = Array.from({ length: 20 }, (_, i) => ({
+      date: new Date(baseMs + (19 - i) * 3600_000).toISOString(),
+      amounts: { eurCents: 500 + (19 - i) * 10, usdCents: 550 + (19 - i) * 10, referenceCurrency: "WEI" },
       deal: { __typename: i % 2 === 0 ? "TokenAuction" : "TokenOffer" },
     }));
     rawSales.push(
@@ -68,23 +68,25 @@ describe("SorareClient.fetchPlayerPriceHistory (live schema contract)", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, minSpacingMs: 0 }));
-    const pts = await client.fetchPlayerPriceHistory("lebron-james-19841230", "limited", "EUR");
+    const pts = await client.fetchPlayerPriceHistory("lebron-james-19841230", "limited", "EUR", "CLASSIC");
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(capturedBody).not.toBeNull();
     expect(capturedBody!.query).toContain("tokenPrices(");
     expect(capturedBody!.query).not.toContain("collection:");
     expect(capturedBody!.query).not.toContain("last:");
+    expect(capturedBody!.query).toContain("first: 20");
+    expect(capturedBody!.query).toContain("seasonEligibility: CLASSIC");
     expect(capturedBody!.variables).toEqual({
       playerSlug: "lebron-james-19841230",
       rarity: "limited",
     });
 
-    // Capped to latest 60 points, sorted oldest -> newest
-    expect(pts).toHaveLength(60);
+    // Sorted oldest -> newest, broken entries left out
+    expect(pts).toHaveLength(20);
     expect(pts[0].timestampMs).toBeLessThan(pts[pts.length - 1].timestampMs);
-    expect(pts[0].priceCents).toBe(500 + 15 * 10);
-    expect(pts[pts.length - 1].priceCents).toBe(500 + 74 * 10);
+    expect(pts[0].priceCents).toBe(500);
+    expect(pts[pts.length - 1].priceCents).toBe(500 + 19 * 10);
     expect(pts[pts.length - 1].currency).toBe("EUR");
   });
 
@@ -93,7 +95,7 @@ describe("SorareClient.fetchPlayerPriceHistory (live schema contract)", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, minSpacingMs: 0 }));
-    const pts = await client.fetchPlayerPriceHistory("   ", "limited", "USD");
+    const pts = await client.fetchPlayerPriceHistory("   ", "limited", "USD", "IN_SEASON");
     expect(pts).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
