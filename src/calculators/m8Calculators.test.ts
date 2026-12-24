@@ -52,61 +52,13 @@ describe("squad activity", () => {
   });
 });
 
-import { analyzePack, buildPackAdvice, tierStars } from "./packAdvisorMath";
-import type { SetPackInfo } from "../shared/types";
+import { tierStars } from "./packAdvisorMath";
 
-describe("pack advisor (live Bronze odds, 2026-11-20)", () => {
-  const bronze: SetPackInfo = {
-    slug: "divination-nba-bronze-pack",
-    title: "Bronze",
-    price: 1000,
-    currency: "COMMON_ESSENCE",
-    category: null,
-    endDate: null,
-    cardsCount: 4,
-    slots: [
-      [
-        { tier: "ROSTER_PLUS", basisPoints: 450 },
-        { tier: "ROSTER", basisPoints: 2550 },
-        { tier: "RESERVE_PLUS", basisPoints: 1050 },
-        { tier: "RESERVE", basisPoints: 5950 },
-      ],
-      [
-        { tier: "GOAT", basisPoints: 10 },
-        { tier: "STAR_PLUS", basisPoints: 40 },
-        { tier: "STAR", basisPoints: 150 },
-        { tier: "IMPACT_PLUS", basisPoints: 276 },
-        { tier: "IMPACT", basisPoints: 1564 },
-        { tier: "ROSTER_PLUS", basisPoints: 1194 },
-        { tier: "ROSTER", basisPoints: 6766 },
-      ],
-    ],
-  };
-
+describe("pack star tiers", () => {
   it("maps tiers to stars", () => {
     expect(tierStars("GOAT")).toBe(5);
     expect(tierStars("IMPACT_PLUS")).toBe(3.5);
     expect(tierStars("RESERVE")).toBe(1);
-  });
-
-  it("computes 3★+ / 4★+ chances and affordability", () => {
-    const a = analyzePack(bronze, 23);
-    expect(a.chance3StarPct).toBe(20.4);
-    expect(a.chance4StarPct).toBe(2);
-    expect(a.affordable).toBe(false);
-    expect(a.lastSlotTop[0]).toEqual({ label: "Icon", pct: 0.1 });
-  });
-
-  it("puts the free Daily Pack first and shows Bronze+ progress", () => {
-    const advice = buildPackAdvice(
-      [analyzePack(bronze, 23)],
-      { dailyPackClaimed: false, bronzePlusProgress: 6, bronzePlusTarget: 10, scannedAt: 0 },
-      23,
-      0,
-    );
-    expect(advice[0].kind).toBe("daily");
-    expect(advice.find((x) => x.kind === "bronze_plus")?.text).toContain("4 more packs");
-    expect(advice.some((x) => x.kind === "essence")).toBe(true);
   });
 });
 

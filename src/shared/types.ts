@@ -1486,6 +1486,10 @@ export type BackgroundRequest =
   | { type: "GET_NBA_FINALS_RESULT"; seasonEndYear: number }
   | { type: "GET_SET_PACK_ADVISOR"; refresh?: boolean }
   | { type: "SCAN_SET_SHOP_STATUS" }
+  | { type: "GET_SET_SHOP"; full?: boolean; refresh?: boolean }
+  | { type: "GET_PAGE_PACKS" }
+  | { type: "GET_OWNED_PACK"; slug: string; full?: boolean }
+  | { type: "GET_SET_COLLECTIONS"; username: string; refresh?: boolean; missing?: "cached" | "nearest" | "all" }
   | { type: "GET_SQUAD_SNAPSHOT" }
   | { type: "GET_SET_PLAY_CALLS" }
   | { type: "CLEAR_WATCHLIST_ALERTS" }

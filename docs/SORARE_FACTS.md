@@ -275,6 +275,19 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.
 
+## Set shop packs and Set collections (public API, no key, 2026-12-24)
+- `market.cardPack(slug)`: `effectivePrice`, `maxPurchasePerPack`, `remainingSupply`, `competition { slug }` and `boostedPackOdds { probabilityBasisPoint cardPack { title } }` are cheap (4 packs per request fit under complexity 500). One unknown slug fails the whole request: `PackConfig(slug=...) not found`.
+- **Same name, other sport:** `divination-december-solstice` is a football pack with the same title and price as the NBA "December Solstice". NBA shop packs have `competition.slug` = `nba`; the football one has `null`, and so has the free `nba-divination-daily-free-pack`.
+- `market.setSections(sport: NBA) { ... on SpecialOffers { cardPacks { slug } } }` lists the special offers without a login. More fields per pack go over 500.
+- December Solstice: 60 gems, quality PLATINUM (no regular pack has that quality), 1 per manager. Special versions: 5% Christmas Games Solstice (+25%), 1% Full Shiny, 0.5% Full Holo.
+- `slotGameplayTierOdds(slotIndex)` costs 1,002 per card, with or without `playerOdds { probabilityBasisPoint player { slug } }`: a key or sign-in is needed. Not read live by this code yet; the shape comes from the schema.
+- `user.cardCollections(sport: NBA, rarities: [common], cardSetSlug: "divination", first: 8)`: 30 teams. `ownedPlayersCount` / `totalPlayersCount` = players, `fulfilledSlotsCount` / `slotsCount` = card versions.
+- `userCardCollection.slots(onlyFulfilled: false, stackByPlayer: true)` lists every player; missing ones have `cardCollectionCardsCount` 0.
+- `cardSets(active: true, sport: NBA)`: Divination ends 2027-01-07 15:00 UTC.
+- Odds per card, read on the live site: Bronze AND Daily Pack: #1 Roster+ 4.5, Roster 25.5, Reserve+ 10.5, Reserve 59.5; #2 Roster+ 6, Roster 34, Reserve+ 9, Reserve 51; #3 Key+ 1.2, Key 6.8, Roster+ 13.8, Roster 78.2; #4 as in the table above. Whole pack: 26.8% for 3 stars or better, 2.0% for 4. The Daily Pack is quality GOLD in the data, so quality says nothing about odds.
+- Opening a pack (seen live once, English page): the first click on the price turns the button into "Confirm"; then a `div[role=dialog]` (444 x 888 px, centered) says "Your pack is ready!" with one "Open" button. "Your cards: 1 / 4" is already in it, hidden. The pack is an Apollo entity `Pack:{"id":...}` with `cardPack` pointing to `CardPack:{"slug":...}`.
+- UNCONFIRMED by Sorare: rewards for completing Set collections (other sites name Essence and gems). Not shown in the extension.
+
 ## Card XP, recent scores and the running Set (public API, no key, 2026-12-24)
 - XP needed per level (`grade`, `xpNeededForCurrentGrade`, `xpNeededForNextGrade` on live cards): 200, 400, 600, 1,000, 1,500, 2,000, 3,000, 5,000, 7,500, 10,000. Level 10 = 31,200 XP in total. Limited and Rare are the same.
 - `rawPlayerGameScores(last: 15)` = the team's last games, newest first, null = did not play. A running game is already the first entry, with the score so far (Tyrese Maxey 9.1, half an hour later 27.2) and 0 for players who are not playing (LeBron James, out that night). Once the game is over that 0 becomes null. A 0 in a finished game is a real score: Adem Bona, 4 minutes on Dec 17, 0.0 (checked against ESPN box scores). It fits in the team roster query with 18 players without a key.

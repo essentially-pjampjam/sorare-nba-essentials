@@ -1,3 +1,5 @@
+import type { SetShopData } from "../calculators/packChoiceMath";
+import type { SetCollectionsData } from "../calculators/setCollectionsMath";
 import type { NbaFinalsRecord } from "../calculators/wrappedMath";
 import type {
   BackgroundRequest,
@@ -496,6 +498,17 @@ export function getAlertFeed(): Promise<TrackedAlertEvent[]> {
 
 export function getSetPackAdvisor(): Promise<SetPackAdvisorData> {
   return sendBackground<SetPackAdvisorData>({ type: "GET_SET_PACK_ADVISOR" });
+}
+
+export function getSetShop(refresh = false): Promise<SetShopData> {
+  return sendBackground<SetShopData>({ type: "GET_SET_SHOP", full: true, refresh });
+}
+
+export function getSetCollections(
+  username: string,
+  options: { refresh?: boolean; missing?: "cached" | "nearest" | "all" } = {},
+): Promise<SetCollectionsData> {
+  return sendBackground<SetCollectionsData>({ type: "GET_SET_COLLECTIONS", username, ...options });
 }
 
 export function scanSetShopStatus(): Promise<SetShopStatus> {
