@@ -54,6 +54,7 @@ import {
 } from "./sorareDomParser";
 import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
+import { createShopPackAdvisor } from "./shopPackAdvisor";
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
@@ -3334,7 +3335,9 @@ import type {
     }
   }
 
+  const packAdvisor = createShopPackAdvisor();
   const handleSpaNavigation = () => {
+    packAdvisor.sync();
     const pathnameChanged = window.location.pathname !== lastPathname;
     if (pathnameChanged) {
       lastPathname = window.location.pathname;

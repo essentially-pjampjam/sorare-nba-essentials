@@ -94,7 +94,9 @@ import {
   ScanCancelledError,
 } from "./rateLimitQueue";
 import { getLiveEurToUsdRate, SorareClient } from "./sorareClient";
+import { loadSetCollections } from "./setCollections";
 import { getSetPlayCalls, saveSetCardPool } from "./setPlayCalls";
+import { loadSetShop } from "./setShop";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
@@ -196,6 +198,7 @@ const CONTENT_ALLOWED_TYPES = new Set<string>([
   "SORARE_PURCHASE_OR_CLAIM_DETECTED",
   "GET_LIVE_CRAFT_ANALYSIS",
   "GET_SET_PLAY_CALLS",
+  "GET_SET_SHOP",
   "SCAN_LIVE_CRAFT_STATE",
 ]);
 
@@ -755,14 +758,7 @@ async function loadSettings(): Promise<UserSettings> {
             ? stored.username.trim().toLowerCase()
             : "",
         sorareApiKey: isolatedApiKey,
-        walletBalance: {
-          cashAmount: stored.walletBalance?.cashAmount ?? null,
-          cashSymbol: stored.walletBalance?.cashSymbol ?? "€",
-          ethAmount: stored.walletBalance?.ethAmount ?? null,
-          cluesCount: stored.walletBalance?.cluesCount ?? null,
-          energyAmount: stored.walletBalance?.energyAmount ?? null,
-          updatedAt: stored.walletBalance?.updatedAt ?? null,
-        },
+        walletBalance: { ...DEFAULT_SETTINGS.walletBalance!, ...stored.walletBalance },
         starDisplayMode:
           stored.starDisplayMode === "vertical" ||
           stored.starDisplayMode === "constellation" ||
@@ -3438,6 +3434,16 @@ async function handleMessage(
         }
         const advisor: SetPackAdvisorData = { packs, fetchedAt: Date.now(), error, shopStatus: await getSavedShopStatus() };
         return { ok: true, data: advisor };
+      }
+      case "GET_SET_SHOP": {
+        const settings = await loadSettings();
+        // The panel can run in a tab of its own: only a Sorare tab has pack data to read.
+        const tabId = isAllowedSorareUrl(sender?.tab?.url) ? sender?.tab?.id : undefined;
+        return { ok: true, data: await loadSetShop(sorareClient, settings, { full: msg.full, refresh: msg.refresh, tabId }) };
+      }
+      case "GET_SET_COLLECTIONS": {
+        await loadSettings();
+        return { ok: true, data: await loadSetCollections(sorareClient, msg.username, { refresh: msg.refresh, missing: msg.missing }) };
       }
       case "SCAN_SET_SHOP_STATUS": {
         return { ok: true, data: await scanShopStatusFromOpenTab() };
