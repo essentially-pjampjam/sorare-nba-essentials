@@ -11,28 +11,30 @@ export function useRecentScores(teamSlugs: string[]): {
   incomplete: boolean;
 } {
   const [byTeam, setByTeam] = useState<RecentScoresByTeam>({});
-  const [loading, setLoading] = useState(false);
-  const wanted = [...new Set(teamSlugs)].sort().join(",");
+  const [pending, setPending] = useState<string[]>([]);
+  const [failed, setFailed] = useState<string[]>([]);
+  const teams = [...new Set(teamSlugs)].sort();
   useEffect(() => {
-    const missing = wanted.split(",").filter((t) => t && !byTeam[t]);
+    const missing = teams.filter((t) => !byTeam[t] && !pending.includes(t));
     if (missing.length === 0) return;
-    let current = true;
-    setLoading(true);
-    getRecentScores(missing)
+    const others = (prev: string[]) => prev.filter((t) => !missing.includes(t));
+    setPending((prev) => [...prev, ...missing]);
+    setFailed(others);
+    // Scores belong to a team, so an answer is kept even when the lineups changed in the meantime.
+    void getRecentScores(missing)
+      .catch((): RecentScoresByTeam => ({}))
       .then((loaded) => {
-        if (current) setByTeam((prev) => ({ ...prev, ...loaded }));
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (current) setLoading(false);
+        setByTeam((prev) => ({ ...prev, ...loaded }));
+        setPending(others);
+        setFailed((prev) => [...others(prev), ...missing.filter((t) => !loaded[t])]);
       });
-    return () => {
-      current = false;
-      setLoading(false);
-    };
     // A team that failed is asked again when the list of teams changes, not in a loop.
-  }, [wanted]);
-  return { byTeam, loading, incomplete: wanted !== "" && wanted.split(",").some((t) => !byTeam[t]) };
+  }, [teams.join()]);
+  return {
+    byTeam,
+    loading: teams.some((t) => pending.includes(t)),
+    incomplete: teams.some((t) => failed.includes(t)),
+  };
 }
 
 interface PlayerRef {

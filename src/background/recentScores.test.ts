@@ -59,6 +59,13 @@ describe("getRecentScores", () => {
     expect(load).toHaveBeenCalledTimes(3);
   });
 
+  it("does not save an answer without any scores", async () => {
+    const load = vi.fn(async () => [raw("a-star", [])]);
+    await getRecentScores(["a"], load, none, NOW);
+    await getRecentScores(["a"], load, none, NOW);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("stops asking when Sorare says to slow down", async () => {
     const load = vi.fn(async () => {
       throw new RateLimitedError("wait", 1000);

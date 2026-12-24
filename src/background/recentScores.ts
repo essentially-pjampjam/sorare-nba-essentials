@@ -78,7 +78,7 @@ export async function getRecentScores(
       const players = toTeamScores(await loadTeam(team), maybeRunning ? nowMs - MAYBE_RUNNING_MS : undefined);
       if (players.length === 0) continue;
       out[team] = players;
-      if (!maybeRunning) await setCached(cacheKey(team), players, RECENT_SCORES_TTL_MS);
+      if (!maybeRunning && players.some((p) => p.scores.length > 0)) await setCached(cacheKey(team), players, RECENT_SCORES_TTL_MS);
     } catch (err) {
       // Asked to slow down: only answer with teams that are already saved.
       if (err instanceof RateLimitedError) slowDown = true;
