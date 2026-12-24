@@ -52,20 +52,23 @@ export const MAX_BOOST_COOLDOWN_MS = 35 * 24 * 3_600_000;
 
 /**
  * XP cost required to advance a Pro card by 1 level from `grade = index` to `index + 1`.
- * Calibrated from live Sorare NBA card thresholds (Lv0->1: 200, Lv1->2: 400, Lv2->3: 600, Lv3->4: 1,000, ...).
+ * Read from live Sorare NBA cards (`xpNeededForNextGrade - xpNeededForCurrentGrade`), 2026-12-24.
  */
 export const LEVEL_UP_ENERGY_COST_BY_GRADE: readonly number[] = [
   200, // 0 -> 1  (total 200)
   400, // 1 -> 2  (total 600)
   600, // 2 -> 3  (total 1,200)
   1000, // 3 -> 4 (total 2,200)
-  1400, // 4 -> 5 (total 3,600)
-  1800, // 5 -> 6
-  2300, // 6 -> 7
-  2900, // 7 -> 8
-  3600, // 8 -> 9
-  4400, // 9 -> 10
+  1500, // 4 -> 5 (total 3,700)
+  2000, // 5 -> 6 (total 5,700)
+  3000, // 6 -> 7 (total 8,700)
+  5000, // 7 -> 8 (total 13,700)
+  7500, // 8 -> 9 (total 21,200)
+  10_000, // 9 -> 10 (total 31,200)
 ];
+
+/** A boost must raise a reward chance by at least this many percentage points to be "High Impact". */
+const HIGH_IMPACT_MIN_GAIN_PCT = 1;
 
 export type EnergyBoostStepMode =
   | "plus_1"
@@ -215,7 +218,6 @@ export interface EnergyBoostAnalysisResult {
   recommendations: EnergyBoostRecommendation[];
   budgetPlan: EnergyBudgetAllocationPlan | null;
   highImpactCount: number;
-  actionableCount: number;
 }
 
 function round1(n: number): number {
@@ -736,10 +738,10 @@ function classifyBoostVerdict(args: {
 
   const maxProbGain = Math.max(args.deltaRewardPct, args.deltaCashPct, args.deltaPodiumPct);
 
-  if (
+  const strongForItsCost =
     (args.evPer100Energy >= 0.35 && args.ptsPer100Energy >= 0.08) ||
-    (distAbs <= 18 && args.currentGrade <= 6 && args.ptsPer100Energy >= 0.14 && maxProbGain >= 0.15)
-  ) {
+    (distAbs <= 18 && args.currentGrade <= 6 && args.ptsPer100Energy >= 0.14 && maxProbGain >= 0.15);
+  if (strongForItsCost && maxProbGain >= HIGH_IMPACT_MIN_GAIN_PCT) {
     return {
       verdict: "high_impact",
       badgeLabel: "High Impact",
@@ -747,10 +749,10 @@ function classifyBoostVerdict(args: {
     };
   }
 
-  if (args.evPer100Energy >= 0.14 || (args.ptsPer100Energy >= 0.09 && maxProbGain >= 0.08)) {
+  if (strongForItsCost || args.evPer100Energy >= 0.14 || (args.ptsPer100Energy >= 0.09 && maxProbGain >= 0.08)) {
     return {
       verdict: "good_value",
-      badgeLabel: "Solid Boost",
+      badgeLabel: maxProbGain >= HIGH_IMPACT_MIN_GAIN_PCT ? "Solid Boost" : "Small gain",
       reason: `Good XP ROI (${distSign}): +${args.deltaPts.toFixed(2)} pts (+${args.deltaRewardPct.toFixed(2)}% Reward / +${args.deltaCashPct.toFixed(2)}% Cash) for ${args.energyCost} XP.${budgetNote}`,
     };
   }
@@ -1319,9 +1321,6 @@ export function evaluateLineupEnergyBoosts(
       : null;
 
   const highImpactCount = recommendations.filter((r) => r.verdict === "high_impact").length;
-  const actionableCount = recommendations.filter(
-    (r) => r.verdict === "high_impact" || r.verdict === "good_value" || r.verdict === "marginal",
-  ).length;
 
   return {
     stepMode,
@@ -1329,7 +1328,6 @@ export function evaluateLineupEnergyBoosts(
     recommendations,
     budgetPlan,
     highImpactCount,
-    actionableCount,
   };
 }
 

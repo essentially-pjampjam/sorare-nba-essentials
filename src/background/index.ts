@@ -94,7 +94,8 @@ import {
   ScanCancelledError,
 } from "./rateLimitQueue";
 import { getLiveEurToUsdRate, SorareClient } from "./sorareClient";
-import { getSetPlayCalls, saveSetCardPool } from "./setPlayCalls";
+import { getRecentScores, teamsWithRunningGame } from "./recentScores";
+import { getSetPlayCalls, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
@@ -2484,7 +2485,7 @@ function buildRarityOverlayBucket(cards: GalleryCard[]): RarityOverlayBucket {
   for (const c of cards) {
     if (hotByPlayerSlug[c.playerSlug]) continue;
     if (isInactiveThisSeason(c)) continue;
-    const shift = evaluateStarTierShift(c.l10, c.l5);
+    const shift = evaluateStarTierShift(c.l10, c.l5, { starCost: c.starCost });
     if (shift.direction === "value_lock" && shift.label) {
       hotByPlayerSlug[c.playerSlug] = shift.label;
     } else if (c.l5 !== null && c.l10 !== null && c.l5 - c.l10 >= 3.5) {
@@ -2547,7 +2548,7 @@ async function syncOverlayLookup(
 
     const byCardSlug: Record<string, { rarity: string; isFirstOwner: boolean; sealed: boolean; hotLabel?: string }> = {};
     for (const c of combined) {
-      const shift = isInactiveThisSeason(c) ? null : evaluateStarTierShift(c.l10, c.l5);
+      const shift = isInactiveThisSeason(c) ? null : evaluateStarTierShift(c.l10, c.l5, { starCost: c.starCost });
       const hotLabel =
         shift?.direction === "value_lock" && shift.label
           ? shift.label
@@ -3469,7 +3470,21 @@ async function handleMessage(
         const fromSetPage = sender?.tab?.id !== undefined && isAllowedSorareUrl(sender.tab.url);
         return {
           ok: true,
-          data: await getSetPlayCalls(settings.username, settings.projectionSource, fromSetPage ? sender?.tab?.id : undefined),
+          data: await getSetPlayCalls(
+            settings.username,
+            settings.projectionSource,
+            (query, key) => sorareClient.postGraphQL<ActiveSetsResponse>(query, {}, key),
+            fromSetPage ? sender?.tab?.id : undefined,
+          ),
+        };
+      }
+      case "GET_RECENT_SCORES": {
+        await loadSettings();
+        const slate = await fetchDailySlateGames(Date.now());
+        const running = slate && teamsWithRunningGame(slate, Date.now());
+        return {
+          ok: true,
+          data: await getRecentScores(msg.teamSlugs, (teams) => sorareClient.fetchTeamRosterCards(teams), running),
         };
       }
       case "GET_DAILY_PICKER_POOL": {

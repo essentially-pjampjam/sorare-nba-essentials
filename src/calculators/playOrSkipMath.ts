@@ -1,6 +1,6 @@
 import type { DailySlateGame, SetBoardSnapshot, SetBoardStep, SquadSnapshot } from "../shared/types";
 import { nextDailyResetMs } from "./countdownMath";
-import { MODEL } from "./modelTuning";
+import { MODEL, singleGameCv } from "./modelTuning";
 import { pickCurrentSquadStep } from "./squadActivityMath";
 
 const DAY_MS = 86_400_000;
@@ -41,6 +41,22 @@ export function selectPlayDays(games: DailySlateGame[], nowMs: number): { today:
   return { today, next: null };
 }
 
+/** The day, or null when its first game tips off after the Set's last counted game. */
+export function dayBeforeSetEnd(day: PlayDay | null, setEndMs: number | null): PlayDay | null {
+  return day && setEndMs !== null && day.firstTipMs > setEndMs ? null : day;
+}
+
+/**
+ * Game days after `next` that are left for this step: until the Set ends, minus one day for each
+ * step still to come. 0 when the Set end is not known.
+ */
+export function laterPlayDays(next: PlayDay | null, setEndMs: number | null, stepsAfter: number): number {
+  if (!next || setEndMs === null) return 0;
+  // First games usually tip off at least 12 hours after a game day begins.
+  const left = Math.floor((setEndMs - 12 * 3_600_000 - next.startMs) / DAY_MS);
+  return Math.max(0, left - Math.max(0, stepsAfter));
+}
+
 /** True when some game of the running game day has already tipped off. */
 export function gameDayStarted(games: DailySlateGame[], nowMs: number): boolean {
   const end = nextDailyResetMs(nowMs);
@@ -68,8 +84,8 @@ export interface PlayCall {
 
 /** Never 0 or 100: a night of basketball is not that certain. */
 const pct = (p: number): number => Math.max(1, Math.min(99, Math.round(p * 100)));
-const chanceOfAny = (chances: number[]): number => 1 - chances.reduce((miss, p) => miss * (1 - p), 1);
-const best = (chances: number[], n: number): number[] => [...chances].sort((a, b) => b - a).slice(0, n);
+/** Chance that at least one of the first `n` teams reaches the target. */
+const anyOfBest = (day: SoloDayChances, n: number): number => (n <= 0 ? 0 : (day.any[Math.min(n, day.any.length) - 1] ?? 0));
 const teams = (n: number): string => `${n} team${n === 1 ? "" : "s"}`;
 const lives = (n: number): string => `${n} ${n === 1 ? "life" : "lives"}`;
 
@@ -86,6 +102,73 @@ export function currentSoloStep(board: SetBoardSnapshot | null): SetBoardStep | 
   return board?.soloSteps.find((s) => s.state !== "CLAIMED" && s.state !== "CLAIMABLE") ?? null;
 }
 
+export interface SoloTeam {
+  /** `points` = projection if he plays, `playChance` 0..1. */
+  players: Array<{ playerSlug: string; points: number; playChance: number }>;
+}
+
+export interface SoloDayChances {
+  /** Chance (0..1) of each team to reach the target: the best one first, then the one that adds most. */
+  each: number[];
+  /** Chance that at least one of the first 1, 2, 3... teams reaches it. */
+  any: number[];
+}
+
+/**
+ * Plays one game day many times. Each player gets one score per run, so teams that share players
+ * win or miss together.
+ */
+export function simulateSoloDay(teamsOfDay: SoloTeam[], target: number): SoloDayChances {
+  const samples = 6000;
+  const slugs = [...new Set(teamsOfDay.flatMap((t) => t.players.map((p) => p.playerSlug)))];
+  const z = normalDraws(samples * slugs.length);
+  const plays = uniformDraws(samples * slugs.length);
+  const left = teamsOfDay.map((team) => {
+    const players = team.players.map((p) => ({ ...p, sd: p.points * singleGameCv(p.points), i: slugs.indexOf(p.playerSlug) }));
+    const hits: boolean[] = [];
+    for (let s = 0; s < samples; s += 1) {
+      let total = 0;
+      for (const p of players) {
+        const at = s * slugs.length + p.i;
+        if (plays[at] < p.playChance) total += p.points + p.sd * z[at];
+      }
+      hits.push(total >= target);
+    }
+    return { hits, chance: hits.filter(Boolean).length / samples };
+  });
+  const anyHit = new Array<boolean>(samples).fill(false);
+  const adds = (t: { hits: boolean[] }) => t.hits.filter((hit, s) => hit && !anyHit[s]).length;
+  const day: SoloDayChances = { each: [], any: [] };
+  while (left.length > 0) {
+    // A copy of a team already in adds nothing, so it comes last.
+    left.sort((a, b) => adds(b) - adds(a) || b.chance - a.chance);
+    const team = left.shift()!;
+    team.hits.forEach((hit, s) => {
+      if (hit) anyHit[s] = true;
+    });
+    day.each.push(team.chance);
+    day.any.push(anyHit.filter(Boolean).length / samples);
+  }
+  return day;
+}
+
+/** Best chance with `lives` lives for one game day, followed by later days worth `later[lives left]`. */
+function bestSplit(day: (teamsIn: number) => number, later: number[], lives: number): number {
+  let top = 0;
+  for (let k = 0; k <= lives; k += 1) top = Math.max(top, 1 - (1 - day(k)) * (1 - later[lives - k]));
+  return top;
+}
+
+/** Chance per number of lives kept for the days after the next one, when each is a usual day. */
+function laterChances(usual: (teamsIn: number) => number, days: number, livesLeft: number): number[] {
+  let chance = new Array<number>(livesLeft + 1).fill(0);
+  for (let d = 0; d < Math.min(days, livesLeft); d += 1) {
+    const after = chance;
+    chance = after.map((_, lives) => bestSplit(usual, after, lives));
+  }
+  return chance;
+}
+
 /**
  * How many Solo teams to enter today. A step gives 4 lives, a missed team costs one, and losing all
  * of them goes back to step 1, so a weak extra team today can cost a stronger try on the next game day.
@@ -96,21 +179,24 @@ export function evaluateSoloPlay(args: {
   livesLeft: number;
   /** Teams that already have a started game. */
   teamsLocked?: number;
-  /** Chance (0..1) of each team to reach the target. */
-  todayChances: number[];
-  nextChances: number[];
+  today: SoloDayChances;
+  next: SoloDayChances;
+  /** Game days left after the next one (see `laterPlayDays`). */
+  laterDays?: number;
   nextLabel: string | null;
   /** NBA games left today; 0 = a day without games, not a weak gallery. */
   gamesToday?: number;
 }): PlayCall {
   const livesLeft = Math.max(0, Math.floor(args.livesLeft));
-  const today = best(args.todayChances, livesLeft);
-  const next = best(args.nextChances, livesLeft);
+  const today = args.today.each.slice(0, livesLeft);
+  const next = args.next.each.slice(0, livesLeft);
+  const todayAny = (k: number) => anyOfBest(args.today, k);
+  const nextAny = (k: number) => anyOfBest(args.next, k);
   const base = {
     target: args.target,
     level: args.level,
-    todayPct: today.length > 0 ? pct(chanceOfAny(today)) : null,
-    nextPct: next.length > 0 ? pct(chanceOfAny(next)) : null,
+    todayPct: today.length > 0 ? pct(todayAny(today.length)) : null,
+    nextPct: next.length > 0 ? pct(nextAny(next.length)) : null,
   };
   if (livesLeft === 0 || (args.teamsLocked ?? 0) > 0) {
     return { ...base, tone: "locked", title: "Teams are playing", reasons: ["Your teams for this step are locked in. Wait for the scores."] };
@@ -124,7 +210,7 @@ export function evaluateSoloPlay(args: {
     };
   }
 
-  const strength = `${pct(chanceOfAny(today))}% that one of ${teams(today.length)} scores ${args.target}+ today.`;
+  const strength = `${pct(todayAny(today.length))}% that one of ${teams(today.length)} scores ${args.target}+ today.`;
   if (args.level === 1) {
     return {
       ...base,
@@ -144,22 +230,28 @@ export function evaluateSoloPlay(args: {
     };
   }
 
-  // Two-day plan: k teams now, the lives they do not use on the next game day.
+  // Lives do not expire: k teams now, the other lives on the next game day or a later one.
+  const laterDays = Math.max(0, args.laterDays ?? 0);
+  const later = laterChances((k) => (todayAny(k) + nextAny(k)) / 2, laterDays, livesLeft);
   let enter = today.length;
   let planChance = -1;
   for (let k = today.length; k >= 0; k -= 1) {
-    const c = 1 - (1 - chanceOfAny(today.slice(0, k))) * (1 - chanceOfAny(next.slice(0, livesLeft - k)));
+    const c = 1 - (1 - todayAny(k)) * (1 - bestSplit(nextAny, later, livesLeft - k));
     if (c > planChance + MODEL.playOrSkip.tieMargin) {
       planChance = c;
       enter = k;
     }
   }
+  // A team that adds no chance today (often the same players again) only costs a life.
+  while (enter > 0 && todayAny(enter) - todayAny(enter - 1) < MODEL.playOrSkip.tieMargin) enter -= 1;
   const nextLabel = args.nextLabel ?? "the next game day";
   const nextLine = `${nextLabel}: ${pct(next[0])}% for your best team (today ${pct(today[0])}%).`;
   if (enter === 0) {
     return { ...base, tone: "wait", enterToday: 0, title: `Skip today, play ${nextLabel}`, reasons: [nextLine, `Keep all ${lives(livesLeft)} for then.`] };
   }
   if (enter < today.length) {
+    const added = todayAny(enter + 1) - todayAny(enter);
+    const sharesPlayers = added < 0.5 * today[enter] * (1 - todayAny(enter));
     return {
       ...base,
       tone: "split",
@@ -167,23 +259,35 @@ export function evaluateSoloPlay(args: {
       title: `Enter ${teams(enter)}, keep ${lives(livesLeft - enter)}`,
       reasons: [
         nextLine,
-        `Your team ${enter + 1} today has only ${pct(today[enter])}%. That life is worth more on ${nextLabel}.`,
-        `${pct(planChance)}% to pass over both days.`,
+        sharesPlayers
+          ? "Enter teams with different players: the others mostly share players, so they hardly add a chance."
+          : `Your team ${enter + 1} today has only ${pct(today[enter])}%. That life is worth more on ${laterDays > 0 ? "a later game day" : nextLabel}.`,
+        laterDays > 0
+          ? `About ${pct(planChance)}% to pass this step if you spread your lives over the next game days.`
+          : `${pct(planChance)}% to pass over both days.`,
       ],
     };
   }
   return { ...base, tone: "play", enterToday: enter, title: `Play: enter ${teams(enter)}`, reasons: [strength, nextLine] };
 }
 
-/** Seeded normal draws, so the same Squad always shows the same chance. */
-function normalDraws(count: number): number[] {
-  let a = 0x51ed270b;
-  const rand = () => {
+function seededRandom(seed: number): () => number {
+  let a = seed;
+  return () => {
     a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function uniformDraws(count: number): number[] {
+  return Array.from({ length: count }, seededRandom(0x2f6e2b1));
+}
+
+/** Seeded normal draws, so the same teams always show the same chance. */
+function normalDraws(count: number): number[] {
+  const rand = seededRandom(0x51ed270b);
   return Array.from({ length: count }, () => Math.sqrt(-2 * Math.log(Math.max(1e-7, rand()))) * Math.cos(2 * Math.PI * rand()));
 }
 
@@ -248,13 +352,15 @@ export function evaluateSquadPlay(args: {
   if (step && target !== null && past.length > 0 && args.myToday) {
     const usual = past.reduce((t, s) => t + s.totalScore, 0) / past.length;
     const teamCount = Math.max(step.totalLineups, past.reduce((t, s) => t + s.totalLineups, 0) / past.length);
-    const mine = [args.myToday.projected, ...(args.myNext ? [args.myNext.projected] : [])];
-    const myUsual = mine.reduce((t, v) => t + v, 0) / mine.length;
-    // Everyone picks from the same games, so a day that is good for your cards is good for the squad.
+    const todayProjected = args.myToday.projected;
+    // Past stages say what is usual, so today counts as a usual day. Your own cards only hint at how
+    // the next day compares, so that effect stays small.
+    const limit = MODEL.playOrSkip.maxDayEffect;
     const at = (day: { projected: number; stdDev: number }) =>
       squadStageChance({
         target,
-        usualTotal: usual * (myUsual > 0 ? day.projected / myUsual : 1),
+        usualTotal:
+          usual * (todayProjected > 0 ? Math.max(1 - limit, Math.min(1 + limit, day.projected / todayProjected)) : 1),
         teamStdDev: day.stdDev,
         teamCount,
         countingTeams: step.minimumLineups,

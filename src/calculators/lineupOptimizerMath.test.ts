@@ -229,19 +229,28 @@ describe("lineupOptimizerMath", () => {
     expect(cmps[1].betterCaptainName).toBeNull();
   });
 
+  it("uses Sorare's star limits, which lie every 5 points", () => {
+    expect([14.9, 15, 20, 25, 30, 35, 40.2, 45.2, 50.2].map(computeStarCost)).toEqual([1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5]);
+    expect(computeStarCost(null)).toBe(1);
+  });
+
   it("evaluates L10 star tier shifts for value locks and cap drops", () => {
-    expect(evaluateStarTierShift(18, 30)).toEqual({
+    expect(evaluateStarTierShift(24, 28)).toEqual({
       currentStars: 2.0,
-      projectedStars: 3.0,
+      projectedStars: 2.5,
       direction: "value_lock",
-      label: "2★→3★ Form",
+      label: "May rise to 2.5★",
     });
 
-    const drop = evaluateStarTierShift(24, 14);
-    expect(drop.direction).toBe("cap_drop");
-    expect(drop.currentStars).toBe(2.5);
-    expect(drop.projectedStars).toBe(1.5);
-    expect(drop.label).toBe("2.5★→1.5★ Drop");
+    const drop = evaluateStarTierShift(26, 20);
+    expect(drop).toMatchObject({ direction: "cap_drop", currentStars: 2.5, projectedStars: 2, label: "May drop to 2★" });
+    // Starts from the live rating, not from the L10 estimate.
+    expect(evaluateStarTierShift(26, 20, { starCost: 2 }).label).toBe("May drop to 1.5★");
+    expect(evaluateStarTierShift(33, 34, { starCost: 3 }).label).toBeNull();
+    // One single game behind L5 (Jaylen Brown, 2026-12-24), no recent games, or injured: no guess.
+    expect(evaluateStarTierShift(33, 10.6).direction).toBe("stable");
+    expect(evaluateStarTierShift(40, 0).direction).toBe("stable");
+    expect(evaluateStarTierShift(26, 20, { injured: true }).direction).toBe("stable");
 
     expect(evaluateStarTierShift(18, 19).direction).toBe("stable");
   });
@@ -1325,7 +1334,7 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     expect(starterEval.effectiveScore).toBeGreaterThan(benchEval.effectiveScore);
     // Spread follows the projection (same here), not the minutes.
     expect(starterEval.cv).toBe(benchEval.cv);
-    expect(starterEval.upsideTags.some((t) => t.includes("Usage +5%"))).toBe(true);
+    expect(starterEval.upsideTags.some((t) => t.includes("Usage +"))).toBe(true);
     expect(benchEval.riskTags.some((t) => t.includes("Low MPG"))).toBe(true);
 
     // Annotate attaches avgMinutes onto cards when full season stats (>200 entries) are supplied
@@ -1444,9 +1453,9 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     const pjEasy = evaluateCardForLineup(baseGuard, "pjampjam_ref", new Map(), {}, { "boston-celtics": 3 }, easySched);
     const pjTough = evaluateCardForLineup(baseGuard, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, toughSched);
     expect(pjEasy.effectiveScore).toBeGreaterThan(smartEasy.effectiveScore);
-    expect(pjEasy.upsideTags.some((t) => t.startsWith("DvP +"))).toBe(true);
+    expect(pjEasy.upsideTags.some((t) => t.startsWith("Easy opponent +"))).toBe(true);
     expect(pjEasy.upsideTags).toContain("Floor Edge");
-    expect(pjTough.riskTags.some((t) => t.startsWith("DvP -"))).toBe(true);
+    expect(pjTough.riskTags.some((t) => t.startsWith("Tough opponent -"))).toBe(true);
     expect(pjEasy.effectiveScore).toBeGreaterThan(pjTough.effectiveScore);
   });
 
@@ -1532,8 +1541,8 @@ describe("M2 lineup, swap policy & calibrated weights", () => {
     const withVegas = evaluateCardForLineup(g, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyWithVegas);
     const noVegas = evaluateCardForLineup(g, "pjampjam_ref", new Map(), {}, { "boston-celtics": 1 }, proxyNoVegas);
     // Uniform proxy with Vegas ITT adds +1.8% (0.0175), without Vegas adds +3.5% (0.035)
-    expect(withVegas.upsideTags).toContain("DvP +1.8%");
-    expect(noVegas.upsideTags).toContain("DvP +3.5%");
+    expect(withVegas.upsideTags).toContain("Easy opponent +1.8%");
+    expect(noVegas.upsideTags).toContain("Easy opponent +3.5%");
 
     // Smooth momentum check: L5=33 vs L10=30 scores higher than L5=30 vs L10=30 (no 1.15 cliff)
     const flatG = makeCard("dvp-flat", "Flat Guard", 30, 30, {

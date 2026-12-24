@@ -637,6 +637,8 @@ export interface InjuryReportEntry {
   status: InjuryStatus;
   rawStatus: string;
   comment: string;
+  /** ESPN's estimated return day (YYYY-MM-DD), often only the team's next game. */
+  returnDate?: string;
 }
 
 export interface GalleryCard {
@@ -699,6 +701,12 @@ export interface GalleryCard {
   positions: NbaPosition[];
   l10: number | null;
   l5: number | null;
+  /** Did not play in his team's last 5 games (Sorare's L5 is 0 then; `l5` is null here). */
+  noRecentGames?: boolean;
+  /**
+   * Scores in the team's last 15 games, newest first; null = did not play. Team roster
+   * cards only. A running game is the first entry, with the score so far. */
+  recentScores?: (number | null)[];
   sorareClassicProjected: number | null;
   sorareDailyProjected: number | null;
   starCost: number;
@@ -1109,6 +1117,8 @@ export interface SetPlayCalls {
   todayGames: number;
   nextLabel: string | null;
   soloTargets: number[] | null;
+  /** The one running Set your cards belong to (only its cards are used here); null when unknown. */
+  activeSetSlug?: string | null;
   /** When the older of the two boards was read from Sorare. */
   readAt: number;
   computedAt: number;
@@ -1118,6 +1128,8 @@ export interface SetPlayCalls {
 export interface NbaFeedStatus {
   injuriesAt: number | null;
   scheduleAt: number | null;
+  /** ESPN did not answer for one of the days, so games can be missing. */
+  scheduleIncomplete?: boolean;
 }
 
 export interface GalleryResult {
@@ -1470,6 +1482,7 @@ export type BackgroundRequest =
   | { type: "SEND_TEST_ALERT_NOTIFICATION" }
   | { type: "GET_ALERT_FEED" }
   | { type: "GET_DAILY_PICKER_POOL"; refresh?: boolean; withRosters?: boolean }
+  | { type: "GET_RECENT_SCORES"; teamSlugs: string[] }
   | { type: "SCAN_SQUAD_ACTIVITY" }
   | { type: "SYNC_PAGE_LINEUPS"; username?: string }
   | { type: "GET_PICKER_MISSIONS" }

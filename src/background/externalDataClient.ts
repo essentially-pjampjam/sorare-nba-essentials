@@ -2,8 +2,9 @@ import { expectedMinutes, latestMinutesByName, type GameMinutes } from "../calcu
 import { normalizePlayerName } from "../calculators/lineupOptimizerMath";
 import {
   deriveGameOdds,
-  hasBackToBackDates,
   isInGameWeekRange,
+  playedDayBefore,
+  usGameDay,
   type TeamGameOdds,
 } from "../calculators/vegasMath";
 import {
@@ -32,6 +33,7 @@ interface EspnInjuriesPayload {
     injuries?: Array<{
       status?: string;
       shortComment?: string;
+      details?: { returnDate?: string };
       athlete?: { displayName?: string };
     }>;
   }>;
@@ -112,33 +114,34 @@ export interface GameWeekWindow {
 }
 
 /**
- * ESPN scoreboard for each calendar day in [startMs, endMs] (max 6 days), merged and de-duplicated.
+ * ESPN scoreboard for each calendar day in [startMs, endMs] (max 7 days), merged and de-duplicated.
+ * A failed day is asked once more; `complete` is false when one is still missing.
  * ESPN stopped answering `dates=A-B` ranges (checked 2026-11-20: 0 events), single days still work.
  */
-async function fetchScoreboardDays(startMs: number, endMs: number): Promise<EspnScoreboardPayload | null> {
+async function fetchScoreboardDays(
+  startMs: number,
+  endMs: number,
+): Promise<{ events: NonNullable<EspnScoreboardPayload["events"]>; complete: boolean } | null> {
   const days: string[] = [];
-  for (let t = startMs; t <= endMs && days.length < 6; t += 86_400_000) {
+  for (let t = startMs; t <= endMs && days.length < 7; t += 86_400_000) {
     const d = formatEspnDate(new Date(t));
     if (!days.includes(d)) days.push(d);
   }
   const endDay = formatEspnDate(new Date(endMs));
-  if (!days.includes(endDay) && days.length < 6) days.push(endDay);
+  if (!days.includes(endDay) && days.length < 7) days.push(endDay);
 
-  const results = await Promise.allSettled(
-    days.map((d) =>
-      fetch(`${ESPN_SCOREBOARD_URL}?dates=${d}&limit=100`, {
-        credentials: "omit",
-        signal: AbortSignal.timeout(12_000),
-      }).then((r) => (r.ok ? (r.json() as Promise<EspnScoreboardPayload>) : null)),
-    ),
-  );
+  const fetchDay = (d: string): Promise<EspnScoreboardPayload | null> =>
+    fetch(`${ESPN_SCOREBOARD_URL}?dates=${d}&limit=100`, {
+      credentials: "omit",
+      signal: AbortSignal.timeout(12_000),
+    })
+      .then((r) => (r.ok ? (r.json() as Promise<EspnScoreboardPayload>) : null))
+      .catch(() => null);
+  const results = await Promise.all(days.map(async (d) => (await fetchDay(d)) ?? fetchDay(d)));
   const seen = new Set<string>();
   const events: NonNullable<EspnScoreboardPayload["events"]> = [];
-  let anyOk = false;
-  for (const r of results) {
-    if (r.status !== "fulfilled" || !r.value) continue;
-    anyOk = true;
-    for (const ev of r.value.events ?? []) {
+  for (const day of results) {
+    for (const ev of day?.events ?? []) {
       const comp = ev.competitions?.[0];
       const key = `${comp?.date ?? ev.date}|${(comp?.competitors ?? []).map((c) => c.team?.displayName ?? "").join("|")}`;
       if (seen.has(key)) continue;
@@ -146,7 +149,8 @@ async function fetchScoreboardDays(startMs: number, endMs: number): Promise<Espn
       events.push(ev);
     }
   }
-  return anyOk ? { events } : null;
+  if (results.every((day) => day === null)) return null;
+  return { events, complete: results.every((day) => day !== null) };
 }
 
 const LAST_GOOD_KEY = "jamassist_espn_last_good_v1";
@@ -162,8 +166,9 @@ interface LastGoodContext extends NbaFeedStatus {
 function slateRangeMs(window?: GameWeekWindow | null): [number, number] {
   const startMs = window ? Date.parse(window.startIso) : Number.NaN;
   const endMs = window ? Date.parse(window.endIso) : Number.NaN;
-  // ESPN dates are US calendar days, so pad the UTC window by 12h on the left.
-  const start = Number.isFinite(startMs) ? startMs - 12 * 3_600_000 : Date.now();
+  // ESPN dates are US calendar days, so pad the UTC window by 12h on the left, plus the day before
+  // the Game Week: a team that played then starts the week on a back-to-back.
+  const start = Number.isFinite(startMs) ? startMs - 36 * 3_600_000 : Date.now();
   const end = Number.isFinite(endMs) ? endMs : start + 3 * 86_400_000;
   return [start, end];
 }
@@ -178,7 +183,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
   scheduleByTeam: Record<string, TeamSlateSchedule>;
   nbaFeed: NbaFeedStatus;
 }> {
-  const cacheKey = `espn_nba_context_v8:${gwWindow ? `${gwWindow.startIso}_${gwWindow.endIso}` : "next4d"}`;
+  const cacheKey = `espn_nba_context_v9:${gwWindow ? `${gwWindow.startIso}_${gwWindow.endIso}` : "next4d"}`;
   const cached = await getCached<{
     injuriesByName: Record<string, InjuryReportEntry>;
     gamesPerTeam: Record<string, number>;
@@ -197,7 +202,6 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
       teamName: string;
       abbr: string;
       matchups: string[];
-      dates: string[];
       oppWinPcts: number[];
       oppAbbrs: string[];
       liveGames: number;
@@ -224,6 +228,8 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
   const nowMs = Date.now();
   let injuriesAt: number | null = null;
   let scheduleAt: number | null = null;
+  let scheduleComplete = false;
+  const playedDaysByTeam: Record<string, Set<string>> = {};
 
   if (injRes.status === "fulfilled" && injRes.value?.injuries) {
     injuriesAt = nowMs;
@@ -242,19 +248,23 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
           status: mapInjuryStatus(rawStatus),
           rawStatus,
           comment: item.shortComment ?? "",
+          ...(item.details?.returnDate ? { returnDate: item.details.returnDate } : {}),
         };
       }
     }
   }
 
-  if (sbRes.status === "fulfilled" && sbRes.value?.events) {
+  if (sbRes.status === "fulfilled" && sbRes.value) {
     scheduleAt = nowMs;
+    scheduleComplete = sbRes.value.complete;
     for (const ev of sbRes.value.events) {
-      const eventDate = (ev.date ?? "").slice(0, 10);
       for (const comp of ev.competitions ?? []) {
+        const gameDay = usGameDay(comp.date ?? ev.date ?? "");
+        for (const c of comp.competitors ?? []) {
+          if (c.team?.displayName) (playedDaysByTeam[teamDisplayToSlug(c.team.displayName)] ??= new Set()).add(gameDay);
+        }
         // Only games inside the Game Week count (a player may play 2+ in one GW).
         if (!isInGameWeekRange(comp.date ?? ev.date, gwWindow)) continue;
-        const dateStr = (comp.date ?? eventDate).slice(0, 10);
         const o = comp.odds?.[0];
         const gameOdds = deriveGameOdds(
           o
@@ -291,7 +301,6 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
               teamName,
               abbr,
               matchups: [],
-              dates: [],
               oppWinPcts: [],
               oppAbbrs: [],
               liveGames: 0,
@@ -309,12 +318,11 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
           const matchupLabel = `${prefix}${oppAbbr}`;
           accByTeam[slug].matchups.push(matchupLabel);
           accByTeam[slug].rawGames.push({
-            date: dateStr,
+            date: gameDay,
             matchup: matchupLabel,
             odds: sideOdds,
           });
           accByTeam[slug].oppAbbrs.push(oppAbbr);
-          if (dateStr) accByTeam[slug].dates.push(dateStr);
           if (oppWin !== null) accByTeam[slug].oppWinPcts.push(oppWin);
           if (state === "in") {
             accByTeam[slug].liveGames += 1;
@@ -333,7 +341,6 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
 
   const scheduleByTeam: Record<string, TeamSlateSchedule> = {};
   for (const [slug, acc] of Object.entries(accByTeam)) {
-    const hasBackToBack = hasBackToBackDates(acc.dates);
     const firstOdds = acc.odds[0] ?? null;
     // overUnder / spread / ITT all describe the team's first game with a posted line.
     const firstItt = firstOdds?.impliedTeamTotal ?? null;
@@ -345,21 +352,14 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
       avgOppWin <= 0.45 ? "EASY" : avgOppWin >= 0.56 ? "TOUGH" : "NEUTRAL";
 
     const sortedGames = [...acc.rawGames].sort((a, b) => a.date.localeCompare(b.date));
-    const gameContexts = sortedGames.map((g, idx) => {
-      let isBackToBack = false;
-      if (idx > 0 && g.date && sortedGames[idx - 1].date) {
-        const diff = Date.parse(g.date) - Date.parse(sortedGames[idx - 1].date);
-        if (diff > 0 && diff <= 86_400_000 * 1.1) isBackToBack = true;
-      }
-      return {
-        date: g.date,
-        matchup: g.matchup,
-        impliedTeamTotal: g.odds?.impliedTeamTotal ?? null,
-        spread: g.odds?.spread ?? null,
-        blowoutRisk: g.odds?.blowoutRisk ?? false,
-        isBackToBack,
-      };
-    });
+    const gameContexts = sortedGames.map((g) => ({
+      date: g.date,
+      matchup: g.matchup,
+      impliedTeamTotal: g.odds?.impliedTeamTotal ?? null,
+      spread: g.odds?.spread ?? null,
+      blowoutRisk: g.odds?.blowoutRisk ?? false,
+      isBackToBack: playedDayBefore(g.date, playedDaysByTeam[slug] ?? []),
+    }));
 
     scheduleByTeam[slug] = {
       teamSlug: slug,
@@ -367,7 +367,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
       abbr: acc.abbr,
       games: gamesPerTeam[slug] ?? acc.matchups.length,
       matchups: acc.matchups,
-      hasBackToBack,
+      hasBackToBack: gameContexts.some((g) => g.isBackToBack),
       difficultyTag,
       // No real defence-vs-position feed yet: every position gets the opponent-strength tag.
       dvpByPos: {
@@ -391,7 +391,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
   const stored = (await chrome.storage.local.get(LAST_GOOD_KEY))[LAST_GOOD_KEY] as LastGoodContext | undefined;
   const usable = (at: number | null | undefined) => typeof at === "number" && nowMs - at < LAST_GOOD_MAX_AGE_MS;
   const useOldInjuries = injuriesAt === null && usable(stored?.injuriesAt);
-  const useOldSchedule = scheduleAt === null && stored?.windowKey === cacheKey && usable(stored.scheduleAt);
+  const useOldSchedule = !scheduleComplete && stored?.windowKey === cacheKey && usable(stored.scheduleAt);
   const result = {
     injuriesByName: useOldInjuries ? stored!.injuriesByName : injuriesByName,
     gamesPerTeam: useOldSchedule ? stored!.gamesPerTeam : gamesPerTeam,
@@ -399,14 +399,23 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
     nbaFeed: {
       injuriesAt: useOldInjuries ? stored!.injuriesAt : injuriesAt,
       scheduleAt: useOldSchedule ? stored!.scheduleAt : scheduleAt,
+      ...(scheduleAt !== null && !scheduleComplete && !useOldSchedule ? { scheduleIncomplete: true } : {}),
     },
   };
   // Only a complete answer is cached, so a failed part is asked again next time.
-  if (injuriesAt !== null && scheduleAt !== null) await setCached(cacheKey, result);
-  if (injuriesAt !== null || scheduleAt !== null) {
-    const { nbaFeed, ...data } = result;
+  if (injuriesAt !== null && scheduleComplete) await setCached(cacheKey, result);
+  if (injuriesAt !== null || scheduleComplete) {
+    // A schedule with a missing day never replaces the last good one.
+    const keepOld = !scheduleComplete && !useOldSchedule;
     await chrome.storage.local.set({
-      [LAST_GOOD_KEY]: { windowKey: cacheKey, ...data, ...nbaFeed } satisfies LastGoodContext,
+      [LAST_GOOD_KEY]: {
+        windowKey: keepOld ? (stored?.windowKey ?? cacheKey) : cacheKey,
+        injuriesByName: result.injuriesByName,
+        injuriesAt: result.nbaFeed.injuriesAt,
+        gamesPerTeam: keepOld ? (stored?.gamesPerTeam ?? {}) : result.gamesPerTeam,
+        scheduleByTeam: keepOld ? (stored?.scheduleByTeam ?? {}) : result.scheduleByTeam,
+        scheduleAt: keepOld ? (stored?.scheduleAt ?? null) : result.nbaFeed.scheduleAt,
+      } satisfies LastGoodContext,
     });
   }
   return result;
@@ -427,7 +436,7 @@ export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh =
   const payload = await fetchScoreboardDays(nowMs - 12 * 3_600_000, nowMs + 72 * 3_600_000);
   if (!payload) return null;
   const games: DailySlateGame[] = [];
-  for (const ev of payload.events ?? []) {
+  for (const ev of payload.events) {
     for (const comp of ev.competitions ?? []) {
       const tip = comp.date ?? ev.date;
       const home = comp.competitors?.find((c) => c.homeAway === "home");
@@ -445,7 +454,7 @@ export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh =
       });
     }
   }
-  await setCached(cacheKey, games);
+  if (payload.complete) await setCached(cacheKey, games);
   return games;
 }
 
@@ -511,7 +520,7 @@ async function updateRecentGames(nowMs: number): Promise<void> {
     if (ev.id && date && comp?.status?.type?.state === "post" && !games[ev.id]) missing.set(ev.id, date);
   }
   const queue = [...missing].sort((a, b) => Date.parse(b[1]) - Date.parse(a[1]));
-  let failed = boards.some((b) => b === null);
+  let failed = boards.some((b) => !b?.complete);
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [id, dateIso] = next;
