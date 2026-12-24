@@ -959,6 +959,27 @@ details.cascade-section:not([open])::details-content {
   }
 }
 
+@supports (container-type: inline-size) {
+  @container (max-width: 479px) {
+    .jam-card-stack {
+      flex-wrap: wrap;
+      row-gap: 0.25rem;
+    }
+    .jam-card-stack > :first-child {
+      flex-basis: 100%;
+    }
+    .jam-card-stack > :last-child {
+      flex: 1;
+      justify-content: space-between;
+    }
+    .jam-card-stack > :last-child > :first-child {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+    }
+  }
+}
+
 /* Compact Density Mode (~30% more visible player rows in cramped Side Panel) */
 [data-density="compact"] .jam-card-inner {
   gap: 0.375rem;

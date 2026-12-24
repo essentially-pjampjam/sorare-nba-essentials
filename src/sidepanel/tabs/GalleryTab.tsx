@@ -801,6 +801,7 @@ export function GalleryTab({
           return (
             <PlayerCardRow
               key={c.slug}
+              stackActions={poolMode === "pro"}
               playerName={c.playerName}
               teamSlug={c.teamSlug}
               teamName={c.teamName}
@@ -922,7 +923,7 @@ export function GalleryTab({
                 <>
                   <span>{formatCardSeasonLabel(c.seasonYear, c.inSeasonEligible)}</span>
                   <span>• {posLabel}</span>
-                  <span>• L10 {c.l10?.toFixed(1) ?? "--"}</span>
+                  {hasAsk && <span>• L10 {c.l10?.toFixed(1) ?? "--"}</span>}
                   {c.l5 !== null && (
                     <span className={isCold ? "text-rose-300" : "text-emerald-300"}>
                       • L5 {c.l5.toFixed(1)}

@@ -347,7 +347,7 @@ function BeforeRows({
         <dd className="text-right font-semibold text-slate-100">
           {before.averageCents !== null
             ? `about ${formatMoney(before.averageCents, currency)}`
-            : pricesLeft
+            : pricesLeft || priced === 0
               ? "not known yet"
               : "not known: too few cards for sale"}
           <span className="block font-normal text-slate-400">

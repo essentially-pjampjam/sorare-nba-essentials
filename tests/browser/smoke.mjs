@@ -32,7 +32,9 @@ if (!exe) {
   console.error("Chrome not found. Set CHROME_PATH.");
   process.exit(2);
 }
-if (!existsSync(join(ROOT, "dist/manifest.json"))) {
+/** --dist=<folder> tests another build without touching the one your Chrome uses. */
+const DIST = arg("dist", join(ROOT, "dist"));
+if (!existsSync(join(DIST, "manifest.json"))) {
   console.error("No build found. Run: npm run build");
   process.exit(2);
 }
@@ -191,7 +193,7 @@ if (!process.argv.includes("--show")) {
 }
 try {
   // Load the extension, then find its service worker
-  const { id } = await send("Extensions.loadUnpacked", { path: join(ROOT, "dist") });
+  const { id } = await send("Extensions.loadUnpacked", { path: DIST });
   let sw = null;
   for (let i = 0; i < 40 && !sw; i += 1) {
     const { targetInfos } = await send("Target.getTargets");
