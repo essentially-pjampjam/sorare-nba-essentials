@@ -1068,11 +1068,11 @@ export function CollectionsTab({
             </div>
           </div>
 
-          <div>
-            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              All Essence Earning Channels
-            </div>
-            <div className="space-y-1">
+          <details className="text-[11px]">
+            <summary className="inline-flex min-h-6 cursor-pointer items-center text-slate-300 hover:text-white">
+              Other ways to earn Essence
+            </summary>
+            <div className="mt-1 space-y-1">
               {ESSENCE_EARNING_SOURCES.map((src) => (
                 <div
                   key={src.id}
@@ -1083,25 +1083,30 @@ export function CollectionsTab({
                 </div>
               ))}
             </div>
-          </div>
+          </details>
 
-          <div className="flex flex-wrap gap-1.5 border-t border-white/8 pt-2 text-[11px]">
+          <details className="text-[11px]">
+            <summary className="inline-flex min-h-6 cursor-pointer items-center text-slate-300 hover:text-white">
+              What the labels mean
+            </summary>
+          <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
             <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
-              1ST = First-Owner (Quests)
+              1ST = you are the first owner (counts for quests)
             </span>
             <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-300">
-              2ND = Secondary (Team Bonus Only)
+              2ND = bought from a manager (team bonus only)
             </span>
             <span className="rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 font-semibold text-sky-300">
-              IN-S = In-Season Pro
+              IN-S = card of this season
             </span>
             <span className="rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-300">
-              OUT/GTD = ESPN Injury
+              OUT/GTD = injured or uncertain
             </span>
             <span className="rounded border border-violet-400/40 bg-violet-500/15 px-1.5 py-0.5 font-semibold text-violet-300">
-              xN = Multi-Collection Overlap
+              xN = counts for N collections
             </span>
           </div>
+          </details>
         </div>
       </details>
 
@@ -1114,7 +1119,7 @@ export function CollectionsTab({
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
             <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-400" />
             <Layers className="h-3.5 w-3.5 text-sky-400" />
-            Team Collections - Bonus % &amp; Any-Year Hunter
+            Team Collections
           </span>
           <span className="text-[11px] text-slate-400">
             {filteredAndSorted.length} shown
@@ -1188,7 +1193,7 @@ export function CollectionsTab({
           <div className="rounded-xl border border-sky-400/20 bg-inset p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-[11px] font-semibold text-slate-100">
-                Cheapest Any-Year &amp; Quickest Team Hunter
+                Find the cheapest cards you need
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
                 {closestUnpricedSlugs.length > 0 && (

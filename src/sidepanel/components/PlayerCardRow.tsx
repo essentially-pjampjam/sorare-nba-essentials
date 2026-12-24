@@ -19,6 +19,8 @@ interface PlayerCardRowProps {
   actionRight?: ReactNode;
   onToggleExpand?: () => void;
   expandedContent?: ReactNode;
+  /** Narrow panel: price and buttons go on their own line, so name and numbers keep the full width. */
+  stackActions?: boolean;
 }
 
 function rarityPipColor(rarity: CardRarity): string {
@@ -62,6 +64,7 @@ export function PlayerCardRow({
   actionRight,
   onToggleExpand,
   expandedContent,
+  stackActions = false,
 }: PlayerCardRowProps) {
   const slugKey =
     teamSlug ??
@@ -74,7 +77,7 @@ export function PlayerCardRow({
       className="jam-card-container relative rounded-xl border border-white/8 bg-inset"
       style={{ borderLeftWidth: "3px", borderLeftColor: accentColor }}
     >
-      <div className="jam-card-inner text-xs">
+      <div className={`jam-card-inner text-xs ${stackActions ? "jam-card-stack" : ""}`}>
         <button
           type="button"
           onClick={onToggleExpand}

@@ -382,8 +382,8 @@ export function SuggestedPortfolioCard({
         })()}
       </div>
 
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <details className="min-w-0 flex-1">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+        <details className="min-w-0 flex-1 open:basis-full">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white">
             <ChevronRight className="h-3 w-3 text-slate-400" />
             Details

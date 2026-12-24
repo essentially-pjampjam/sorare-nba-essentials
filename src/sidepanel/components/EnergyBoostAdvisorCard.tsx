@@ -269,7 +269,6 @@ export function EnergyBoostAdvisorCard({
 
             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] tabular-nums text-slate-300">
               <span>
-                XP Cost:{" "}
                 <strong
                   className={
                     rec.onCooldown
@@ -280,8 +279,8 @@ export function EnergyBoostAdvisorCard({
                   }
                   title={
                     rec.xpSource === "live_api"
-                      ? "Exact remaining XP from Sorare GraphQL (xpNeededForNextGrade - xp)"
-                      : "Estimated progressive XP curve beyond the immediate next level"
+                      ? "Exact XP from Sorare"
+                      : "Estimate for the levels after the next one"
                   }
                 >
                   {rec.xpSource === "live_api"
@@ -301,48 +300,32 @@ export function EnergyBoostAdvisorCard({
                 )}
               </span>
               <span>
-                Score:{" "}
-                <strong className="text-emerald-300">
-                  +{rec.deltaPts.toFixed(2)} pts
-                </strong>{" "}
-                <span className="text-slate-400">
-                  ({rec.ptsPer100Energy.toFixed(2)} pts/100XP)
-                </span>
+                <strong className="text-emerald-300">+{rec.deltaPts.toFixed(2)} points</strong>
               </span>
               <span className="text-slate-400">
-                Power +{powerBeforePct}% -&gt; +{powerAfterPct}%
+                reward chance {rec.rewardProbBefore.toFixed(1)}% to {rec.rewardProbAfter.toFixed(1)}%
               </span>
             </div>
 
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
-              <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-200">
-                Reward: <strong>+{rec.deltaRewardPct.toFixed(2)}%</strong>{" "}
-                <span className="text-emerald-300/80">
-                  ({rec.rewardProbBefore.toFixed(1)}% -&gt; {rec.rewardProbAfter.toFixed(1)}%)
-                </span>
-              </span>
-              <span className="rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-200">
-                Cash: <strong>+{rec.deltaCashPct.toFixed(2)}%</strong>
-              </span>
-              <span className="rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-200">
-                Podium: <strong>+{rec.deltaPodiumPct.toFixed(2)}%</strong>
-              </span>
-              {(rec.deltaCashEvUsd > 0 || rec.deltaEssenceEv > 0) && (
-                <span className="rounded border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 font-semibold text-amber-200">
-                  Value:{" "}
-                  {rec.deltaCashEvUsd > 0 && `+$${rec.deltaCashEvUsd.toFixed(2)} `}
-                  {rec.deltaEssenceEv > 0 && `+${rec.deltaEssenceEv.toFixed(1)} Ess`}
-                  {rec.essenceEvPer100Energy > 0 && (
-                    <span className="ml-1 font-normal text-amber-300/85">
-                      ({rec.essenceEvPer100Energy.toFixed(1)} Ess/100XP)
-                    </span>
-                  )}
-                </span>
-              )}
-              <span className="rounded border border-white/10 bg-inset px-1.5 py-0.5 text-slate-400">
-                {cutoffText}
-              </span>
-            </div>
+            <details className="mt-1 text-[11px] tabular-nums text-slate-400">
+              <summary className="inline-flex min-h-6 cursor-pointer items-center hover:text-slate-200">More numbers</summary>
+              <ul className="space-y-0.5">
+                <li>
+                  Card bonus +{powerBeforePct}% to +{powerAfterPct}%, {rec.ptsPer100Energy.toFixed(2)} points per 100 XP
+                </li>
+                <li>
+                  Cash chance +{rec.deltaCashPct.toFixed(2)}%, podium chance +{rec.deltaPodiumPct.toFixed(2)}%
+                </li>
+                {(rec.deltaCashEvUsd > 0 || rec.deltaEssenceEv > 0) && (
+                  <li>
+                    Worth on average{rec.deltaCashEvUsd > 0 ? ` +$${rec.deltaCashEvUsd.toFixed(2)}` : ""}
+                    {rec.deltaEssenceEv > 0 ? ` +${rec.deltaEssenceEv.toFixed(1)} Essence` : ""}
+                  </li>
+                )}
+                <li>{cutoffText}</li>
+                <li>{rec.reason}</li>
+              </ul>
+            </details>
           </div>
 
           <div className="flex shrink-0 flex-col items-end gap-1">
@@ -368,9 +351,6 @@ export function EnergyBoostAdvisorCard({
           </div>
         </div>
 
-        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-          {rec.reason}
-        </p>
       </div>
     );
   };
