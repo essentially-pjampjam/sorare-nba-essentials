@@ -15,7 +15,7 @@ import {
   normalizeNbaGameplayTier,
   normalizeNbaPosition,
 } from "./liveCraftMath";
-import { formatCraftEventCountdown, getCraftEventsForRarity } from "./countdownMath";
+import { formatCraftEventCountdown, getCraftEventsForRarity, getOtherRarityCraftHighlights } from "./countdownMath";
 
 function makePlayer(overrides: Partial<CraftPoolPlayer>): CraftPoolPlayer {
   return {
@@ -842,6 +842,11 @@ describe("liveCraftMath", () => {
       "rare-spotlight",
       "wntr-shuffle-nba",
     ]);
+    const otherHighlights = getOtherRarityCraftHighlights(multiSnap, "limited", nowMs);
+    expect(otherHighlights).toHaveLength(2);
+    expect(otherHighlights[0]).toMatchObject({ rarity: "rare", balance: 750, eventLabel: "Rare Spotlight", countdownLabel: "3d 0h left" });
+    expect(otherHighlights[1]).toMatchObject({ rarity: "common", label: "Set (Divination)", balance: 420, countdownLabel: "4d 0h left" });
+
     expect(evaluateLiveCraftBoard(SAMPLE_POOL, multiSnap, { nowMs }).before?.event).toMatch(/^WNTR SHUFFLE: .* left$/);
   });
 

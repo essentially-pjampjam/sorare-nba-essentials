@@ -236,8 +236,8 @@ export function CraftTab({
       {craftPool && (
         <Fold title="How this is counted">
           <ul className="list-disc space-y-1 pl-4 text-slate-300">
-            <li>Sorare publishes the odds per star. The chance of one player is our estimate, from how many of his cards are left.</li>
-            <li>Chances with clues come from many test draws with these odds. Nothing about your hidden cards is read.</li>
+            <li>Sorare publishes the chance per star. The chance of one player is our estimate, from how many of his cards are left.</li>
+            <li>Chances with clues come from many test draws with these numbers. Nothing about your hidden cards is read.</li>
             <li>Prices are the cheapest Instant Buy cards of this season, because a craft gives a card of this season. Offers in crypto are not counted.</li>
             <li>
               Until enough prices are loaded, clues and picks are compared by stars: each extra star counts double. That is a rule of thumb, so no

@@ -126,11 +126,24 @@ describe("simulateClues", () => {
     expect(Math.abs(kept.fourStarPlus - (exact.GOAT + exact.STAR_PLUS + exact.STAR))).toBeLessThan(0.006);
   });
 
-  it("knows how often a 4 star card is on the board, and that a Special Star draw always has one", () => {
-    const share = (sureFourStar: boolean) =>
-      simulateClues({ ...board(10), sureFourStar }, [none], true)!.byBest.filter((b) => b.rank <= 2).reduce((s, b) => s + b.share, 0);
-    expect(share(false)).toBeCloseTo(1 - 0.983 ** 10, 6);
-    expect(share(true)).toBeCloseTo(1, 6);
+  it("knows how often a 4 star card is on the board", () => {
+    const share = simulateClues(board(10), [none], true)!.byBest.filter((b) => b.rank <= 2).reduce((s, b) => s + b.share, 0);
+    expect(share).toBeCloseTo(1 - 0.983 ** 10, 6);
+  });
+
+  it("puts exactly one sure star card in a Special Star draw", () => {
+    const shares = playerPullShares(pool, "special_star");
+    const mixed = pool.map((p, i): ClueCandidate => {
+      const meta = NBA_GAMEPLAY_TIER_META[p.gameplayTier as NbaGameplayTier];
+      return { prob: shares.get(p.playerSlug)!, value: 2 ** meta.stars, tierRank: meta.rank, division: DIVISIONS[i % 6], positions: p.positions };
+    });
+    const blend = cardTierOdds("special_star");
+    const sure: Partial<Record<NbaGameplayTier, number>> = { GOAT: 0.11, STAR_PLUS: 0.3, STAR: 0.59 };
+    const sureShare = NBA_GAMEPLAY_TIERS.map((t) => (0.1 * (sure[t] ?? 0)) / blend[t]);
+    const sim = simulateClues({ slots: Array.from({ length: 10 }, () => mixed), bestRank: null, sureShare }, [none], true)!;
+    expect(sim.byBest.every((b) => b.rank <= 2 || b.share < 1e-9)).toBe(true);
+    // One sure card and nine Standard ones: (1 + 9 x 1.7%) / 10 for a blind pick.
+    expect(sim.outcomes[0].fourStarPlus).toBeCloseTo((1 + 9 * 0.017) / 10, 2);
   });
 
   it("gives nothing for a clue that cannot tell the cards apart", () => {

@@ -352,6 +352,15 @@ const maskOf = (clues: Iterable<LiveCraftClueType>): number => {
   return PICK_CLUES.reduce((m, c, i) => (has.has(c) ? m | (1 << i) : m), 0);
 };
 
+/** Per star tier: the share of its Special Star chance that comes from the one sure card (1 of 10, or of 5 kept). */
+function sureCardShare(table: CraftDrawOdds, fiftyFiftyActive: boolean): number[] {
+  const sure = table.special_star.guaranteedSlotOddsPct ?? {};
+  const total = NBA_GAMEPLAY_TIERS.reduce((s, t) => s + (sure[t] ?? 0), 0);
+  const blend = computeEffectiveTierDistribution("special_star", { table, fiftyFiftyActive });
+  const part = fiftyFiftyActive ? 0.2 : 0.1;
+  return NBA_GAMEPLAY_TIERS.map((t) => (total > 0 && blend[t] > 0 ? Math.min(1, (part * (sure[t] ?? 0)) / total / blend[t]) : 0));
+}
+
 const DRAW_TYPES: readonly LiveCraftDrawType[] = ["standard", "full_roster", "full_key", "special_star"];
 
 function formatCents(cents: number, currency: Currency): string {
@@ -683,10 +692,17 @@ export function evaluateLiveCraftBoard(
           ? Array.from({ length: 10 }, () => currentSlot)
           : selectablePosts.map((sp) => toCandidates(sp.prior, sp.card.position)),
         bestRank: bestIsHidden && bestGameplayTier ? NBA_GAMEPLAY_TIER_META[bestGameplayTier].rank : null,
-        sureFourStar: drawType === "special_star" && mode === "active_draw",
+        ...(drawType === "special_star" && mode === "active_draw" ? { sureShare: sureCardShare(table ?? LIVE_CRAFT_DRAW_CONFIGS, fiftyFiftyActive) } : {}),
       };
   const simulate = (): ClueSimulation | null => (board ? simulateClues(board, ALL_CLUE_SETS, bestIsHidden) : null);
-  const simulation = currentSlot ? memoFresh(`now:${freshKey}`, simulate) : simulate();
+  // The page is read every few seconds: the same cards with the same clues give the same answer.
+  const boardKey = JSON.stringify([
+    mode,
+    drawType,
+    bestGameplayTier,
+    cards.map((c) => [c.fiftyFiftySelected, c.division, c.position, c.countryCode, c.quality, c.gameplayTier, c.revealedCard?.playerSlug]),
+  ]);
+  const simulation = memoFresh(`now:${boardKey}:${freshKey}`, simulate);
   const outcomeWith = (clues: Iterable<LiveCraftClueType>): ClueOutcome | null => simulation?.outcomes[maskOf(clues)] ?? null;
   const without = (from: readonly PickClue[], group: readonly PickClue[]): PickClue[] => from.filter((c) => !group.includes(c));
 
@@ -893,7 +909,7 @@ export function evaluateLiveCraftBoard(
               if (drawMix[draw] <= 0) return sum;
               const slot = freshPool(draw);
               const sim = simulateClues(
-                { slots: Array.from({ length: 10 }, () => slot), bestRank: null, sureFourStar: draw === "special_star" },
+                { slots: Array.from({ length: 10 }, () => slot), bestRank: null, ...(draw === "special_star" ? { sureShare: sureCardShare(table ?? LIVE_CRAFT_DRAW_CONFIGS, false) } : {}) },
                 [toClueSet(freePick, shuffleReady)],
                 scoutFree,
               );
@@ -992,7 +1008,7 @@ export function evaluateLiveCraftBoard(
         : `4★ or better: ${pct(target.starPlusPct / 100)}`
       : null;
     return bestSlotIndex !== null
-      ? makeStep(2, "do", `Pick card ${bestSlotIndex + 1}`, `It has the best odds with what you know now.${saved}`, [fact], { slotIndex: bestSlotIndex })
+      ? makeStep(2, "do", `Pick card ${bestSlotIndex + 1}`, `It has the best chance with what you know now.${saved}`, [fact], { slotIndex: bestSlotIndex })
       : makeStep(2, "do", "All cards are equal. Pick any.", `Nothing tells them apart.${saved}`, [fact]);
   };
 

@@ -21,8 +21,11 @@ export interface ClueBoard {
   slots: ClueCandidate[][];
   /** Best star tier on the board when Sorare showed it. */
   bestRank: number | null;
-  /** The draw always holds a 4 star card or better (Special Star). */
-  sureFourStar?: boolean;
+  /**
+   * Special Star: one card, at an unknown place, comes from its own table. Per star tier: the share of the
+   * chance in `slots` that comes from that card. You see only the mix, so the picks use the mix too.
+   */
+  sureShare?: number[];
 }
 
 export interface ClueOutcome {
@@ -123,26 +126,38 @@ export function simulateClues(board: ClueBoard, sets: ClueSet[], knowsBest: bool
   const all = slots.map((_, i) => i);
   const rand = seededRandom(20261224 + slots.length);
 
-  // Chance that every card is of tier `rank` or worse; the difference of two is the chance of that best tier.
-  const noneBetter = (rank: number): number =>
-    slots.reduce((prod, s) => prod * Math.min(1, s.tierMass.subarray(rank).reduce((a, b) => a + b, 0)), 1);
-  const ranks = (board.bestRank !== null ? [board.bestRank] : Array.from({ length: board.sureFourStar ? FOUR_STAR_RANK + 1 : TIERS }, (_, r) => r))
-    .map((rank) => ({ rank, share: noneBetter(rank) - noneBetter(rank + 1) }))
-    .filter((r) => r.share > 1e-9);
+  // Without a sure card there is one layout; with one, it can be behind every slot.
+  const { sureShare } = board;
+  const layouts = (sureShare ? all : [-1]).map((sure) =>
+    slots.map((s, i) => (sureShare ? s.tierMass.map((m, t) => m * (i === sure ? sureShare[t] : 1 - sureShare[t])) : s.tierMass)),
+  );
+  const tail = (mass: Float64Array, rank: number): number => mass.subarray(rank).reduce((a, b) => a + b, 0);
+  /** Weight of a layout where every card is of tier `rank` or worse; the difference of two gives that best tier. */
+  const noneBetter = (layout: Float64Array[], rank: number): number => layout.reduce((prod, mass) => prod * tail(mass, rank), 1);
+  const layoutWeights = (rank: number): number[] => layouts.map((l) => Math.max(0, noneBetter(l, rank) - noneBetter(l, rank + 1)));
+  const ranks = (board.bestRank !== null ? [board.bestRank] : Array.from({ length: TIERS }, (_, r) => r)).map((rank) => ({
+    rank,
+    share: layoutWeights(rank).reduce((a, b) => a + b, 0),
+  }));
   const shareSum = ranks.reduce((s, r) => s + r.share, 0);
   if (shareSum <= 0) return null;
   ranks.forEach((r) => (r.share /= shareSum));
 
   /** Boards whose best card has exactly this tier. */
   const sampleBoards = (rank: number): SampledBoard[] => {
-    const hit = slots.map((s) => {
-      const allowed = s.tierMass.subarray(rank).reduce((a, b) => a + b, 0);
-      return allowed > 0 ? s.tierMass[rank] / allowed : 0;
+    const weights = layoutWeights(rank);
+    const plans = layouts.map((layout) => {
+      const hit = layout.map((mass) => (tail(mass, rank) > 0 ? mass[rank] / tail(mass, rank) : 0));
+      /** Chance that none of the slots from i on is the best tier. */
+      const missFrom = new Array<number>(slots.length + 1).fill(1);
+      for (let i = slots.length - 1; i >= 0; i -= 1) missFrom[i] = missFrom[i + 1] * (1 - hit[i]);
+      return { layout, hit, missFrom };
     });
-    /** Chance that none of the slots from i on is the best tier. */
-    const missFrom = new Array<number>(slots.length + 1).fill(1);
-    for (let i = slots.length - 1; i >= 0; i -= 1) missFrom[i] = missFrom[i + 1] * (1 - hit[i]);
+    const weightSum = weights.reduce((a, b) => a + b, 0);
     return Array.from({ length: BOARDS_PER_TIER }, () => {
+      let at = 0;
+      for (let left = rand() * weightSum - weights[0]; left > 0 && at < weights.length - 1; left -= weights[at]) at += 1;
+      const { layout, hit, missFrom } = plans[at];
       let found = false;
       const tiers: number[] = [];
       const cells: number[] = [];
@@ -151,12 +166,12 @@ export function simulateClues(board: ClueBoard, sets: ClueSet[], knowsBest: bool
         let tier = rank;
         if (isBest) found = true;
         else {
-          let left = rand() * s.tierMass.subarray(rank + 1).reduce((a, b) => a + b, 0);
+          let left = rand() * tail(layout[i], rank + 1);
           tier = TIERS - 1;
           for (let t = rank + 1; t < TIERS; t += 1) {
-            if (s.tierMass[t] <= 0) continue;
+            if (layout[i][t] <= 0) continue;
             tier = t;
-            left -= s.tierMass[t];
+            left -= layout[i][t];
             if (left < 0) break;
           }
         }
@@ -176,7 +191,7 @@ export function simulateClues(board: ClueBoard, sets: ClueSet[], knowsBest: bool
       return { tiers, cells, topFive: order.slice(0, 5).map((x) => x.i) };
     });
   };
-  const sampled = ranks.map((r) => ({ ...r, boards: sampleBoards(r.rank) }));
+  const sampled = ranks.filter((r) => r.share > 1e-9).map((r) => ({ ...r, boards: sampleBoards(r.rank) }));
 
   /** How much more often a card of each tier is among the best 5 than on the whole board. */
   const keptRatio = (classes: typeof sampled): number[] => {
