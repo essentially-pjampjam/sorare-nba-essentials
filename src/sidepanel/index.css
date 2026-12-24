@@ -630,6 +630,12 @@ dialog::backdrop {
   border-color: rgba(110, 231, 183, 0.75);
 }
 
+/* Chrome keeps room for the arrows of a number field even while they are hidden: a balance of 6000 read as "600". */
+header input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 /* Native <progress> bar for scanning / loading (determinate & indeterminate) */
 .jam-progress {
   appearance: none;
@@ -949,6 +955,27 @@ details.cascade-section:not([open])::details-content {
     .jam-card-inner {
       gap: 0.75rem;
       padding: 0.5rem 0.875rem;
+    }
+  }
+}
+
+@supports (container-type: inline-size) {
+  @container (max-width: 479px) {
+    .jam-card-stack {
+      flex-wrap: wrap;
+      row-gap: 0.25rem;
+    }
+    .jam-card-stack > :first-child {
+      flex-basis: 100%;
+    }
+    .jam-card-stack > :last-child {
+      flex: 1;
+      justify-content: space-between;
+    }
+    .jam-card-stack > :last-child > :first-child {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
     }
   }
 }

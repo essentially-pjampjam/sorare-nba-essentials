@@ -7,6 +7,7 @@ import {
   deriveSetSlugFromEdition,
   editionLabel,
   editionRank,
+  summarizeInjuredHolds,
   estimateScrapEssence,
 } from "./duplicateAdvisorMath";
 
@@ -348,9 +349,9 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
       expect(groups).toHaveLength(1);
       expect(groups[0].depressedTier).toMatchObject({
         liveStars: 1,
-        healthyStars: 4.5,
+        healthyStars: 4,
         liveEssence: 5,
-        healthyEssence: 4500,
+        healthyEssence: 2000,
       });
       expect(groups[0].extras).toBe(0);
       expect(groups[0].held).toBeGreaterThanOrEqual(1);
@@ -498,5 +499,73 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     expect(editionLabel(proLimitedDupes[0])).toBe("Standard");
     const proGroups = buildDuplicateAdvice(proLimitedDupes, { keepPerPlayer: 1 });
     expect(proGroups[0].cards.map((a) => a.action)).toEqual(["keep", "sell"]);
+  });
+
+  it("prices each extra Pro copy with its own season", () => {
+    const pro = (slug: string, seasonYear: number, inSeasonEligible: boolean, lowestAskCents: number | null) =>
+      makeCommonCard(slug, { rarity: "limited", cardEditionName: "classic", seasonYear, inSeasonEligible, lowestAskCents });
+    const [g] = buildDuplicateAdvice(
+      [pro("new", 2026, true, 2000), pro("old-1", 2024, false, 300), pro("old-2", 2024, false, null), pro("older", 2023, false, null)],
+      { keepPerPlayer: 1 },
+    );
+    expect(g.cards.map((a) => [a.card.slug, a.floorCents])).toEqual([["new", 2000], ["old-1", 300], ["old-2", 300], ["older", null]]);
+    expect(g.sellValueCents).toBe(600);
+  });
+
+  it("counts only normal held copies of an injured star, not special editions", () => {
+    const star = (slug: string, extra: Partial<GalleryCard> = {}) =>
+      makeCommonCard(slug, { gameplayTier: "DNP", starCost: 1, starSource: "live", l10: 52, ...extra });
+    const groups = buildDuplicateAdvice(
+      [
+        star("eclipse-1", { cardEditionName: "divination_holo_eclipse", powerMultiplier: 1.2 }),
+        star("eclipse-2", { cardEditionName: "divination_holo_eclipse", powerMultiplier: 1.2 }),
+        star("std-1"),
+        star("std-2"),
+      ],
+      { keepPerPlayer: 1 },
+    );
+    expect(groups[0].held).toBe(2);
+    expect(summarizeInjuredHolds(groups)).toEqual({ copies: 1, healthyEssence: 10_000 });
+  });
+
+  it("does not treat copies from two Sets as duplicates, and scraps one Set at a time", () => {
+    const old = (slug: string) => makeCommonCard(slug, { cardEditionName: "ignition_standard_base" });
+    expect(buildDuplicateAdvice([old("old-1"), makeCommonCard("new-1")], { keepPerPlayer: 1 })).toEqual([]);
+
+    const groups = buildDuplicateAdvice(
+      [old("old-1"), old("old-2"), makeCommonCard("new-1"), makeCommonCard("new-2"), makeCommonCard("new-3")],
+      { keepPerPlayer: 1 },
+    );
+    expect(groups.map((g) => [g.setSlug, g.extras]).sort()).toEqual([["divination", 2], ["ignition", 1]]);
+    const plan = buildScrapHelperPlan(groups);
+    expect(plan.primarySetSlug).toBe("divination");
+    expect(plan.totalCards).toBe(2);
+    expect(plan.targets.flatMap((t) => t.cardSlugs ?? [])).toEqual(["new-2", "new-3"]);
+  });
+
+  it("gives no scrap advice for copies of an unknown Set when the player has several Sets", () => {
+    const edition = (slug: string, cardEditionName: string | null) => makeCommonCard(slug, { cardEditionName });
+    const groups = buildDuplicateAdvice(
+      [
+        edition("old-1", "ignition_standard_base"),
+        makeCommonCard("new-1"),
+        makeCommonCard("new-2"),
+        edition("unknown-1", null),
+        edition("unknown-2", null),
+      ],
+      { keepPerPlayer: 1 },
+    );
+    expect(buildScrapHelperPlan(groups).targets.map((t) => t.cardSlugs)).toEqual([["new-2"]]);
+  });
+
+  it("keeps 3 copies of good players and 1 of bench players when 3 is chosen", () => {
+    const copies = (id: string, stars: number, l10: number) =>
+      [1, 2, 3, 4].map((n) => makeCommonCard(`${id}-${n}`, { playerSlug: id, playerName: id, starCost: stars, l10 }));
+    const groups = buildDuplicateAdvice([...copies("star", 3.5, 34), ...copies("bench", 1.5, 14)], {
+      keepPerPlayer: 3,
+      smartStarterKeep: true,
+    });
+    expect(groups.find((g) => g.playerSlug === "star")?.extras).toBe(1);
+    expect(groups.find((g) => g.playerSlug === "bench")?.extras).toBe(3);
   });
 });

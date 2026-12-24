@@ -713,7 +713,9 @@ export default {
           );
         }
         if (!tokenRes.ok) {
-          return json({ error: `Sorare token refresh rejected (${tokenRes.status}).` }, 401);
+          // 401 signs the manager out, so only when Sorare itself refused the login. Anything else is an outage.
+          const refused = tokenRes.status === 400 || tokenRes.status === 401;
+          return json({ error: `Sorare token refresh rejected (${tokenRes.status}).` }, refused ? 401 : 502);
         }
         const tokenData = (await tokenRes.json()) as {
           access_token?: string;
@@ -722,7 +724,7 @@ export default {
         };
         const nextAccess = typeof tokenData.access_token === "string" ? tokenData.access_token : "";
         if (!nextAccess) {
-          return json({ error: "Sorare refresh response missing access token." }, 401);
+          return json({ error: "Sorare refresh response missing access token." }, 502);
         }
         const nextRefresh =
           typeof tokenData.refresh_token === "string" && tokenData.refresh_token.trim()

@@ -1,12 +1,14 @@
 import type {
   CardQualityTier,
   CraftChestRarity,
+  CraftDrawOdds,
   LiveCraftCard,
   LiveCraftClueBalance,
   LiveCraftClueType,
   LiveCraftDrawType,
   LiveCraftEssenceChest,
   LiveCraftExtraClue,
+  LiveCraftLogEntry,
   LiveCraftPromoEvent,
   LiveCraftPull,
   LiveCraftRevealCost,
@@ -1092,13 +1094,20 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
       (Array.isArray(entity.cardPullConfigs) ? entity.cardPullConfigs : null);
     const thresholdCount = rawThresholds ? rawThresholds.length : null;
     const drawNames: string[] = [];
+    const mix: Record<LiveCraftDrawType, number> = { standard: 0, full_roster: 0, full_key: 0, special_star: 0 };
     if (rawThresholds) {
       for (const t of rawThresholds) {
         const td = deref(t) ?? (t && typeof t === "object" ? (t as Entity) : null);
+        // `probability` is in basis points and adds up to 10,000 over the draw types.
+        const known = str(td?.name).toLowerCase();
+        if (known in mix) mix[known as LiveCraftDrawType] = (num(td?.probability) ?? 0) / 10_000;
         const nm = str(td?.name) || str(td?.title);
         if (nm && !drawNames.includes(nm)) drawNames.push(nm);
       }
     }
+
+    const mixTotal = mix.standard + mix.full_roster + mix.full_key + mix.special_star;
+    const hasMix = Math.abs(mixTotal - 1) < 0.01;
 
     const cardSetName = str(cardSetObj?.name) || str(cardSetObj?.displayName) || null;
     const cardSetSlug = str(cardSetObj?.slug) || null;
@@ -1114,6 +1123,7 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
       balance,
       ...(thresholdCount !== null ? { thresholdCount } : {}),
       ...(drawNames.length > 0 ? { drawNames } : {}),
+      ...(hasMix ? { drawMix: mix } : {}),
       ...(cardSetName ? { cardSetName } : {}),
       ...(cardSetSlug ? { cardSetSlug } : {}),
       ...(cardSetEndDate ? { cardSetEndDate } : {}),
@@ -1179,6 +1189,7 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
     if (drawNames.length > 0 && (!existing.drawNames || existing.drawNames.length === 0 || candPriority >= prevPriority)) {
       existing.drawNames = drawNames;
     }
+    if (hasMix && !existing.drawMix) existing.drawMix = mix;
     if (cardSetName && !existing.cardSetName) existing.cardSetName = cardSetName;
     if (cardSetSlug && !existing.cardSetSlug) existing.cardSetSlug = cardSetSlug;
     if (cardSetEndDate && !existing.cardSetEndDate) existing.cardSetEndDate = cardSetEndDate;
@@ -1204,6 +1215,42 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
   for (const [k, entity] of Object.entries(ex)) {
     if (!entity || typeof entity !== "object") continue;
     recordEssenceChest(entity, k, false);
+  }
+
+  // 5. Odds per star tier, in the cache after "Draw and odds" was opened once.
+  let drawOdds: CraftDrawOdds | null = null;
+  // Football and MLB chests use the same rarities: skip every chest the user's cache lists under another sport.
+  const otherSportRefs = Object.entries(me ?? {})
+    .filter(([k]) => /football|baseball|mlb|soccer/i.test(k) && !/nba/i.test(k))
+    .map(([, val]) => JSON.stringify(val) ?? "")
+    .join(" ");
+  for (const [k, entity] of Object.entries(ex)) {
+    const sport = str(entity?.sport).toUpperCase();
+    if ((sport && sport !== "NBA") || otherSportRefs.includes(JSON.stringify(k))) continue;
+    if (!k.startsWith("CardShardsChest:") || normRarity(str(entity?.rarity)) !== targetRarity || !Array.isArray(entity.thresholds)) continue;
+    const table: Partial<CraftDrawOdds> = {};
+    for (const raw of entity.thresholds as unknown[]) {
+      const t = deref(raw);
+      const name = str(t?.name).toLowerCase();
+      if (name !== "standard" && name !== "full_roster" && name !== "full_key" && name !== "special_star") continue;
+      const read = (draw: Entity | null): Partial<Record<NbaGameplayTier, number>> => {
+        const odds: Partial<Record<NbaGameplayTier, number>> = {};
+        for (const p of Array.isArray(draw?.drawProbabilities) ? (draw.drawProbabilities as unknown[]) : []) {
+          const rec = deref(p);
+          const tier = normGameplayTier(str(rec?.quality));
+          if (tier) odds[tier] = (num(rec?.basisPoints) ?? 0) / 100;
+        }
+        return odds;
+      };
+      const draws = (Array.isArray(t?.draws) ? (t.draws as unknown[]) : []).map(deref);
+      const sure = draws.length > 1 ? draws.find((d) => num(d?.nbCards) === 1) ?? null : null;
+      const rest = draws.find((d) => d !== sure) ?? null;
+      const tierOddsPct = read(rest);
+      const total = Object.values(tierOddsPct).reduce((s, v) => s + v, 0);
+      if (Math.abs(total - 100) > 1) continue;
+      table[name] = { tierOddsPct, ...(sure ? { guaranteedSlotOddsPct: read(sure) } : {}) };
+    }
+    if (table.standard && table.full_roster && table.full_key && table.special_star) drawOdds = table as CraftDrawOdds;
   }
 
   let essenceBalance: number | null = chestsByRarity[targetRarity]?.balance ?? null;
@@ -1239,6 +1286,7 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
     promoEvent,
     promoEvents,
     chestsByRarity,
+    drawOdds,
     scannedAt: now,
   };
 }
@@ -1246,7 +1294,26 @@ export function readLiveCraftStateFromPage(): LiveCraftSnapshot | { error: strin
 export async function getSavedLiveCraftSnapshot(): Promise<LiveCraftSnapshot | null> {
   if (!chrome.storage?.local) return null;
   const stored = await chrome.storage.local.get(LIVE_CRAFT_STORAGE_KEY);
-  return (stored[LIVE_CRAFT_STORAGE_KEY] as LiveCraftSnapshot | undefined) ?? null;
+  const saved = (stored[LIVE_CRAFT_STORAGE_KEY] as LiveCraftSnapshot | undefined) ?? null;
+  // The page checks this too, but a saved draw can close after its tab was closed.
+  const closesMs = saved?.activePull?.expiresAt ? Date.parse(saved.activePull.expiresAt) : NaN;
+  return saved && closesMs <= Date.now() ? { ...saved, activePull: null } : saved;
+}
+
+/** The last 50 crafts seen on the page; a second pick after a shuffle replaces the first one. */
+export function updateRecentCrafts(previous: LiveCraftLogEntry[], pull: LiveCraftPull | null, nowMs: number): LiveCraftLogEntry[] {
+  const picked = pull?.cards.find((c) => c.picked && c.revealedCard);
+  // Without Sorare's own id ("dom-post-pick") two crafts cannot be told apart.
+  if (!pull || !picked?.revealedCard || !picked.gameplayTier || pull.id === "dom-post-pick") return previous;
+  const entry: LiveCraftLogEntry = {
+    id: pull.id,
+    seenAt: previous.find((c) => c.id === pull.id)?.seenAt ?? nowMs,
+    rarity: pull.rarity,
+    drawType: pull.drawType,
+    playerName: picked.revealedCard.playerName,
+    gameplayTier: picked.gameplayTier,
+  };
+  return [entry, ...previous.filter((c) => c.id !== pull.id)].slice(0, 50);
 }
 
 export async function saveLiveCraftSnapshot(snapshot: LiveCraftSnapshot): Promise<void> {
@@ -1266,6 +1333,10 @@ export async function scanLiveCraftFromTab(
     });
     const data = res?.result as LiveCraftSnapshot | { error: string } | undefined;
     if (!data || "error" in data) return null;
+    const last = await getSavedLiveCraftSnapshot();
+    // The odds table is only on the page after its tab was opened: keep the last one read for this rarity.
+    if (!data.drawOdds && last?.rarity === data.rarity) data.drawOdds = last.drawOdds ?? null;
+    data.recentCrafts = updateRecentCrafts(last?.recentCrafts ?? [], data.activePull, Date.now());
     await saveLiveCraftSnapshot(data);
     return data;
   } catch {

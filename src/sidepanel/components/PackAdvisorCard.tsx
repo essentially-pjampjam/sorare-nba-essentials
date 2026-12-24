@@ -1,70 +1,46 @@
 import { Package, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { analyzePack, buildPackAdvice } from "../../calculators/packAdvisorMath";
-import type { SetPackAdvisorData } from "../../shared/types";
-import { getSetPackAdvisor, getSettings, scanSetShopStatus } from "../api";
-import { formatTimeLeft } from "../utils/format";
+import { useEffect, useState } from "react";
+import { packNumbers, packPaneView, pctText, priceText } from "../../calculators/packChoiceMath";
+import { scanSetShopStatus } from "../api";
+import { useSetShop } from "../utils/useSetShop";
 import { GoButton } from "./GoButton";
+import { PackChoiceCard } from "./PackChoiceCard";
 
 /** Special packs the extension first saw in the last 48 hours. */
 const isNewPack = (firstSeen: number | null | undefined) => typeof firstSeen === "number" && Date.now() - firstSeen < 48 * 3600_000;
 
 const SHOP_URL = "https://sorare.com/nba/series/market";
 
-const currencyLabel = (c: string) => (c === "COMMON_ESSENCE" ? "Essence" : c === "COMMON_GEM" ? "gems" : c.toLowerCase());
-
-/** Set Pack & Mission Advisor: Daily Pack, Bronze+ progress, Live Today packs and per-pack 3★+ odds. */
+/** Set packs: what to open now, then all packs and their odds folded. */
 export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEssence?: number } = {}) {
-  const [data, setData] = useState<SetPackAdvisorData | null>(null);
-  const [loadedCommonEssence, setLoadedCommonEssence] = useState<number | null>(null);
-  const [hasKey, setHasKey] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { shop: loaded, loading, error, reload } = useSetShop();
+  const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
-  const commonEssence =
-    typeof commonEssenceProp === "number" ? commonEssenceProp : loadedCommonEssence;
+  // A balance typed in the header counts right away.
+  const shop = loaded && typeof commonEssenceProp === "number" ? { ...loaded, essence: commonEssenceProp } : loaded;
+  const busy = loading || scanning;
 
-  const load = useCallback(() => {
-    setBusy(true);
-    Promise.all([getSetPackAdvisor(), getSettings()])
-      .then(([advisor, settings]) => {
-        setData(advisor);
-        setLoadedCommonEssence(typeof settings.commonEssence === "number" ? settings.commonEssence : null);
-        setHasKey(Boolean(settings.sorareApiKey || settings.cloudSyncUsername));
-      })
-      .catch(() => {})
-      .finally(() => setBusy(false));
-  }, []);
-
-  useEffect(() => load(), [load]);
+  useEffect(() => void reload(), [reload]);
 
   const scanShop = () => {
-    setBusy(true);
+    setScanning(true);
     setScanError(null);
+    // The packs are loaded again too, so a new special offer on the open Shop page shows up right away.
     scanSetShopStatus()
-      .then((shopStatus) => {
-        setData((d) => (d ? { ...d, shopStatus } : d));
-        // Refresh packs too so any newly discovered special pack on the Shop tab shows up right away.
-        return getSetPackAdvisor()
-          .then((advisor) => setData({ ...advisor, shopStatus }))
-          .catch(() => {});
-      })
       .catch((e: unknown) => setScanError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(false));
+      .then(() => reload())
+      .finally(() => setScanning(false));
   };
 
-  const analyses = useMemo(() => (data?.packs ?? []).map((p) => analyzePack(p, commonEssence)), [commonEssence, data]);
-  const advice = useMemo(
-    () => buildPackAdvice(analyses, data?.shopStatus ?? null, commonEssence, Date.now()),
-    [analyses, commonEssence, data],
-  );
-  const hasOdds = analyses.some((a) => a.pack.slots.length > 0);
+  const packs = shop?.packs ?? [];
+  const now = Date.now();
 
   return (
     <div className="rounded-2xl border border-white/8 jam-attn-set bg-card p-3">
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <Package className="h-3.5 w-3.5 text-set-300" />
-          <span className="text-xs font-semibold text-slate-100">Pack &amp; Mission Advisor</span>
+          <span className="text-xs font-semibold text-slate-100">Which pack to open</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -72,7 +48,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
             disabled={busy}
             onClick={scanShop}
             title="Reads your Daily Pack (from Daily Solo) and Bronze+ progress (from Set Shop) from your open Sorare Set tab"
-            className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
+            className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${busy ? "animate-spin" : ""}`} />
             Scan shop
@@ -81,81 +57,71 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
         </div>
       </div>
       {scanError && <div className="mb-1 text-[11px] text-rose-300">{scanError}</div>}
-      {data?.error && <div className="mb-1 text-[11px] text-rose-300">Packs failed to load: {data.error.slice(0, 120)}</div>}
-
-      {advice.length > 0 && (
-        <ul className="mb-2 space-y-0.5 text-[11px] text-slate-200">
-          {advice.map((a) => (
-            <li key={a.text}>• {a.text}</li>
-          ))}
-        </ul>
+      {(shop?.error ?? error) && (
+        <div className="mb-1 text-[11px] text-rose-300">Packs failed to load: {(shop?.error ?? error ?? "").slice(0, 120)}</div>
       )}
-      {!data?.shopStatus && (
-        <div className="mb-1.5 text-[11px] text-slate-400">
+
+      {!shop && busy && <div className="text-[11px] text-slate-400">Loading packs...</div>}
+      {shop && packs.length > 0 && <PackChoiceCard shop={shop} />}
+      {shop && !shop.shopStatus && (
+        <div className="mt-1.5 text-[11px] text-slate-400">
           Open Set Daily Solo or Set Shop on Sorare and press Scan shop to sync your Daily Pack and Bronze+ progress.
         </div>
       )}
 
-      {analyses
-        .filter((a) => a.pack.special)
-        .map((a) => (
-          <div key={`sp-${a.pack.slug}`} className="mb-1.5 rounded-lg border border-set-400/35 bg-set-500/10 px-2 py-1.5 text-[11px] text-slate-200">
-            <span className="font-semibold text-set-200">{isNewPack(a.pack.firstSeen) ? "New special pack: " : "Special pack: "}</span>
-            {a.pack.title} • {a.pack.price} {currencyLabel(a.pack.currency)} • {a.pack.cardsCount} cards
-            {a.pack.endDate ? ` • ends in ${formatTimeLeft(a.pack.endDate)}` : ""}
-            {a.pack.slots.length > 0
-              ? ` • 3★+ ${a.chance3StarPct}%, 4★+ ${a.chance4StarPct}%, avg ${a.expectedStars}★ per pack`
-              : hasKey ? " • odds not loaded yet" : " • sign in or add an API key for odds"}
-          </div>
-        ))}
-      {analyses.length > 0 && (
-        <table className="w-full text-[11px]">
-          <thead>
-            <tr className="text-left text-slate-400">
-              <th className="font-medium">Pack</th>
-              <th className="font-medium">Price</th>
-              <th className="font-medium" title="Chance of at least one 3★+ card from this pack">
-                3★+
-              </th>
-              <th className="font-medium">4★+</th>
-              <th className="font-medium" title="Best tiers in the last card slot (#4 carries the best tier)">
-                Last slot top
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {analyses.map((a) => (
-              <tr key={a.pack.slug} className={`border-t border-white/5 ${a.affordable === false ? "text-slate-400" : "text-slate-200"}`}>
-                <td className="py-0.5">
-                  {a.pack.title}
-                  {a.pack.special && (
-                    <span className="ml-1 rounded border border-set-400/40 bg-set-500/15 px-1 text-[11px] font-bold text-set-200">
-                      {isNewPack(a.pack.firstSeen) ? "NEW" : "SPECIAL"}
-                    </span>
-                  )}
-                </td>
-                <td>
-                  {a.pack.price} {currencyLabel(a.pack.currency)}
-                </td>
-                <td className="font-semibold text-emerald-300">{a.pack.slots.length > 0 ? `${a.chance3StarPct}%` : "--"}</td>
-                <td>{a.pack.slots.length > 0 ? `${a.chance4StarPct}%` : "--"}</td>
-                <td className="truncate text-slate-400">
-                  {a.lastSlotTop
-                    .slice(0, 3)
-                    .map((t) => `${t.label} ${t.pct}%`)
-                    .join(", ") || "--"}
-                </td>
+      {shop && packs.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer py-1 text-[11px] font-semibold text-sky-300">All packs and odds per card</summary>
+          <table className="w-full text-[11px] tabular-nums">
+            <thead>
+              <tr className="text-left text-slate-400">
+                <th className="font-medium">Pack</th>
+                <th className="font-medium">Price</th>
+                <th className="font-medium">3★ or better</th>
+                <th className="font-medium">4★ or better</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            {packs.map((p) => {
+              const n = packNumbers(p);
+              const view = packPaneView(p, shop, now);
+              return (
+                <tbody key={p.slug} className="border-t border-white/8 text-slate-400">
+                  <tr className="font-semibold text-slate-100">
+                    <th scope="rowgroup" className="py-1 text-left">
+                      {view.title}
+                      {p.special && (
+                        <span className="ml-1 rounded border border-set-400/40 bg-set-500/15 px-1 text-[11px] font-bold text-set-200">
+                          {isNewPack(p.firstSeen) ? "NEW" : "SPECIAL"}
+                        </span>
+                      )}
+                    </th>
+                    <td>{priceText(p.price, p.currency)}</td>
+                    <td>{n ? pctText(n.chance3) : "--"}</td>
+                    <td>{n ? pctText(n.chance4) : "--"}</td>
+                  </tr>
+                  {view.slots.map((s) => (
+                    <tr key={s.name}>
+                      <td className="pl-2">{s.name}</td>
+                      <td>usually {s.likely}</td>
+                      <td>{s.chance3}</td>
+                      <td>{s.chance4}</td>
+                    </tr>
+                  ))}
+                  {view.oddsNote && p.slots.length > 0 && (
+                    <tr>
+                      <td colSpan={4} className="pl-2">
+                        {view.oddsNote}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              );
+            })}
+          </table>
+        </details>
       )}
-      {analyses.length > 0 && !hasOdds && (
-        <div className="mt-1 text-[11px] text-slate-400">
-          {hasKey
-            ? "Pack odds did not load from Sorare this time. Press Refresh in a minute."
-            : "Sign in with Sorare or add an API key to load pack odds (Sorare's public cap is too low)."}
-        </div>
+      {shop && !shop.signedIn && packs.length > 0 && (
+        <div className="mt-1 text-[11px] text-slate-400">Sorare only gives the odds to signed-in managers. Use Sign in at the top.</div>
       )}
     </div>
   );

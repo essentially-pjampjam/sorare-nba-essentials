@@ -1,3 +1,5 @@
+import type { SetShopData } from "../calculators/packChoiceMath";
+import type { SetCollectionsData } from "../calculators/setCollectionsMath";
 import type { NbaFinalsRecord } from "../calculators/wrappedMath";
 import type {
   BackgroundRequest,
@@ -5,6 +7,7 @@ import type {
   AdventCalendarStatus,
   BargainMode,
   DailyPickerPool,
+  SetPlayCalls,
   SquadSnapshot,
   PickerMissionsByMode,
   ProProgressRecord,
@@ -17,13 +20,13 @@ import type {
   CurrentLineupEntry,
   PageLineupSnapshot,
   EssenceBalances,
+  GalleryLiveStatus,
   GalleryResult,
   GameDataSnapshot,
   LiveCollectQuestProgress,
   LiveCraftOverlayPayload,
   Rarity,
   BargainListing,
-  CardTag,
   CloudAuthChallenge,
   CloudAuthVerifyResult,
   CloudOAuthLoginResult,
@@ -32,6 +35,8 @@ import type {
   PortfolioPnlResult,
   PortfolioRarityScope,
   PortfolioSnapshot,
+  RecentScoresByTeam,
+  SeasonEligibility,
   ScanProgress,
   ScanResult,
   StorageUsageInfo,
@@ -168,6 +173,7 @@ export function fetchGalleryForLineups(
   forceRefresh = false,
   cacheOnly = false,
   scope: "all" | "pro" | "set" = "all",
+  automatic = false,
 ): Promise<GalleryResult | null> {
   return sendBackground<GalleryResult | null>({
     type: "FETCH_GALLERY_FOR_LINEUPS",
@@ -175,6 +181,7 @@ export function fetchGalleryForLineups(
     forceRefresh,
     cacheOnly,
     scope,
+    automatic,
   });
 }
 
@@ -334,6 +341,8 @@ export function connectProgressPort(
     reason: "purchase" | "claim" | "craft";
   }) => void,
   onGameData?: (data: GameDataSnapshot | null) => void,
+  onSettingsChanged?: (settings: Partial<UserSettings>) => void,
+  onGalleryLive?: (event: { status?: GalleryLiveStatus; gallery?: GalleryResult; removedSlugs?: string[] }) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -359,6 +368,9 @@ export function connectProgressPort(
     gallery?: GalleryResult;
     addedPlayerNames?: string[];
     gameData?: GameDataSnapshot;
+    settings?: Partial<UserSettings>;
+    status?: GalleryLiveStatus;
+    slugs?: string[];
   }) => {
     if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
@@ -419,8 +431,16 @@ export function connectProgressPort(
       onLiveCraftUpdated(msg.payload);
     } else if (msg.type === "GAME_DATA_UPDATED" && msg.gameData && onGameData) {
       onGameData(msg.gameData);
+    } else if (msg.type === "SETTINGS_CHANGED" && msg.settings && onSettingsChanged) {
+      onSettingsChanged(msg.settings);
     } else if (msg.type === "GAME_DATA_CHECKED" && onGameData) {
       onGameData(null);
+    } else if (msg.type === "GALLERY_LIVE_STATUS" && msg.status) {
+      onGalleryLive?.({ status: msg.status });
+    } else if (msg.type === "GALLERY_REFRESHED" && msg.gallery) {
+      onGalleryLive?.({ gallery: msg.gallery });
+    } else if (msg.type === "GALLERY_CARDS_REMOVED" && Array.isArray(msg.slugs)) {
+      onGalleryLive?.({ removedSlugs: msg.slugs });
     } else if (msg.type === "GALLERY_UPDATED" && msg.gallery && onGalleryUpdated) {
       onGalleryUpdated({
         gallery: msg.gallery,
@@ -480,6 +500,17 @@ export function getSetPackAdvisor(): Promise<SetPackAdvisorData> {
   return sendBackground<SetPackAdvisorData>({ type: "GET_SET_PACK_ADVISOR" });
 }
 
+export function getSetShop(refresh = false): Promise<SetShopData> {
+  return sendBackground<SetShopData>({ type: "GET_SET_SHOP", full: true, refresh });
+}
+
+export function getSetCollections(
+  username: string,
+  options: { refresh?: boolean; missing?: "cached" | "nearest" | "all" } = {},
+): Promise<SetCollectionsData> {
+  return sendBackground<SetCollectionsData>({ type: "GET_SET_COLLECTIONS", username, ...options });
+}
+
 export function scanSetShopStatus(): Promise<SetShopStatus> {
   return sendBackground<SetShopStatus>({ type: "SCAN_SET_SHOP_STATUS" });
 }
@@ -517,9 +548,18 @@ export function getSquadSnapshot(): Promise<SquadSnapshot | null> {
   return sendBackground<SquadSnapshot | null>({ type: "GET_SQUAD_SNAPSHOT" });
 }
 
+/** Play-or-skip advice for Set Solo and Squad; null until the Set cards were loaded once. */
+export function getSetPlayCalls(): Promise<SetPlayCalls | null> {
+  return sendBackground<SetPlayCalls | null>({ type: "GET_SET_PLAY_CALLS" });
+}
+
 /** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */
 export function getDailyPickerPool(refresh = false, withRosters = true): Promise<DailyPickerPool> {
   return sendBackground<DailyPickerPool>({ type: "GET_DAILY_PICKER_POOL", refresh, withRosters });
+}
+
+export function getRecentScores(teamSlugs: string[]): Promise<RecentScoresByTeam> {
+  return sendBackground<RecentScoresByTeam>({ type: "GET_RECENT_SCORES", teamSlugs });
 }
 
 export function getUpdateStatus(force = false): Promise<UpdateCheckState> {
@@ -530,21 +570,8 @@ export function dismissUpdate(version: string): Promise<boolean> {
   return sendBackground<boolean>({ type: "DISMISS_UPDATE", version });
 }
 
-export function getPortfolioSnapshots(): Promise<PortfolioSnapshot[]> {
-  return sendBackground<PortfolioSnapshot[]>({ type: "GET_PORTFOLIO_SNAPSHOTS" });
-}
-
-export function recordPortfolioSnapshotNow(params: {
-  totalFloorCents: number;
-  cardCount: number;
-  pricedCardCount: number;
-  rarity: PortfolioRarityScope;
-  currency: Currency;
-}): Promise<PortfolioSnapshot[]> {
-  return sendBackground<PortfolioSnapshot[]>({
-    type: "RECORD_PORTFOLIO_SNAPSHOT",
-    ...params,
-  });
+export function getPortfolioSnapshots(username: string): Promise<PortfolioSnapshot[]> {
+  return sendBackground<PortfolioSnapshot[]>({ type: "GET_PORTFOLIO_SNAPSHOTS", username });
 }
 
 export function fetchPortfolioPnl(
@@ -572,14 +599,14 @@ export function fetchPlayerPriceHistory(
   playerSlug: string,
   rarity: Rarity,
   currency: Currency,
-  forceRefresh = false,
+  seasonEligibility: SeasonEligibility,
 ): Promise<PlayerPricePoint[]> {
   return sendBackground<PlayerPricePoint[]>({
     type: "FETCH_PLAYER_PRICE_HISTORY",
     playerSlug,
     rarity,
     currency,
-    forceRefresh,
+    seasonEligibility,
   });
 }
 
@@ -607,17 +634,6 @@ export function verifyCloudAuth(
   });
 }
 
-export function pushCloudTags(
-  tags: Record<string, CardTag>,
-  workerUrl: string,
-): Promise<{ count: number; updatedAtIso: string }> {
-  return sendBackground<{ count: number; updatedAtIso: string }>({
-    type: "CLOUD_PUSH_TAGS",
-    tags,
-    workerUrl,
-  });
-}
-
 /** Deletes all data stored on the sync server and signs out. */
 export function cloudDeleteAccount(): Promise<boolean> {
   return sendBackground<boolean>({ type: "CLOUD_DELETE_ACCOUNT" });
@@ -637,13 +653,6 @@ export function cloudOAuthLogin(workerUrl?: string): Promise<CloudOAuthLoginResu
 export function cloudSyncNow(workerUrl?: string): Promise<CloudSyncStatePayload> {
   return sendBackground<CloudSyncStatePayload>({
     type: "CLOUD_SYNC_NOW",
-    workerUrl,
-  });
-}
-
-export function cloudPullState(workerUrl?: string): Promise<CloudSyncStatePayload> {
-  return sendBackground<CloudSyncStatePayload>({
-    type: "CLOUD_PULL_STATE",
     workerUrl,
   });
 }

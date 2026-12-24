@@ -25,7 +25,7 @@ function readPacksFromPage(): FoundPack[] {
     const title = typeof v.title === "string" ? v.title : "";
     // Reward packs (Squad / mission rewards) have no price: they are not shop offers.
     const price = typeof v.price === "number" ? v.price : 0;
-    if (!slug || !title || !/^(?:divination-|[a-z0-9]+-(?:nba|special-offers)-)/.test(slug) || price <= 0) continue;
+    if (!slug || !title || !/^[a-z0-9]+-(?:nba|special-offers)-/.test(slug) || price <= 0) continue;
     out.push({ slug, title, endDate: typeof v.endDate === "string" ? v.endDate : null });
   }
   return out;

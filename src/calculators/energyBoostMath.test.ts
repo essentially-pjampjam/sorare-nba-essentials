@@ -97,6 +97,8 @@ describe("energyBoostMath", () => {
     expect(energyCostForNextLevel(3)).toBe(1000);
     expect(energyCostForNextLevel(10)).toBe(0);
     expect(energyCostBetweenLevels(0, 3)).toBe(200 + 400 + 600);
+    // Totals of real cards: level 5 at 3,700, level 9 at 21,200, level 10 at 31,200.
+    expect([5, 8, 9, 10].map((l) => energyCostBetweenLevels(0, l))).toEqual([3700, 13_700, 21_200, 31_200]);
     expect(energyCostBetweenLevels(5, 2)).toBe(0);
     expect(nextMilestoneLevel(0)).toBe(3);
     expect(nextMilestoneLevel(3)).toBe(5);
@@ -122,8 +124,8 @@ describe("energyBoostMath", () => {
 
     const plus3 = resolveTargetLevelForStep(2, "plus_3", 800);
     expect(plus3.targetGrade).toBe(5);
-    expect(plus3.energyCost).toBe(600 + 1000 + 1400);
-    expect(plus3.affordable).toBe(false); // 3000 > 800
+    expect(plus3.energyCost).toBe(600 + 1000 + 1500);
+    expect(plus3.affordable).toBe(false); // 3100 > 800
     expect(plus3.maxAffordableLevels).toBe(1); // 600 <= 800
 
     const withinBudget = resolveTargetLevelForStep(0, "within_budget", 650);
@@ -207,8 +209,12 @@ describe("energyBoostMath", () => {
       stepMode: "plus_1",
       availableEnergy: 500,
     });
-    expect(starBoost.verdict).toBe("high_impact");
-    expect(starBoost.badgeLabel).toBe("High Impact");
+    // Below one percentage point is a small gain, even right next to the line.
+    expect(starBoost.verdict).toBe("good_value");
+    expect(starBoost.badgeLabel).toBe("Small gain");
+    const threeLevels = evaluateSlotEnergyBoost(context, context.slots[0], { stepMode: "plus_3", availableEnergy: 5000 });
+    expect(threeLevels.deltaRewardPct).toBeGreaterThan(1);
+    expect(threeLevels.badgeLabel).toBe("High Impact");
     expect(starBoost.energyCost).toBe(200); // 0 -> 1
     expect(starBoost.deltaPts).toBeGreaterThan(0.2);
     expect(starBoost.deltaRewardPct).toBeGreaterThan(0.2);
@@ -220,7 +226,7 @@ describe("energyBoostMath", () => {
       stepMode: "plus_1",
       availableEnergy: 500,
     });
-    expect(highLevelBoost.energyCost).toBe(4400); // 9 -> 10
+    expect(highLevelBoost.energyCost).toBe(10_000); // 9 -> 10
     expect(highLevelBoost.affordable).toBe(false);
     expect(highLevelBoost.verdict).toBe("save_energy");
 

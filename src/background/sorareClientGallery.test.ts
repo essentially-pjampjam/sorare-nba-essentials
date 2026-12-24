@@ -139,4 +139,52 @@ describe("SorareClient gallery scoping & incremental hydration", () => {
     // No key: 14 Pro cards at 11 per page = 2 pages, 30 Set cards at 12 per page = 3 pages, plus 2 closing steps.
     expect(steps).toEqual(["0/0", "1/7", "2/7", "3/7", "4/7", "5/7"]);
   });
+
+  /** 979 Set cards (a real account, 2026-12-24) in pages of the size that was asked for. */
+  function mockLargeSetCollection(owned: number): void {
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        query: string;
+        variables: { first: number; after?: string | null };
+      };
+      const done = Number(body.variables.after ?? 0) + body.variables.first;
+      return new Response(
+        JSON.stringify({
+          data: {
+            user: {
+              cardCounts: { limited: 0, rare: 0, superRare: 0, unique: 0, common: owned },
+              cards: { pageInfo: { hasNextPage: done < owned, endCursor: done < owned ? String(done) : null }, nodes: [] },
+            },
+            so5: { featuredSo5Fixtures: [] },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+  }
+
+  it("says how many cards are owned when it stops at the page limit without a login", async () => {
+    mockLargeSetCollection(979);
+    const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, concurrency: 1, minSpacingMs: 0 }));
+    const steps: string[] = [];
+    const res = await client.fetchUserGalleryAndFixtures("pjampjam", undefined, {
+      scope: "set",
+      onProgress: (p) => steps.push(`${p.completed}/${p.total}`),
+    });
+    expect(res.partialOf).toEqual({ common: 979 });
+    expect(steps.at(-1)).toBe("30/32"); // the bar never plans a page that is not loaded
+  });
+
+  it("loads more than 1,500 Set cards completely with a login", async () => {
+    mockLargeSetCollection(1720);
+    const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, concurrency: 1, minSpacingMs: 0 }));
+    vi.spyOn(client, "hasElevatedAuth").mockReturnValue(true);
+    const steps: string[] = [];
+    const res = await client.fetchUserGalleryAndFixtures("pjampjam", undefined, {
+      scope: "set",
+      onProgress: (p) => steps.push(`${p.completed}/${p.total}`),
+    });
+    expect(res.partialOf).toEqual({});
+    expect(steps.at(-1)).toBe("35/37");
+  });
 });

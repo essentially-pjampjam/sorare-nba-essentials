@@ -25,7 +25,20 @@ function roundRectPath(
   ctx.closePath();
 }
 
-export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanvasElement {
+/** Words and best rank for the picture: while games run nothing is won yet. */
+export function recapWording(data: GameWeekRecapCardData, isLive: boolean) {
+  // The same lineup as the best percentage, not the one with the most points.
+  const bestRank = data.lineups.find((l) => l.topPct !== null && l.topPct === data.bestTopPct)?.rank ?? null;
+  return {
+    badge: isLive ? "LIVE" : "GAME WEEK RECAP",
+    rewards: isLive ? "IN REWARDS NOW" : "REWARDS WON",
+    points: isLive ? "POINTS SO FAR" : "TOTAL GW POINTS",
+    lineups: `${data.lineupCount} lineup${data.lineupCount === 1 ? "" : "s"} ${isLive ? "playing" : "played"}`,
+    bestRank: bestRank === null ? "Of all your lineups" : `#${bestRank.toLocaleString("en-US")} ${isLive ? "right now" : "finish"}`,
+  };
+}
+
+export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData, isLive = false): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = CANVAS_W;
   canvas.height = CANVAS_H;
@@ -33,6 +46,7 @@ export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanv
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
   const palette = rarityShareAccent(data.rarity);
+  const words = recapWording(data, isLive);
 
   // Obsidian dark background + emerald/rarity ambient glow
   const bg = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
@@ -70,7 +84,7 @@ export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanv
   ctx.fillRect(50, 20, CANVAS_W - 100, 3);
 
   // Header badge + title
-  const badgeText = "GAME WEEK RECAP";
+  const badgeText = words.badge;
   ctx.font = "700 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   const badgeW = Math.ceil(ctx.measureText(badgeText).width) + 24;
   roundRectPath(ctx, 52, 48, badgeW, 28, 14);
@@ -103,7 +117,7 @@ export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanv
 
   const subParts = [
     data.username ? `@${data.username.replace(/^@/, "")}` : null,
-    `${data.lineupCount} lineup${data.lineupCount === 1 ? "" : "s"} played`,
+    words.lineups,
     data.generatedDateLabel,
   ].filter(Boolean);
   ctx.font = "500 16px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
@@ -114,7 +128,7 @@ export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanv
   ctx.textAlign = "right";
   ctx.font = "700 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   ctx.fillStyle = "#94a3b8";
-  ctx.fillText("TOTAL GW POINTS", CANVAS_W - 52, 70);
+  ctx.fillText(words.points, CANVAS_W - 52, 70);
 
   ctx.font = "800 54px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   ctx.fillStyle = "#6ee7b7";
@@ -124,7 +138,7 @@ export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanv
   // 4 Hero KPI cards
   const kpis = [
     {
-      label: "REWARDS WON",
+      label: words.rewards,
       value: `${data.rewardedCount} / ${data.lineupCount}`,
       sub: data.cashCount > 0 ? `${data.cashCount} in the cash` : "Pro leaderboards",
       color: "#6ee7b7",
@@ -132,7 +146,7 @@ export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanv
     {
       label: "BEST RANK %",
       value: data.bestTopPct !== null ? `Top ${data.bestTopPct}%` : "--",
-      sub: data.bestLineup?.rank ? `#${data.bestLineup.rank.toLocaleString()} finish` : "Tracked finish",
+      sub: words.bestRank,
       color: "#7dd3fc",
     },
     {
@@ -252,8 +266,9 @@ export function renderGameWeekRecapCanvas(data: GameWeekRecapCardData): HTMLCanv
 
 export async function shareGameWeekRecapCard(
   data: GameWeekRecapCardData,
+  isLive = false,
 ): Promise<"copied" | "downloaded"> {
-  const canvas = renderGameWeekRecapCanvas(data);
+  const canvas = renderGameWeekRecapCanvas(data, isLive);
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG export failed"))), "image/png");
   });

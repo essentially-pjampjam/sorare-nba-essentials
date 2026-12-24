@@ -1,4 +1,4 @@
-import { BellRing, Send } from "lucide-react";
+import { Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AlertPreferences, TrackedAlertEvent, UserSettings } from "../../shared/types";
 import { getAlertFeed, runAlertCheck, sendTestAlertNotification } from "../api";
@@ -29,7 +29,7 @@ interface ToggleRowProps {
   onChange: (checked: boolean) => void;
 }
 
-function ToggleRow({ title, description, checked, disabled, onChange }: ToggleRowProps) {
+export function ToggleRow({ title, description, checked, disabled, onChange }: ToggleRowProps) {
   return (
     <label
       className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-white/6 bg-card px-2.5 py-2 ${disabled ? "opacity-50" : ""}`}
@@ -57,13 +57,15 @@ function formatAgo(ms: number, nowMs: number): string {
   return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
-/** Settings block for the background Alert & Price Tracker (alarm every 15 min, no extra API calls). */
+/** Alerts tab of Settings (background check every 15 min, no extra Sorare calls). */
 export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettingsSectionProps) {
   const prefs: AlertPreferences = {
     ...UI_DEFAULT_ALERT_PREFERENCES,
     ...(settings.alertPreferences ?? {}),
   };
   const alertsOn = settings.alertsEnabled === true;
+  // The cutoff reminder also works on its own, and it uses the same notifications.
+  const anyOn = alertsOn || settings.cutoffReminderEnabled === true;
   const [feed, setFeed] = useState<TrackedAlertEvent[]>([]);
   const [status, setStatus] = useState<string | null>(null);
 
@@ -88,7 +90,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
       setStatus(
         sent
           ? "Test notification sent."
-          : "Not sent: turn on Alerts and Browser notifications first.",
+          : "Not sent: turn on Alerts or the cutoff reminder, and Browser notifications.",
       );
     } catch {
       setStatus("Could not send the test notification.");
@@ -98,48 +100,37 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
   const handleCheck = async () => {
     try {
       const events = await runAlertCheck();
-      setStatus(`Checked now: ${events.length} new alert(s).`);
+      setStatus(events.length === 0 ? "Checked. Nothing new." : `Checked. New alerts: ${events.length}.`);
       setFeed(await getAlertFeed());
     } catch {
-      setStatus("Alert check failed.");
+      setStatus("The check failed. Try again.");
     }
   };
 
   const nowMs = Date.now();
 
   return (
-    <div className="mt-3 space-y-1.5 rounded-xl border border-white/8 bg-inset p-2.5 text-[11px]">
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
-          <BellRing className="h-3.5 w-3.5 text-amber-400" />
-          Alert &amp; Price Tracker
-        </span>
-        <input
-          type="checkbox"
-          checked={alertsOn}
-          aria-label="Enable Alert & Price Tracker"
-          onChange={(e) => onUpdateSettings({ alertsEnabled: e.target.checked })}
-          className="h-4 w-4 accent-sky-400"
-        />
-      </div>
-      <p className="text-[11px] text-slate-400">
-        Checks every 15 min using your last panel load (no extra Sorare calls). Open the panel to
-        refresh prices and injuries.
-      </p>
+    <div className="space-y-1.5 text-[11px]">
+      <ToggleRow
+        title="Alerts"
+        description="Checks every 15 minutes while Chrome is open, with the newest injury news. Cards, lineups and prices are from your last visit."
+        checked={alertsOn}
+        onChange={(v) => onUpdateSettings({ alertsEnabled: v })}
+      />
 
       <ToggleRow
-        title="Price surge / sell opportunity"
-        description="Your card's Instant Buy floor rose past the threshold."
+        title="A card of mine went up in price"
+        description="Its lowest Instant Buy price rose by this much in 7 days (at least 0.50)."
         checked={prefs.priceSurgeEnabled}
         disabled={!alertsOn}
         onChange={(v) => setPref({ priceSurgeEnabled: v })}
       />
       <div className={`flex items-center justify-between gap-3 px-2.5 ${alertsOn ? "" : "opacity-50"}`}>
-        <span className="text-slate-300">Surge threshold</span>
+        <span className="text-slate-300">Tell me from</span>
         <select
           value={prefs.priceSurgePctThreshold}
           disabled={!alertsOn}
-          aria-label="Price surge threshold percent"
+          aria-label="Price rise that sends an alert"
           onChange={(e) => setPref({ priceSurgePctThreshold: Number(e.target.value) })}
           className="rounded-lg border border-white/10 bg-raised px-2 py-1 text-xs text-slate-100 focus:border-sky-400"
         >
@@ -151,15 +142,15 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         </select>
       </div>
       <ToggleRow
-        title="Injury risk in my cards / lineups"
-        description="Owned player downgraded (e.g. Questionable to Out)."
+        title="Injury to one of my players"
+        description="His status got worse, for example from Questionable to Out."
         checked={prefs.injuryRiskEnabled}
         disabled={!alertsOn}
         onChange={(v) => setPref({ injuryRiskEnabled: v })}
       />
       <ToggleRow
-        title="Open/Submitted Lineups Only"
-        description="Only alert on injury downgrades for players in your open or submitted lineups."
+        title="Injuries only for my lineups"
+        description="Leaves out players who are not in an open or submitted lineup."
         checked={prefs.injuryLineupsOnly === true}
         disabled={!alertsOn || !prefs.injuryRiskEnabled}
         onChange={(v) => setPref({ injuryLineupsOnly: v })}
@@ -175,15 +166,10 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         title="Game Week cutoff reminder"
         description="Reminds you before lock and flags OUT, Doubtful, or 0G starters in your lineups."
         checked={settings.cutoffReminderEnabled === true}
-        onChange={(v) =>
-          onUpdateSettings({
-            cutoffReminderEnabled: v,
-            alertPreferences: { ...prefs, cutoffAlertEnabled: v || prefs.cutoffAlertEnabled },
-          })
-        }
+        onChange={(v) => onUpdateSettings({ cutoffReminderEnabled: v })}
       />
       <div className="flex items-center justify-between gap-3 px-2.5">
-        <span className="text-slate-300">Cutoff lead time</span>
+        <span className="text-slate-300">Remind me</span>
         <select
           value={settings.cutoffReminderMinutesBefore ?? 60}
           aria-label="Cutoff reminder minutes before lock"
@@ -198,21 +184,21 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         </select>
       </div>
       <ToggleRow
-        title="Daily reset reminder (07:00 UTC)"
-        description="30 min before the daily reset: dailies, Set picks, missions."
+        title="Daily reset reminder"
+        description="30 minutes before 07:00 UTC, for the free pack, daily picks and missions."
         checked={prefs.dailyResetAlertEnabled}
         disabled={!alertsOn}
         onChange={(v) => setPref({ dailyResetAlertEnabled: v })}
       />
       <ToggleRow
         title="Browser notifications"
-        description="Show desktop notifications; off keeps alerts in the feed only."
+        description="Shows a message on your computer. When off, alerts only appear in the list below."
         checked={prefs.browserNotificationsEnabled}
-        disabled={!alertsOn}
+        disabled={!anyOn}
         onChange={(v) => setPref({ browserNotificationsEnabled: v })}
       />
       <div className={`flex items-center justify-between gap-3 px-2.5 ${alertsOn ? "" : "opacity-50"}`}>
-        <span className="text-slate-300">Repeat same alert after</span>
+        <span className="text-slate-300">Repeat the same alert after</span>
         <select
           value={prefs.cooldownMinutes}
           disabled={!alertsOn}
@@ -240,8 +226,8 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         <button
           type="button"
           onClick={handleCheck}
-          disabled={!alertsOn && settings.cutoffReminderEnabled !== true}
-          className="flex-1 rounded-lg border border-white/10 bg-raised px-2 py-1.5 font-semibold text-slate-200 hover:border-amber-400/40 disabled:opacity-50"
+          disabled={!anyOn}
+          className="flex-1 rounded-lg border border-white/10 bg-raised px-2 py-1.5 font-semibold text-slate-200 hover:border-white/25 disabled:opacity-50"
         >
           Check now
         </button>

@@ -8,6 +8,8 @@
 export const MODEL = {
   /** Blend of Sorare's projection, L5 and L10. */
   blend: { sorare: 0.55, l5: 0.25, l10: 0.2 },
+  /** L5 more than `gap` (share) away from L10, often one or two games, gets this smaller weight. */
+  unsteadyL5: { gap: 0.4, weight: 0.05 },
   /** Single-game spread: sd = base + slope x projected points. */
   spread: { base: 7.5, slope: 0.115, minCv: 0.16, maxCv: 0.75 },
   /** Extra relative spread for special situations. */
@@ -24,6 +26,10 @@ export const MODEL = {
   minutes: { recentGames: 3, minRecentGames: 2, recentWeight: 0.5 },
   /** Boost for rotation teammates when 1 or 2+ stars are out. */
   starOutUsageBoost: { one: 0.05, twoPlus: 0.08 },
+  /** Role word next to a lineup player (estimate, words only: no effect on projections). */
+  lineupRole: { starFrom: 4.5, cheapTo: 2, benchBelowMinutes: 20 },
+  /** An injured player below this average score is no real loss for the team (estimate). */
+  missedPlayerMinScore: 14,
   /** Reward line forecast from past closed Game Weeks. */
   cutoff: {
     /** Past Game Weeks averaged. */
@@ -36,6 +42,28 @@ export const MODEL = {
     unadjustedError: 0.09,
     minGameWeeks: 3,
     maxAdjustment: 0.3,
+  },
+  craft: {
+    /**
+     * Use a clue when it adds at least this share of what it adds on an average new board; else save it.
+     * Checked on the real Limited pool (2026-12-24): a 3.5★ board gives 1.0 to 1.1 for 50/50 and 0.8 to 0.9 for
+     * Division + Position, a 3★ board 0.65 to 0.8 and 0.3 to 0.5.
+     */
+    useClueShare: { fiftyFifty: 0.95, divisionPosition: 0.75 },
+    /** A clue that raises the average card by less than this share does nothing here. */
+    minClueGain: 0.03,
+    /** Price factor per extra star, used while real prices are not loaded. */
+    worthPerStar: 2,
+  },
+  /** Set play-or-skip advice (shares, 0..1). */
+  playOrSkip: {
+    /** The two-day plan must be this much better before a life is kept for later. */
+    tieMargin: 0.01,
+    /** Squad chance gap between two days that counts as clearly better. */
+    clearGap: 0.1,
+    goodSquadChance: 0.5,
+    /** Most the next day's squad total may differ from the usual one. */
+    maxDayEffect: 0.05,
   },
   /** Reward odds (%) from which a suggested lineup is called strong / solid. */
   confidence: { strong: 45, solidInSeason: 25, solidClassic: 15 },
@@ -53,6 +81,9 @@ export const MODEL_SOURCES: ReadonlyArray<{ part: string; status: ModelSourceSta
   { part: "Teammate effect", status: "measured", note: "Teammates' scores are almost unrelated." },
   { part: "Injury, back-to-back and blowout effects", status: "estimate", note: "Not tested against results yet." },
   { part: "Boost when a star is out", status: "estimate", note: "Not tested against results yet." },
+  { part: "Craft odds", status: "measured", note: "Sorare's published odds per star tier, checked 2026-12-23. Players inside a tier are weighted by supply, which is an assumption." },
+  { part: "Card worth without prices", status: "measured", note: "Lowest prices of 54 Limited players: about 2x per extra star." },
+  { part: "Squad stage chance", status: "estimate", note: "From your squad's past stage totals. Only a few stages are known, so it is rough." },
   { part: "Strong / Solid labels", status: "estimate", note: "Chosen limits, not a guarantee." },
 ];
 

@@ -3,19 +3,19 @@ import { NBA_GAMEPLAY_TIER_META } from "../shared/constants";
 import type {
   CraftPoolPlayer,
   LiveCraftCard,
+  LiveCraftClueType,
   LiveCraftSnapshot,
+  NbaGameplayTier,
 } from "../shared/types";
 import {
   classifyLiveCraftDrawType,
   computeEffectiveTierDistribution,
   evaluateLiveCraftBoard,
-  formatCraftEventCountdown,
-  getCraftEventsForRarity,
-  getOtherRarityCraftHighlights,
   normalizeNbaDivision,
   normalizeNbaGameplayTier,
   normalizeNbaPosition,
 } from "./liveCraftMath";
+import { formatCraftEventCountdown, getCraftEventsForRarity, getOtherRarityCraftHighlights } from "./countdownMath";
 
 function makePlayer(overrides: Partial<CraftPoolPlayer>): CraftPoolPlayer {
   return {
@@ -37,6 +37,36 @@ function makePlayer(overrides: Partial<CraftPoolPlayer>): CraftPoolPlayer {
     floorCardSlug: "p-default-card",
     marketUrl: "https://sorare.com/nba/cards/p-default-card",
     ...overrides,
+  };
+}
+
+function drawSnapshot(
+  pull: Partial<NonNullable<LiveCraftSnapshot["activePull"]>>,
+  clueBalances: LiveCraftSnapshot["clueBalances"] = [],
+): LiveCraftSnapshot {
+  return {
+    rarity: "limited",
+    pageUrl: "https://sorare.com/nba/essence/limited",
+    userSlug: null,
+    essenceBalance: 1000,
+    activePull: {
+      id: "pull",
+      rarity: "limited",
+      drawType: "standard",
+      drawName: "Standard",
+      drawDescription: null,
+      expiresAt: null,
+      refundAmountInShards: 200,
+      bestQuality: null,
+      bestGameplayTier: null,
+      reshuffled: false,
+      revealCosts: {},
+      cards: Array.from({ length: 10 }, (_, i) => makeCard(i)),
+      ...pull,
+    },
+    clueBalances,
+    promoEvent: null,
+    scannedAt: 0,
   };
 }
 
@@ -244,15 +274,17 @@ describe("liveCraftMath", () => {
     expect(starPlusWith50).toBeGreaterThan(22);
   });
 
-  it("handles pre_craft mode cleanly and canonicalizes la-clippers into 30 NBA teams", () => {
+  it("handles pre_craft mode cleanly and knows both Clippers slugs", () => {
     const analysis = evaluateLiveCraftBoard(SAMPLE_POOL, null);
     expect(analysis.mode).toBe("pre_craft");
-    expect(analysis.topTeams.some((t) => t.teamSlug === "los-angeles-clippers")).toBe(true);
-    expect(analysis.topTeams.length + analysis.ruledOutTeams.length).toBe(30);
-    expect(analysis.topBestPlayers[0].playerSlug).toBe("victor-wembanyama");
+    expect(analysis.before).not.toBeNull();
+    // The la-clippers slug without a division still counts as Pacific.
+    const pool = SAMPLE_POOL.map((p) => ({ ...p, division: null }));
+    const pacific = evaluateLiveCraftBoard(pool, drawSnapshot({ cards: [makeCard(0, { division: "PACIFIC" }), makeCard(1)] }));
+    expect(pacific.slots[0].eligibleCount).toBeGreaterThan(0);
   });
 
-  it("updates team odds, ruled-out teams, and best face-down card slot live as Division + Position + 50/50 clues activate", () => {
+  it("updates the best face-down card live as Division + Position + 50/50 clues activate", () => {
     const cards: LiveCraftCard[] = [
       makeCard(0, { fiftyFiftySelected: true, division: "SOUTHWEST", position: "basketball_center" }),
       makeCard(1, { fiftyFiftySelected: true, division: "ATLANTIC", position: "basketball_forward" }),
@@ -301,13 +333,7 @@ describe("liveCraftMath", () => {
     expect(res.bestSlotIndex).toBe(0);
     expect(res.slots[0].isBestSlot).toBe(true);
     expect(res.slots[0].goatPct).toBeCloseTo(100, 1);
-
-    // NORTHWEST & PACIFIC were eliminated by 50/50 -> Denver Nuggets & LA Clippers must be ruled out 100%!
-    const ruledOutSlugs = new Set(res.ruledOutTeams.map((t) => t.teamSlug));
-    expect(ruledOutSlugs.has("denver-nuggets")).toBe(true);
-    expect(ruledOutSlugs.has("los-angeles-clippers")).toBe(true);
-    expect(ruledOutSlugs.has("san-antonio-spurs")).toBe(false);
-    expect(res.topTeams.length + res.ruledOutTeams.length).toBe(30);
+    expect(res.step).toMatchObject({ stage: 2, title: "Pick card 1", slotIndex: 0 });
   });
 
   it("applies BEST_STAR_RANK upper-tier elimination AND single-slot GOAT cross-slot deduction", () => {
@@ -339,7 +365,6 @@ describe("liveCraftMath", () => {
     const capped = evaluateLiveCraftBoard(SAMPLE_POOL, capSnapshot);
     expect(capped.boardGoatPct).toBe(0);
     expect(capped.boardStarPlusPct).toBe(0);
-    expect(capped.topBestPlayers.every((p) => p.gameplayTier !== "GOAT" && p.gameplayTier !== "STAR")).toBe(true);
 
     // Case B: BEST_STAR_RANK = GOAT + Division revealed where ONLY slot #2 is SOUTHWEST (only division with a GOAT among selectable slots)
     const goatCards: LiveCraftCard[] = [
@@ -446,9 +471,10 @@ describe("liveCraftMath", () => {
     expect(res.mode).toBe("post_pick");
     expect(res.postPick).not.toBeNull();
     expect(res.postPick?.pickedPlayerSlug).toBe("wizards-dnp");
-    expect(res.postPick?.reshuffleFreeCluesReady).toBe(true);
-    expect(res.postPick?.reshuffleVerdict).toBe("SHUFFLE");
-    expect(res.postPick?.reshuffleNetGainCents).toBeGreaterThan(0);
+    expect(res.postPick?.shuffleIsFree).toBe(true);
+    expect(res.postPick?.shuffleVerdict).toBe("SHUFFLE");
+    expect(res.postPick?.shuffleGainCents).toBeGreaterThan(0);
+    expect(res.step).toMatchObject({ stage: 3, title: 'Use "Snowglobe Shuffle"', short: "Shuffle" });
 
     // Already reshuffled -> UNAVAILABLE
     const reshuffledRes = evaluateLiveCraftBoard(SAMPLE_POOL, {
@@ -456,14 +482,107 @@ describe("liveCraftMath", () => {
       activePull: { ...snap.activePull!, reshuffled: true },
     });
     expect(reshuffledRes.postPick?.canReshuffle).toBe(false);
-    expect(reshuffledRes.postPick?.reshuffleVerdict).toBe("UNAVAILABLE");
+    expect(reshuffledRes.postPick?.shuffleVerdict).toBe("UNAVAILABLE");
+  });
+
+  describe("clue advice", () => {
+    // As many players per star tier as the real Limited pool of 2026-12-24. Like there, the stars are not spread evenly over the divisions.
+    const counts: Array<[NbaGameplayTier, number]> = [
+      ["GOAT", 7], ["STAR_PLUS", 6], ["STAR", 12], ["IMPACT_PLUS", 22], ["IMPACT", 49], ["ROSTER_PLUS", 45], ["ROSTER", 52], ["DNP_PLUS", 72], ["DNP", 209],
+    ];
+    const divisions = ["ATLANTIC", "CENTRAL", "SOUTHEAST", "NORTHWEST", "PACIFIC", "SOUTHWEST"] as const;
+    const positions = ["basketball_guard", "basketball_forward", "basketball_center"] as const;
+    const spread = (i: number, t: number, n: number) => ((Math.imul(i + 31 * t + 1, 2654435761) >>> 0) % 9973) % n;
+    const POOL = counts.flatMap(([tier, n], t) =>
+      Array.from({ length: n }, (_, i) =>
+        makePlayer({ playerSlug: `${tier}-${i}`, gameplayTier: tier, division: divisions[spread(i, t, 6)], positions: [positions[spread(i, t + 9, 3)]], floorCents: null }),
+      ),
+    );
+    const clue = (clueType: LiveCraftClueType, amount: number, cap = 50) => ({ clueType, currencyKey: clueType, rarity: "limited" as const, amount, cap });
+    const verdict = (res: ReturnType<typeof evaluateLiveCraftBoard>, t: LiveCraftClueType) => res.clueAdvice.find((a) => a.clueType === t)!;
+    const pre = (clueBalances: LiveCraftSnapshot["clueBalances"], essenceBalance: number | null = 1311): LiveCraftSnapshot => ({
+      ...drawSnapshot({}, clueBalances),
+      essenceBalance,
+      activePull: null,
+    });
+    const picks = (fifty: number) => [clue("FIFTY_FIFTY", fifty), clue("DIVISION", 10), clue("POSITION", 10)];
+    const used = (best: NbaGameplayTier, fifty: number) => {
+      const res = evaluateLiveCraftBoard(POOL, drawSnapshot({ bestGameplayTier: best }, picks(fifty)));
+      return (["FIFTY_FIFTY", "DIVISION", "POSITION"] as const).filter((t) => verdict(res, t).verdict === "RECOMMENDED");
+    };
+
+    it("starts with Best Star when other clues are free, but not on a Special Star draw", () => {
+      const clues = [clue("BEST_STAR_RANK", 10), ...picks(5)];
+      expect(evaluateLiveCraftBoard(POOL, drawSnapshot({}, clues)).step).toMatchObject({ stage: 0, title: 'Use "Reveal Highest rank"', short: "Use a clue" });
+      expect(evaluateLiveCraftBoard(POOL, drawSnapshot({ drawType: "special_star" }, clues)).step).toMatchObject({ stage: 1, title: 'Use "Keep best five"' });
+      expect(evaluateLiveCraftBoard(POOL, drawSnapshot({}, [clue("BEST_STAR_RANK", 10)])).step).toMatchObject({ stage: 2, title: "All cards are equal. Pick any." });
+    });
+
+    it("uses the clues on a good board and saves them on a weak one", () => {
+      expect(used("STAR", 5)).toEqual(["FIFTY_FIFTY", "DIVISION", "POSITION"]);
+      expect(used("IMPACT_PLUS", 5)).toEqual(["DIVISION", "POSITION"]);
+      expect(used("IMPACT_PLUS", 10)).toEqual(["FIFTY_FIFTY", "DIVISION", "POSITION"]);
+      expect(used("IMPACT", 10)).toEqual([]);
+      expect(used("ROSTER_PLUS", 10)).toEqual([]);
+      // Also when 50/50 is the only clue you have.
+      const only = (best: NbaGameplayTier) => verdict(evaluateLiveCraftBoard(POOL, drawSnapshot({ bestGameplayTier: best }, [clue("FIFTY_FIFTY", 10)])), "FIFTY_FIFTY").verdictLabel;
+      expect(only("IMPACT_PLUS")).toBe("Use it");
+      expect(only("IMPACT")).toBe("Save it");
+    });
+
+    it("uses a full clue on a weak board, because new ones would be lost", () => {
+      const res = evaluateLiveCraftBoard(POOL, drawSnapshot({ bestGameplayTier: "IMPACT" }, [clue("FIFTY_FIFTY", 50), clue("DIVISION", 10)]));
+      expect(res.step?.title).toBe('Use "Keep best five"');
+      expect(verdict(res, "DIVISION").verdict).toBe("WAIT");
+    });
+
+    it("names the clue first, not the card that is best right now", () => {
+      const cards = Array.from({ length: 10 }, (_, i) => makeCard(i, { division: divisions[i % 6] }));
+      const res = evaluateLiveCraftBoard(POOL, drawSnapshot({ cards, bestGameplayTier: "GOAT" }, [clue("FIFTY_FIFTY", 5)]));
+      expect(res.slotsDifferentiated).toBe(true);
+      expect(res.step).toMatchObject({ stage: 1, title: 'Use "Keep best five"', slotIndex: null });
+    });
+
+    it("sums up a craft over all four draws, with and without free clues", () => {
+      const b = evaluateLiveCraftBoard(POOL, pre([clue("BEST_STAR_RANK", 10), ...picks(5)]), { collectionNeedSlugs: new Set(["DNP-0"]) }).before!;
+      expect(b.craftsAffordable).toBe(1);
+      expect(b.fourStarPct).toBe(2.7);
+      expect(b.fourStarWithCluesPct!).toBeGreaterThan(8);
+      expect(b.averageCents).toBeNull();
+      expect(b.neededCount).toBe(1);
+      expect(evaluateLiveCraftBoard(POOL, pre([])).before!.fourStarWithCluesPct).toBeNull();
+    });
+
+    it("does not call unknown Essence zero", () => {
+      const res = evaluateLiveCraftBoard(POOL, pre([], null));
+      expect(res.before!.craftsAffordable).toBeNull();
+      expect(res.step?.title).toBe("Essence not read yet");
+      expect(evaluateLiveCraftBoard(POOL, pre([], 311)).step?.title).toBe("Not enough Essence yet");
+    });
+
+    it("warns when clues are almost full", () => {
+      expect(evaluateLiveCraftBoard(POOL, pre([clue("DIVISION", 48)])).before!.fullClues).toEqual(["Reveal division (48 of 50)"]);
+      expect(evaluateLiveCraftBoard(POOL, pre([clue("DIVISION", 40)])).before!.fullClues).toEqual([]);
+    });
+
+    it("does not advise paying Essence without prices, nor for a clue that tells nothing", () => {
+      const rich = { ...drawSnapshot({ bestGameplayTier: "GOAT" }), essenceBalance: 9000 };
+      expect(evaluateLiveCraftBoard(POOL, rich).clueAdvice.some((a) => a.verdict === "RECOMMENDED")).toBe(false);
+      const guards = SAMPLE_POOL.map((p) => ({ ...p, positions: ["basketball_guard" as const] }));
+      expect(verdict(evaluateLiveCraftBoard(guards, rich), "POSITION").verdict).not.toBe("RECOMMENDED");
+    });
+
+    it("uses Sorare's live costs and refund share", () => {
+      const rules = { refundRatio: 0.1, revealCosts: { standard: { FIFTY_FIFTY: { essenceCost: 700, clueCost: 3 } } } };
+      const res = evaluateLiveCraftBoard(SAMPLE_POOL, pre([clue("FIFTY_FIFTY", 3)]), { rules });
+      expect(verdict(res, "FIFTY_FIFTY")).toMatchObject({ essenceCost: 700, clueCost: 3, canUseFreeClues: true });
+    });
   });
 
   it("handles empty pool without NaN or crashes", () => {
     const res = evaluateLiveCraftBoard([], null);
     expect(res.totalPoolCount).toBe(0);
-    expect(res.topTeams).toEqual([]);
-    expect(res.ruledOutTeams.length).toBe(30);
+    expect(res.step).toBeNull();
     expect(Number.isFinite(res.boardGoatPct)).toBe(true);
   });
 
@@ -533,7 +652,7 @@ describe("liveCraftMath", () => {
     expect(afterReveal.boardGoatPct).toBeGreaterThan(0.1);
   });
 
-  it("falls back to bestQuality when bestGameplayTier is null, handles 0-match slots without diluting team sum, and falls back to pre_craft when activePull has 0 cards", () => {
+  it("falls back to bestQuality when bestGameplayTier is null, handles 0-match slots without diluting the board, and falls back to pre_craft when activePull has 0 cards", () => {
     // 1. bestQuality = TIER_2 -> maps to IMPACT_PLUS (eliminates GOAT/STAR_PLUS/STAR, keeps IMPACT_PLUS)
     const qualSnap: LiveCraftSnapshot = {
       rarity: "limited",
@@ -561,10 +680,9 @@ describe("liveCraftMath", () => {
     const qualRes = evaluateLiveCraftBoard(SAMPLE_POOL, qualSnap);
     expect(qualRes.bestGameplayTier).toBe("IMPACT_PLUS");
     expect(qualRes.boardStarPlusPct).toBe(0);
-    expect(qualRes.topBestPlayers[0]?.gameplayTier).toBe("IMPACT_PLUS");
 
     // 2. Slot 0 has impossible clues (SOUTHEAST + CENTER = 0 players in SAMPLE_POOL), Slot 1 has SOUTHWEST + CENTER (Wemby).
-    // Team probability sum across active slots must still normalize to ~100% (not diluted to 50%).
+    // The board chance must not be diluted to 50% by the impossible slot.
     const impossibleSlotSnap: LiveCraftSnapshot = {
       ...qualSnap,
       activePull: {
@@ -577,17 +695,16 @@ describe("liveCraftMath", () => {
       },
     };
     const impRes = evaluateLiveCraftBoard(SAMPLE_POOL, impossibleSlotSnap);
-    const totalTeamPct = impRes.topTeams.reduce((s, t) => s + t.probabilityPct, 0);
-    expect(totalTeamPct).toBeCloseTo(100, 0);
+    expect(impRes.boardGoatPct).toBeCloseTo(100, 0);
 
-    // 3. activePull with 0 cards falls back to pre_craft (not active_draw with 30/30 ruled out)
+    // 3. activePull with 0 cards falls back to pre_craft (not active_draw)
     const emptyCardsSnap: LiveCraftSnapshot = {
       ...qualSnap,
       activePull: { ...qualSnap.activePull!, bestQuality: null, cards: [] },
     };
     const emptyCardsRes = evaluateLiveCraftBoard(SAMPLE_POOL, emptyCardsSnap);
     expect(emptyCardsRes.mode).toBe("pre_craft");
-    expect(emptyCardsRes.topTeams.length).toBeGreaterThan(0);
+    expect(emptyCardsRes.before).not.toBeNull();
   });
 
   it("defaults post-pick refund to 20% (200E on 1,000E), prefers live refundAmountInShards, and computes dynamic refundPct", () => {
@@ -725,132 +842,142 @@ describe("liveCraftMath", () => {
       "rare-spotlight",
       "wntr-shuffle-nba",
     ]);
-
     const otherHighlights = getOtherRarityCraftHighlights(multiSnap, "limited", nowMs);
     expect(otherHighlights).toHaveLength(2);
-    expect(otherHighlights[0]).toMatchObject({
-      rarity: "rare",
-      balance: 750,
-      eventLabel: "Rare Spotlight",
-      countdownLabel: "3d 0h left",
-    });
-    expect(otherHighlights[1]).toMatchObject({
-      rarity: "common",
-      label: "Set (Divination)",
-      balance: 420,
-      countdownLabel: "4d 0h left",
-    });
+    expect(otherHighlights[0]).toMatchObject({ rarity: "rare", balance: 750, eventLabel: "Rare Spotlight", countdownLabel: "3d 0h left" });
+    expect(otherHighlights[1]).toMatchObject({ rarity: "common", label: "Set (Divination)", balance: 420, countdownLabel: "4d 0h left" });
 
-    // Reshuffle advice label adapts dynamically to the active promo event
-    const analysis = evaluateLiveCraftBoard(SAMPLE_POOL, multiSnap);
-    const reshuffleAdvice = analysis.clueAdvice.find((c) => c.clueType === "RESHUFFLE");
-    expect(reshuffleAdvice?.label).toBe("WNTR SHUFFLE");
+    expect(evaluateLiveCraftBoard(SAMPLE_POOL, multiSnap, { nowMs }).before?.event).toMatch(/^WNTR SHUFFLE: .* left$/);
   });
 
-  it("computes exact Snowglobe odds, best target, and unpriced Take vs Use Snowglobe verdicts", () => {
-    const mkRevCard = (
-      idx: number,
-      slug: string,
-      name: string,
-      teamSlug: string,
-      teamName: string,
-      l10: number,
-      tier: LiveCraftCard["gameplayTier"],
-      picked = false,
-    ): LiveCraftCard =>
-      makeCard(idx, {
+  describe("after the pick", () => {
+    const shown = (index: number, playerSlug: string, picked = false): LiveCraftCard => {
+      const p = SAMPLE_POOL.find((x) => x.playerSlug === playerSlug)!;
+      return makeCard(index, {
         picked,
-        gameplayTier: tier,
         revealedCard: {
-          slug: `${slug}-1`,
-          playerSlug: slug,
-          playerName: name,
-          teamSlug,
-          teamName,
-          positions: ["basketball_guard"],
+          slug: `${playerSlug}-1`,
+          playerSlug,
+          playerName: p.playerName,
+          teamSlug: p.teamSlug,
+          teamName: p.teamName,
+          positions: p.positions,
           seasonYear: 2026,
-          serialNumber: 100 + idx,
+          serialNumber: 1,
           supply: 1000,
-          averageScore: l10,
+          averageScore: p.averageL10,
         },
       });
-
-    // Case A: Weak 1-star pick + Snowglobe available + Donovan Mitchell 4.5* + Mikal Bridges 3* on board (10 cards total -> 9 left = 11.1% each)
-    const cardsWeakPick: LiveCraftCard[] = [
-      mkRevCard(0, "maliq-brown", "Maliq Brown", "san-antonio-spurs", "San Antonio Spurs", 1, "DNP", true),
-      mkRevCard(1, "donovan-mitchell", "Donovan Mitchell", "cleveland-cavaliers", "Cleveland Cavaliers", 43, "STAR_PLUS"),
-      mkRevCard(2, "mikal-bridges", "Mikal Bridges", "new-york-knicks", "New York Knicks", 31, "IMPACT"),
-      mkRevCard(3, "sidy-cissoko", "Sidy Cissoko", "portland-trail-blazers", "Portland Trail Blazers", 21, "ROSTER"),
-      mkRevCard(4, "goga-bitadze", "Goga Bitadze", "orlando-magic", "Orlando Magic", 17, "ROSTER"),
-      mkRevCard(5, "christian-anderson", "Christian Anderson Jr.", "charlotte-hornets", "Charlotte Hornets", 19, "ROSTER"),
-      mkRevCard(6, "egor-demin", "Egor Demin", "brooklyn-nets", "Brooklyn Nets", 16, "ROSTER"),
-      mkRevCard(7, "rayan-rupert", "Rayan Rupert", "philadelphia-76ers", "Philadelphia 76ers", 23, "ROSTER_PLUS"),
-      mkRevCard(8, "jaylin-williams", "Jaylin Williams", "oklahoma-city-thunder", "Oklahoma City Thunder", 20, "ROSTER"),
-      mkRevCard(9, "jaron-pierre", "Jaron Pierre Jr.", "new-orleans-pelicans", "New Orleans Pelicans", 9, "DNP_PLUS"),
+    };
+    const others = ["victor-wembanyama", "jayson-tatum", "heat-guard"];
+    const boardWith = (picked: string) => [shown(0, picked, true), ...others.filter((s) => s !== picked).map((s, i) => shown(i + 1, s))];
+    const shuffleClues = (amount: number): LiveCraftSnapshot["clueBalances"] => [
+      { clueType: "RESHUFFLE", currencyKey: "x", rarity: "limited", amount, cap: 50 },
     ];
+    const event = { slug: "wntr-shuffle-nba", name: "WNTR SHUFFLE", endDate: new Date(Date.now() + 86_400_000).toISOString() };
+    const unpriced = SAMPLE_POOL.map((p) => ({ ...p, floorCents: null }));
 
-    const unpricedSnap: LiveCraftSnapshot = {
-      rarity: "limited",
-      pageUrl: "https://sorare.com/nba/essence/limited",
-      userSlug: "pjampjam",
-      essenceBalance: 0,
-      activePull: {
-        id: "pull-sg-1",
-        rarity: "limited",
-        drawType: "standard",
-        drawName: "Standard",
-        drawDescription: null,
-        expiresAt: null,
-        refundAmountInShards: 200,
-        bestQuality: null,
-        bestGameplayTier: null,
-        reshuffled: false,
-        canReshuffle: true,
-        revealCosts: {},
-        cards: cardsWeakPick,
-      },
-      clueBalances: [],
-      promoEvent: {
-        slug: "wntr-shuffle-nba",
-        name: "WNTR SHUFFLE",
-        endDate: new Date(Date.now() + 86_400_000).toISOString(),
-        rarities: "all",
-      },
-      scannedAt: Date.now(),
+    it("never gives a keep, return or shuffle verdict without real prices", () => {
+      for (const picked of ["wizards-dnp", "victor-wembanyama"]) {
+        const res = evaluateLiveCraftBoard(unpriced, drawSnapshot({ cards: boardWith(picked) }, shuffleClues(10)));
+        expect(res.postPick).toMatchObject({ primaryAction: "NEED_PRICES", refundVerdict: "NEED_PRICES", shuffleVerdict: "NEED_PRICES" });
+        expect(res.step).toMatchObject({ title: "Check the prices first", needsPrices: true });
+      }
+      // Asked before and nobody sells them: say so instead of asking again.
+      const asked = evaluateLiveCraftBoard(unpriced, drawSnapshot({ cards: boardWith("wizards-dnp") }), { pricedSlugs: unpriced.map((p) => p.playerSlug) });
+      expect(asked.step).toMatchObject({ title: "Your call: some prices are missing", needsPrices: false });
+    });
+
+    it("does not call a shuffle free because an event runs", () => {
+      const snap = { ...drawSnapshot({ cards: boardWith("wizards-dnp") }, shuffleClues(2)), promoEvent: event };
+      const res = evaluateLiveCraftBoard(SAMPLE_POOL, snap);
+      expect(res.postPick).toMatchObject({ shuffleIsFree: false, shuffleVerdict: "KEEP" });
+      expect(res.step?.title).toMatch(/^Return it for 200 Essence$/);
+      // Clues were not read: the advice depends on it.
+      const unknown = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards: boardWith("wizards-dnp"), canReshuffle: true }));
+      expect(unknown.step?.title).toBe('Use "Snowglobe Shuffle", if it is free');
+    });
+
+    it("keeps a good card, and a card that a collection needs", () => {
+      const good = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards: boardWith("victor-wembanyama") }, shuffleClues(10)));
+      expect(good.step).toMatchObject({ stage: 3, tone: "good", title: "Keep Victor Wembanyama" });
+      const needed = evaluateLiveCraftBoard(unpriced, drawSnapshot({ cards: boardWith("wizards-dnp") }, shuffleClues(10)), {
+        collectionNeedSlugs: new Set(["wizards-dnp"]),
+      });
+      expect(needed.postPick).toMatchObject({ pickedNeeded: true, primaryAction: "KEEP" });
+      expect(needed.slots[0].needed).toBe(true);
+    });
+
+    it("counts your own card in the average, and only the 5 kept cards after a 50/50", () => {
+      const cut = boardWith("wizards-dnp").map((c, i) => ({ ...c, fiftyFiftySelected: i !== 1 }));
+      const all = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards: boardWith("wizards-dnp") }, shuffleClues(10))).postPick!;
+      const five = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards: cut }, shuffleClues(10))).postPick!;
+      expect(all.boardCount).toBe(4);
+      expect(five.boardCount).toBe(3);
+      expect(five.boardAvgFloorCents!).toBeLessThan(all.boardAvgFloorCents!);
+    });
+
+    it("shows equal cards when the shuffled cards are face down", () => {
+      const res = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards: Array.from({ length: 10 }, (_, i) => makeCard(i)), reshuffled: true }));
+      expect(res.step).toMatchObject({ title: "Pick any card", facts: ["Each card: 1 in 10"], slotIndex: null });
+      expect(res.slotsDifferentiated).toBe(false);
+    });
+
+    it("takes the shuffle away only when its event is known to be over", () => {
+      const hasShuffle = (snap: LiveCraftSnapshot) => evaluateLiveCraftBoard(SAMPLE_POOL, snap).clueAdvice.some((a) => a.clueType === "RESHUFFLE");
+      const snap = { ...drawSnapshot({}, shuffleClues(10)), activePull: null };
+      expect(hasShuffle(snap)).toBe(true);
+      expect(hasShuffle({ ...snap, promoEvent: event })).toBe(true);
+      expect(hasShuffle({ ...snap, promoEvent: { ...event, endDate: "2026-01-01T00:00:00Z" } })).toBe(false);
+    });
+  });
+
+  it("gives the time to pick only while you still have to pick", () => {
+    const expiresAt = "2026-12-24T12:08:12Z";
+    const open = evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ expiresAt })).step!;
+    expect(open.clock).toEqual({ expiresAtMs: Date.parse(expiresAt), lateTitle: "Pick now: any card" });
+    expect(open.facts).toHaveLength(1);
+    const cards = [makeCard(0, { division: "SOUTHEAST" }), makeCard(1, { division: "SOUTHWEST" })];
+    expect(evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ cards })).step?.clock).toEqual({ expiresAtMs: null, lateTitle: "Pick now: card 2" });
+    const picked = [{ ...makeCard(0), picked: true }, makeCard(1)];
+    expect(evaluateLiveCraftBoard(SAMPLE_POOL, drawSnapshot({ expiresAt, cards: picked })).step?.clock).toBeNull();
+    expect(evaluateLiveCraftBoard(SAMPLE_POOL, null).step?.clock).toBeNull();
+  });
+
+  it("names a step before the card list is loaded", () => {
+    const clue = (clueType: LiveCraftClueType) => ({ clueType, currencyKey: clueType, rarity: "limited" as const, amount: 10, cap: 50 });
+    expect(evaluateLiveCraftBoard([], drawSnapshot({})).step).toMatchObject({ short: "Pick any card", clock: { lateTitle: "Pick now: any card" } });
+    expect(evaluateLiveCraftBoard([], drawSnapshot({}, [clue("BEST_STAR_RANK"), clue("DIVISION")])).step?.title).toBe('Use "Reveal Highest rank"');
+    expect(evaluateLiveCraftBoard([], { ...drawSnapshot({}), activePull: null }).step).toBeNull();
+  });
+
+  it("still knows the clues of a new draw after a shuffled one", () => {
+    const pool = SAMPLE_POOL.map((p) => ({ ...p, availableSupply: 77 }));
+    evaluateLiveCraftBoard(pool, drawSnapshot({ reshuffled: true }));
+    const labels = evaluateLiveCraftBoard(pool, drawSnapshot({})).clueAdvice.map((a) => a.verdictLabel);
+    expect(labels).not.toContain("Not known yet");
+  });
+
+  describe("clue prices of Rare and Super Rare", () => {
+    const rules = { refundRatio: 0.2, revealCosts: { standard: { DIVISION: { essenceCost: 500, clueCost: 10 } } } };
+    const division = (rarity: "limited" | "rare" | "super_rare", amount: number, live = false) => {
+      const snap = drawSnapshot({ rarity, revealCosts: live ? { DIVISION: { essenceCost: 500, clueCost: 10 } } : {} }, [
+        { clueType: "DIVISION", currencyKey: "d", rarity, amount, cap: 100 },
+      ]);
+      return evaluateLiveCraftBoard(SAMPLE_POOL, { ...snap, rarity }, { rarity, rules }).clueAdvice.find((a) => a.clueType === "DIVISION")!;
     };
 
-    const resWeak = evaluateLiveCraftBoard([], unpricedSnap);
-    expect(resWeak.mode).toBe("post_pick");
-    expect(resWeak.postPick?.snowglobeDetected).toBe(true);
-    expect(resWeak.postPick?.snowglobePoolCount).toBe(9);
-    expect(resWeak.postPick?.snowglobePerCardChancePct).toBe(11.1);
-    expect(resWeak.postPick?.snowglobeUpgradeChancePct).toBe(100);
-    expect(resWeak.postPick?.snowglobeBestTarget?.playerName).toBe("Donovan Mitchell");
-    expect(resWeak.postPick?.snowglobeAvgL10).toBe(22.1);
-    expect(resWeak.postPick?.reshuffleVerdict).toBe("SHUFFLE");
-    expect(resWeak.postPick?.primaryAction).toBe("USE_SNOWGLOBE");
-
-    // Case B: Picked strong Mikal Bridges (3* IMPACT) -> only Donovan Mitchell beats him (1/9 = 11.1%) -> Claim Mikal Bridges!
-    const cardsStrongPick = cardsWeakPick.map((c, idx) => ({
-      ...c,
-      picked: idx === 2,
-    }));
-    const resStrong = evaluateLiveCraftBoard([], {
-      ...unpricedSnap,
-      activePull: { ...unpricedSnap.activePull!, cards: cardsStrongPick },
+    it("calls a clue free only when you can pay the higher price too", () => {
+      expect(division("limited", 10)).toMatchObject({ priceKnown: true, canUseFreeClues: true });
+      expect(division("rare", 10)).toMatchObject({ priceKnown: false, canUseFreeClues: false, verdictLabel: "Check the price on Sorare" });
+      expect(division("rare", 20).canUseFreeClues).toBe(true);
+      expect(division("super_rare", 30).canUseFreeClues).toBe(false);
+      expect(division("super_rare", 40).canUseFreeClues).toBe(true);
+      expect(division("super_rare", 5).verdictLabel).toBe("Only with free clues");
     });
-    expect(resStrong.postPick?.pickedPlayerName).toBe("Mikal Bridges");
-    expect(resStrong.postPick?.snowglobeUpgradeChancePct).toBe(11.1);
-    expect(resStrong.postPick?.reshuffleVerdict).toBe("KEEP");
-    expect(resStrong.postPick?.primaryAction).toBe("CLAIM_PLAYER");
 
-    // Case C: Already reshuffled -> Snowglobe marked used & weak 1* pull advises Return & Get +200E
-    const resAfterGlobe = evaluateLiveCraftBoard([], {
-      ...unpricedSnap,
-      activePull: { ...unpricedSnap.activePull!, reshuffled: true, canReshuffle: false },
+    it("uses the price of the draw itself when it is there", () => {
+      expect(division("rare", 10, true)).toMatchObject({ priceKnown: true, canUseFreeClues: true });
     });
-    expect(resAfterGlobe.postPick?.snowglobeAlreadyUsed).toBe(true);
-    expect(resAfterGlobe.postPick?.canReshuffle).toBe(false);
-    expect(resAfterGlobe.postPick?.primaryAction).toBe("REFUND_ESSENCE");
   });
 });

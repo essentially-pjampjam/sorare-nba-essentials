@@ -53,80 +53,72 @@ const CHECKLIST_STORAGE_KEY = "jamassist_prelock_checklist_v1";
 const PRELOCK_CHECKLIST_ITEMS: Array<{ id: string; title: string; detail: string }> = [
   {
     id: "injuries",
-    title: "Check ESPN injury tags (OUT / Doubtful / GTD)",
-    detail: "Swap out any OUT or late-scratched starter before Game Week lock.",
+    title: "Check injuries",
+    detail: "Swap out players who are Out or Doubtful before the Game Week starts.",
   },
   {
     id: "schedule-0g",
-    title: "Verify every starter has >= 1 game (no 0G cards)",
-    detail: "Prioritize 3G-4G slates for higher peak-game ceilings and avoid 0G bye teams.",
+    title: "Check that every player has a game",
+    detail: "Players with 2 games get two tries at a good score. Avoid players with no game.",
   },
   {
     id: "max-4-team",
-    title: "Confirm <= 4 players from any single NBA team",
-    detail: "Sorare NBA caps every 5-card lineup at a maximum of 4 players per NBA team.",
+    title: "Use at most 4 players from one NBA team",
+    detail: "Sorare does not accept a Pro lineup with 5.",
   },
   {
     id: "delist-cards",
-    title: "Delist core & Team Collection cards before lock",
-    detail: "Listed cards do not count toward Team Collection Bonus % thresholds while listed.",
+    title: "Take your best cards off the market",
+    detail: "A card that is for sale does not count for your Team Collection bonus.",
   },
   {
     id: "season-cap",
-    title: "Verify 4 In-Season + 1 Classic & Star Cap (16★ / 11★)",
-    detail: `In-Season competitions require at least 4 current ${activeSeasonLabel()} cards and fit your star cap.`,
+    title: "Check seasons and stars",
+    detail: `In-Season lineups need at least 4 cards from ${activeSeasonLabel()}, and every lineup must fit its star limit.`,
   },
   {
     id: "daily-reset",
-    title: "Claim Free Daily Pack & submit Daily Picker before 07:00 UTC",
-    detail: "Daily missions and Set Arcade picks reset at 07:00 UTC every day.",
+    title: "Open the free pack and play the Daily Picker",
+    detail: "Both start again at 07:00 UTC every day.",
   },
 ];
 
 const BOX_SCORE_PRESETS: Array<{ label: string; stats: NbaBoxScoreInput }> = [
   {
-    label: "3-and-D Wing",
+    label: "Defender",
     stats: { points: 14, rebounds: 5, assists: 2, steals: 2, blocks: 1, turnovers: 1, threePointersMade: 3 },
   },
   {
-    label: "All-Star Guard",
+    label: "Star guard",
     stats: { points: 28, rebounds: 5, assists: 9, steals: 2, blocks: 0, turnovers: 3, threePointersMade: 4 },
   },
   {
-    label: "Triple-Double Big",
+    label: "Triple-double",
     stats: { points: 24, rebounds: 13, assists: 10, steals: 1, blocks: 2, turnovers: 3, threePointersMade: 1 },
   },
 ];
 
-const STAR_BRACKETS: Array<{ stars: string; l10: string; role: string }> = [
-  { stars: "5.0★", l10: "50+", role: "MVP superstar anchor" },
-  { stars: "4.5★", l10: "44 - 49.9", role: "Elite 1st option" },
-  { stars: "4.0★", l10: "38 - 43.9", role: "All-Star core" },
-  { stars: "3.5★", l10: "32 - 37.9", role: "High-usage starter" },
-  { stars: "3.0★", l10: "26 - 31.9", role: "Solid starter / Contender anchor" },
-  { stars: "2.5★", l10: "21 - 25.9", role: "Mid-cap value starter" },
-  { stars: "2.0★", l10: "16 - 20.9", role: "Rotation / 6th man" },
-  { stars: "1.5★", l10: "11 - 15.9", role: "Cap enabler / upside bench" },
-  { stars: "1.0★", l10: "< 11", role: "Minimum-cap punt / injury-return steal" },
-];
-
-const SEALING_TIERS = [
-  { tier: "Tier 5 / Bench", sp: "1 SP", note: "Lowest-L10 bench & inactive cards" },
-  { tier: "Tier 4 / Rotation", sp: "2 SP", note: "Standard rotation spares" },
-  { tier: "Tier 3 / Starter", sp: "5 SP", note: "Mid-tier starters" },
-  { tier: "Tier 2 / Key Starter", sp: "20 SP", note: "Strong starters & young core" },
-  { tier: "Tier 1 / All-Star", sp: "50 SP", note: "High-tier All-Stars" },
-  { tier: "Tier 0 / Superstar", sp: "200 SP", note: "Franchise icons (Rare+)" },
+/** Sorare's real limits, checked against 216 players on 2026-12-24 (docs/SORARE_FACTS.md). */
+const STAR_BRACKETS: Array<{ stars: string; l10: string }> = [
+  { stars: "5★", l10: "50 or more" },
+  { stars: "4.5★", l10: "45 to 49" },
+  { stars: "4★", l10: "40 to 44" },
+  { stars: "3.5★", l10: "35 to 39" },
+  { stars: "3★", l10: "30 to 34" },
+  { stars: "2.5★", l10: "25 to 29" },
+  { stars: "2★", l10: "20 to 24" },
+  { stars: "1.5★", l10: "15 to 19" },
+  { stars: "1★", l10: "under 15" },
 ];
 
 const GUIDE_TABS: Array<{ id: GuideTabId; label: string; icon: typeof BookOpen }> = [
   { id: "scoring", label: "Scoring", icon: Calculator },
   { id: "competitions", label: "Competitions", icon: Trophy },
-  { id: "stars", label: "Stars & Boosts", icon: Sparkles },
+  { id: "stars", label: "Stars", icon: Sparkles },
   { id: "vault", label: "Vault", icon: Lock },
-  { id: "set", label: "Set / F2P", icon: Layers },
-  { id: "checklist", label: "Pre-Lock", icon: CheckSquare },
-  { id: "math", label: "Math & Privacy", icon: ShieldCheck },
+  { id: "set", label: "Set", icon: Layers },
+  { id: "checklist", label: "Checklist", icon: CheckSquare },
+  { id: "math", label: "How it works", icon: ShieldCheck },
 ];
 
 function loadChecklistState(): Record<string, boolean> {
@@ -147,6 +139,7 @@ function loadChecklistState(): Record<string, boolean> {
 
 export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [activeTab, setActiveTab] = useState<GuideTabId>(initialTab);
   const [boxScore, setBoxScore] = useState<NbaBoxScoreInput>(BOX_SCORE_PRESETS[1].stats);
   const [bonusPct, setBonusPct] = useState<number>(5);
@@ -157,6 +150,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
     if (!dialog) return;
     if (!dialog.open) {
       dialog.showModal();
+      titleRef.current?.focus();
     }
     const onCloseEvent = () => onClose();
     dialog.addEventListener("close", onCloseEvent);
@@ -231,15 +225,15 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
       ref={dialogRef}
       {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby="guides-hub-title"
-      className="m-auto w-[min(95vw,440px)] max-h-[88vh] overflow-hidden rounded-2xl border border-white/12 bg-inset p-0 text-slate-100 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
+      className="m-auto w-[min(95vw,440px)] overflow-hidden rounded-2xl border border-white/12 bg-inset p-0 text-slate-100 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
     >
-      <div className="flex max-h-[88vh] flex-col">
+      <div className="flex h-[88vh] max-h-[660px] flex-col">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 bg-card px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-sky-400" />
-            <h2 id="guides-hub-title" className="text-xs font-bold tracking-tight text-slate-100">
-              Guides &amp; Strategy Hub
+            <h2 ref={titleRef} tabIndex={-1} style={{ outline: "none" }} id="guides-hub-title" className="text-xs font-bold tracking-tight text-slate-100">
+              Guides
             </h2>
           </div>
           <button
@@ -264,7 +258,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px] font-semibold transition ${
+                className={`inline-flex min-h-6 items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px] font-semibold transition ${
                   active
                     ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                     : "border-white/8 bg-white/[0.03] text-slate-400 hover:border-white/15 hover:text-slate-200"
@@ -283,7 +277,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
             <div className="space-y-3">
               <div className="rounded-xl border border-white/8 bg-card p-2.5">
                 <div className="mb-1.5 text-[11px] font-bold text-slate-100">
-                  Sorare NBA Scoring Matrix
+                  Points per stat
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-[11px]">
                   <div className="rounded-lg border border-white/6 bg-inset px-2 py-1">
@@ -324,21 +318,21 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                   </div>
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-400">
-                  Stocks (STL + BLK = +3 each) and low turnovers (-2) drive outsized Sorare edges.
-                  A Triple-Double earns +1 DD plus +1 TD (+2 cumulative).
+                  Steals and blocks count most, and every turnover costs 2. A double-double gives 1 extra point, a
+                  triple-double 2.
                 </p>
               </div>
 
               <div className="rounded-xl border border-sky-400/20 bg-card p-2.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-[11px] font-bold text-sky-200">Interactive Box-Score Calculator</span>
+                  <span className="text-[11px] font-bold text-sky-200">Try a game</span>
                   <div className="flex flex-wrap gap-1">
                     {BOX_SCORE_PRESETS.map((preset) => (
                       <button
                         key={preset.label}
                         type="button"
                         onClick={() => setBoxScore(preset.stats)}
-                        className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[11px] font-medium text-slate-300 hover:border-sky-400/40 hover:text-white"
+                        className="min-h-6 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[11px] font-medium text-slate-300 hover:border-sky-400/40 hover:text-white"
                       >
                         {preset.label}
                       </button>
@@ -388,17 +382,17 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                 <div className="flex items-center justify-between rounded-lg border border-white/8 bg-inset px-2.5 py-2">
                   <div>
                     <div className="text-[11px] text-slate-400">
-                      Base Score
+                      Score
                       {calc.doubleDoubleBonus > 0 && (
                         <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[11px] font-semibold text-amber-200">
-                          {calc.tripleDoubleBonus > 0 ? "TD (+2)" : "DD (+1)"}
+                          {calc.tripleDoubleBonus > 0 ? "Triple-double +2" : "Double-double +1"}
                         </span>
                       )}
                     </div>
                     <div className="text-base font-extrabold text-slate-100">{calc.totalScore.toFixed(1)} pts</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[11px] text-slate-400">With +{bonusPct}% Bonus</div>
+                    <div className="text-[11px] text-slate-400">With +{bonusPct}% bonus</div>
                     <div className="text-base font-extrabold text-emerald-300">{boostedTotal.toFixed(1)} pts</div>
                   </div>
                 </div>
@@ -409,29 +403,35 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
           {activeTab === "competitions" && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
-                <div className="font-bold text-slate-100">{activeSeasonLabel()} Pro &amp; Arena Caps</div>
+                <div className="font-bold text-slate-100">Pro competitions</div>
                 <ul className="list-disc space-y-1 pl-4 text-[11px] text-slate-300">
                   <li>
-                    <strong className="text-slate-100">Champion ({guideRules().champion}★ Cap):</strong> 5 cards, max {guideRules().perTeam} per NBA team, no position locks, no Captain multiplier. In-Season requires 4+ {activeSeasonLabel()} cards (up to 1 Classic card allowed). Up to {guideRules().inSeasonEntries} entries.
+                    <strong className="text-slate-100">Champion:</strong> 5 cards with {guideRules().champion} stars or less.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Contender ({guideRules().contender}★ Cap):</strong> 5 cards, max {guideRules().perTeam} per NBA team. Rewards value-per-star efficiency and breakout 1.5★-2.5★ starters.
+                    <strong className="text-slate-100">Contender:</strong> 5 cards with {guideRules().contender} stars or less. Cheap players who score well matter most.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Classic Boards:</strong> Any season eligible, max {guideRules().perTeam} per NBA team, lower entry limits ({guideRules().classicEntries} per competition) and steeper paid cutoffs than In-Season.
+                    <strong className="text-slate-100">In-Season:</strong> at least 4 of the 5 cards from {activeSeasonLabel()}. Up to {guideRules().inSeasonEntries} lineups per competition.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Arena Rooms:</strong> 10-manager pods (50% paid) in Contender 11★, Champion 16★, Uncapped, U23 11★ (age &lt;= 23), and Veterans 11★ (age &gt;= 30).
+                    <strong className="text-slate-100">Classic:</strong> cards from any season. Up to {guideRules().classicEntries} lineups per competition.
+                  </li>
+                  <li>
+                    <strong className="text-slate-100">Arena:</strong> rooms of 10 managers where the best half earns a reward. U23 rooms take players up to 23, Veterans rooms from 30.
                   </li>
                 </ul>
+                <p className="text-[11px] text-slate-400">
+                  Everywhere: at most {guideRules().perTeam} players from one NBA team, any positions, no captain.
+                </p>
               </div>
               <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1">
-                <div className="font-bold text-slate-100">Multi-Game Peak-Score Strategy</div>
+                <div className="font-bold text-slate-100">Only the best game counts</div>
                 <p className="text-[11px] text-slate-300">
-                  Sorare NBA counts each player&apos;s <strong className="text-slate-100">single highest game</strong> during the Game Week (not the average). A player with 3 or 4 games in a GW gets multiple rolls at a ceiling game (~1.19x to 1.24x expected peak vs 1.0x for a 1-game slate).
+                  Sorare takes each player&apos;s <strong className="text-slate-100">best game</strong> of the Game Week, not the average. Most players have 1 or 2 games, sometimes 3. With 2 games the best one is usually 1.2x to 1.4x a single game, and more for cheap players.
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  Use <strong className="text-slate-200">Safe floor (p10)</strong> for 50%-paid Arena pods and <strong className="text-slate-200">High ceiling (p90)</strong> for top-heavy Pro leaderboards.
+                  Use <strong className="text-slate-200">Safe floor</strong> in Arena rooms and <strong className="text-slate-200">High ceiling</strong> in big competitions where only the top places earn a lot.
                 </p>
               </div>
             </div>
@@ -440,7 +440,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
           {activeTab === "stars" && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-white/8 bg-card p-2.5">
-                <div className="mb-1.5 font-bold text-slate-100">Star Rating Brackets (Rolling L10)</div>
+                <div className="mb-1.5 font-bold text-slate-100">Stars by average of the last 10 games</div>
                 <div className="space-y-1 text-[11px]">
                   {STAR_BRACKETS.map((row) => (
                     <div
@@ -448,23 +448,25 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                       className="flex items-center justify-between rounded-md border border-white/6 bg-inset px-2 py-1"
                     >
                       <span className="w-10 font-bold text-amber-300">{row.stars}</span>
-                      <span className="w-20 text-slate-200">L10 {row.l10}</span>
-                      <span className="flex-1 text-right text-slate-400">{row.role}</span>
+                      <span className="text-slate-200">{row.l10}</span>
                     </div>
                   ))}
                 </div>
+                <p className="mt-1.5 text-slate-400">
+                  Checked 24 Dec 2026. The stars on the card are what count: injured players can be rated lower for a while.
+                </p>
               </div>
               <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
-                <div className="font-bold text-slate-100">L10 Shifts &amp; Bonus Stacking</div>
+                <div className="font-bold text-slate-100">Changing stars and bonuses</div>
                 <ul className="list-disc space-y-1 pl-4 text-[11px]">
                   <li>
-                    <strong className="text-emerald-300">Value Lock (Form):</strong> When L5 is well above L10, you lock in a cheaper star cost before the rolling L10 rises.
+                    <strong className="text-emerald-300">May rise:</strong> the last 5 games were better than the last 10, so the player may soon cost more stars.
                   </li>
                   <li>
-                    <strong className="text-sky-300">Cap Drop:</strong> When L5 drags L10 down, the player&apos;s star cost can drop by 0.5★ for future Contender fits.
+                    <strong className="text-sky-300">May drop:</strong> the last 5 games were worse, so the player may soon cost fewer stars.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Stackable Bonuses:</strong> +5% In-Season ({activeSeasonLabel()}), +1% to +5% Team Collection, +1%/level Card XP (0-10%, halves on sale), and +10% Rare card boost in Champion.
+                    <strong className="text-slate-100">Bonuses add up:</strong> +5% for {activeSeasonLabel()} cards, +1% to +5% for your Team Collection and +1% per card level, up to +10%. A sold card loses half its XP. Rare cards get +10% in Champion.
                   </li>
                 </ul>
               </div>
@@ -474,33 +476,26 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
           {activeTab === "vault" && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
-                <div className="font-bold text-slate-100">Vault &amp; Sealing Points Tiers</div>
-                <div className="space-y-1 text-[11px]">
-                  {SEALING_TIERS.map((t) => (
-                    <div
-                      key={t.sp}
-                      className="flex items-center justify-between rounded-md border border-white/6 bg-inset px-2 py-1"
-                    >
-                      <span className="font-semibold text-slate-200">{t.tier}</span>
-                      <span className="font-bold text-violet-300">{t.sp}</span>
-                    </div>
-                  ))}
-                </div>
+                <div className="font-bold text-slate-100">Sealing Points</div>
+                <p>
+                  Sealing a card in the Vault gives 1, 2, 5, 20, 50 or 200 points. It depends on the card&apos;s rarity and
+                  the player&apos;s level. Sorare shows the exact number before you seal.
+                </p>
               </div>
               <div className="rounded-xl border border-amber-400/20 bg-amber-500/5 p-2.5 space-y-1">
-                <div className="font-bold text-amber-200">Key Rules &amp; Cooldown</div>
+                <div className="font-bold text-amber-200">Before you seal</div>
                 <ul className="list-disc space-y-1 pl-4 text-[11px] text-slate-300">
                   <li>
-                    <strong className="text-slate-100">14-Day Unseal Cooldown:</strong> Max 1 unseal per scarcity every 14 days. Sealed cards cannot be played or sold until unsealed.
+                    A sealed card cannot be played or sold. You can unseal 1 card per rarity every 14 days.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Cancel Warning:</strong> Sealing a card immediately cancels any active market listing and any open lineup containing that card.
+                    Sealing takes the card off the market and cancels any open lineup it is in.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Boost Scope:</strong> Vault Level boosts permanent Pro Cash &amp; Essence leaderboard rewards (Pro cards only; no Common Vault).
+                    A higher Vault level raises your Pro competition rewards, not Arena rewards. Set cards have no Vault.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Seal vs Sell:</strong> Seal spare duplicates and low-L10 bench cards near floor; sell liquid cards whose floor exceeds the rarity sell threshold.
+                    Seal cheap spare copies. Sell extra cards that have a good price.
                   </li>
                 </ul>
               </div>
@@ -510,22 +505,22 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
           {activeTab === "set" && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
-                <div className="font-bold text-slate-100">Set (Common) F2P-to-Pro Roadmap</div>
+                <div className="font-bold text-slate-100">How to play Set</div>
                 <ol className="list-decimal space-y-1 pl-4 text-[11px]">
                   <li>
-                    <strong className="text-slate-100">Daily Routine (07:00 UTC reset):</strong> Claim your free Daily Pack, submit Daily Picker / stat pickers, and finish Bronze+ shop pack missions.
+                    <strong className="text-slate-100">Every day:</strong> open the free Daily Pack and play the Daily Picker. The day starts at 07:00 UTC.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Set Solo (Arcade):</strong> Build up to 4 teams under the 16★ cap (4 Lives). Switch between <em>Only today</em>, <em>Today + tomorrow</em>, or <em>All days (GW)</em> to clear Hot Streak stages (150-290 pts).
+                    <strong className="text-slate-100">Solo:</strong> up to 4 teams with 16 stars or less. A team that misses the target costs one of your 4 lives. Lives you do not use stay for a later day.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Set Squad:</strong> Submit 1 team (16★ cap) in a 10-manager squad. The best 3 teams count toward each stage target; failing resets the squad to stage 1.
+                    <strong className="text-slate-100">Squad:</strong> 1 team per manager, up to 10 managers. The 3 best teams count together. If they miss the target, the squad starts again at level 1.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Packs &amp; Scrapping:</strong> Keep 2 copies of core starters, protect Shiny (+5% / +15%), Holo (+10% / +20%), and Legendary (+30%) editions, and scrap surplus base duplicates for Set Essence (Bronze pack = 1,000E).
+                    <strong className="text-slate-100">Extra copies:</strong> keep 2 of good players and scrap the rest for Essence. A Bronze pack costs 1,000. Keep Shiny (+5% or +15%), Holo (+10% or +20%) and Legendary (+30%) cards.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Divination &amp; Pro Transition:</strong> Seasonal Set editions reset on Divination cycles. Convert Arena/Pro rewards and League Collect Essence into a 4 In-Season + 1 Classic Limited Contender 11★ lineup.
+                    <strong className="text-slate-100">New Set:</strong> cards and Essence of the Divination Set cannot be used in the next Set.
                   </li>
                 </ol>
               </div>
@@ -536,15 +531,15 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-100">
-                  Pre-Lock GW Checklist ({checkedCount}/{PRELOCK_CHECKLIST_ITEMS.length})
+                  Before the Game Week ({checkedCount}/{PRELOCK_CHECKLIST_ITEMS.length})
                 </span>
                 <button
                   type="button"
                   onClick={resetChecklist}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:border-sky-400/40 hover:text-white"
+                  className="inline-flex min-h-6 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:border-sky-400/40 hover:text-white"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Reset GW
+                  Clear all
                 </button>
               </div>
 
@@ -591,32 +586,29 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
           {activeTab === "math" && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-white/8 bg-card p-2.5 space-y-1.5">
-                <div className="font-bold text-slate-100">Math Transparency</div>
+                <div className="font-bold text-slate-100">Where the numbers come from</div>
                 <ul className="list-disc space-y-1 pl-4 text-[11px]">
                   <li>
-                    <strong className="text-slate-100">Projections and spread:</strong> {Math.round(MODEL.blend.sorare * 100)}% Sorare projection, {Math.round(MODEL.blend.l5 * 100)}% last 5 and {Math.round(MODEL.blend.l10 * 100)}% last 10 games. One game usually lands within {MODEL.spread.base} points plus {Math.round(MODEL.spread.slope * 100)}% of the projection, measured on 890 real games.
+                    <strong className="text-slate-100">Predicted score:</strong> {Math.round(MODEL.blend.sorare * 100)}% Sorare&apos;s own prediction, {Math.round(MODEL.blend.l5 * 100)}% last 5 and {Math.round(MODEL.blend.l10 * 100)}% last 10 games. A real game often lands 10 points higher or lower.
                   </li>
                   <li>
-                    <strong className="text-slate-100">NBA Correlation &amp; Lobby Rules:</strong> Players in the same game are almost independent (teammates {MODEL.correlation.teammates}, opponents +{MODEL.correlation.opponents}). Super Rare lobbies allow mixing Super Rare + Unique (0-5 each) while Limited, Rare, and Unique enforce strict 5/5 lobbies.
+                    <strong className="text-slate-100">Safe floor and High ceiling:</strong> a lineup beats its safe floor about 9 times out of 10, and reaches its high ceiling about 1 time in 10.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Direct Floor / Ceiling DFS:</strong> Safe floor (p10) and High ceiling (p90) optimize totalScore - 1.2816*sd and totalScore + 1.2816*sd directly inside branch-and-bound search.
+                    <strong className="text-slate-100">Score you need:</strong> the average of the last {MODEL.cutoff.gameWeeks} Game Weeks, adjusted for the number of NBA games. It is usually off by about {Math.round(MODEL.cutoff.typicalError * 100)}%.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Exact 0/1 Knapsack Sealing:</strong> Sealing Deal Finder packs your budget with exact dynamic programming to maximize total Sealing Points (breaking ties by lowest cost).
+                    <strong className="text-slate-100">Sealing deals:</strong> finds the cards that give the most Sealing Points for your budget.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Reward lines:</strong> The score you need is the average of the last {MODEL.cutoff.gameWeeks} Game Weeks, adjusted {MODEL.cutoff.changePerGame * 100}% per NBA game. It usually misses by about {Math.round(MODEL.cutoff.typicalError * 100)}%, and the odds include that.
-                  </li>
-                  <li>
-                    <strong className="text-slate-100">Honest Market Pricing:</strong> Instant Buy floors never mix in live auction bids or multi-card bundles.
+                    <strong className="text-slate-100">Prices:</strong> the lowest Instant Buy listing. Auction bids and bundles are never mixed in.
                   </li>
                 </ul>
               </div>
               <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-2.5 space-y-1">
-                <div className="font-bold text-emerald-200">Local-First Privacy FAQ</div>
+                <div className="font-bold text-emerald-200">Your data</div>
                 <p className="text-[11px] text-slate-300">
-                  Local-first by default with zero analytics or tracking pixels. Core data flows directly between your browser and Sorare GraphQL, ESPN public endpoints, and a read-only GitHub release check. Only if you explicitly click Sign in with Sorare (OAuth2) do your card tags, preferences, saved rosters, and GW history sync via the Cloudflare Worker; personal Sorare API keys are encrypted on your device and never leave it.
+                  Your data stays on this computer unless you sign in with Sorare. Then your tags, settings, saved lineups and Game Week history are also stored on the sync server. Your API key never is. Cards and prices come from Sorare, injuries and schedules from ESPN. The extension also reads your own lineups, Squad and Essence from your open Sorare tab, on your computer only. Once a day it asks GitHub if there is a new version. No tracking.
                 </p>
               </div>
             </div>

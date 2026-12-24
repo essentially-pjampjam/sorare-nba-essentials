@@ -4,6 +4,7 @@ import type {
   NbaPosition,
 } from "../shared/types";
 import { normalizePlayerName } from "./lineupOptimizerMath";
+import { MODEL } from "./modelTuning";
 
 export type PositionMatchKind = "EXACT" | "ADJACENT" | "TEAM";
 
@@ -12,7 +13,7 @@ export interface InjuredPlayerSummary {
   normalizedName: string;
   status: "OUT" | "DOUBTFUL";
   positions: NbaPosition[];
-  l10: number | null;
+  l10: number;
   comment: string;
 }
 
@@ -20,8 +21,8 @@ export interface InjuryBeneficiary {
   card: GalleryCard;
   isOwned: boolean;
   positionMatch: PositionMatchKind;
+  /** For ranking only: not tested against real results, so never shown as points. */
   estimatedBoostPts: number;
-  boostedProjPts: number;
   reason: string;
 }
 
@@ -31,10 +32,6 @@ export interface TeamInjuryImpact {
   gamesInSlate: number;
   injuredPlayers: InjuredPlayerSummary[];
   beneficiaries: InjuryBeneficiary[];
-}
-
-function teamNameToSlug(name: string): string {
-  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
 function positionOverlapWeight(
@@ -64,6 +61,32 @@ function positionOverlapWeight(
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+/** "Out for tonight's game" kind of news, without a sign that it takes longer. */
+function isOneGameAbsence(comment: string): boolean {
+  return (
+    /\b(out|not play|won't play|sidelined)\b[^.]*\b(tonight|(mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(comment) &&
+    !/re-?evaluat|week|month|indefinite|inactive list|surgery/i.test(comment)
+  );
+}
+
+/**
+ * The injury list for a later game day: players who are OUT now but expected back by then become
+ * doubtful, or questionable when the news is only about one game. ESPN's date is often just the
+ * team's next game, so nobody counts as healthy.
+ */
+export function injuriesForLaterDay(
+  injuriesByName: Record<string, InjuryReportEntry>,
+  gameDay: string,
+): Record<string, InjuryReportEntry> {
+  return Object.fromEntries(
+    Object.entries(injuriesByName).map(([name, entry]) =>
+      entry.status === "OUT" && entry.returnDate && entry.returnDate.slice(0, 10) <= gameDay
+        ? [name, { ...entry, status: isOneGameAbsence(entry.comment) ? "QUESTIONABLE" : "DOUBTFUL" }]
+        : [name, entry],
+    ),
+  );
 }
 
 /**
@@ -117,23 +140,23 @@ export function evaluateInjuryBeneficiaries(
   for (const entry of Object.values(injuriesByName)) {
     if (entry.status !== "OUT" && entry.status !== "DOUBTFUL") continue;
     const knownCard = metaByNormName.get(entry.normalizedName);
-    const teamSlug = knownCard?.teamSlug ?? teamNameToSlug(entry.teamName);
+    const teamSlug = knownCard?.teamSlug;
     if (!teamSlug) continue;
     if (hasSchedule && (gamesPerTeam[teamSlug] ?? 0) <= 0) continue;
 
-    // Ignore deep-bench injured players if we know their L10 is tiny (< 14)
-    if (knownCard && knownCard.l10 !== null && knownCard.l10 < 14) continue;
+    // Only players known to score: nothing can be said about an unknown one, and deep bench is no loss.
+    if (!knownCard || knownCard.l10 === null || knownCard.l10 < MODEL.missedPlayerMinScore) continue;
 
     const bucket = injuredByTeam.get(teamSlug) ?? {
-      teamName: knownCard?.teamName ?? entry.teamName,
+      teamName: knownCard.teamName ?? entry.teamName,
       players: [],
     };
     bucket.players.push({
       playerName: entry.playerName,
       normalizedName: entry.normalizedName,
       status: entry.status,
-      positions: knownCard?.positions ?? [],
-      l10: knownCard?.l10 ?? null,
+      positions: knownCard.positions,
+      l10: knownCard.l10,
       comment: entry.comment,
     });
     injuredByTeam.set(teamSlug, bucket);
@@ -143,7 +166,7 @@ export function evaluateInjuryBeneficiaries(
 
   for (const [teamSlug, { teamName, players: injuredPlayers }] of injuredByTeam.entries()) {
     // Sort injured players by L10 descending so stars appear first
-    injuredPlayers.sort((a, b) => (b.l10 ?? 24) - (a.l10 ?? 24));
+    injuredPlayers.sort((a, b) => b.l10 - a.l10);
 
     const beneficiaries: InjuryBeneficiary[] = [];
     for (const { card, isOwned } of cardByPlayer.values()) {
@@ -164,9 +187,7 @@ export function evaluateInjuryBeneficiaries(
       for (const inj of injuredPlayers) {
         const { match, weight } = positionOverlapWeight(inj.positions, card.positions);
         const statusMult = inj.status === "OUT" ? 1.0 : 0.65;
-        // Estimate vacated usage from injured player's L10 (or 26 pts default starter proxy)
-        const vacatedL10 = inj.l10 ?? 26;
-        const rawShare = Math.min(8.5, Math.max(1.8, (vacatedL10 - 10) * 0.22));
+        const rawShare = Math.min(8.5, Math.max(1.8, (inj.l10 - 10) * 0.22));
         const contribution = rawShare * weight * statusMult;
         totalBoost += contribution;
         if (contribution > primaryContribution) {
@@ -181,10 +202,10 @@ export function evaluateInjuryBeneficiaries(
 
       const matchLabel =
         bestMatch === "EXACT"
-          ? "same-pos"
+          ? "same position"
           : bestMatch === "ADJACENT"
-            ? "adjacent-pos"
-            : "team usage";
+            ? "similar position"
+            : "same team";
       const srcName = primarySource?.playerName ?? injuredPlayers[0].playerName;
       const srcStatus = primarySource?.status ?? "OUT";
 
@@ -193,8 +214,7 @@ export function evaluateInjuryBeneficiaries(
         isOwned,
         positionMatch: bestMatch,
         estimatedBoostPts,
-        boostedProjPts: round1(baseL10 + estimatedBoostPts),
-        reason: `${srcName} ${srcStatus} (${matchLabel} +${estimatedBoostPts.toFixed(1)} pts)`,
+        reason: `${srcName} is ${srcStatus === "OUT" ? "out" : "doubtful"} (${matchLabel})`,
       });
     }
 
@@ -206,7 +226,7 @@ export function evaluateInjuryBeneficiaries(
       if (b.estimatedBoostPts !== a.estimatedBoostPts) {
         return b.estimatedBoostPts - a.estimatedBoostPts;
       }
-      return b.boostedProjPts - a.boostedProjPts;
+      return (b.card.l10 ?? 0) - (a.card.l10 ?? 0);
     });
 
     results.push({

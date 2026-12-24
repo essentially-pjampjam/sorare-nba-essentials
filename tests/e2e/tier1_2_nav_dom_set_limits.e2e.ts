@@ -101,7 +101,6 @@ interface ConstantsContract {
   };
   SET_ARCADE_RULES: {
     livesPerRun: number;
-    collectionBonusPctMax: number;
     editionBoostPct: {
       standard: number;
       shiny: number;
@@ -435,6 +434,19 @@ describe("Feature 1: Verified Sorare NBA Route Builders & 404 Fixes", () => {
       url: routes.buildSetPlayUrl("squad"),
     })) as { ok: boolean; error?: string };
     expect(validSquad.ok).toBe(true);
+    expect(mock.openedTabs[0]?.url).toBe("https://sorare.com/nba/series/squad");
+
+    // The full-tab view is itself the active tab: links open a new tab and never replace it.
+    const before = mock.openedTabs.length;
+    await mock.triggerRuntimeMessage(
+      { type: "OPEN_URL_IN_ACTIVE_TAB", url: routes.buildSetPlayUrl("arcade") },
+      {
+        id: chrome.runtime.id,
+        url: chrome.runtime.getURL("sidepanel.html?view=dashboard"),
+        tab: { id: 1 } as chrome.tabs.Tab,
+      },
+    );
+    expect(mock.openedTabs).toHaveLength(before + 1);
     expect(mock.openedTabs[0]?.url).toBe("https://sorare.com/nba/series/squad");
 
     const blockedArena = (await mock.triggerRuntimeMessage({
@@ -884,6 +896,7 @@ describe("Feature 2: Content Script /nba/series Detection & Highlight Go Support
         const userMsgs = mock.sentMessages
           .map((m) => m.message as { type?: string; username?: string })
           .filter((m) => m?.type === "DETECTED_USERNAME_FROM_CONTENT");
+        expect(userMsgs).toHaveLength(1);
         for (const msg of userMsgs) {
           expect(msg.username).toBe("pjampjam");
           expect(msg.username).not.toBe("series");
@@ -1349,7 +1362,6 @@ describe("Feature 4: Set Arcade / Solo vs. Squad / Hot Streak Rules & Go Actions
   it("F4-T1-1: SET_ARCADE_RULES defines 4 Lives, +5% Collection bonus, editions, Daily Picker, Squad, Hot Streak, and Essence scrap", () => {
     const r = constants.SET_ARCADE_RULES;
     expect(r.livesPerRun).toBe(4);
-    expect(r.collectionBonusPctMax).toBe(5);
     expect(r.editionBoostPct).toEqual({
       standard: 0,
       shiny: 5,
@@ -1444,7 +1456,7 @@ describe("Feature 4: Set Arcade / Solo vs. Squad / Hot Streak Rules & Go Actions
     expect(cheapSquad.squadTeams[0].capUsed).toBeLessThanOrEqual(16);
   });
 
-  it("F4-T1-4: LineupsTab Set/Common UI explicitly documents 4 Lives, +5% bonus, card tiers, Essence scrap, Hot Streak, and Solo vs Squad", async () => {
+  it("F4-T1-4: LineupsTab Set/Common UI explicitly documents 4 Lives, edition bonus, Essence scrap, Hot Streak, and Solo vs Squad", async () => {
     const mod = await requireContractModule<Record<string, unknown>>(
       "src/sidepanel/tabs/LineupsTab.tsx",
     );
@@ -1467,12 +1479,12 @@ describe("Feature 4: Set Arcade / Solo vs. Squad / Hot Streak Rules & Go Actions
       "[F4] LineupsTab Set Arcade UI must explain 4 Lives",
     ).toBe(true);
     expect(
-      /\+?\s*5%/.test(combined) && /Collection/i.test(combined),
-      "[F4] LineupsTab Set Arcade UI must explain +5% Collection/Edition boost",
+      /5% to 30%/.test(combined) && !/\+5% Collection/i.test(combined),
+      "[F4] LineupsTab Set Arcade UI must explain the edition bonus and not promise a Set Collection boost",
     ).toBe(true);
     expect(
-      /tier/i.test(combined) && /scrap|duplicate/i.test(combined) && /Essence/i.test(combined),
-      "[F4] LineupsTab Set Arcade UI must explain card tiers and duplicate scrapping for Essence",
+      /scrapped/i.test(combined) && /Essence/i.test(combined),
+      "[F4] LineupsTab Set Arcade UI must explain scrapping extra copies for Essence",
     ).toBe(true);
     expect(
       /Solo Mode/i.test(combined) && /Squad Mode/i.test(combined),

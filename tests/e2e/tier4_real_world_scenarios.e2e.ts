@@ -710,7 +710,6 @@ describe("Tier 4 — Real-World End-to-End Scenarios (1–9)", () => {
     >(routesMod, "buildSetPlayUrl", "src/shared/routes.ts");
     const SET_ARCADE_RULES = requireExport<{
       livesPerRun: number;
-      collectionBonusPctMax: number;
       duplicateScrapReward: string;
       hotStreakDefaultTargetPts: number;
     }>(constantsMod, "SET_ARCADE_RULES", "src/shared/constants.ts");
@@ -751,7 +750,6 @@ describe("Tier 4 — Real-World End-to-End Scenarios (1–9)", () => {
     }
 
     expect(SET_ARCADE_RULES.livesPerRun).toBe(4);
-    expect(SET_ARCADE_RULES.collectionBonusPctMax).toBe(5);
     expect(SET_ARCADE_RULES.duplicateScrapReward).toBe("Essence");
     expect(SET_ARCADE_RULES.hotStreakDefaultTargetPts).toBe(150);
 

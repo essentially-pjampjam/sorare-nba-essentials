@@ -34,7 +34,9 @@ import {
 import {
   API_KEY_SPEEDUP,
   DEFAULT_CLOUD_SYNC_WORKER_URL,
+  MAX_ESSENCE_BALANCE,
   DEFAULT_SETTINGS,
+  getActiveNbaSeasonYear,
   RARITIES,
   RARITY_META,
   RESERVED_USER_SLUGS,
@@ -49,6 +51,7 @@ import type {
   CraftPoolResult,
   Currency,
   EssenceMilestoneRule,
+  GalleryLiveStatus,
   GalleryResult,
   GameDataSnapshot,
   LiveCraftOverlayPayload,
@@ -92,6 +95,7 @@ import {
 import { LoadingStage } from "./components/LoadingStage";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { EssenceTubeBar } from "./components/EssenceTubeBar";
+import { GalleryAge } from "./components/GalleryAge";
 import { CollectionsTab } from "./tabs/CollectionsTab";
 import { formatRelativeAge } from "./utils/format";
 
@@ -103,6 +107,9 @@ const CraftTab = lazy(() =>
 );
 const GalleryTab = lazy(() =>
   import("./tabs/GalleryTab").then((m) => ({ default: m.GalleryTab })),
+);
+const SetCollectionsSection = lazy(() =>
+  import("./components/SetCollectionsSection").then((m) => ({ default: m.SetCollectionsSection })),
 );
 const LineupsTab = lazy(() =>
   import("./tabs/LineupsTab").then((m) => ({ default: m.LineupsTab })),
@@ -180,7 +187,10 @@ export function App() {
   const [bargainPoolByKey, setBargainPoolByKey] = useState<
     Record<string, BargainsResult>
   >({});
+  /** The list asked for last; `bargainsResult.mode` is the list on screen. */
   const [bargainMode, setBargainMode] = useState<BargainMode>("instant_value");
+  /** Counts live deal scans and cancels: an older scan that ends late must not change the screen. */
+  const bargainScanId = useRef(0);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isCollectionsInitialScan, setIsCollectionsInitialScan] =
     useState<boolean>(false);
@@ -205,7 +215,7 @@ export function App() {
   const [showGuides, setShowGuides] = useState<boolean>(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState<boolean>(false);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
-  // The menu closes with a click anywhere else and with Escape (focus goes back to its button).
+  // The menu closes with a click anywhere else and with Escape.
   useEffect(() => {
     if (!showHeaderMenu) return;
     const onPointer = (e: PointerEvent) => {
@@ -213,8 +223,11 @@ export function App() {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // Only when the keyboard was inside the menu: after a mouse click this would draw a focus ring.
+      const items = document.getElementById("header-menu");
+      const refocus = items !== null && items.contains(document.activeElement);
       setShowHeaderMenu(false);
-      headerMenuRef.current?.querySelector("button")?.focus();
+      if (refocus) headerMenuRef.current?.querySelector("button")?.focus();
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -238,8 +251,8 @@ export function App() {
     } catch {
       // per-device convenience only
     }
-    // Collections, Craft and Deals are Pro-only (Limited and up).
-    if (next === "set") setActiveTab((t) => (t === "collections" || t === "craft" || t === "bargains" ? "lineups" : t));
+    // Craft and Deals are Pro-only (Limited and up).
+    if (next === "set") setActiveTab((t) => (t === "craft" || t === "bargains" ? "lineups" : t));
   };
   const navigateTab = (
     tab: ActiveTab,
@@ -276,6 +289,8 @@ export function App() {
     }
     setActiveTab(tab);
   };
+  /** Goes up when the Set collections must load again (Refresh, new card). */
+  const [setCollectionsRefresh, setSetCollectionsRefresh] = useState(0);
   const [initialized, setInitialized] = useState<boolean>(false);
   // The sticky header's height feeds --jam-header-h so the quick-jump bars stick right below it.
   const stickyHeaderRef = useRef<HTMLDivElement | null>(null);
@@ -305,7 +320,7 @@ export function App() {
   const [isHeaderOAuthBusy, setIsHeaderOAuthBusy] = useState<boolean>(false);
   const [oauthExpired, setOAuthExpired] = useState<boolean>(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    "appearance" | "gameplay" | "account" | "data" | undefined
+    "account" | undefined
   >(undefined);
   const scanResultRef = useRef<ScanResult | null>(null);
   scanResultRef.current = scanResult;
@@ -315,7 +330,7 @@ export function App() {
   const [autoActivityNotice, setAutoActivityNotice] = useState<string | null>(null);
   const [galleryUpdateNote, setGalleryUpdateNote] = useState<string | null>(null);
   const galleryNoteTimerRef = useRef<number | null>(null);
-  const lastGalleryHydratedAtRef = useRef<number>(0);
+  const [galleryLive, setGalleryLive] = useState<GalleryLiveStatus | null>(null);
   const [essenceInputFocused, setEssenceInputFocused] = useState<boolean>(false);
   const gainSeqRef = useRef(0);
   const gainClearTimersRef = useRef<Partial<Record<Rarity | "set", number>>>({});
@@ -334,8 +349,6 @@ export function App() {
     activeTab: ActiveTab;
     playMode: "pro" | "set";
     isLoading: boolean;
-    isGalleryLoading: boolean;
-    hasGallery: boolean;
   }>({
     username: "",
     activeRarity: "limited",
@@ -344,8 +357,6 @@ export function App() {
     activeTab: "lineups",
     playMode: "pro",
     isLoading: false,
-    isGalleryLoading: false,
-    hasGallery: false,
   });
 
   const isDashboardMode = useMemo(() => {
@@ -454,6 +465,7 @@ export function App() {
       forceRefresh = false,
       cacheOnly = false,
       scope: "all" | "pro" | "set" = "all",
+      automatic = false,
     ) => {
       const clean = username.trim().toLowerCase();
       if (!clean) return;
@@ -468,6 +480,7 @@ export function App() {
           forceRefresh,
           cacheOnly,
           scope,
+          automatic,
         );
         if (res) {
           setGalleryResult(res);
@@ -494,8 +507,9 @@ export function App() {
       forceRefresh = false,
       cacheOnly = false,
     ) => {
-      setBargainMode(mode);
+      const scanId = cacheOnly ? bargainScanId.current : ++bargainScanId.current;
       if (!cacheOnly) {
+        setBargainMode(mode);
         setProgress(null);
         setIsBargainsLoading(true);
         setError(null);
@@ -508,18 +522,18 @@ export function App() {
           forceRefresh,
           cacheOnly,
         );
-        if (res) {
+        if (res && scanId === bargainScanId.current) {
           setBargainsResult(res);
           const poolKey = `${res.rarity}:${res.currency}:${res.mode}`;
           setBargainPoolByKey((prev) => ({ ...prev, [poolKey]: res }));
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.toLowerCase().includes("cancelled")) {
+        if (scanId === bargainScanId.current && !msg.toLowerCase().includes("cancelled")) {
           setError(msg);
         }
       } finally {
-        if (!cacheOnly) {
+        if (!cacheOnly && scanId === bargainScanId.current) {
           setIsBargainsLoading(false);
         }
       }
@@ -790,25 +804,15 @@ export function App() {
           const now = Date.now();
           if (now - lastAutoRefreshAtRef.current < 15_000) return;
           lastAutoRefreshAtRef.current = now;
-          if (event.reason === "collect_progress") {
-            if (cur.activeTab === "collections" && !cur.isLoading) {
-              void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
-            }
-            return;
-          }
-          if (Date.now() - lastGalleryHydratedAtRef.current < 8_000 && cur.activeTab !== "collections") {
-            return;
-          }
-          if (cur.activeTab === "collections" && !cur.isLoading) {
+          // The background loads the cards again by itself (galleryLive.ts).
+          if (cur.activeTab === "collections" && cur.playMode === "set") {
+            if (event.reason !== "collect_progress") setSetCollectionsRefresh((n) => n + 1);
+          } else if (cur.activeTab === "collections" && !cur.isLoading) {
             void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
-          } else if (cur.hasGallery && !cur.isGalleryLoading) {
-            const scoped = cur.playMode === "set" ? "set" : "pro";
-            void loadGallery(cur.username, true, false, scoped);
           }
         }, 1600);
       },
       ({ gallery: updatedGallery, addedPlayerNames }) => {
-        lastGalleryHydratedAtRef.current = Date.now();
         setGalleryResult(updatedGallery);
         const note =
           addedPlayerNames.length > 0
@@ -824,6 +828,23 @@ export function App() {
       (data) => {
         setIsCheckingRules(false);
         if (data) applyGameData(data);
+      },
+      // Changed outside this panel: Cloud Sync, or a card tag set on a Sorare page.
+      (changed) => {
+        setSettings((prev) => ({ ...prev, ...changed }));
+      },
+      ({ status, gallery: reloaded, removedSlugs }) => {
+        if (status) setGalleryLive(status);
+        if (reloaded && reloaded.username === appLiveRef.current.username) {
+          setGalleryResult(reloaded);
+          setSetCollectionsRefresh((n) => n + 1);
+        }
+        if (removedSlugs) {
+          const gone = new Set(removedSlugs);
+          setGalleryResult((prev) =>
+            prev ? { ...prev, commonCards: prev.commonCards.filter((c) => !gone.has(c.slug.toLowerCase())) } : prev,
+          );
+        }
       },
     );
 
@@ -1044,7 +1065,7 @@ export function App() {
       const targetUser = (settings.username || detectedUsername || "").trim();
       if (!targetUser || isGalleryLoading || !galleryResult) return;
       if (Date.now() - galleryResult.fetchedAt >= STALE_MS) {
-        void loadGallery(targetUser, false, false);
+        void loadGallery(targetUser, false, false, "all", true);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -1075,7 +1096,7 @@ export function App() {
       setGalleryResult(null);
       setScanResult(null);
     }
-    if (activeTab === "collections") {
+    if (activeTab === "collections" && playMode === "pro") {
       await runScan(username, activeRarity, settings.currency, settings.inSeasonOnly, false, cacheOnly);
     } else {
       await loadGallery(username, false, cacheOnly);
@@ -1143,7 +1164,7 @@ export function App() {
     });
     await updateSettings({ currency: nextCurrency });
     const targetUser = (settings.username || usernameDraft).trim();
-    if (activeTab === "collections" && targetUser) {
+    if (activeTab === "collections" && playMode === "pro" && targetUser) {
       await runScan(
         targetUser,
         activeRarity,
@@ -1155,7 +1176,7 @@ export function App() {
     } else if (activeTab === "craft" && craftPool) {
       await loadCraftPool(activeRarity, nextCurrency, false);
     } else if (activeTab === "bargains" && bargainsResult) {
-      await loadBargains(activeRarity, bargainMode, nextCurrency, false, true);
+      await loadBargains(activeRarity, bargainsResult.mode, nextCurrency, false, true);
     }
   };
 
@@ -1240,6 +1261,7 @@ export function App() {
   };
 
   const handleCancelScan = async () => {
+    bargainScanId.current += 1;
     await cancelScan();
     setProgress(null);
     setIsLoading(false);
@@ -1253,12 +1275,16 @@ export function App() {
   };
 
   const handleRefreshActiveTab = () => {
+    if (activeTab === "collections" && playMode === "set") {
+      setSetCollectionsRefresh((n) => n + 1);
+      return;
+    }
     if (activeTab === "craft") {
       void loadCraftPool(activeRarity, settings.currency, true);
       return;
     }
     if (activeTab === "bargains") {
-      void loadBargains(activeRarity, bargainMode, settings.currency, true, false);
+      void loadBargains(activeRarity, bargainsResult?.mode ?? bargainMode, settings.currency, true, false);
       return;
     }
     const targetUser = (settings.username || usernameDraft).trim();
@@ -1318,8 +1344,6 @@ export function App() {
     activeTab,
     playMode,
     isLoading,
-    isGalleryLoading,
-    hasGallery: Boolean(galleryResult),
   };
 
   useEffect(() => {
@@ -1335,7 +1359,7 @@ export function App() {
   }, []);
 
   const handleEssenceChange = (val: string) => {
-    const parsed = Math.max(0, Math.min(1_000_000, Math.floor(Number(val) || 0)));
+    const parsed = Math.max(0, Math.min(MAX_ESSENCE_BALANCE, Math.floor(Number(val) || 0)));
     const targetRarity = activeRarity;
     setSettings((prev) => {
       const nextMap = {
@@ -1364,7 +1388,7 @@ export function App() {
 
   const handleCommonEssenceChange = (val: string) => {
     const trimmed = val.trim();
-    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(1_000_000, Math.floor(Number(trimmed) || 0)));
+    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(MAX_ESSENCE_BALANCE, Math.floor(Number(trimmed) || 0)));
     setSettings((prev) => ({
       ...prev,
       commonEssence: parsed,
@@ -1397,6 +1421,13 @@ export function App() {
     }
     return set;
   }, [scanResult]);
+  // A craft gives a card of this season, so it cannot fill a slot of an older one.
+  const craftNeedSlugs = useMemo(() => {
+    const slots = scanResult?.rarity === activeRarity ? Object.values(scanResult.missingSlotsByCollection).flat() : [];
+    return new Set(
+      slots.filter((s) => s.seasonYear === null || s.seasonYear === getActiveNbaSeasonYear()).map((s) => s.playerSlug),
+    );
+  }, [activeRarity, scanResult]);
 
   const analysis = useMemo(() => {
     if (!scanResult || scanResult.rarity !== activeRarity) {
@@ -1597,6 +1628,7 @@ export function App() {
   const isActiveTabInitialLoading =
     !initialized ||
     (activeTab === "collections" &&
+      playMode === "pro" &&
       isLoading &&
       (isCollectionsInitialScan || !hasCollectionsData)) ||
     (activeTab === "craft" && isCraftLoading && !hasCraftData) ||
@@ -1638,7 +1670,7 @@ export function App() {
     }
     return {
       title: playMode === "set" ? "Loading Set Lineups" : `Loading ${rarityLabel} Lineups`,
-      subtitle: "Fetching cards, NBA schedule, Vegas odds & injuries...",
+      subtitle: "Fetching cards, NBA schedule and injuries...",
     };
   }, [activeRarity, activeTab, initialized, playMode]);
 
@@ -1682,7 +1714,7 @@ export function App() {
                         setShowSettings(true);
                       }}
                       className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
-                      title={`Signed in via Sorare OAuth (@${settings.cloudSyncUsername}) - click for Cloud Sync settings`}
+                      title={`Signed in as @${settings.cloudSyncUsername}. Click for account settings.`}
                       aria-label="Cloud Sync connected, open Account settings"
                     >
                       <Cloud className="h-3 w-3 shrink-0 text-emerald-300" />
@@ -1718,7 +1750,7 @@ export function App() {
                           });
                       }}
                       className="jam-btn-secondary inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition disabled:opacity-50"
-                      title="1-click Sign in with Sorare OAuth for cross-device Cloud Sync"
+                      title="Sign in with Sorare: faster loading and the same data on all your devices"
                       aria-label="Sign in with Sorare"
                     >
                       {isHeaderOAuthBusy ? (
@@ -1773,10 +1805,10 @@ export function App() {
               }`}
               title={
                 settings.sorareApiKey
-                  ? `Fast Mode: your Sorare API key is active (${API_KEY_SPEEDUP}x more requests, each much bigger). Click for Settings.`
+                  ? `Loading speed: fastest (your Sorare API key is on). Click for Settings.`
                   : settings.cloudSyncUsername
-                    ? `Signed in with Sorare: ${SIGN_IN_SPEEDUP}x more requests than without. Click for Settings.`
-                    : `Slowest mode. Sign in with Sorare for ${SIGN_IN_SPEEDUP}x more requests, or add an API key for ${API_KEY_SPEEDUP}x.`
+                    ? `Loading speed: fast (signed in with Sorare). Click for Settings.`
+                    : `Loading speed: slow. Sign in with Sorare to load ${SIGN_IN_SPEEDUP}x more at once, or add an API key for ${API_KEY_SPEEDUP}x.`
               }
               aria-label={
                 settings.sorareApiKey
@@ -1802,7 +1834,7 @@ export function App() {
               onClick={handleRefreshActiveTab}
               className="jam-btn-primary inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               aria-label="Refresh"
-              title="Fetch fresh live data"
+              title="Refresh: load the newest data for this tab"
             >
               <RefreshCw className={`h-3 w-3 ${anyLoading ? "animate-spin" : ""}`} />
               <span className="hidden min-[340px]:inline">Refresh</span>
@@ -1812,7 +1844,7 @@ export function App() {
               type="button"
               onClick={() => setShowGuides(true)}
               className="glass-pill flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sky-300 transition hover:border-sky-400/50 hover:text-sky-100"
-              title="Guides & Strategy Hub (Scoring Calculator, Caps, Vault, Pre-Lock)"
+              title="Guides: scoring, star limits, rewards and tips"
               aria-label="Open Guides & Strategy Hub"
             >
               <BookOpen className="h-3.5 w-3.5" />
@@ -1824,7 +1856,7 @@ export function App() {
                 aria-controls="header-menu"
                 onClick={() => setShowHeaderMenu((v) => !v)}
                 className="glass-pill relative flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:border-sky-400/50 hover:text-slate-100"
-                title="Search, currency, support, pop-out, settings, What's New"
+                title="More: search, currency, settings, What's New"
                 aria-label="More options"
                 aria-expanded={showHeaderMenu}
               >
@@ -1861,7 +1893,7 @@ export function App() {
                     )}
                     {!isDashboardMode && (
                       <button type="button" onClick={() => void openDashboardTab(activeTab)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
-                        <Maximize2 className="h-3.5 w-3.5 text-slate-400" /> Pop out dashboard
+                        <Maximize2 className="h-3.5 w-3.5 text-slate-400" /> Open in a full tab
                       </button>
                     )}
                     <button type="button" onClick={() => setShowSupport(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
@@ -1915,7 +1947,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void handleUseDetected()}
-                  className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                  className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold"
                 >
                   Use
                 </button>
@@ -1982,7 +2014,7 @@ export function App() {
               })}
               {playMode === "set" ? (
                 <div
-                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
+                  className="glass-pill flex h-7 w-[4.5rem] shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
@@ -2006,7 +2038,7 @@ export function App() {
                 </div>
               ) : (
                 <div
-                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
+                  className="glass-pill flex h-7 w-[4.5rem] shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title={`${RARITY_META[activeRarity].label} Essence (auto-syncs from sorare.com sidebar, or click to type)`}
                 >
                   <Sparkles className={`h-3 w-3 shrink-0 ${RARITY_META[activeRarity].accentClass}`} />
@@ -2051,7 +2083,7 @@ export function App() {
                         setActiveTab("lineups");
                         setSetSubTabNav((prev) => ({ tab: "packs", seq: (prev?.seq ?? 0) + 1 }));
                       }}
-                      className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-0.5 font-semibold text-emerald-200 transition"
+                      className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-1 font-semibold text-emerald-200 transition"
                       title="Open Set Packs & Mission Advisor"
                     >
                       {setPackReadyCount >= 2 ? `${setPackReadyCount}x Packs ready` : "Pack ready"}
@@ -2100,7 +2132,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => navigateTab("craft")}
-                      className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-0.5 font-semibold text-emerald-200 transition"
+                      className="jam-ready-pill shrink-0 cursor-pointer rounded-full px-2 py-1 font-semibold text-emerald-200 transition"
                       title="Open Craft tab"
                     >
                       {craftReadyCount >= 2 ? `${craftReadyCount}x Craft ready` : "Craft ready"}
@@ -2113,8 +2145,8 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => navigateTab("lineups", "pro", "upgrades")}
-                    className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[11px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
-                    title="Live Pro XP Reserve synced from sorare.com (click to open XP Boost & ROI)"
+                    className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[11px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
+                    title="Your XP on Sorare. Click to see which cards to boost"
                   >
                     <Zap className="h-2.5 w-2.5 shrink-0 text-amber-400" />
                     <span>
@@ -2166,12 +2198,12 @@ export function App() {
                 if (e.key === "ArrowRight") {
                   e.preventDefault();
                   const next = order[(idx + 1) % order.length];
-                  navigateTab(next);
+                  navigateTab(next, next === "collections" ? playMode : undefined);
                   document.getElementById(`tab-${next}`)?.focus();
                 } else if (e.key === "ArrowLeft") {
                   e.preventDefault();
                   const prev = order[(idx - 1 + order.length) % order.length];
-                  navigateTab(prev);
+                  navigateTab(prev, prev === "collections" ? playMode : undefined);
                   document.getElementById(`tab-${prev}`)?.focus();
                 }
               }}
@@ -2197,9 +2229,7 @@ export function App() {
                 aria-controls="panel-collections"
                 aria-selected={activeTab === "collections"}
                 tabIndex={activeTab === "collections" ? 0 : -1}
-                onClick={() => navigateTab("collections")}
-                data-pro-only={playMode === "set" ? "true" : undefined}
-                title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
+                onClick={() => navigateTab("collections", playMode)}
                 className="jam-nav-tab"
               >
                 <Trophy className="hidden h-3 w-3 min-[480px]:block" />
@@ -2271,14 +2301,14 @@ export function App() {
                   type="button"
                   onClick={() => navigateTab("lineups", "pro", "overview")}
                   title={`Live Game Week (${liveLineupBadge.count} lineup${liveLineupBadge.count === 1 ? "" : "s"}): open Current Pro Progress`}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/45 bg-rose-500/15 px-1.5 py-1 text-[11px] font-bold tabular-nums text-rose-200 hover:border-rose-300"
                 >
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
                   {liveLineupBadge.rank ? `#${liveLineupBadge.rank.toLocaleString()}` : "LIVE"}
                   {typeof liveLineupBadge.score === "number" ? ` • ${liveLineupBadge.score.toFixed(1)}` : ""}
                 </button>
               )}
-              {scanResult && activeTab === "collections" && (
+              {scanResult && activeTab === "collections" && playMode === "pro" && (
                 <span className="hidden text-[11px] text-slate-400 min-[400px]:inline">
                   {formatRelativeAge(scanResult.fetchedAt)}
                 </span>
@@ -2302,7 +2332,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void openInActiveTab(updateState.releaseUrl!)}
-                  className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                  className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold"
                 >
                   Download
                 </button>
@@ -2317,7 +2347,7 @@ export function App() {
                   );
                   void dismissUpdate(v);
                 }}
-                className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+                className="rounded p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -2342,7 +2372,7 @@ export function App() {
                   setSettingsInitialTab("account");
                   setShowSettings(true);
                 }}
-                className="jam-btn-secondary rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                className="jam-btn-secondary rounded-lg px-2 py-1 text-[11px] font-semibold"
               >
                 Reconnect Sorare
               </button>
@@ -2350,51 +2380,13 @@ export function App() {
                 type="button"
                 aria-label="Dismiss OAuth expiry banner"
                 onClick={() => setOAuthExpired(false)}
-                className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+                className="rounded p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
         )}
-        {/* Optional local API key onboarding card */}
-        {!isActiveTabInitialLoading &&
-          // First things first: the prompt only makes sense once there is something to speed up.
-          settings.username &&
-          activeTab === "lineups" &&
-          !settings.cloudSyncUsername &&
-          !settings.sorareApiKey &&
-          !settings.apiKeyPromptDismissed && (
-            <div className="mb-3 flex items-start gap-2 rounded-xl border border-white/10 bg-card p-2.5 text-xs">
-              <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" />
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-slate-100">Loading feels slow?</div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
-                  Sign in with Sorare above for {SIGN_IN_SPEEDUP}x more requests, or add your own API key for{" "}
-                  {API_KEY_SPEEDUP}x. The key stays on this device.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFocusApiKeyInSettings(true);
-                    setShowSettings(true);
-                  }}
-                  className="jam-btn-secondary mt-2 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
-                >
-                  Add API key
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => void updateSettings({ apiKeyPromptDismissed: true })}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-white/10 hover:text-slate-100"
-                aria-label="Dismiss API key tip"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
         {anyLoading && !isActiveTabInitialLoading && (() => {
           const isThrottled = Boolean(
             progress?.message && /pacing|cooldown|rate limit/i.test(progress.message),
@@ -2426,7 +2418,7 @@ export function App() {
                         setSettingsInitialTab("account");
                         setShowSettings(true);
                       }}
-                      className="jam-btn-secondary shrink-0 cursor-pointer rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                      className="jam-btn-secondary shrink-0 cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold"
                     >
                       Sign in for {SIGN_IN_SPEEDUP}x speed
                     </button>
@@ -2443,7 +2435,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => void handleCancelScan()}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/60 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:bg-slate-800"
                   >
                     <X className="h-3 w-3" />
                     Cancel
@@ -2486,7 +2478,13 @@ export function App() {
           />
         )}
 
-        {!isActiveTabInitialLoading && activeTab === "collections" && (
+        {!isActiveTabInitialLoading && activeTab === "collections" && playMode === "set" && (
+          <div role="tabpanel" id="panel-collections" aria-labelledby="tab-collections" tabIndex={0} className="jam-panel-enter">
+            <SetCollectionsSection username={settings.username} refreshSeq={setCollectionsRefresh} />
+          </div>
+        )}
+
+        {!isActiveTabInitialLoading && activeTab === "collections" && playMode === "pro" && (
           <div
             role="tabpanel"
             id="panel-collections"
@@ -2494,6 +2492,11 @@ export function App() {
             tabIndex={0}
             className="jam-panel-enter"
           >
+            {scanResult?.questCardsFailed && (
+              <p className="mb-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                Quest cards could not be loaded, so quest counts may be too low. Refresh to try again.
+              </p>
+            )}
             <CollectionsTab
               analyses={analysis.analyses}
               summary={analysis.summary}
@@ -2601,11 +2604,10 @@ export function App() {
               currency={settings.currency}
               isLoading={isCraftLoading}
               isPricing={isCraftPricing}
-              collectionNeedSlugs={collectionNeedSlugs}
+              collectionNeedSlugs={craftNeedSlugs}
               injuriesByName={galleryResult?.injuriesByName ?? {}}
-              essenceBalance={activeEssence}
+              essenceBalance={essenceKnown ? activeEssence : undefined}
               craftThreshold={settings.craftThreshold}
-              cluesCount={settings.walletBalance?.cluesCount ?? null}
               liveCraft={liveCraft}
               isLiveCraftSyncing={isLiveCraftSyncing}
               onSyncLiveCraft={() => {
@@ -2629,6 +2631,10 @@ export function App() {
               }
             />
           </div>
+        )}
+
+        {!isActiveTabInitialLoading && galleryResult && (activeTab === "lineups" || activeTab === "gallery") && (
+          <GalleryAge gallery={galleryResult} pool={playMode === "set" ? "set" : "pro"} status={galleryLive} />
         )}
 
         {!isActiveTabInitialLoading && activeTab === "lineups" && (
@@ -2660,7 +2666,6 @@ export function App() {
               hasUsername={Boolean((settings.username || usernameDraft).trim())}
               isLoading={isGalleryLoading}
               isSyncing={isGalleryLoading}
-              syncProgressMessage={progress?.message ?? null}
               galleryUpdateNote={galleryUpdateNote}
               isMarketLoading={isBargainsLoading}
               cutoffReminderEnabled={settings.cutoffReminderEnabled === true}
@@ -2682,7 +2687,7 @@ export function App() {
               onSaveCustomProjections={(raw: string) =>
                 void updateSettings({ customProjectionsRaw: raw })
               }
-              onLoadGallery={(force) => {
+              onLoadGallery={(force, automatic) => {
                 const scope =
                   force && galleryResult ? (playMode === "set" ? "set" : "pro") : "all";
                 void loadGallery(
@@ -2690,6 +2695,7 @@ export function App() {
                   Boolean(force),
                   false,
                   scope,
+                  Boolean(automatic),
                 );
               }}
               onTryDemo={() => {
@@ -2741,16 +2747,23 @@ export function App() {
               currency={settings.currency}
               walletBalance={settings.walletBalance}
               isLoading={isBargainsLoading || isWatchlistChecking}
+              loadingMode={isBargainsLoading ? bargainMode : null}
               gallery={galleryResult}
               watchlist={settings.watchlist ?? []}
               watchlistAlerts={settings.watchlistAlerts ?? []}
               onUpdateWatchlist={(next) => void updateSettings({ watchlist: next })}
               onRunWatchlistCheck={() => {
                 setIsWatchlistChecking(true);
+                setError(null);
                 void runWatchlistCheck()
                   .then((alerts) =>
                     setSettings((prev) => ({ ...prev, watchlistAlerts: alerts })),
                   )
+                  // The matches found earlier stay on screen: a failed check is not "no deals".
+                  .catch((err: unknown) => {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    if (!msg.toLowerCase().includes("cancelled")) setError(`Watchlist check failed: ${msg}`);
+                  })
                   .finally(() => setIsWatchlistChecking(false));
               }}
               onClearWatchlistAlerts={() => {
@@ -2781,7 +2794,6 @@ export function App() {
             <GalleryTab
               pool={playMode === "set" ? "common" : "pro"}
               gallery={galleryResult}
-              walletBalance={settings.walletBalance}
               rarity={activeRarity}
               currency={settings.currency}
               hasUsername={Boolean((settings.username || usernameDraft).trim())}
@@ -2809,6 +2821,44 @@ export function App() {
         )}
         </Suspense>
         </ChunkErrorBoundary>
+
+        {/* Speed tip, below the lineups so it never pushes them down */}
+        {!isActiveTabInitialLoading &&
+          // First things first: the prompt only makes sense once there is something to speed up.
+          settings.username &&
+          activeTab === "lineups" &&
+          !settings.cloudSyncUsername &&
+          !settings.sorareApiKey &&
+          !settings.apiKeyPromptDismissed && (
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-white/10 bg-card p-2.5 text-xs">
+              <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-slate-100">Loading feels slow?</div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
+                  Sign in with Sorare above for {SIGN_IN_SPEEDUP}x more requests, or add your own API key for{" "}
+                  {API_KEY_SPEEDUP}x. The key stays on this device.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusApiKeyInSettings(true);
+                    setShowSettings(true);
+                  }}
+                  className="jam-btn-secondary mt-2 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                >
+                  Add API key
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => void updateSettings({ apiKeyPromptDismissed: true })}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-white/10 hover:text-slate-100"
+                aria-label="Dismiss API key tip"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
       </main>
 
       <ChunkErrorBoundary>
@@ -2897,7 +2947,7 @@ export function App() {
               // Ignore
             }
           }}
-          className={`mr-1.5 inline-flex items-center rounded px-1 py-px font-mono text-[11px] font-medium transition ${
+          className={`mr-1.5 inline-flex items-center rounded px-1 py-1 font-mono text-[11px] font-medium transition ${
             isExperimentalBuild
               ? "border border-rose-400/40 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20"
               : "bg-white/8 text-amber-300 hover:bg-amber-400/20"

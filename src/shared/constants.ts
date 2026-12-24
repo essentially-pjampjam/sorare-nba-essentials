@@ -411,6 +411,9 @@ export const APP_THEMES: Array<{
   },
 ];
 
+/** Highest Essence balance the input box, the page reader and the saved settings accept. */
+export const MAX_ESSENCE_BALANCE = 1_000_000;
+
 export const DEFAULT_SETTINGS: UserSettings = {
   username: "",
   usernameLockedByUser: false,
@@ -532,7 +535,6 @@ export const COMPETITION_ENTRY_LIMITS = {
 
 export const SET_ARCADE_RULES = {
   livesPerRun: 4,
-  collectionBonusPctMax: 5,
   editionBoostPct: {
     standard: 0,
     shiny: 5,
@@ -561,7 +563,7 @@ export const NBA_COMPETITION_DIRECTORY: CompetitionRoomInfo[] = [
     name: "Set Solo Mode (Arcade, incl. Hot Streak)",
     capLabel: "16★ Cap • 4 Teams • 4 Lives",
     eligibility:
-      "Solo (Arcade): up to 4 teams of 5 Common cards, sum of stars 16 or less, 4 Lives; Hot Streak chapter/step ladder (e.g. 180 PTS) with rewards along the path; up to +5% Collection boost; card tiers Reserve to Icon (1-5★), duplicates scrap for Essence (Bronze pack = 1000 Essence)",
+      "Up to 4 teams of 5 Set cards, 16 stars or less per team, 4 lives per level. Beat the point target of each step to earn rewards. Shiny, Holo and Legendary cards score 5% to 30% more. There is no Collection Bonus in the Divination Set. Extra copies can be scrapped for Essence.",
     rulesSummary: "Up to 4 Teams • 16★ Cap • 4 Lives • Hot Streak ladder",
     url: buildSetPlayUrl("arcade"),
     maxEntries: 4,
@@ -572,7 +574,7 @@ export const NBA_COMPETITION_DIRECTORY: CompetitionRoomInfo[] = [
     name: "Set Squad Mode",
     capLabel: "16★ Cap • 1 Team",
     eligibility:
-      "Squad of up to 10 managers, 1 team each (16★ cap); the squad's 3 best teams must beat the stage target, failing resets to level 1",
+      "Up to 10 managers, 1 team each with 16 stars or less. The 3 best teams together must beat the target. If they miss it, the squad starts again at level 1.",
     rulesSummary: "1 Team per manager • 16★ Cap • Squad of 10 • 3 best teams count",
     url: buildSetPlayUrl("squad"),
     maxEntries: 1,
@@ -592,7 +594,7 @@ export const BOOSTING_GUIDE_RULES = [
     title: "In-Season Card Bonus (+5%) + Team Collection (+1% to +5%)",
     tag: "Stackable",
     detail:
-      `Current ${activeSeasonLabel()} Pro cards carry a flat +5% In-Season score boost. Team Collections permanently add +1% to +5% to every matching team/season card you field (and Set Collection boosts up to +5% in Set mode).`,
+      `Current ${activeSeasonLabel()} Pro cards carry a flat +5% In-Season score boost. Team Collections permanently add +1% to +5% to every matching team/season card you field.`,
   },
   {
     id: "xp-scarcity-vault",
@@ -810,10 +812,11 @@ export interface LiveCraftClueConfig {
   description: string;
 }
 
+/** Labels are the names on Sorare's own buttons, so you find them on the page. */
 export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueConfig> = {
   DIVISION: {
     type: "DIVISION",
-    label: "Division",
+    label: "Reveal division",
     shortLabel: "Div",
     currencySuffix: "DIVISION_CRAFT_CLUE",
     clueCost: 10,
@@ -823,7 +826,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   POSITION: {
     type: "POSITION",
-    label: "Position",
+    label: "Reveal Position",
     shortLabel: "Pos",
     currencySuffix: "POSITION_CRAFT_CLUE",
     clueCost: 10,
@@ -833,7 +836,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   FIFTY_FIFTY: {
     type: "FIFTY_FIFTY",
-    label: "Keep Best 5 (50/50)",
+    label: "Keep best five",
     shortLabel: "50/50",
     currencySuffix: "FIFTY_FIFTY_CRAFT_CLUE",
     clueCost: 5,
@@ -843,7 +846,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   BEST_STAR_RANK: {
     type: "BEST_STAR_RANK",
-    label: "Best Star Rank",
+    label: "Reveal Highest rank",
     shortLabel: "Best ★",
     currencySuffix: "BEST_STAR_RANK_CRAFT_CLUE",
     clueCost: 10,
@@ -853,7 +856,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   RESHUFFLE: {
     type: "RESHUFFLE",
-    label: "Event Reshuffle",
+    label: "Snowglobe Shuffle",
     shortLabel: "Shuffle",
     currencySuffix: "SPECIAL_EVENT_CRAFT_CLUE",
     clueCost: 10,

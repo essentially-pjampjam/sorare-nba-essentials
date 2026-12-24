@@ -193,6 +193,52 @@ describe("readLiveCraftStateFromPage", () => {
     expect(snap.activePull).toBeNull();
   });
 
+  it("reads the odds per star tier when Sorare's Rules window has loaded them, and only a complete table", () => {
+    const odds = (rows: Record<string, number>) =>
+      Object.entries(rows).map(([quality, basisPoints]) => ({ quality, basisPoints }));
+    const standard = { IMPACT: 9000, STAR_PLUS: 1000 };
+    const thresholds = [
+      { name: "standard", draws: [{ nbCards: 10, drawProbabilities: odds(standard) }] },
+      { name: "full_roster", draws: [{ nbCards: 10, drawProbabilities: odds(standard) }] },
+      { name: "full_key", draws: [{ nbCards: 10, drawProbabilities: odds(standard) }] },
+      {
+        name: "special_star",
+        draws: [
+          { nbCards: 1, drawProbabilities: odds({ GOAT: 10000 }) },
+          { nbCards: 9, drawProbabilities: odds(standard) },
+        ],
+      },
+    ];
+    const read = (list: unknown[], me: Record<string, unknown> = {}, sport: string | undefined = "NBA") => {
+      vi.stubGlobal("window", {
+        __APOLLO_CLIENT__: {
+          cache: {
+            extract: () => ({
+              "CurrentUser:me": { slug: "pjampjam", ...me },
+              "CardShardsChest:lim": { __typename: "CardShardsChest", ...(sport ? { sport } : {}), rarity: "limited", amount: 1, thresholds: list },
+            }),
+          },
+        },
+      });
+      vi.stubGlobal("location", { href: "https://sorare.com/nba/essence/limited", pathname: "/nba/essence/limited" });
+      const snap = readLiveCraftStateFromPage();
+      if ("error" in snap) throw new Error(snap.error);
+      return snap.drawOdds;
+    };
+
+    const table = read(thresholds);
+    expect(Object.values(table?.standard.tierOddsPct ?? {}).sort((a, b) => a - b)).toEqual([10, 90]);
+    expect(Object.values(table?.special_star.guaranteedSlotOddsPct ?? {})).toEqual([100]);
+    expect(Object.values(table?.special_star.tierOddsPct ?? {}).sort((a, b) => a - b)).toEqual([10, 90]);
+    expect(read(thresholds.slice(0, 3))).toBeNull();
+    expect(read(thresholds.map((t) => ({ name: t.name })))).toBeNull();
+    // Another sport's chest has the same rarity: by its own field, or by where the user's cache lists it.
+    expect(read(thresholds, {}, "FOOTBALL")).toBeNull();
+    const listedUnder = (s: string) => ({ [`cardShardsChests({"sport":"${s}"})`]: [{ __ref: "CardShardsChest:lim" }] });
+    expect(read(thresholds, listedUnder("FOOTBALL"), "")).toBeNull();
+    expect(read(thresholds, listedUnder("NBA"), "")).not.toBeNull();
+  });
+
   it("returns error cleanly when Apollo client is absent", () => {
     vi.stubGlobal("window", {});
     vi.stubGlobal("location", { href: "https://sorare.com/nba/essence/limited", pathname: "/nba/essence/limited" });

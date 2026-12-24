@@ -11,23 +11,15 @@ import {
   setCardTagInMap,
 } from "./cardTagsMath";
 import {
-  bucketChartPoints,
-  buildHistoricalCostTimeline,
   buildPortfolioHoldingsCsv,
   computeAccountActivityStats,
-  computeInitialChartViewport,
   computePortfolioHealth,
   computePortfolioPnl,
   computeRarityBreakdown,
   convertCardPriceCents,
   convertCurrencyCents,
+  describePortfolioChange,
   DEFAULT_EUR_TO_USD,
-  DEFAULT_MAX_VISIBLE_DOTS,
-  filterPriceHistoryByRange,
-  formatHoverDateLabel,
-  formatTimeAxisTick,
-  resolvePortfolioBucket,
-  selectSpacedAxisTicks,
   summarizePortfolioSeries,
   toUtcDateKey,
   toUtcHourKey,
@@ -44,7 +36,6 @@ import { buildWrappedFilename, buildWrappedSummary } from "./wrappedMath";
 import type {
   CardOwnershipRecord,
   GalleryCard,
-  PlayerPricePoint,
   PortfolioSnapshot,
   ProProgressRecord,
 } from "../shared/types";
@@ -148,6 +139,7 @@ describe("v2.7.5-exp18 recapShareMath", () => {
         cash: 1,
         bestTopPct: 2.1,
         totalScore: 448.5,
+        isFinal: true,
       },
       historyRecords: history,
       pulse: {
@@ -213,11 +205,10 @@ describe("v2.7.5-exp18 portfolioMath", () => {
 
     expect(list).toHaveLength(2);
     const series = summarizePortfolioSeries(list, "limited", "EUR", "week", day2 + 1000);
-    expect(series.deltaCents).toBe(2200);
-    expect(series.deltaPct).toBe(20);
+    expect(describePortfolioChange(series.points)?.totalCents).toBe(2200);
   });
 
-  it("computes portfolio P&L, biggest spend, best auction, best trade, and excludeCurrentSeason", () => {
+  it("computes portfolio P&L, best auction and excludeCurrentSeason", () => {
     const records: CardOwnershipRecord[] = [
       {
         cardSlug: "c1",
@@ -266,9 +257,7 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     expect(all.totalCostBasisCents).toBe(10700);
     expect(all.totalCurrentValueCents).toBe(14700);
     expect(all.unrealizedPnlCents).toBe(4000);
-    expect(all.biggestSpend?.playerName).toBe("Nikola Jokic");
     expect(all.bestAuctionWon?.playerName).toBe("Jalen Williams");
-    expect(all.bestTrade?.playerName).toBe("Derrick White");
 
     const priorOnly = computePortfolioPnl(records, {
       excludeCurrentSeason: true,
@@ -277,7 +266,6 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     expect(priorOnly.includedCards).toBe(2);
     expect(priorOnly.pairedCards).toBe(2);
     expect(priorOnly.excludedCurrentSeasonCards).toBe(1);
-    expect(priorOnly.biggestSpend?.playerName).toBe("Jalen Williams");
   });
 
   it("does not fabricate fake P&L from unpaired cards missing cost basis or floor price", () => {
@@ -338,21 +326,7 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     expect(unpairedOnly.unrealizedPnlPct).toBeNull();
   });
 
-  it("filters player price history cleanly across Day / Week / Month ranges", () => {
-    const now = Date.UTC(2026, 10, 23, 12, 0, 0);
-    const pts: PlayerPricePoint[] = [
-      { date: "2026-09-01", timestampMs: now - 80 * 86400_000, priceCents: 1000, currency: "EUR" },
-      { date: "2026-11-15", timestampMs: now - 8 * 86400_000, priceCents: 1200, currency: "EUR" },
-      { date: "2026-11-22", timestampMs: now - 1 * 86400_000, priceCents: 1500, currency: "EUR" },
-      { date: "2026-11-23", timestampMs: now - 2 * 3600_000, priceCents: 1600, currency: "EUR" },
-    ];
-    expect(filterPriceHistoryByRange(pts, "day", now)).toHaveLength(2);
-    expect(filterPriceHistoryByRange(pts, "week", now)).toHaveLength(3);
-    expect(filterPriceHistoryByRange(pts, "month", now)).toHaveLength(4);
-    expect(filterPriceHistoryByRange([], "month", now)).toEqual([]);
-  });
-
-  it("aggregates all-rarity series, rarity allocation breakdown, historical timeline & realized P&L fields", () => {
+  it("aggregates all-rarity series, rarity allocation breakdown, gainers and free cards", () => {
     const day1 = Date.UTC(2025, 10, 1, 12, 0, 0);
     const day2 = Date.UTC(2026, 10, 20, 12, 0, 0);
     const snaps: PortfolioSnapshot[] = [
@@ -395,9 +369,7 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     ];
     const allSeries = summarizePortfolioSeries(snaps, "all", "EUR", "all", day2 + 1000);
     expect(allSeries.points).toHaveLength(2);
-    expect(allSeries.startValueCents).toBe(35_000);
-    expect(allSeries.latestValueCents).toBe(45_000);
-    expect(allSeries.deltaCents).toBe(10_000);
+    expect(allSeries.points.map((p) => p.totalFloorCents)).toEqual([35_000, 45_000]);
 
     const breakdown = computeRarityBreakdown([
       makeCard({ slug: "l1", rarity: "limited", lowestAskCents: 3000 }),
@@ -450,40 +422,16 @@ describe("v2.7.5-exp18 portfolioMath", () => {
         currency: "EUR",
       },
     ];
-    const pnl = computePortfolioPnl(records, {
-      activeSeasonYear: 2026,
-      sales: [
-        {
-          id: "s1",
-          cardSlug: "sold-1",
-          playerName: "Jalen Brunson",
-          rarity: "limited",
-          priceCents: 3200,
-          currency: "EUR",
-          soldAtMs: day2 - 1000,
-        },
-      ],
-    });
-    expect(pnl.topGainers[0].playerName).toBe("Tyrese Maxey");
+    const pnl = computePortfolioPnl(records);
+    expect(pnl.topGainers.map((g) => g.playerName)).toEqual(["Tyrese Maxey"]);
     expect(pnl.topLosers[0].playerName).toBe("Paul George");
-    expect(pnl.topLoser?.pnlCents).toBe(-3000);
-    expect(pnl.unpricedCostCount).toBe(1);
-    expect(pnl.realizedSalesCount).toBe(1);
-    expect(pnl.realizedRevenueCents).toBe(3200);
-    expect(pnl.acquisitionMix.auction.count).toBe(1);
-
-    const timeline = buildHistoricalCostTimeline(
-      records,
-      [],
-      9900,
-      Date.UTC(2022, 0, 26),
-      day2,
-    );
-    expect(timeline[0].label).toContain("Joined Sorare");
-    expect(timeline[timeline.length - 1].liveAnchorCents).toBe(9900);
+    expect(pnl.topLosers[0].pnlCents).toBe(-3000);
+    // The reward is worth something, but it is not profit.
+    expect(pnl.freeCards).toEqual({ count: 1, valueCents: 400 });
+    expect(pnl.unrealizedPnlCents).toBe(-500);
   });
 
-  it("retains 72h hourly dots, compacts older days, buckets by 1H/1D/1W/1M/1Y, computes health & CSV", () => {
+  it("retains 72h hourly dots, compacts older days, computes health & CSV", () => {
     const now = Date.UTC(2026, 10, 24, 18, 0, 0);
     const oldDay = now - 5 * 24 * 3600_000;
     const h1 = now - 3 * 3600_000;
@@ -536,25 +484,6 @@ describe("v2.7.5-exp18 portfolioMath", () => {
 
     const day24h = summarizePortfolioSeries(snaps, "all", "EUR", "24h", now);
     expect(day24h.points).toHaveLength(2);
-    expect(day24h.highValueCents).toBe(12_000);
-    expect(day24h.lowValueCents).toBe(11_400);
-    expect(day24h.drawdownFromHighPct).toBe(-5);
-
-    expect(resolvePortfolioBucket("24h", "auto")).toBe("hour");
-    expect(resolvePortfolioBucket("week", "auto")).toBe("day");
-    expect(resolvePortfolioBucket("month", "auto")).toBe("week");
-    expect(resolvePortfolioBucket("year", "auto")).toBe("month");
-    expect(resolvePortfolioBucket("all", "auto", 900 * 86400_000)).toBe("year");
-
-    const rawPts = [
-      { timestampMs: Date.UTC(2025, 0, 10, 12), valueCents: 1000 },
-      { timestampMs: Date.UTC(2025, 0, 10, 18), valueCents: 1100 },
-      { timestampMs: Date.UTC(2025, 1, 5, 12), valueCents: 1400 },
-      { timestampMs: Date.UTC(2026, 2, 1, 12), valueCents: 2000 },
-    ];
-    expect(bucketChartPoints(rawPts, "day")).toHaveLength(3);
-    expect(bucketChartPoints(rawPts, "month")).toHaveLength(3);
-    expect(bucketChartPoints(rawPts, "year")).toHaveLength(2);
 
     const health = computePortfolioHealth(
       [
@@ -566,12 +495,11 @@ describe("v2.7.5-exp18 portfolioMath", () => {
       5,
     );
     expect(health.totalFloorCents).toBe(10_000);
-    expect(health.netLiquidationCents).toBe(9_500);
+    // 6000 of the 10000 is sealed and can not be sold.
+    expect(health.netLiquidationCents).toBe(3_800);
     expect(health.vaultCount).toBe(1);
     expect(health.inLineupCount).toBe(1);
-    expect(health.stagnantCount).toBe(1);
     expect(health.liquidCount).toBe(2);
-    expect(health.top3ConcentrationPct).toBe(90);
 
     const csv = buildPortfolioHoldingsCsv(
       [
@@ -641,36 +569,8 @@ describe("v2.7.5-exp18 portfolioMath", () => {
     expect(usdSeries.points[1].totalFloorCents).toBe(13_100); // native USD preferred over converted 12_000 EUR
   });
 
-  it("computes capped initial viewports, unambiguous axis ticks, and account activity stats", () => {
-    expect(computeInitialChartViewport(10, "hour")).toEqual({ startIdx: 0, endIdx: 9 });
-    expect(computeInitialChartViewport(80, "hour")).toEqual({
-      startIdx: 80 - DEFAULT_MAX_VISIBLE_DOTS.hour,
-      endIdx: 79,
-    });
-    expect(computeInitialChartViewport(90, "day")).toEqual({
-      startIdx: 90 - DEFAULT_MAX_VISIBLE_DOTS.day,
-      endIdx: 89,
-    });
-
+  it("computes account activity stats", () => {
     const ts = Date.UTC(2026, 10, 24, 20, 0);
-    expect(formatTimeAxisTick(ts, "hour", 12 * 3600_000)).toBe("20:00");
-    expect(formatTimeAxisTick(ts, "hour", 72 * 3600_000)).toBe("Nov 24 20h");
-    expect(formatTimeAxisTick(ts, "day", 400 * 86400_000)).toBe("Nov 24 '26");
-    expect(formatHoverDateLabel(ts, "hour")).toContain("Nov 24, 2026");
-
-    const spaced = selectSpacedAxisTicks(
-      [
-        { x: 52, timestampMs: ts },
-        { x: 75, timestampMs: ts + 3600_000 },
-        { x: 130, timestampMs: ts + 2 * 3600_000 },
-        { x: 250, timestampMs: ts + 3 * 3600_000 },
-      ],
-      "hour",
-      12 * 3600_000,
-      62,
-    );
-    expect(spaced.map((t) => t.x)).toEqual([52, 130, 250]);
-
     const activity = computeAccountActivityStats([
       {
         id: "d1",

@@ -132,8 +132,8 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 | Daily Pack | Free pack openable once per day | USER |
 | Gallery | Set gallery shows count per scarcity tier (e.g. 495 / 89 / 18 / 0), duplicate toggle, injury tags (OUT / GTD), star badge and power % per card | LIVE |
 | Set lives | Start each level with **4 Lives**; lose a life when a lineup misses target; restart from level 1 at 0 lives | OFFICIAL DOC ("What is Sorare Set (NBA)?") |
-| Collection Bonus | Up to **+5%** for owning multiple players of the same team | OFFICIAL DOC |
-| Set cards get no XP / In-Season bonus | Only Collection Bonus applies | OFFICIAL DOC (Set launch blog) |
+| Collection Bonus | Up to **+5%** for owning multiple players of the same team | OUTDATED: removed for the Divination Set (Sorare blog, 2026-10-30) |
+| Set cards get no XP / In-Season bonus | Only the edition bonus (Shiny, Holo, Legendary) applies in Divination | OFFICIAL DOC (Set launch blog); its "only Collection Bonus" part is OUTDATED since 2026-10-30 |
 | Squad board example | "Score more than 450+ PTS", guaranteed Shiny card reward | LIVE-VERIFIED |
 | Squad stages (data) | Page Apollo cache `SquadStep`: `state` (CLAIMED / LIVE / LOCKED), `target` (450, 580, 650, 730, 800), `totalLineups`, `minimumLineupsToStartStep` **3**, `totalScore`, `squadLeaderboardLineups[] -> lineup (TaskLineup) -> user`. `Squad`: `name`, `membersCount`, `maxMembersCount` 10, `private`, `captain`, `members[]` (members load only on `/nba/series/squad/members`). Not in the public API (logged-in only) | LIVE-VERIFIED 2026-11-20 |
 | Daily Picker day | Before the 07:00 UTC reset, Sorare still shows the current day's picker (picks locked once games tip off), not the next day's | LIVE-VERIFIED 2026-11-20 |
@@ -182,7 +182,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - Opened from `/nba/series/play?missions=play`. User-specific (needs login), so the extension rebuilds the slate from ESPN + public `team(slug).activePlayers`.
 
 ## Set Solo steps (live, 2026-11-19)
-- `CareerStep { target maxLineupsCount }`: targets 150, 180, 210, 240, 270, 290; `maxLineupsCount` 4.
+- `CareerStep { target maxLineupsCount }`: targets 150, 180, 210, 230, 260, 290 on 2026-12-23 (240 and 270 in November: read them live); `maxLineupsCount` 4.
 - Each step lineup has 5 `AppearanceRule`s (5 cards).
 - Inferred, to confirm: Set lineups use the daily slate (the Set page shows a day picker beside each day's games).
 
@@ -213,7 +213,7 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - **Injured star DNP-tier & scrap payout drop (observed 2026-12-05):** When an NBA star is injured/out over several games, Sorare can temporarily drop their live `gameplayTier` (e.g. down to `DNP` `1★` and `5E` Set scrap value) even while their `L10` remains star-level (`>= 2.5★`–`5★`); healthy star rating & Set scrap value recover once they return to action.
 
 ## Card Factory Crafting Mechanics (verified 2026-12-13, live Chrome Apollo cache)
-- **Live Crafting URLs:** Pro Craft page `https://sorare.com/nba/essence/{rarity}` (`limited`, `rare`, `super_rare`, `unique`), Crafting Pool `https://sorare.com/nba/rewards/essence/goat/{rarity}`, Essence History `https://sorare.com/my-sorare/transactions/essence`.
+- **Live Crafting URLs:** Pro Craft page `https://sorare.com/nba/essence/{rarity}` (`limited`, `rare`, `super_rare`; no Unique crafting: `cardPullConfigs` and `cardShardsPool` are empty for Unique, checked 2026-12-24), Crafting Pool `https://sorare.com/nba/rewards/essence/goat/{rarity}`, Essence History `https://sorare.com/my-sorare/transactions/essence`.
 - **9 Gameplay Tiers (`Config.gameplayTierRatings`):** `GOAT` (5.0★), `STAR_PLUS` (4.5★), `STAR` (4.0★), `IMPACT_PLUS` / UI `Key+` (3.5★), `IMPACT` / UI `Key` (3.0★), `ROSTER_PLUS` (2.5★), `ROSTER` (2.0★), `DNP_PLUS` / UI `Reserve+` (1.5★), `DNP` / UI `Reserve` (1.0★).
 - **Exact 4 Pro Draw Types (all 1,000 Essence, 10 cards drawn):**
   - `standard` (80%): GOAT 0.3%, STAR_PLUS 0.4%, STAR 1%, Key+ 5%, Key 6%, Roster+ 13%, Roster 15.5%, Reserve+ 17.8%, Reserve 41%.
@@ -262,3 +262,61 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - **Game Week in competition names** (checked live 2026-12-23): every leaderboard slug starts with its Game Week's slug, e.g. `nba-25-28-dec-2026-nba_limited_in_season_champion` (GW 20: 26 of 26, GW 19: 203 of 203). One NBA Game Week is `opened` at a time, while the one before it can be `started`. `so5Leaderboards` can only be selected on one `so5Fixture(slug)`, not in the `so5Fixtures` list.
 
 - **ESPN box scores** (checked live 2026-12-23): `summary?event=<id>` gives minutes and starters per player (about 42 KB compressed). Next-game minutes over 268 games: half last 3 games + half season is best (average miss 4.41 vs 4.58 for season only; 4.91 vs 6.25 when the last 3 games differ by 6+ minutes).
+
+## Set board, Squad call and crafting rules (live, 2026-12-23)
+- `Squad.playsCurrentMatchday` = the captain's call to play the running game day (schema text: "Only visible to the squad members"). `SquadBoard.nextMatchdayAt` tells which game day it belongs to. A game day runs 07:00 to 07:00 UTC.
+- `SquadLeaderboardEntry.points` are ranking points (1st 10, 2nd 9, ... per game day), not lineup scores. They do not affect the squad's streak.
+- `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` editable teams, `lockedLineupsCount` started teams, `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
+- Lives belong to the level, not to a day (Sorare's Set post, 2026-01-20: "In Set, Game Weeks are gone", 4 attempts per level, lineups "all at once, or one after the other"; lives refill on completing a level, all lost = back to level 1). So unused lives stay for a later game day. Not seen across a real night yet.
+- The captain's call is a request: Sorare's texts are "Your captain (name) requests you to Play / Skip today" (read in the page code 2026-12-24). UNCONFIRMED: whether a stage with fewer than 3 teams (`minimumLineupsToStartStep`) simply waits.
+- The Collection Bonus is removed for the Divination Set (Sorare blog, 2026-10-30). Edition bonuses stay.
+- `cardPullConfigs(rarity, sport)` is public: clue costs per draw and `ratioRefundedShardsBasisPoints` (2000 = 20%). `CardShardsChest.thresholds` has the draw chances (80 / 10 / 5 / 5). The odds per star tier (`thresholds[].draws[].drawProbabilities`) load when "Draw and odds" is opened in the Rules window; they match the built-in table.
+- The picked card goes back in with the others (Sorare's own text, 2026-12-24: "Your card goes back into the globe - you may not get it back. Revealed clues are cleared (best 5 stays)."). So each card has 1 in 10, or 1 in 5 after a 50/50.
+- Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
+- Lowest Limited prices of 54 players: about 2x per extra star.
+
+## Set shop packs and Set collections (public API, no key, 2026-12-24)
+- `market.cardPack(slug)`: `effectivePrice`, `maxPurchasePerPack`, `remainingSupply`, `competition { slug }` and `boostedPackOdds { probabilityBasisPoint cardPack { title } }` are cheap (4 packs per request fit under complexity 500). One unknown slug fails the whole request: `PackConfig(slug=...) not found`.
+- **Same name, other sport:** `divination-december-solstice` is a football pack with the same title and price as the NBA "December Solstice". NBA shop packs have `competition.slug` = `nba`; the football one has `null`, and so has the free `nba-divination-daily-free-pack`.
+- `market.setSections(sport: NBA) { ... on SpecialOffers { cardPacks { slug } } }` lists the special offers without a login. More fields per pack go over 500.
+- December Solstice: 60 gems, quality PLATINUM (no regular pack has that quality), 1 per manager. Special versions: 5% Christmas Games Solstice (+25%), 1% Full Shiny, 0.5% Full Holo.
+- `slotGameplayTierOdds(slotIndex)` costs 1,002 per card, with or without `playerOdds { probabilityBasisPoint player { slug } }`: a key or sign-in is needed. Not read live by this code yet; the shape comes from the schema.
+- `user.cardCollections(sport: NBA, rarities: [common], cardSetSlug: "divination", first: 8)`: 30 teams. `ownedPlayersCount` / `totalPlayersCount` = players, `fulfilledSlotsCount` / `slotsCount` = card versions.
+- `userCardCollection.slots(onlyFulfilled: false, stackByPlayer: true)` lists every player; missing ones have `cardCollectionCardsCount` 0.
+- `cardSets(active: true, sport: NBA)`: Divination ends 2027-01-07 15:00 UTC.
+- Odds per card, read on the live site: Bronze AND Daily Pack: #1 Roster+ 4.5, Roster 25.5, Reserve+ 10.5, Reserve 59.5; #2 Roster+ 6, Roster 34, Reserve+ 9, Reserve 51; #3 Key+ 1.2, Key 6.8, Roster+ 13.8, Roster 78.2; #4 as in the table above. Whole pack: 26.8% for 3 stars or better, 2.0% for 4. The Daily Pack is quality GOLD in the data, so quality says nothing about odds.
+- Opening a pack (seen live once, English page): the first click on the price turns the button into "Confirm"; then a `div[role=dialog]` (444 x 888 px, centered) says "Your pack is ready!" with one "Open" button. "Your cards: 1 / 4" is already in it, hidden. The pack is an Apollo entity `Pack:{"id":...}` with `cardPack` pointing to `CardPack:{"slug":...}`.
+- UNCONFIRMED by Sorare: rewards for completing Set collections (other sites name Essence and gems). Not shown in the extension.
+
+## Card XP, recent scores and the running Set (public API, no key, 2026-12-24)
+- XP needed per level (`grade`, `xpNeededForCurrentGrade`, `xpNeededForNextGrade` on live cards): 200, 400, 600, 1,000, 1,500, 2,000, 3,000, 5,000, 7,500, 10,000. Level 10 = 31,200 XP in total. Limited and Rare are the same.
+- `rawPlayerGameScores(last: 15)` = the team's last games, newest first, null = did not play. A running game is already the first entry, with the score so far (Tyrese Maxey 9.1, half an hour later 27.2) and 0 for players who are not playing (LeBron James, out that night). Once the game is over that 0 becomes null. A 0 in a finished game is a real score: Adem Bona, 4 minutes on Dec 17, 0.0 (checked against ESPN box scores). It fits in the team roster query with 18 players without a key.
+- `playerGameScores(last: 15) { anyGame { date } }` lists the same games in the same order as `rawPlayerGameScores` (527 players of 30 teams, 2026-12-24). A traded player's list holds the games of his OLD team before the trade (Jordan Poole, Nets: the oldest 8 are Pelicans games), so two lists of 15 only line up when the dates are equal. 19 of 527 players differed from their team's list.
+- `activeClubMembership.startDate` is mostly a filler (2000-01-01 for 16 of 17 76ers): no use for trades.
+- Complexity without a key, 18 players: both score lists with dates and names fit in 500; added to the roster query 526, with game id 598, with the team per game 1,318 (all refused).
+- L5 is 0 when a player missed the last 5 team games. An L5 far from L10 is often one or two games (Jaylen Brown: L10 33, L5 10.6).
+- `cardSets(active: true, sport: NBA)` gives the running Set. Divination: `endDate` 2027-01-07T15:00Z, `lastGameDate` 2027-01-07T03:00Z.
+- UNCONFIRMED: which game `nextClassicFixtureProjectedScore` describes while one Game Week runs and the next one is open. It looks like the next Game Week.
+- L5 weight when L5 is more than 40% away from L10 (90 of 1,855 finished player games of 30 teams, L5 and L10 parts only): average miss 5.98 with 20% L5, 6.11 with the usual 55%. By case: L5 higher 6.30 against 6.61, L5 lower with 1-2 games 4.40 against 4.82, L5 lower with 3+ games 6.29 against 5.97 (worse). Small sample.
+- **Star rating by L10** (checked 2026-12-24, 216 Limited craft-pool players, tier and L10 from the public API): under 15 = 1★, 15 = 1.5★, 20 = 2★, 25 = 2.5★, 30 = 3★, 35 = 3.5★, 40 = 4★, 45 = 4.5★, 50 = 5★. All 216 fit. The older limits the extension used until 3.1.4-exp2 (11 / 16 / 21 / 26 / 32 / 38 / 44 / 50) fit only 119. Nobody in the sample had 40, 45 or 50 exactly. Injured stars can be rated lower for a while.
+- Craft prices (checked live 2026-12-24, keyless): `searchCards` takes the filters `season` = 2026 and `sale.type` = SingleSaleOffer together, `pageSize` 20 is accepted, 50 costs 651 of 500 complexity. Offers in LAMPORT, WEI and GBP have no `usdCents` or `eurCents`.
+- Clue value on the real Limited pool (2026-12-24, 2x per star): if the best card has 4 stars, all three clues raise the chance to get it from 10% to about 60%; with a 3 star best card 50/50 adds about two thirds of its average.
+- Craft window texts (owner's screenshots of "Rules & Eligibility" and "My Essence", 2026-12-24): "You have 10 minutes to pick a card - after that, one will be chosen for you!"; button names "Keep best five", "Reveal Highest rank", "Reveal division", "Reveal Position", "Snowglobe Shuffle"; "Each draw removes your oldest 1000 Essences". A Special Star draw has one card of 4 stars or better for sure (11% 5★, 30% 4.5★, 59% 4★).
+- UNCONFIRMED: clue prices for Rare and Super Rare. The Rules window says x2 and x4 (Unique x8), the public `cardPullConfigs` gives the Limited price for all three. The price in the live draw (`revealCosts` of the active `CardPull`) decides. Also not seen live yet: whether `CardPull.expiresAt` is the end of the 10 minutes.
+## Prices and card history (public API, no key, checked 2026-12-24)
+- `tokens.tokenPrices(playerSlug, rarity, first, seasonEligibility)`: without `first` it returns 5 sales, the maximum is 20. `seasonEligibility` is `IN_SEASON` or `CLASSIC`; without it both kinds are mixed.
+- `ownershipHistory.transferType`: `SHARDS` = crafted with Essence (amounts null), `SINGLE_BUY_OFFER` = a buy offer was accepted (has a price), `SINGLE_SALE_OFFER` = bought from a listing, `DIRECT_OFFER` = trade (amounts can be null), `INSTANT_BUY` can also have no amounts.
+## Public reads for rates, active Set and packs (live without a key, 2026-12-24)
+- `config { exchangeRate { time rates } }`: `rates.eth.eur` 1430.87, `rates.eth.usd` 1529.30, so 1 euro = 1.0688 dollar. `time` was 02:00 UTC the same day.
+- `cardSets(active: true, first: 2, sport: NBA) { nodes { slug name endDate } }` gave one Set: `divination`, end 2027-01-07 15:00 UTC. It fits in one query with `market.setSections`.
+- `market { cardPack(slug) }` for several packs: one unknown name gives only `PackConfig(slug=...) not found` (code `NOT_FOUND`) and no data for the other packs.
+
+- **`CardSet.endDate`, `startDate` and `active` must not be selected** (Sorare's warning mail, 2026-12-24): they carry an outdated argument `sport` with a default value, so Sorare counts it as used even when it is not sent. Use `lastGameDate`. `active` as an argument of `cardSets` is fine.
+- `TokenOfferSide` has only `amounts`, `anyCards` and `id`; the old `nfts` and `TokenCardMetadata` are gone. All other requests of 3.1.4 match the schema of that day and use nothing deprecated.
+
+## Set Squad, account button and team picker (seen live, 2026-12-24)
+- Squad: after a stage failed overnight the squad was back at step 1 (450 points). On a day without NBA games the state is `PRE_MATCHDAY_LOCKED`, with "Available in 23h 47m", no captain's call button, `nextMatchdayAt` = the next 07:00 UTC and `scoresLockAt` null.
+- The account button is `button[aria-haspopup="dialog"]` with the username as text and `<img alt="username">`. The 4 star badge is `svg role="img" aria-label="Star"`, so labels like that are never a username.
+- Sorare's Solo team picker can leave out a player the manager owns: both Set copies of Derrick White were missing although he had a game, was not in a waiting team and was not on ESPN's injury list. Reason not known.
+- Hot Streak: from 2026-12-21 to 2027-01-21 managers who have not cleared level 1 of Limited In-Season Champion this season get a 2x boost there (Sorare blog; accounts from before Dec 21).
+- Sorare's terms (copy on their blog, last update 2023-10-31) forbid overburdening the site and "any robot, spider, or other automated means to access, scrape or scan" it in violation of the terms. The helpers keep a calm pace and never press the final button.

@@ -88,7 +88,7 @@ function getTeamTargetSummary(item: CollectionAnalysis): TeamTargetSummary {
       kind: "custom_essence",
       cardsNeeded: m.cardsNeeded,
       subLabel: m.label,
-      primaryText: `+${m.essenceRewarded}E (Custom)`,
+      primaryText: `+${m.essenceRewarded} Essence (Custom)`,
       costCents: m.totalCostCents,
       auctionCostCents: m.auctionAssistedCostCents,
       costPerEssenceCents: m.costPerEssenceCents,
@@ -359,22 +359,22 @@ export function CollectionsTab({
       const gap = Math.max(0, craftThreshold - activeEssence);
       items.push({
         id: "craft",
-        label: `Craft Threshold (${activeEssence}/${craftThreshold})`,
-        detail: gap === 0 ? "CRAFT READY!" : `${gap}E left`,
+        label: `Next craft (${activeEssence}/${craftThreshold})`,
+        detail: gap === 0 ? "Ready to craft" : `${gap} Essence left`,
         pct,
         accent: gap === 0 ? "bg-emerald-400" : "bg-amber-400",
       });
     }
 
     const topTwoQuests = [...questEval.quests]
-      .filter((q) => q.id !== "full-collection" && q.target > 0)
+      .filter((q) => q.id !== "full-collection" && q.remaining > 0)
       .sort((a, b) => b.progressPct - a.progressPct)
       .slice(0, 2);
     for (const q of topTwoQuests) {
       items.push({
         id: `quest-${q.id}`,
         label: `${q.name} (${q.current}/${q.target})`,
-        detail: `${q.remaining} 1ST left • +${q.essenceReward}E`,
+        detail: `${q.remaining} first-owner card${q.remaining === 1 ? "" : "s"} left • +${q.essenceReward} Essence`,
         pct: q.progressPct,
         accent: "bg-emerald-400",
       });
@@ -402,7 +402,8 @@ export function CollectionsTab({
       });
     }
 
-    return items.slice(0, 4);
+    // No progress is no news, and an unread Essence balance must not show as 0.
+    return items.filter((i) => i.pct > 0).slice(0, 4);
   }, [activeEssence, analyses, craftThreshold, questEval.quests]);
 
   const teamQuickPicks = useMemo(() => {
@@ -562,13 +563,12 @@ export function CollectionsTab({
         <Sparkles className={`mx-auto mb-2.5 h-7 w-7 ${rarityMeta.accentClass}`} />
         <h2 className="text-sm font-semibold text-slate-100">
           {hasUsername
-            ? `Ready to Scan ${rarityMeta.label}`
-            : "Enter Your Sorare Username"}
+            ? `Your ${rarityMeta.label} collections`
+            : "Type your Sorare username at the top"}
         </h2>
         <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
-          Loads your active NBA collections first (~1-3 API calls), then prices
-          individual collections only when you click them - keeping Sorare fast
-          and rate-limit safe.
+          Shows which team collections and quests you can finish next, and which
+          cards you still need.
         </p>
         {hasUsername ? (
           <button
@@ -584,7 +584,7 @@ export function CollectionsTab({
             onClick={onTryDemo}
             className="jam-btn-secondary mt-3.5 rounded-xl px-4 py-1.5 text-xs font-semibold"
           >
-            Try Demo (@pjampjam)
+            Try it with @pjampjam
           </button>
         ) : null}
       </div>
@@ -605,7 +605,7 @@ export function CollectionsTab({
               {ownedCount !== null ? ownedCount : "--"}
             </span>
             <span className="text-[11px] text-slate-400">
-              • {analyses.length} active
+              {analyses.length} team collections
             </span>
           </div>
         </div>
@@ -623,15 +623,15 @@ export function CollectionsTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/8 bg-card p-3">
+        <div className={`rounded-xl border border-white/8 bg-card p-3 ${cheapestTeamFloorPick ? "" : "col-span-2"}`}>
           <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
             <Zap className="h-3 w-3 text-emerald-400" />
-            Best Real Quest
+            Best Quest
           </div>
           {topQuest ? (
             <>
               <div className="mt-1 text-base font-semibold text-emerald-300">
-                +{topQuest.essencePerRemainingCard}E/card
+                +{topQuest.essencePerRemainingCard} Essence per card
               </div>
               <div
                 className="truncate text-[11px] text-slate-400"
@@ -645,13 +645,12 @@ export function CollectionsTab({
           )}
         </div>
 
+        {cheapestTeamFloorPick && (
         <div className="rounded-xl border border-white/8 bg-card p-3">
           <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
             <TrendingDown className="h-3 w-3 text-sky-400" />
-            Cheapest Any-Year
+            Cheapest Card
           </div>
-          {cheapestTeamFloorPick ? (
-            <>
               <div className="mt-1 text-base font-semibold text-sky-300">
                 {formatMoney(cheapestTeamFloorPick.cents, currency)}
               </div>
@@ -662,24 +661,18 @@ export function CollectionsTab({
                 {cheapestTeamFloorPick.playerName} •{" "}
                 {cheapestTeamFloorPick.teamName.replace(/ Limited| Rare/g, "")}
               </div>
-            </>
-          ) : (
-            <div className="mt-1 text-xs text-slate-400">
-              Use Team Hunter below
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Nearing Goal Progress Radar */}
+      {/* Goals that already have progress */}
       {nearingGoals.length > 0 && (
         <div className="rounded-2xl border border-white/8 bg-card p-3">
           <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <span className="inline-flex items-center gap-1.5 text-slate-200">
               <Sparkles className={`h-3.5 w-3.5 ${rarityMeta.accentClass}`} />
-              Nearing Goal Radar
+              Almost done
             </span>
-            <span>Real Quests &amp; Bonus %</span>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {nearingGoals.map((g) => (
@@ -791,7 +784,7 @@ export function CollectionsTab({
                         <button
                           type="button"
                           onClick={() => onSwitchTab("gallery")}
-                          className="jam-btn-secondary rounded px-1.5 py-0.5 text-[11px] font-semibold"
+                          className="jam-btn-secondary rounded px-1.5 py-1 text-[11px] font-semibold"
                         >
                           Sell Cards
                         </button>
@@ -824,7 +817,7 @@ export function CollectionsTab({
                     type="button"
                     onClick={() => setQuestBuyFilter(opt.id)}
                     aria-pressed={questBuyFilter === opt.id}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                    className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold transition ${
                       questBuyFilter === opt.id
                         ? "bg-sky-500/20 text-sky-100"
                         : "text-slate-400 hover:text-slate-200"
@@ -929,11 +922,11 @@ export function CollectionsTab({
                             : `${q.current} / ${q.target}`}{" "}
                           •{" "}
                           <strong className="text-amber-300">
-                            +{q.essenceReward.toLocaleString()}E
+                            +{q.essenceReward.toLocaleString()} Essence
                           </strong>
                         </span>
                         <span className="text-emerald-300">
-                          +{q.essencePerRemainingCard}E/card
+                          +{q.essencePerRemainingCard} per card
                         </span>
                       </div>
                       <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-black/50">
@@ -961,7 +954,7 @@ export function CollectionsTab({
                                 prev === q.id ? "__none__" : q.id,
                               )
                             }
-                            className="cursor-pointer text-sky-300 hover:text-sky-200"
+                            className="cursor-pointer py-1 text-sky-300 hover:text-sky-200"
                           >
                             {isOpen ? "Hide picks" : `${visibleBuys.length} cheapest`}
                           </button>
@@ -969,7 +962,7 @@ export function CollectionsTab({
                         <button
                           type="button"
                           onClick={() => void openInActiveTab(q.marketFilterUrl)}
-                          className="inline-flex cursor-pointer items-center gap-0.5 text-amber-300 hover:text-amber-200"
+                          className="inline-flex cursor-pointer items-center gap-0.5 py-1 text-amber-300 hover:text-amber-200"
                         >
                           {q.firstOwnerOnly ? "Primary Auctions" : "Market"}
                           <ExternalLink className="h-2.5 w-2.5" />
@@ -983,12 +976,12 @@ export function CollectionsTab({
                           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
                             <span>
                               {hasLoadedQuestDeals || allScannedBargains.length > 0
-                                ? "No live matches on Sorare right now (auctions only show if < 24h left). Click Refresh or check Sorare directly."
+                                ? "No matches right now. Auctions show here only in their last hour."
                                 : questBuyFilter === "primary_instant"
-                                  ? "Click Load Prices to find direct Sorare Primary Offers."
+                                  ? "Click Load Prices to find cards sold by Sorare."
                                   : questBuyFilter === "auction"
-                                    ? "Click Load Prices to scan live <24h 2026 auctions."
-                                    : "Click Load Prices to rank cheapest eligible buys."}
+                                    ? "Click Load Prices to find auctions ending within 1 hour."
+                                    : "Click Load Prices to find the cheapest cards that count."}
                             </span>
                             {onLoadQuestDeals ? (
                               <button
@@ -1059,7 +1052,7 @@ export function CollectionsTab({
                               <button
                                 type="button"
                                 onClick={() => void openInActiveTab(cand.marketUrl)}
-                                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-0.5 font-semibold text-amber-200 hover:bg-amber-400/25"
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-1 font-semibold text-amber-200 hover:bg-amber-400/25"
                               >
                                 {formatMoney(cand.priceCents, currency)}
                                 <ExternalLink className="h-2.5 w-2.5" />
@@ -1075,11 +1068,11 @@ export function CollectionsTab({
             </div>
           </div>
 
-          <div>
-            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              All Essence Earning Channels
-            </div>
-            <div className="space-y-1">
+          <details className="text-[11px]">
+            <summary className="inline-flex min-h-6 cursor-pointer items-center text-slate-300 hover:text-white">
+              Other ways to earn Essence
+            </summary>
+            <div className="mt-1 space-y-1">
               {ESSENCE_EARNING_SOURCES.map((src) => (
                 <div
                   key={src.id}
@@ -1090,25 +1083,30 @@ export function CollectionsTab({
                 </div>
               ))}
             </div>
-          </div>
+          </details>
 
-          <div className="flex flex-wrap gap-1.5 border-t border-white/8 pt-2 text-[11px]">
+          <details className="text-[11px]">
+            <summary className="inline-flex min-h-6 cursor-pointer items-center text-slate-300 hover:text-white">
+              What the labels mean
+            </summary>
+          <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
             <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
-              1ST = First-Owner (Quests)
+              1ST = you are the first owner (counts for quests)
             </span>
             <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-300">
-              2ND = Secondary (Team Bonus Only)
+              2ND = bought from a manager (team bonus only)
             </span>
             <span className="rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 font-semibold text-sky-300">
-              IN-S = In-Season Pro
+              IN-S = card of this season
             </span>
             <span className="rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-300">
-              OUT/GTD = ESPN Injury
+              OUT/GTD = injured or uncertain
             </span>
             <span className="rounded border border-violet-400/40 bg-violet-500/15 px-1.5 py-0.5 font-semibold text-violet-300">
-              xN = Multi-Collection Overlap
+              xN = counts for N collections
             </span>
           </div>
+          </details>
         </div>
       </details>
 
@@ -1121,7 +1119,7 @@ export function CollectionsTab({
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
             <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-400" />
             <Layers className="h-3.5 w-3.5 text-sky-400" />
-            Team Collections - Bonus % &amp; Any-Year Hunter
+            Team Collections
           </span>
           <span className="text-[11px] text-slate-400">
             {filteredAndSorted.length} shown
@@ -1131,7 +1129,7 @@ export function CollectionsTab({
         <div className="space-y-2.5 border-b border-white/6 bg-raised/70 p-3">
           <div className="text-[11px] leading-relaxed text-slate-400">
             Team Collections earn <strong className="text-sky-300">+1% to +5% Lineup Bonus</strong> across any season
-            {" "}(finishing 100% of a team unlocks the <strong className="text-amber-300">+2,000E Full Collection</strong> Quest above).
+            {" "}(finishing 100% of a team unlocks the <strong className="text-amber-300">+2,000 Essence Full Collection</strong> Quest above).
           </div>
 
           {/* Search, season switch and quick filters */}
@@ -1195,7 +1193,7 @@ export function CollectionsTab({
           <div className="rounded-xl border border-sky-400/20 bg-inset p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-[11px] font-semibold text-slate-100">
-                Cheapest Any-Year &amp; Quickest Team Hunter
+                Find the cheapest cards you need
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
                 {closestUnpricedSlugs.length > 0 && (
@@ -1789,7 +1787,7 @@ export function CollectionsTab({
                                               ? `Instant Buy floor: ${formatMoney(op.instantBuyCents, currency)}${op.auctionBidCents !== null ? ` | Auction bid: ${formatMoney(op.auctionBidCents, currency)}` : ""}`
                                               : "Open Sorare market filters in active tab"
                                           }
-                                          className={`shrink-0 rounded-lg px-2 py-0.5 font-semibold transition ${
+                                          className={`shrink-0 rounded-lg px-2 py-1 font-semibold transition ${
                                             op.instantBuyCents !== null
                                               ? "bg-raised text-emerald-300 hover:bg-slate-700"
                                               : "bg-raised/60 text-slate-400 hover:bg-slate-800"

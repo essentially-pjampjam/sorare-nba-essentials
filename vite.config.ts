@@ -8,14 +8,18 @@ import tailwindcss from "@tailwindcss/vite";
 /** Builds the page script (vite.content.config.ts) after every main build, also in watch mode. */
 function contentScriptBuild(): Plugin {
   const contentDir = resolve(import.meta.dirname, "src/content");
+  let outDir = "dist";
   return {
     name: "content-script-build",
     apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
     buildStart() {
       for (const file of readdirSync(contentDir)) this.addWatchFile(resolve(contentDir, file));
     },
     async closeBundle() {
-      await build({ configFile: resolve(import.meta.dirname, "vite.content.config.ts") });
+      await build({ configFile: resolve(import.meta.dirname, "vite.content.config.ts"), build: { outDir } });
     },
   };
 }
@@ -24,6 +28,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), contentScriptBuild()],
   test: {
     isolate: false,
+    // Work copies under .claude hold their own copies of every test.
+    exclude: ["**/node_modules/**", "**/dist/**", ".claude/**"],
   },
   build: {
     outDir: "dist",

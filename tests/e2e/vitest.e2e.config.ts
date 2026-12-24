@@ -7,5 +7,7 @@ export default defineConfig({
     environment: "node",
     include: ["tests/e2e/**/*.e2e.ts"],
     globals: false,
+    // Whole-game scenarios take 4 to 6 seconds, longer when the PC is busy.
+    testTimeout: 20_000,
   },
 });

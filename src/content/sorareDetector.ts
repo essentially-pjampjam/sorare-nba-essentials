@@ -6,10 +6,9 @@
  * Imports only ./sorareDomParser (inlined by Rollup into a classic zero-import/zero-export IIFE).
  */
 import { setLiveGameRules, type GameRules } from "../shared/gameRules";
-import { QUEST_LABEL } from "../shared/seasonData";
+import { NBA_26_DRAFT_TOP_30_SLUGS, QUEST_LABEL } from "../shared/seasonData";
 import { createSettleGate } from "../shared/settleGate";
 import {
-  buildLiveCraftHudMetaView,
   CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
   computeTopBarDockPlacement,
@@ -22,8 +21,8 @@ import {
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
   extractScrapEssenceFromTileText,
-  formatHudPostPickVerdictLine,
   isCardDetailLocation,
+  isCollectModalText,
   isCraftRoute as isCraftRouteUrl,
   isGlobalSiteSearchInput,
   isNbaSorareUrl,
@@ -34,6 +33,7 @@ import {
   isScrapConfirmationButtonText,
   isScrapFooterEssenceButtonText,
   isScrapSelectionBarText,
+  parseScrapBarGain,
   isTopLevelSiteHeaderElement,
   isValidContentCardSlug,
   normalizeNameForMatch,
@@ -52,7 +52,15 @@ import {
   type DomDetectedLineup,
   type RectBoxLike,
 } from "./sorareDomParser";
+import { dailiesLeftByFilter, type DailyFilter, DOCK_TOOLS, dockLabel, dockLeftOffset } from "./dockView";
+import { lineupEndText, pickerMissText, type PickerMiss } from "./lineupHelperView";
+import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
+import { createShopPackAdvisor } from "./shopPackAdvisor";
+import { createOwnedPackOdds } from "./ownedPackOdds";
+import { isCraftControlText, pickFreeSpot, type Box } from "./craftOverlaySpot";
+import { craftClock } from "../calculators/craftClock";
+import { isPageErrorText, scrapEndText, scrapRowText, type ScrapRowState, scrapTimeLeft } from "./scrapView";
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
@@ -67,6 +75,7 @@ import type {
   PickerMissionsByMode,
   Rarity,
   ScrapTargetPlayer,
+  SetPlayCalls,
   SetShopStatus,
 } from "../shared/types";
 
@@ -140,6 +149,7 @@ import type {
   let lastSentLineupsSig = "";
   let lastPurchaseOrClaimSig = "";
   let lastPurchaseOrClaimAt = 0;
+  let lastPurchaseOrClaimNode: HTMLElement | null = null;
   const PAGE_SCAN_MIN_GAP_MS = 700;
   const PAGE_SCAN_IDLE_MS = 3000;
   let lastPageScanAt = 0;
@@ -149,7 +159,6 @@ import type {
   const walletGate = createSettleGate(BALANCE_QUIET_MS);
   let settleTimer: number | null = null;
   let currentDetected: string | null = null;
-  let currentRouteKind: "craft" | "quests" | "lineups" | "collections" | "market" | "general" = "general";
   let badgeSubEl: HTMLElement | null = null;
   let pillEl: HTMLButtonElement | null = null;
   let autoOpenedThisRoute = false;
@@ -165,16 +174,17 @@ import type {
   let activeHighlightTimer: number | null = null;
   let craftOverlayPayload: LiveCraftOverlayPayload | null = null;
   let craftOverlayCollapsed = false;
-  let craftOverlayFocusedSlot: number | null = null;
   let craftOverlayPos: { left: number; top: number } | null = null;
-  let craftOverlayDockedLeft = false;
+  const CRAFT_OVERLAY_KEY = "jamassist_craft_overlay_v1";
+  let craftOverlayStateLoaded = false;
   let craftOverlayPollInFlight = false;
   let lastCraftPollAt = 0;
   let lastCraftPayloadSig = "";
   let lastCraftOverlayRarity: Rarity | null = null;
   let craftBadgeRafId: number | null = null;
   let craftMoveAnnounceTimer: number | null = null;
-  let craftCountdownTimer: number | null = null;
+  let craftClockTimer: number | null = null;
+  let craftOverlaySpot = 0;
   let craftClickPollTimer: number | null = null;
   let craftHudHostEl: HTMLDivElement | null = null;
   let craftHudShadowRoot: ShadowRoot | null = null;
@@ -182,8 +192,28 @@ import type {
   let craftBadgeShadowRoot: ShadowRoot | null = null;
   let craftOverlayDragging = false;
   let craftRenderDeferredDuringDrag = false;
-  let craftRuledOutOpenPref: boolean | null = null;
-  let craftCluesOpenPref = false;
+  // These sit up here because the start-up code below already uses them.
+  let activeHudCleanup: (() => void) | null = null;
+  let activeScrapCleanup: (() => void) | null = null;
+  const packAdvisor = createShopPackAdvisor();
+  const ownedPackOdds = createOwnedPackOdds({
+    isNbaPage: () => isNbaSorareUrl(window.location.href),
+    raise: (host) => promoteHostToTopLayer(host),
+    dock: () => launcherWrapEl,
+  });
+  /** True once the extension was updated and this page still runs the old script. */
+  let scriptRetired = false;
+  let pageObserver: MutationObserver | null = null;
+  let pageIntervals: number[] = [];
+  let lastPageScanHref = "";
+  const DAILIES_REPEAT_MS = 60_000;
+  let lastDailiesSyncAt = 0;
+  let dailiesSyncTimers: number[] = [];
+  let dockNotice = "";
+  let dockNoticeUntil = 0;
+  let dailiesLeft = 0;
+  let dailyRenderSig = "";
+  let callRenderSig = "";
 
   function isValidUserSlug(raw: string): boolean {
     const candidate = raw.trim().toLowerCase();
@@ -204,15 +234,7 @@ import type {
     );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
-      if (
-        /\bcollect\b/i.test(text) &&
-        (text.includes("Draft 26") ||
-          text.includes("Full Collection") ||
-          text.includes("Non Playoffs") ||
-          text.includes("Conference Finals"))
-      ) {
-        return true;
-      }
+      if (isCollectModalText(text)) return true;
     }
     return false;
   }
@@ -242,14 +264,7 @@ import type {
     );
     for (const dlg of dialogs) {
       const text = dlg.textContent || "";
-      if (!/\bcollect\b/i.test(text)) continue;
-      if (
-        !text.includes("Draft 26") &&
-        !text.includes("Full Collection") &&
-        !text.includes("Non Playoffs")
-      ) {
-        continue;
-      }
+      if (!isCollectModalText(text)) continue;
 
       const quests: LiveCollectQuestProgress["quests"] = {};
       const rowNodes = dlg.querySelectorAll<HTMLElement>("button, a, li, div");
@@ -290,55 +305,24 @@ import type {
     return classifyContextFromUrl(href, hasCollectModalOpen());
   }
 
+  /**
+   * The signed-in user, from Sorare's own menu only: the account button shows the name next to a picture
+   * with the same name. Page content is never used: it also names other managers and badges like "Star".
+   */
   function detectUsername(): string | null {
-    // 1. Primary: Sorare top-right account profile button (`button[aria-haspopup="dialog"] [role="img"][aria-label]`)
-    const profileImgs = document.querySelectorAll<HTMLElement>(
-      'button[aria-haspopup="dialog"] [role="img"][aria-label], header [role="img"][aria-label]',
-    );
-    for (const img of profileImgs) {
-      const label = (img.getAttribute("aria-label") || "").trim().toLowerCase();
-      if (isValidUserSlug(label)) {
-        return label;
-      }
+    for (const btn of document.querySelectorAll<HTMLElement>('button[aria-haspopup="dialog"]')) {
+      if (btn.closest('main, [role="dialog"], [aria-modal="true"], [id^="jamassist-"]')) continue;
+      const name = (btn.textContent ?? "").trim().toLowerCase();
+      const sameAlt = Array.from(btn.querySelectorAll("img[alt]")).some(
+        (img) => (img.getAttribute("alt") ?? "").trim().toLowerCase() === name,
+      );
+      if (sameAlt && isValidUserSlug(name)) return name;
     }
-
-    // 2. Fallback: explicit /club/<slug>, /u/<slug>, /gallery/<slug> URL path
-    const parts = window.location.pathname
-      .split("/")
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    for (let i = 0; i < parts.length; i += 1) {
-      const seg = parts[i].toLowerCase();
-      if ((seg === "club" || seg === "u" || seg === "gallery") && parts[i + 1]) {
-        const candidate = parts[i + 1].toLowerCase();
-        if (isValidUserSlug(candidate)) {
-          return candidate;
-        }
-      }
+    for (const link of document.querySelectorAll('nav a[href*="/my-club/"], header a[href*="/my-club/"], aside a[href*="/my-club/"]')) {
+      if (link.closest('main, [role="dialog"], [aria-modal="true"]')) continue;
+      const name = (link.getAttribute("href") ?? "").match(/\/nba\/(?:series\/)?my-club\/([^/?#]+)/i)?.[1]?.toLowerCase();
+      if (name && isValidUserSlug(name)) return name;
     }
-
-    const links = document.querySelectorAll<HTMLAnchorElement>(
-      'a[href*="/club/"], a[href*="/u/"], a[href*="/gallery/"]',
-    );
-    for (const link of links) {
-      try {
-        const url = new URL(link.href, window.location.origin);
-        const segs = url.pathname.split("/").filter(Boolean);
-        for (let i = 0; i < segs.length; i += 1) {
-          const s = segs[i].toLowerCase();
-          if ((s === "club" || s === "u" || s === "gallery") && segs[i + 1]) {
-            const candidate = segs[i + 1].toLowerCase();
-            if (isValidUserSlug(candidate)) {
-              return candidate;
-            }
-          }
-        }
-      } catch {
-        // Ignore malformed href
-      }
-    }
-
     return null;
   }
 
@@ -697,36 +681,74 @@ import type {
     }
   }
 
+  /**
+   * After an extension update this script can no longer talk to the extension. It stops all page work
+   * and leaves one amber button that reloads the page. Returns true when the script is retired.
+   */
+  function retireOldScript(): boolean {
+    if (scriptRetired) return true;
+    if (isContextValid()) return false;
+    scriptRetired = true;
+    pageObserver?.disconnect();
+    for (const id of pageIntervals) window.clearInterval(id);
+    for (const id of [observerTimer, essenceObserverTimer, settleTimer, ...dailiesSyncTimers]) {
+      if (id !== null) window.clearTimeout(id);
+    }
+    activeHudCleanup?.();
+    activeScrapCleanup?.();
+    packAdvisor.destroy();
+    ownedPackOdds.destroy();
+    teardownLiveCraftOverlay();
+    clearDecoratedCardOverlays();
+    renderDailyChecklistOverlay();
+    renderPlayCallOverlay();
+    launcherWrapEl?.classList.remove("has-tool");
+    launcherWrapEl?.classList.add("reload", "say");
+    setDockText("Updated. Click to reload");
+    applyLauncherPositionStyles();
+    return true;
+  }
+
+  function setDockText(text: string): void {
+    if (badgeSubEl) badgeSubEl.textContent = text;
+    if (!pillEl) return;
+    pillEl.title = dockLabel(text, launcherMinimized ? dailiesLeft : 0);
+    pillEl.setAttribute("aria-label", pillEl.title);
+  }
+
+  /** Shows a short message in the dock; page changes do not wipe it. */
+  function showDockNotice(text: string): void {
+    dockNotice = text;
+    dockNoticeUntil = Date.now() + 6000;
+    const refresh = () => {
+      updateOverlayUI();
+      applyLauncherPositionStyles();
+    };
+    refresh();
+    window.setTimeout(refresh, 6100);
+  }
+
   function updateOverlayUI(): void {
+    if (retireOldScript()) return;
+    const tool = DOCK_TOOLS[classifySorareContext()];
+    const notice = Date.now() < dockNoticeUntil;
+    launcherWrapEl?.classList.toggle("has-tool", tool.tab !== undefined);
+    launcherWrapEl?.classList.toggle("say", notice);
+    setDockText(notice ? dockNotice : tool.action);
+  }
+
+  function openSidePanel(target: { targetTab?: string; targetMode?: string; targetSubTab?: string }): void {
     if (!isContextValid()) {
-      if (badgeSubEl) {
-        badgeSubEl.textContent = "Updated • Click to refresh";
-      }
+      window.location.reload();
       return;
     }
-    currentRouteKind = classifySorareContext();
-    const onCraft = currentRouteKind === "craft";
-    if (pillEl) {
-      pillEl.classList.toggle("craft-glow", onCraft);
-    }
-    if (badgeSubEl) {
-      if (currentRouteKind === "craft") {
-        badgeSubEl.textContent = "Craft Active • Analyze";
-      } else if (currentRouteKind === "quests") {
-        badgeSubEl.textContent = "Collect Quests • View Cheapest";
-      } else if (currentRouteKind === "lineups") {
-        badgeSubEl.textContent = currentDetected
-          ? `@${currentDetected} • Lineup Helper`
-          : "Lineup Helper • Open Wizard";
-      } else if (currentRouteKind === "collections") {
-        badgeSubEl.textContent = "Collection EV • View Floors";
-      } else if (currentRouteKind === "market") {
-        badgeSubEl.textContent = "Market Deals • $/L10 & 1ST";
-      } else if (currentDetected) {
-        badgeSubEl.textContent = `@${currentDetected}`;
-      } else {
-        badgeSubEl.textContent = "Open Helper";
-      }
+    try {
+      chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", ...target }, (resp: { ok?: boolean } | undefined) => {
+        if (retireOldScript()) return;
+        if (chrome.runtime.lastError || !resp?.ok) showDockNotice("Use the toolbar icon");
+      });
+    } catch {
+      retireOldScript();
     }
   }
 
@@ -805,10 +827,12 @@ import type {
       const kind = detectPurchaseOrClaimConfirmationText(text);
       if (!kind) continue;
       const sig = `${kind}:${text.slice(0, 80)}`;
-      if (sig === lastPurchaseOrClaimSig && now - lastPurchaseOrClaimAt < 4_000) return;
+      // The same message still on screen is one event, however long it stays.
+      if (sig === lastPurchaseOrClaimSig && (node === lastPurchaseOrClaimNode || now - lastPurchaseOrClaimAt < 4_000)) return;
       if (now - lastPurchaseOrClaimAt < 1_500) return;
       lastPurchaseOrClaimSig = sig;
       lastPurchaseOrClaimAt = now;
+      lastPurchaseOrClaimNode = node;
       try {
         chrome.runtime.sendMessage({
           type: "SORARE_PURCHASE_OR_CLAIM_DETECTED",
@@ -820,6 +844,7 @@ import type {
       }
       return;
     }
+    lastPurchaseOrClaimNode = null;
   }
 
   function reportContext(): void {
@@ -861,7 +886,10 @@ import type {
 
     // Other sports' pages are never read.
     if (!onNba) return;
-    reportEssenceFast();
+    // A busy page changes several times a second: the observer already plans the next scan.
+    if (window.location.href !== lastPageScanHref || Date.now() - lastPageScanAt >= PAGE_SCAN_MIN_GAP_MS) {
+      reportEssenceFast();
+    }
 
     const domLineups = detectOpenLineupsFromDom();
     if (domLineups.length > 0) {
@@ -941,7 +969,7 @@ import type {
 
   let launcherWrapEl: HTMLDivElement | null = null;
 
-  function computeLeftSidebarOffset(): number {
+  function computeLeftSidebarOffset(boxWidth = 372): number {
     let rightEdge = 18;
     const vw = window.innerWidth || 1280;
     const sidebars = document.querySelectorAll<HTMLElement>(
@@ -954,7 +982,7 @@ import type {
         rightEdge = Math.max(rightEdge, Math.round(r.right + 14));
       }
     }
-    return Math.min(rightEdge, Math.max(18, vw - 260));
+    return dockLeftOffset(rightEdge, vw, boxWidth);
   }
 
   function findTopHeaderElement(): HTMLElement | null {
@@ -1006,7 +1034,7 @@ import type {
           ? 76
           : 290;
     const launcherHeight =
-      launcherRect && launcherRect.height >= 24 ? Math.ceil(launcherRect.height) : 36;
+      launcherRect && launcherRect.height >= 24 ? Math.ceil(launcherRect.height) : 44;
 
     // Collect ALL visible interactive controls & top-bar SVG icons sitting in the top header band
     // (including shopping cart, notifications, wallet, profile avatar, search inputs, and nav buttons)
@@ -1087,21 +1115,22 @@ import type {
       launcherWrapEl.classList.remove(...posClasses);
       launcherWrapEl.classList.add(`pos-${pos}`);
     }
-    if (dailyPopoverEl) {
-      dailyPopoverEl.classList.remove(...posClasses);
-      dailyPopoverEl.classList.add(`pos-${pos}`);
+    for (const pop of [dailyPopoverEl, callPopoverEl]) {
+      pop?.classList.remove(...posClasses);
+      pop?.classList.add(`pos-${pos}`);
     }
-    const leftOffset = `${computeLeftSidebarOffset()}px`;
     const topBar = pos === "top_bar" ? computeTopBarOffset() : null;
     if (launcherWrapEl) {
-      launcherWrapEl.style.left = pos === "bottom_left" ? leftOffset : "";
+      launcherWrapEl.style.left =
+        pos === "bottom_left" ? `${computeLeftSidebarOffset(launcherWrapEl.offsetWidth || undefined)}px` : "";
       launcherWrapEl.style.top = topBar ? `${topBar.top}px` : "";
       launcherWrapEl.style.right = topBar ? `${topBar.right}px` : "";
     }
-    if (dailyPopoverEl) {
-      dailyPopoverEl.style.left = pos === "bottom_left" ? leftOffset : "";
-      dailyPopoverEl.style.top = topBar ? `${topBar.popoverTop}px` : "";
-      dailyPopoverEl.style.right = topBar ? `${topBar.popoverRight}px` : "";
+    for (const pop of [dailyPopoverEl, callPopoverEl]) {
+      if (!pop) continue;
+      pop.style.left = pos === "bottom_left" ? `${computeLeftSidebarOffset(332)}px` : "";
+      pop.style.top = topBar ? `${topBar.popoverTop}px` : "";
+      pop.style.right = topBar ? `${topBar.popoverRight}px` : "";
     }
   }
 
@@ -1110,45 +1139,19 @@ import type {
   let storedManualDailyState: DailyManualCompletionState | null = null;
   let storedAdventStatus: import("../shared/types").AdventCalendarStatus | null = null;
   let storedPickerEligible: { resetMs: number; countsByKey: Record<string, number> } | null = null;
-  let dailyPanelFilter: "all" | "set" | "pro" = "all";
+  let dailyPanelFilter: DailyFilter = "all";
   let dailyPanelOpen = false;
   let launcherMinimized = false;
   const DOCK_MINIMIZED_KEY = "jamassist_dock_minimized_v1";
+  let dockCountEl: HTMLElement | null = null;
   let dailyPillBtnEl: HTMLButtonElement | null = null;
   let dailyPopoverEl: HTMLDivElement | null = null;
-
-  const DRAFT_26_SLUGS = new Set<string>([
-    "ebuka-okorie-20070410",
-    "karim-lopez-20070412",
-    "zuby-ejiofor-20040420",
-    "allen-graves-20060728",
-    "christian-anderson-jr-20060402",
-    "hannes-steinbach-20060501",
-    "labaron-philon-jr-20051124",
-    "chris-cenac-jr-20070201",
-    "alex-karaban-20021111",
-    "joshua-jefferson-20031121",
-    "aday-mara-20050407",
-    "aj-dybantsa-20070129",
-    "bennett-stirtz-20031003",
-    "brayden-burries-20050918",
-    "caleb-wilson-20060718",
-    "cameron-boozer-20070718",
-    "cameron-carr-20041121",
-    "dailyn-swain-20050715",
-    "darius-acuff-20061116",
-    "darryn-peterson-20070117",
-    "jayden-quaintance-20070711",
-    "keaton-wagler-20070203",
-    "kingston-flemings-20070103",
-    "koa-peat-20070120",
-    "mikel-brown-20060403",
-    "morez-johnson-20060125",
-    "nate-ament-20061210",
-    "sergio-de-larrea-20051104",
-    "tarris-reed-jr-20030805",
-    "yaxel-lendeborg-20020930",
-  ]);
+  let callPillEl: HTMLButtonElement | null = null;
+  let callPopoverEl: HTMLDivElement | null = null;
+  let callPanelOpen = false;
+  let setPlayCalls: SetPlayCalls | null = null;
+  let lastPlayCallAt = 0;
+  let lastPlayCallPage: string | null = null;
 
   function parseRarityOverlayBucket(rawBucket: unknown): RarityOverlaySet {
     if (!rawBucket || typeof rawBucket !== "object") {
@@ -1351,6 +1354,8 @@ import type {
         if (raw?.[DAILY_MANUAL_STORAGE_KEY] && typeof raw[DAILY_MANUAL_STORAGE_KEY] === "object") {
           storedManualDailyState = raw[DAILY_MANUAL_STORAGE_KEY] as DailyManualCompletionState;
         }
+        // The craft overlay starts before the settings are read.
+        if (!autoOpenFlags.autoShowInPageWizards) teardownLiveCraftOverlay();
         renderDailyChecklistOverlay();
         applyLauncherPositionStyles();
         requestAnimationFrame(() => applyLauncherPositionStyles());
@@ -1363,6 +1368,7 @@ import type {
       if (area !== "local") return;
       if (changes.jamassist_content_flags_v1?.newValue) {
         parseFlagsFromStorage(changes.jamassist_content_flags_v1.newValue);
+        syncLiveCraftOverlayOnRoute();
         renderDailyChecklistOverlay();
         applyLauncherPositionStyles();
         requestAnimationFrame(() => applyLauncherPositionStyles());
@@ -1432,15 +1438,16 @@ import type {
     pillEl = null;
     badgeSubEl = null;
     launcherWrapEl = null;
+    dockCountEl = null;
     dailyPillBtnEl = null;
     dailyPopoverEl = null;
+    callPillEl = null;
+    callPopoverEl = null;
+    callPanelOpen = false;
     dailyPanelOpen = false;
     launcherMinimized = false;
-    const hud = document.getElementById("jamassist-lineup-hud");
-    if (hud) {
-      clearActiveTileHighlight();
-      hud.remove();
-    }
+    activeHudCleanup?.();
+    activeScrapCleanup?.();
     clearDecoratedCardOverlays();
   }
 
@@ -1449,82 +1456,134 @@ import type {
     if (!dailyPanelOpen) return;
     dailyPanelOpen = false;
     renderDailyChecklistOverlay();
-    dailyPillBtnEl?.focus({ preventScroll: true });
+    // The pill is gone once everything is ticked.
+    (dailiesLeft > 0 ? dailyPillBtnEl : pillEl)?.focus({ preventScroll: true });
   }
 
   window.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape") return;
+    // The scrap helper sends its own Escape to close Sorare's menus; only the player's key counts.
+    if (ev.key !== "Escape" || !ev.isTrusted) return;
     closeDailiesPanel();
+    if (callPanelOpen) {
+      callPanelOpen = false;
+      renderPlayCallOverlay();
+      callPillEl?.focus({ preventScroll: true });
+    }
     document.querySelectorAll(".jamassist-tag-popover").forEach((p) => p.remove());
   });
 
-  function renderDailyChecklistOverlay(): void {
-    if (!dailyPillBtnEl || !dailyPopoverEl) return;
-    if (
-      !autoOpenFlags.trackDailyTasks ||
-      launcherMinimized ||
-      !isNbaSorareUrl(window.location.href)
-    ) {
-      dailyPillBtnEl.classList.add("hidden");
-      dailyPopoverEl.classList.add("hidden");
-      dailyPanelOpen = false;
-      if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
+  /** The play-or-skip pill, only on Sorare's Set Solo and Squad pages. */
+  function renderPlayCallOverlay(): void {
+    if (!callPillEl || !callPopoverEl) return;
+    const page = playCallPage(window.location.pathname);
+    const call = page && setPlayCalls ? setPlayCalls[page] : null;
+    if (!page || !call || !setPlayCalls || launcherMinimized || scriptRetired) {
+      callPanelOpen = false;
+      callRenderSig = "";
+      callPillEl.classList.add("hidden");
+      callPopoverEl.classList.add("hidden");
       return;
     }
+    const sig = JSON.stringify([page, callPanelOpen, setPlayCalls]);
+    if (sig === callRenderSig) return;
+    callRenderSig = sig;
+    const pill = playCallPill(call, page);
+    callPillEl.textContent = pill.text;
+    callPillEl.title = call.title;
+    callPillEl.className = `daily-pill call-pill ${pill.tone}`.trim();
+    callPillEl.setAttribute("aria-expanded", String(callPanelOpen));
+    callPopoverEl.classList.toggle("hidden", !callPanelOpen);
+    if (callPanelOpen) renderPlayCalls(callPopoverEl, setPlayCalls, page);
+    applyLauncherPositionStyles();
+  }
 
+  /** Asks the background for the advice; Sorare fills its page data a moment after the route opens. */
+  function requestPlayCalls(): void {
+    const page = playCallPage(window.location.pathname);
+    // Sorare changes pages without a reload: each Set page brings its own data.
+    if (page !== lastPlayCallPage) lastPlayCallAt = 0;
+    lastPlayCallPage = page;
+    if (!page || !isContextValid() || Date.now() - lastPlayCallAt < 60_000) return;
+    lastPlayCallAt = Date.now();
+    window.setTimeout(() => {
+      try {
+        chrome.runtime.sendMessage({ type: "GET_SET_PLAY_CALLS" }, (resp: { ok?: boolean; data?: SetPlayCalls | null } | undefined) => {
+          if (chrome.runtime.lastError || !resp?.ok || !resp.data) return;
+          setPlayCalls = resp.data;
+          renderPlayCallOverlay();
+        });
+      } catch {
+        // The extension was updated: the next page load starts clean.
+      }
+    }, 2500);
+  }
+
+  function renderDailyChecklistOverlay(): void {
+    if (!dailyPillBtnEl || !dailyPopoverEl) return;
+    // Retiring draws the final state itself; going on here would bring the pill back.
+    if (!scriptRetired && retireOldScript()) return;
+    const tracked =
+      autoOpenFlags.trackDailyTasks && !scriptRetired && isNbaSorareUrl(window.location.href);
     const freshEligibleMap =
       storedPickerEligible && storedPickerEligible.resetMs >= lastDailyResetMs()
         ? storedPickerEligible.countsByKey
         : undefined;
-    const allItems = buildDailyChecklistItems({
-      shopStatus: storedShopStatus,
-      pickerMissions: storedPickerMissions,
-      manualState: storedManualDailyState,
-      adventStatus: storedAdventStatus,
-      eligibleOwnedByTaskKey: freshEligibleMap,
-    });
-    const pendingItems = allItems.filter((it) => !it.done);
+    const allItems = tracked
+      ? buildDailyChecklistItems({
+        shopStatus: storedShopStatus,
+        pickerMissions: storedPickerMissions,
+        manualState: storedManualDailyState,
+        adventStatus: storedAdventStatus,
+        eligibleOwnedByTaskKey: freshEligibleMap,
+      })
+      : [];
+    const left = dailiesLeftByFilter(allItems);
+    dailiesLeft = left.all;
+    if (!tracked || launcherMinimized) dailyPanelOpen = false;
 
-    // Auto-disappear once all daily tasks are completed today (zero screen clutter).
-    if (pendingItems.length === 0) {
+    // Runs on every page change: an open list must not be rebuilt under the mouse for nothing.
+    const sig = JSON.stringify([allItems, dailyPanelFilter, dailyPanelOpen, launcherMinimized, lastDailyResetMs()]);
+    if (sig === dailyRenderSig) return;
+    dailyRenderSig = sig;
+
+    if (dockCountEl) {
+      dockCountEl.textContent = String(left.all);
+      dockCountEl.classList.toggle("hidden", !launcherMinimized || left.all === 0);
+    }
+    if (!scriptRetired) updateOverlayUI();
+
+    // The pill disappears once every daily is done, but not while the list is open: a wrong tick can be undone there.
+    const allDone = left.all === 0;
+    if (!tracked || launcherMinimized || (allDone && !dailyPanelOpen)) {
       dailyPillBtnEl.classList.add("hidden");
       dailyPopoverEl.classList.add("hidden");
-      dailyPanelOpen = false;
-      if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
+      applyLauncherPositionStyles();
       return;
     }
 
     dailyPillBtnEl.classList.remove("hidden");
-    dailyPillBtnEl.textContent = `Dailies • ${pendingItems.length} left`;
+    dailyPillBtnEl.classList.toggle("go", allDone);
+    dailyPillBtnEl.textContent = allDone ? "Dailies done" : `Dailies • ${left.all} left`;
     const resetAt = new Date(lastDailyResetMs(Date.now()) + 86_400_000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    dailyPillBtnEl.title = `${pendingItems.length} Sorare NBA daily task${pendingItems.length === 1 ? "" : "s"} left before the reset at ${resetAt}`;
+    dailyPillBtnEl.title = allDone
+      ? "All Sorare NBA dailies are done today"
+      : `${left.all} Sorare NBA daily task${left.all === 1 ? "" : "s"} left before the reset at ${resetAt}`;
     dailyPillBtnEl.setAttribute("aria-expanded", String(dailyPanelOpen));
-    if (autoOpenFlags.launcherPosition === "top_bar") applyLauncherPositionStyles();
     dailyPillBtnEl.classList.toggle("active", dailyPanelOpen);
+    applyLauncherPositionStyles();
 
-    if (!dailyPanelOpen) {
-      dailyPopoverEl.classList.add("hidden");
-      return;
-    }
-    dailyPopoverEl.classList.remove("hidden");
-
-    while (dailyPopoverEl.firstChild) {
-      dailyPopoverEl.removeChild(dailyPopoverEl.firstChild);
-    }
+    dailyPopoverEl.classList.toggle("hidden", !dailyPanelOpen);
+    if (!dailyPanelOpen) return;
 
     const hdr = document.createElement("div");
     hdr.className = "daily-hdr";
     const hdrTitle = document.createElement("span");
     hdrTitle.className = "daily-title";
-    const shownPending = pendingItems.filter(
-      (it) => dailyPanelFilter === "all" || it.mode === dailyPanelFilter,
-    ).length;
-    const scopeName = dailyPanelFilter === "all" ? "Dailies" : dailyPanelFilter === "set" ? "Set dailies" : "Pro dailies";
-    hdrTitle.textContent = `${scopeName} • ${shownPending} left`;
+    hdrTitle.textContent = allDone ? "All dailies done" : "Dailies";
 
     const filterRow = document.createElement("div");
     filterRow.className = "daily-filters";
-    const filterModes: Array<{ id: "all" | "set" | "pro"; label: string }> = [
+    const filterModes: Array<{ id: DailyFilter; label: string }> = [
       { id: "all", label: "All" },
       { id: "set", label: "Set" },
       { id: "pro", label: "Pro" },
@@ -1533,7 +1592,8 @@ import type {
       const fBtn = document.createElement("button");
       fBtn.type = "button";
       fBtn.className = `daily-filter-btn${dailyPanelFilter === fm.id ? " active" : ""}`;
-      fBtn.textContent = fm.label;
+      fBtn.textContent = allDone ? fm.label : `${fm.label} ${left[fm.id]}`;
+      fBtn.title = `${left[fm.id]} left`;
       fBtn.setAttribute("aria-pressed", String(dailyPanelFilter === fm.id));
       fBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1561,7 +1621,6 @@ import type {
     hdrRight.className = "daily-hdr-right";
     hdrRight.append(filterRow, syncBtn, closeBtn);
     hdr.append(hdrTitle, hdrRight);
-    dailyPopoverEl.appendChild(hdr);
 
     const visibleItems = allItems.filter(
       (it) => dailyPanelFilter === "all" || it.mode === dailyPanelFilter,
@@ -1573,8 +1632,8 @@ import type {
       const row = document.createElement("div");
       row.className = `daily-row${item.done ? " done" : ""}`;
 
-      const left = document.createElement("div");
-      left.className = "daily-row-left";
+      const rowLeft = document.createElement("div");
+      rowLeft.className = "daily-row-left";
 
       const checkBtn = document.createElement("button");
       checkBtn.type = "button";
@@ -1624,10 +1683,11 @@ import type {
       const s = document.createElement("div");
       s.className = "daily-row-sub";
       s.textContent = item.sub;
+      s.title = item.sub;
       textCol.append(t, s);
 
       // The Set / Pro label only helps in the mixed list.
-      left.append(checkBtn, ...(dailyPanelFilter === "all" ? [badge] : []), textCol);
+      rowLeft.append(checkBtn, ...(dailyPanelFilter === "all" ? [badge] : []), textCol);
 
       const actions = document.createElement("div");
       actions.className = "daily-row-actions";
@@ -1645,16 +1705,7 @@ import type {
         picksBtn.title = item.panelBtnTitle;
         picksBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          try {
-            chrome.runtime.sendMessage({
-              type: "OPEN_SIDE_PANEL",
-              targetTab: item.tab,
-              targetMode: item.mode,
-              targetSubTab: item.subTab,
-            });
-          } catch {
-            // Ignore
-          }
+          openSidePanel({ targetTab: item.tab, targetMode: item.mode, targetSubTab: item.subTab });
         });
 
         const goBtn = document.createElement("button");
@@ -1670,19 +1721,27 @@ import type {
         actions.append(picksBtn, goBtn);
       }
 
-      row.append(left, actions);
+      row.append(rowLeft, actions);
       list.appendChild(row);
     }
 
     const note = document.createElement("div");
     note.className = "daily-note";
     note.textContent = "Updates by itself on Sorare's Play and Missions pages. Tick a task if you did it on your phone.";
-    dailyPopoverEl.append(list, note);
+    dailyPopoverEl.replaceChildren(hdr, list, note);
   }
 
   function syncBottomLauncherVisibility(refreshText = false): void {
     if (!isNbaSorareUrl(window.location.href)) {
-      removeBottomLauncher();
+      // This runs on every page change: other sports' pages with nothing of ours on them cost nothing.
+      if (
+        document.getElementById("jamassist-sorare-root") ||
+        activeHudCleanup ||
+        activeScrapCleanup ||
+        document.querySelector("[data-jamassist-decorated], .jamassist-detail-tag-wrap")
+      ) {
+        removeBottomLauncher();
+      }
       return;
     }
     if (!document.getElementById("jamassist-sorare-root")) {
@@ -1695,6 +1754,7 @@ import type {
   function injectBottomLauncher(): void {
     if (
       !document.body ||
+      scriptRetired ||
       !isNbaSorareUrl(window.location.href) ||
       document.getElementById("jamassist-sorare-root")
     ) {
@@ -1713,81 +1773,53 @@ import type {
     }
 
     const style = document.createElement("style");
-    style.textContent = `${OVERLAY_BASE_CSS}
+    style.textContent = `${OVERLAY_BASE_CSS}${PLAY_CALL_CSS}
       .wrap {
         position: fixed;
         z-index: 2147483647;
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 4px;
-        border-radius: 18px;
-        border: 1px solid rgba(255, 255, 255, 0.13);
-        background: linear-gradient(180deg, rgba(26, 29, 35, 0.84) 0%, rgba(17, 19, 23, 0.89) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.16),
-          0 14px 32px -8px rgba(0, 0, 0, 0.72);
-        backdrop-filter: blur(16px) saturate(150%);
-        -webkit-backdrop-filter: blur(16px) saturate(150%);
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
+        gap: 4px;
+        width: max-content;
+        max-width: calc(100vw - 24px);
+        height: 44px;
+        padding: 0 6px 0 4px;
+        border-radius: 14px;
       }
+      .wrap.has-tool { border-color: rgba(56, 189, 248, 0.6); }
+      .wrap.reload { border-color: rgba(251, 191, 36, 0.8); }
+      .wrap.minimized { padding: 0 4px 0 1px; gap: 0; border-radius: 22px; }
       .wrap.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 16px; }
       .wrap.pos-bottom_right { right: 18px; bottom: 18px; }
-      .wrap.pos-bottom_left { left: var(--jam-left-offset, 18px); bottom: 18px; }
+      .wrap.pos-bottom_left { left: 18px; bottom: 18px; }
       .wrap.pos-top_center { left: 50%; transform: translateX(-50%); top: 14px; }
-      .wrap.pos-top_bar { right: var(--jam-topbar-right, 210px); top: var(--jam-topbar-top, 10px); padding: 3px; border-radius: 14px; }
+      .wrap.pos-top_bar { right: 210px; top: 10px; }
       .wrap.pos-middle_left { left: 14px; top: 50%; transform: translateY(-50%); }
       .wrap.pos-middle_right { right: 14px; top: 50%; transform: translateY(-50%); }
       .pill {
+        position: relative;
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        padding: 4px 11px 4px 5px;
-        border-radius: 13px;
-        border: 1px solid rgba(255, 255, 255, 0.10);
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.02) 100%);
+        height: 36px;
+        min-width: 0;
+        padding: 0 8px 0 4px;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
         color: #f8fafc;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
         cursor: pointer;
-        transition:
-          border-color 160ms ease-out,
-          background 160ms ease-out,
-          box-shadow 160ms ease-out,
-          scale 160ms ease-out,
-          translate 160ms ease-out;
       }
-      .pill:hover {
-        border-color: rgba(56, 189, 248, 0.58);
-        background: linear-gradient(180deg, rgba(56, 189, 248, 0.16) 0%, rgba(56, 189, 248, 0.06) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.18),
-          0 6px 18px -6px rgba(56, 189, 248, 0.42);
-      }
-      .pill.craft-glow {
-        border-color: rgba(52, 211, 153, 0.68);
-        background: linear-gradient(180deg, rgba(52, 211, 153, 0.16) 0%, rgba(16, 185, 129, 0.06) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.22),
-          0 0 0 2px rgba(52, 211, 153, 0.18),
-          0 8px 20px -6px rgba(16, 185, 129, 0.45);
-      }
-      .pill.minimized {
-        padding: 3px;
-      }
+      .pill:hover { background: rgba(255, 255, 255, 0.08); }
+      .pill:active { background: rgba(255, 255, 255, 0.13); }
+      .wrap.minimized .pill { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; }
       .logo-badge {
-        width: 26px;
-        height: 26px;
-        padding: 0;
-        box-sizing: border-box;
-        border-radius: 0;
+        width: 28px;
+        height: 28px;
         display: flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        overflow: visible;
-        background: transparent;
-        filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.5));
-        transition: scale 180ms ease-out;
       }
       .logo-img {
         width: 100%;
@@ -1796,93 +1828,80 @@ import type {
         display: block;
       }
       .logo-fallback {
-        color: #b91c1c;
+        color: #f8fafc;
         font-size: 11px;
         font-weight: 900;
+      }
+      .count {
+        position: absolute;
+        top: -3px;
+        right: -3px;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 4px;
+        border-radius: 9px;
+        background: #fbbf24;
+        color: #1c1917;
+        font-size: 11px;
+        font-weight: 800;
+        line-height: 18px;
+        text-align: center;
       }
       .text {
         display: flex;
         flex-direction: column;
-        line-height: 1.18;
+        line-height: 1.25;
         text-align: left;
+        white-space: nowrap;
       }
       .title {
-        font-size: 11.5px;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #f8fafc;
+        font-size: 11px;
+        font-weight: 500;
+        color: #94a3b8;
       }
       .sub {
-        font-size: 11px;
-        color: #7dd3fc;
-        font-weight: 500;
-      }
-      .pill.craft-glow .sub {
-        color: #6ee7b7;
-      }
-      .min-btn {
-        width: 28px;
-        height: 28px;
-        border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.10);
-        background: rgba(255, 255, 255, 0.04);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-        color: #cbd5e1;
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 600;
-        line-height: 1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition:
-          color 150ms ease-out,
-          border-color 150ms ease-out,
-          background-color 150ms ease-out,
-          box-shadow 150ms ease-out,
-          scale 150ms ease-out,
-          translate 150ms ease-out;
+        color: #f1f5f9;
       }
-      .min-btn:hover {
-        color: #f8fafc;
-        border-color: rgba(56, 189, 248, 0.52);
-        background: rgba(56, 189, 248, 0.14);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.14),
-          0 4px 12px -4px rgba(0, 0, 0, 0.5);
+      .wrap.has-tool .sub { color: #7dd3fc; }
+      .wrap.reload .sub { color: #fde68a; }
+      .sep {
+        width: 1px;
+        height: 20px;
+        margin: 0 2px;
+        flex-shrink: 0;
+        background: rgba(255, 255, 255, 0.14);
+      }
+      /* "say" = a message the player must see, also in the small dock and on a narrow page. */
+      .wrap.minimized.say .pill { width: auto; padding: 0 10px 0 6px; border-radius: 20px; }
+      .wrap.minimized:not(.say) .text,
+      .wrap.minimized .dash,
+      .wrap.minimized .sep,
+      .wrap.reload .dash,
+      .wrap.reload .sep { display: none; }
+      @media (max-width: 760px) {
+        .wrap:not(.say) .text { display: none; }
+        .pill { padding: 0 4px; }
       }
       .daily-pill {
         height: 28px;
-        padding: 0 9px;
-        border-radius: 10px;
-        border: 1px solid rgba(251, 191, 36, 0.38);
-        background: linear-gradient(180deg, rgba(251, 191, 36, 0.18) 0%, rgba(245, 158, 11, 0.08) 100%);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        padding: 0 10px;
+        border: 0;
+        border-radius: 9px;
+        background: rgba(245, 158, 11, 0.17);
         color: #fde68a;
         font-size: 11px;
         font-weight: 700;
-        letter-spacing: -0.01em;
         white-space: nowrap;
+        flex-shrink: 0;
         display: inline-flex;
         align-items: center;
         cursor: pointer;
-        transition:
-          color 150ms ease-out,
-          border-color 150ms ease-out,
-          background 150ms ease-out,
-          box-shadow 150ms ease-out,
-          scale 150ms ease-out,
-          translate 150ms ease-out;
       }
+      .daily-pill.go { background: rgba(16, 185, 129, 0.18); color: #a7f3d0; }
       .daily-pill:hover,
-      .daily-pill.active {
-        color: #fef3c7;
-        border-color: rgba(251, 191, 36, 0.72);
-        background: linear-gradient(180deg, rgba(251, 191, 36, 0.28) 0%, rgba(245, 158, 11, 0.14) 100%);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.20),
-          0 4px 14px -4px rgba(251, 191, 36, 0.35);
-      }
+      .daily-pill.active { filter: brightness(1.2); }
       .daily-popover {
         position: fixed;
         width: 332px;
@@ -1893,13 +1912,13 @@ import type {
         z-index: 2147483647;
         padding: 11px 12px;
       }
-      .daily-popover.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 64px; }
-      .daily-popover.pos-bottom_right { right: 18px; bottom: 66px; }
-      .daily-popover.pos-bottom_left { left: var(--jam-left-offset, 18px); bottom: 66px; }
-      .daily-popover.pos-top_center { left: 50%; transform: translateX(-50%); top: 62px; }
-      .daily-popover.pos-top_bar { right: var(--jam-topbar-right, 210px); top: calc(var(--jam-topbar-top, 10px) + 46px); }
-      .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 34px); max-height: calc(50vh - 46px); }
-      .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 34px); max-height: calc(50vh - 46px); }
+      .daily-popover.pos-bottom_center { left: 50%; transform: translateX(-50%); bottom: 68px; }
+      .daily-popover.pos-bottom_right { right: 18px; bottom: 70px; }
+      .daily-popover.pos-bottom_left { left: 18px; bottom: 70px; }
+      .daily-popover.pos-top_center { left: 50%; transform: translateX(-50%); top: 66px; }
+      .daily-popover.pos-top_bar { right: 210px; top: 62px; }
+      .daily-popover.pos-middle_left { left: 14px; top: calc(50% + 30px); max-height: calc(50vh - 42px); }
+      .daily-popover.pos-middle_right { right: 14px; top: calc(50% + 30px); max-height: calc(50vh - 42px); }
       .daily-hdr {
         display: flex;
         align-items: center;
@@ -2031,10 +2050,12 @@ import type {
       }
       .daily-row-sub {
         font-size: 11px;
+        line-height: 1.3;
         color: #94a3b8;
         overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
       }
       .daily-row-actions {
         display: flex;
@@ -2061,62 +2082,21 @@ import type {
         display: none;
       }
       @media (prefers-reduced-motion: no-preference) {
-        .wrap {
-          --jam-spring: linear(0, 0.25 14%, 0.72 32%, 1.04 54%, 0.99 78%, 1);
-          animation: jam-dock-in 240ms var(--jam-spring) both;
-        }
-        .pill,
-        .min-btn {
-          transition-timing-function: var(--jam-spring);
-        }
-        .pill:hover {
-          translate: 0 -1px;
-        }
-        .pill:hover .logo-badge {
-          scale: 1.06;
-        }
-        .pill:active {
-          scale: 0.97;
-        }
-        .min-btn:hover {
-          translate: 0 -1px;
-        }
-        .min-btn:active {
-          scale: 0.93;
-        }
+        .wrap { animation: jam-dock-in 160ms ease-out both; }
+        .pill, .ico, .daily-pill { transition: background-color 120ms ease-out, color 120ms ease-out, filter 120ms ease-out; }
       }
       @keyframes jam-dock-in {
-        from {
-          opacity: 0;
-          translate: 0 8px;
-          scale: 0.96;
-        }
-        to {
-          opacity: 1;
-          translate: 0 0;
-          scale: 1;
-        }
-      }
-      @media (prefers-reduced-transparency: reduce) {
-        .wrap {
-          background: #14161a;
-          backdrop-filter: none;
-          -webkit-backdrop-filter: none;
-        }
-        .pill,
-        .min-btn {
-          background: #1a1d23;
-        }
+        from { opacity: 0; }
+        to { opacity: 1; }
       }
     `;
 
     const wrap = document.createElement("div");
-    wrap.className = "wrap";
+    wrap.className = "surface wrap";
 
     const pill = document.createElement("button");
     pill.type = "button";
     pill.className = "pill";
-    pill.title = "Open pjampjam's Sorare NBA Essentials";
     pillEl = pill;
 
     const logoBadge = document.createElement("span");
@@ -2124,7 +2104,7 @@ import type {
     if (logoSrc) {
       const img = document.createElement("img");
       img.src = logoSrc;
-      img.alt = "Sorare NBA Essentials";
+      img.alt = "";
       img.className = "logo-img";
       logoBadge.appendChild(img);
     } else {
@@ -2139,33 +2119,21 @@ import type {
 
     const title = document.createElement("span");
     title.className = "title";
-    title.textContent = "Sorare NBA Essentials";
+    title.textContent = "Essentials";
 
     const sub = document.createElement("span");
     sub.className = "sub";
     badgeSubEl = sub;
 
+    // Dailies left, shown on the logo while the dock is small.
+    const count = document.createElement("span");
+    count.className = "count hidden";
+    dockCountEl = count;
+
     text.append(title, sub);
-    pill.append(logoBadge, text);
+    pill.append(logoBadge, text, count);
 
-    const minBtn = document.createElement("button");
-    minBtn.type = "button";
-    minBtn.className = "min-btn";
-
-    const applyMinimized = (minimized: boolean) => {
-      launcherMinimized = minimized;
-      text.classList.toggle("hidden", minimized);
-      pill.classList.toggle("minimized", minimized);
-      dashBtn.classList.toggle("hidden", minimized);
-      if (minimized) dailyPanelOpen = false;
-      minBtn.textContent = minimized ? "+" : "−";
-      minBtn.title = minimized ? "Expand" : "Minimize";
-      minBtn.setAttribute("aria-label", minimized ? "Expand Sorare NBA Essentials" : "Minimize Sorare NBA Essentials");
-      minBtn.setAttribute("aria-expanded", String(!minimized));
-      renderDailyChecklistOverlay();
-      requestAnimationFrame(() => applyLauncherPositionStyles());
-    };
-    minBtn.addEventListener("click", (e) => {
+    const minBtn = makeIconButton("−", "Minimize Essentials", (e) => {
       e.stopPropagation();
       applyMinimized(!launcherMinimized);
       try {
@@ -2175,71 +2143,41 @@ import type {
       }
     });
 
+    const applyMinimized = (minimized: boolean) => {
+      launcherMinimized = minimized;
+      wrap.classList.toggle("minimized", minimized);
+      minBtn.textContent = minimized ? "+" : "−";
+      minBtn.title = minimized ? "Expand Essentials" : "Minimize Essentials";
+      minBtn.setAttribute("aria-label", minBtn.title);
+      minBtn.setAttribute("aria-expanded", String(!minimized));
+      renderDailyChecklistOverlay();
+      renderPlayCallOverlay();
+      requestAnimationFrame(() => applyLauncherPositionStyles());
+    };
+
     pill.addEventListener("click", () => {
-      if (!isContextValid()) {
-        window.location.reload();
-        return;
-      }
-      const routeKind = classifySorareContext();
-      const targetTab =
-        routeKind === "craft"
-          ? "craft"
-          : routeKind === "quests" || routeKind === "collections"
-            ? "collections"
-            : routeKind === "lineups"
-              ? "lineups"
-              : routeKind === "market"
-                ? "bargains"
-                : undefined;
-      try {
-        chrome.runtime.sendMessage(
-          {
-            type: "OPEN_SIDE_PANEL",
-            targetTab,
-          },
-          () => {
-            if (chrome.runtime.lastError && badgeSubEl) {
-              badgeSubEl.textContent = "Updated • Click to refresh";
-            }
-          },
-        );
-      } catch {
-        window.location.reload();
-      }
+      openSidePanel({ targetTab: DOCK_TOOLS[classifySorareContext()].tab });
     });
 
-    const dashBtn = document.createElement("button");
-    dashBtn.type = "button";
-    dashBtn.className = "min-btn";
-    dashBtn.title = "Open the full-page dashboard";
-    dashBtn.setAttribute("aria-label", "Open the full-page dashboard");
-    dashBtn.textContent = "⤢";
-    dashBtn.addEventListener("click", (e) => {
+    const sep = document.createElement("span");
+    sep.className = "sep";
+
+    const dashBtn = makeIconButton("⤢", "Open the full page", (e) => {
       e.stopPropagation();
       if (!isContextValid()) {
         window.location.reload();
         return;
       }
-      const routeKind = classifySorareContext();
-      const targetTab =
-        routeKind === "craft"
-          ? "craft"
-          : routeKind === "quests" || routeKind === "collections"
-            ? "collections"
-            : routeKind === "lineups"
-              ? "lineups"
-              : routeKind === "market"
-                ? "bargains"
-                : undefined;
       try {
         chrome.runtime.sendMessage({
           type: "OPEN_DASHBOARD_TAB",
-          targetTab,
+          targetTab: DOCK_TOOLS[classifySorareContext()].tab,
         });
       } catch {
         // Ignore
       }
     });
+    dashBtn.classList.add("dash");
 
     const dailyBtn = document.createElement("button");
     dailyBtn.type = "button";
@@ -2264,8 +2202,28 @@ import type {
         }
       }
       dailyPanelOpen = !dailyPanelOpen;
+      callPanelOpen = false;
+      renderPlayCallOverlay();
       renderDailyChecklistOverlay();
     });
+
+    const callBtn = document.createElement("button");
+    callBtn.type = "button";
+    callBtn.className = "daily-pill call-pill hidden";
+    callPillEl = callBtn;
+    callBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callPanelOpen = !callPanelOpen;
+      dailyPanelOpen = false;
+      renderDailyChecklistOverlay();
+      renderPlayCallOverlay();
+    });
+    const callPop = document.createElement("div");
+    callPop.className = "surface daily-popover hidden";
+    callPop.setAttribute("role", "region");
+    callPop.setAttribute("aria-label", "Play or skip today");
+    callPop.addEventListener("click", (e) => e.stopPropagation());
+    callPopoverEl = callPop;
 
     const dailyPop = document.createElement("div");
     dailyPop.className = "surface daily-popover hidden";
@@ -2276,12 +2234,15 @@ import type {
     });
     dailyPopoverEl = dailyPop;
 
-    wrap.append(pill, dailyBtn, dashBtn, minBtn);
-    shadow.append(style, dailyPop, wrap);
+    wrap.append(pill, callBtn, dailyBtn, sep, dashBtn, minBtn);
+    shadow.append(style, dailyPop, callPop, wrap);
     document.body.appendChild(host);
     launcherWrapEl = wrap;
+    dailyRenderSig = "";
+    callRenderSig = "";
     updateOverlayUI();
     applyMinimized(false);
+    requestPlayCalls();
     try {
       // Someone who made the dock small wants it small on the next page too.
       chrome.storage.local.get(DOCK_MINIMIZED_KEY, (raw) => {
@@ -2338,9 +2299,6 @@ import type {
         const pending = raw?.jamassist_pending_scrap_hud as
           | {
             targets?: ScrapTargetPlayer[];
-            totalCards?: number;
-            totalEssence?: number;
-            hasEstimates?: boolean;
             createdAt?: number;
           }
           | undefined;
@@ -2352,18 +2310,39 @@ import type {
           Date.now() - pending.createdAt < 120_000
         ) {
           void chrome.storage.local.remove("jamassist_pending_scrap_hud");
-          showScrapHelperHud(
-            pending.targets,
-            pending.totalCards ?? pending.targets.reduce((s, t) => s + t.count, 0),
-            pending.totalEssence ?? 0,
-            Boolean(pending.hasEstimates),
-          );
+          showScrapHelperHud(pending.targets);
         }
       });
     } catch {
       // Ignore
     }
   }
+
+  /** Cards selected in Sorare's scrap mode, with the Essence shown on each. */
+  const scrapPicks = new Map<string, number>();
+  /**
+   * The player pressed Sorare's Scrap button. The cards are only named when their Essence adds up to
+   * what Sorare's bar shows: with one card missed, the panel waits for its normal reload.
+   */
+  document.addEventListener(
+    "click",
+    (ev) => {
+      const btn = ev.isTrusted && scrapPicks.size > 0 && ev.target instanceof Element ? ev.target.closest("button") : null;
+      if (!(btn instanceof HTMLElement) || !isScrapConfirmationButtonText(btn.textContent ?? "") || isInsideGalleryCardCell(btn)) return;
+      let gain: number | null = null;
+      for (let el = btn.parentElement; el && el !== document.body && gain === null; el = el.parentElement) {
+        if (countDistinctCardsInContainer(el) > 0) break;
+        gain = parseScrapBarGain(el.textContent ?? "");
+      }
+      const sum = Array.from(scrapPicks.values()).reduce((s, n) => s + n, 0);
+      if (gain === null || gain !== sum || !isContextValid()) return;
+      chrome.runtime
+        .sendMessage({ type: "SCRAP_PRESSED_ON_PAGE", cardSlugs: Array.from(scrapPicks.keys()), essence: gain })
+        .catch(() => {});
+      scrapPicks.clear();
+    },
+    true,
+  );
 
   let lastScrapEssenceScanMs = 0;
   function scanVisibleScrapEssence(force = false): Record<string, number> {
@@ -2413,8 +2392,11 @@ import type {
           }
         }
         if (!ess) continue;
+        const stampedSlug = readScrapStamp(cell)?.getAttribute("data-jamassist-card-slug")?.toLowerCase();
+        if (stampedSlug && isTileSelectedBySorareDom(cell)) scrapPicks.set(stampedSlug, ess);
+        else if (stampedSlug) scrapPicks.delete(stampedSlug);
         const slug =
-          cell.getAttribute("data-jamassist-card-slug") ??
+          stampedSlug ??
           extractCardSlugFromTextOrHref(
             node.getAttribute("data-card-slug") ??
             node.getAttribute("href") ??
@@ -2436,6 +2418,8 @@ import type {
     }
   }
 
+  // A script from before an update may have left its dock and helpers here; they no longer work.
+  document.querySelectorAll('[id^="jamassist-"]').forEach((el) => el.remove());
   reportContext();
   syncBottomLauncherVisibility();
   if (isNbaSorareUrl(window.location.href)) {
@@ -2445,9 +2429,6 @@ import type {
     void decorateSorareCardTiles();
   }
 
-  let dailiesSyncTimerA: number | null = null;
-  let dailiesSyncTimerB: number | null = null;
-  let dailiesSyncTimerC: number | null = null;
   function schedulePageDailiesSync(): void {
     if (!autoOpenFlags.trackDailyTasks) return;
     const href = window.location.href;
@@ -2466,12 +2447,9 @@ import type {
         // Ignore
       }
     };
-    if (dailiesSyncTimerA !== null) window.clearTimeout(dailiesSyncTimerA);
-    if (dailiesSyncTimerB !== null) window.clearTimeout(dailiesSyncTimerB);
-    if (dailiesSyncTimerC !== null) window.clearTimeout(dailiesSyncTimerC);
-    dailiesSyncTimerA = window.setTimeout(sendSync, 900);
-    dailiesSyncTimerB = window.setTimeout(sendSync, 2500);
-    dailiesSyncTimerC = window.setTimeout(sendSync, 5000);
+    lastDailiesSyncAt = Date.now();
+    for (const id of dailiesSyncTimers) window.clearTimeout(id);
+    dailiesSyncTimers = [900, 2500, 5000].map((ms) => window.setTimeout(sendSync, ms));
   }
   schedulePageDailiesSync();
 
@@ -2480,7 +2458,12 @@ import type {
     if (!/\/nba\/series\/my-cards\/cards\/common/i.test(window.location.href)) return;
     if (passiveScrapScanTimer !== null) window.clearTimeout(passiveScrapScanTimer);
     passiveScrapScanTimer = window.setTimeout(() => {
-      if (!isScrapSelectionModeActive()) return;
+      // An open scrap helper reads the cards itself.
+      if (activeScrapCleanup) return;
+      if (!isScrapSelectionModeActive()) {
+        scrapPicks.clear();
+        return;
+      }
       void requestMainWorldScrapStamp().then(() => {
         scanVisibleScrapEssence(true);
       });
@@ -2491,15 +2474,23 @@ import type {
   document.addEventListener(
     "click",
     (ev) => {
-      tryAutoOpenOnGesture();
+      if (retireOldScript()) return;
+      const target = (ev as { target?: unknown } | undefined)?.target;
+      // A click on one of our own buttons already does its own job.
+      const onOwnUi =
+        target instanceof Element &&
+        target.closest('[id^="jamassist-"], .jamassist-card-tag-btn, .jamassist-tag-popover') !== null;
+      if (!onOwnUi) tryAutoOpenOnGesture();
       schedulePageDailiesSync();
       schedulePassiveScrapEssenceScan();
-      const target = (ev as { target?: unknown } | undefined)?.target;
-      if (dailyPanelOpen) {
-        const root = document.getElementById("jamassist-sorare-root");
-        if (root && target !== root) {
+      if (target !== document.getElementById("jamassist-sorare-root")) {
+        if (dailyPanelOpen) {
           dailyPanelOpen = false;
           renderDailyChecklistOverlay();
+        }
+        if (callPanelOpen) {
+          callPanelOpen = false;
+          renderPlayCallOverlay();
         }
       }
       if (
@@ -2515,19 +2506,6 @@ import type {
     },
     { capture: true, passive: true },
   );
-
-  window.addEventListener("keydown", (ev) => {
-    const key = (ev as { key?: string } | undefined)?.key;
-    if (key === "Escape") {
-      if (dailyPanelOpen) {
-        dailyPanelOpen = false;
-        renderDailyChecklistOverlay();
-      }
-      document
-        .querySelectorAll<HTMLElement>(".jamassist-tag-popover")
-        .forEach((p) => p.remove());
-    }
-  });
 
   function extractCardSlugFromDom(
     href: string,
@@ -2983,7 +2961,6 @@ import type {
   async function decorateSorareCardTiles(): Promise<void> {
     if (decoratingBusy) return;
     if (
-      !autoOpenFlags.autoShowInPageWizards ||
       !autoOpenFlags.showCardOverlays ||
       !isNbaSorareUrl(window.location.href)
     ) {
@@ -3096,7 +3073,7 @@ import type {
                 }
                 if (
                   !isCommonCard &&
-                  DRAFT_26_SLUGS.has(slug) &&
+                  NBA_26_DRAFT_TOP_30_SLUGS.has(slug) &&
                   !(cardMeta ? cardMeta.isFirstOwner : activeBucket.firstOwnerSet.has(slug))
                 ) {
                   tags.push(`🏆 ${QUEST_LABEL.draft}`);
@@ -3254,12 +3231,19 @@ import type {
   }
 
   const handleSpaNavigation = () => {
+    if (retireOldScript()) {
+      if (!isNbaSorareUrl(window.location.href)) removeBottomLauncher();
+      return;
+    }
+    packAdvisor.sync();
+    ownedPackOdds.sync();
     const pathnameChanged = window.location.pathname !== lastPathname;
     if (pathnameChanged) {
       lastPathname = window.location.pathname;
       clearDecoratedCardOverlays();
     }
-    if (window.location.href !== lastHref) {
+    const hrefChanged = window.location.href !== lastHref;
+    if (hrefChanged) {
       lastHref = window.location.href;
       autoOpenedThisRoute = false;
     }
@@ -3268,8 +3252,11 @@ import type {
     }
     syncBottomLauncherVisibility(true);
     reportContext();
-    schedulePageDailiesSync();
+    // This also runs on every change inside a page. Clicks plan their own read.
+    if (hrefChanged || Date.now() - lastDailiesSyncAt >= DAILIES_REPEAT_MS) schedulePageDailiesSync();
     renderDailyChecklistOverlay();
+    renderPlayCallOverlay();
+    requestPlayCalls();
     applyLauncherPositionStyles();
     if (isNbaSorareUrl(window.location.href)) {
       injectCardDetailTagControl();
@@ -3283,7 +3270,9 @@ import type {
 
   /** Reads balances and progress from the page. Only on Sorare NBA pages. */
   function reportEssenceFast(): void {
+    if (retireOldScript()) return;
     lastPageScanAt = Date.now();
+    lastPageScanHref = window.location.href;
     if (!isNbaSorareUrl(window.location.href)) return;
     sendEssenceBalancesAndTriggerSync();
     reportCollectProgressIfChanged();
@@ -3358,18 +3347,21 @@ import type {
   }
   if (typeof window.setInterval === "function") {
     // Keeps the calendar timer right and brings a door back when it opens.
-    window.setInterval(() => {
-      if (!document.hidden) renderDailyChecklistOverlay();
+    const dailiesInterval = window.setInterval(() => {
+      if (!retireOldScript() && !document.hidden) renderDailyChecklistOverlay();
     }, 30_000);
-    window.setInterval(() => {
-      if (!document.hidden) {
+    const scanInterval = window.setInterval(() => {
+      if (!retireOldScript() && !document.hidden) {
         // Page changes already trigger a scan; this only covers quiet pages.
         if (Date.now() - lastPageScanAt >= PAGE_SCAN_IDLE_MS) reportEssenceFast();
+        // A quiet shop page gives no changes to react to, and a failed request must be tried again.
+        packAdvisor.sync();
         if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
           pollLiveCraftAnalysis(false);
         }
       }
     }, 1500);
+    pageIntervals = [dailiesInterval, scanInterval];
   }
   window.addEventListener("resize", () => {
     applyLauncherPositionStyles();
@@ -3390,7 +3382,8 @@ import type {
   ).navigation;
   navApi?.addEventListener?.("currententrychange", handleSpaNavigation);
 
-  const observer = new MutationObserver(() => {
+  pageObserver = new MutationObserver(() => {
+    if (retireOldScript()) return;
     syncBottomLauncherVisibility(false);
     if (essenceObserverTimer === null && !document.hidden) {
       // First change after a quiet moment is read at once; a busy page is read about once per 0.7 s.
@@ -3408,7 +3401,7 @@ import type {
   });
 
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    pageObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
   interface LineupHighlightSlot {
@@ -3430,7 +3423,6 @@ import type {
 
   let lastDrawerStampAt = 0;
   let pendingDrawerStamp: Promise<number> | null = null;
-  let activeHudCleanup: (() => void) | null = null;
 
   function requestDrawerCellStamp(force = false): Promise<number> {
     const now = Date.now();
@@ -3624,6 +3616,25 @@ import type {
     return true;
   }
 
+  /**
+   * Opens the field slot with this number. False when the field cannot be read or the slot is taken:
+   * then Sorare's own choice of slot stays.
+   */
+  function openLineupSlot(index: number, slotCount: number): boolean {
+    const fields = Array.from(document.querySelectorAll('[data-field-card="true"]')).filter(isElementVisible);
+    if (fields.length !== slotCount || isFieldSlotFilled(fields[index])) return false;
+    const btn = Array.from(fields[index].querySelectorAll<HTMLElement>('button, [role="button"]')).find(isElementVisible);
+    if (!btn) return false;
+    clickCardTileSafely(btn);
+    return true;
+  }
+
+  function isFieldSlotFilled(field: Element): boolean {
+    if (field.querySelector('button[aria-label^="Remove " i]')) return true;
+    const selBtn = field.querySelector('button[aria-label^="Select " i]');
+    return (selBtn?.getAttribute("aria-label") ?? "").trim().length > "Select ".length;
+  }
+
   function setReactInputValue(input: HTMLInputElement, value: string): void {
     const setter = Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
@@ -3647,19 +3658,6 @@ import type {
     const rect = candidate.getBoundingClientRect();
     if (rect.width < 28 || rect.height < 28 || rect.height > 460) return null;
     return candidate;
-  }
-
-  function containsExactSlug(haystack: string, slug: string): boolean {
-    let idx = haystack.indexOf(slug);
-    while (idx !== -1) {
-      const before = idx > 0 ? haystack[idx - 1] : "";
-      const after = haystack[idx + slug.length] ?? "";
-      const beforeOk = !before || !/[a-z0-9-]/i.test(before);
-      const afterOk = !after || !/[a-z0-9-]/i.test(after);
-      if (beforeOk && afterOk) return true;
-      idx = haystack.indexOf(slug, idx + 1);
-    }
-    return false;
   }
 
   const PICKER_CARD_MEDIA_SELECTOR =
@@ -3986,10 +3984,8 @@ import type {
     };
   }
 
-  function findCardTile(
-    slot: LineupHighlightSlot,
-    allowEditionFallback = false,
-  ): HTMLElement | null {
+  /** Every card tile in Sorare's open picker, without the slots on the field. */
+  function collectPickerTiles(): HTMLElement[] {
     const drawerRoots = getVisibleDrawerRoots();
     const mainEl = document.querySelector("main");
     // Restrict search to open drawer/modal roots when visible, otherwise inline Set/Pro main picker.
@@ -4025,10 +4021,15 @@ import type {
         tiles.push(tile);
       }
     }
-    if (tiles.length === 0) return null;
+    return tiles;
+  }
 
-    const descriptors = tiles.map((tile, idx) => buildTileDescriptor(tile, idx));
-    const picked = rankLineupCardTileCandidates(
+  function rankPickerTiles(
+    descriptors: CardTileCandidateDescriptor[],
+    slot: LineupHighlightSlot,
+    allowEditionFallback: boolean,
+  ): CardTileCandidateDescriptor | null {
+    return rankLineupCardTileCandidates(
       descriptors,
       {
         cardSlug: slot.cardSlug,
@@ -4041,7 +4042,23 @@ import type {
       },
       { allowSamePlayerFallback: allowEditionFallback },
     );
+  }
+
+  function findCardTile(slot: LineupHighlightSlot): HTMLElement | null {
+    const tiles = collectPickerTiles();
+    const picked = rankPickerTiles(tiles.map((tile, idx) => buildTileDescriptor(tile, idx)), slot, false);
     return picked ? tiles[picked.index] ?? null : null;
+  }
+
+  /** What Sorare's picker shows for a card that could not be picked. Only reads, never clicks. */
+  function readPickerMiss(slot: LineupHighlightSlot): PickerMiss {
+    const listed = collectPickerTiles().map((tile, idx) => ({
+      ...buildTileDescriptor(tile, idx),
+      disabled: false,
+      alreadySelected: false,
+    }));
+    if (rankPickerTiles(listed, slot, false)) return "blocked";
+    return rankPickerTiles(listed, slot, true) ? "other_copy" : "not_listed";
   }
 
   function highlightTile(tile: HTMLElement): void {
@@ -4084,12 +4101,7 @@ import type {
       isElementVisible(el),
     );
     if (fieldSlots.length > 0) {
-      return fieldSlots.filter((el) => {
-        if (el.querySelector('button[aria-label^="Remove " i]')) return true;
-        const selBtn = el.querySelector('button[aria-label^="Select " i]');
-        const aria = (selBtn?.getAttribute("aria-label") ?? "").trim();
-        return aria.length > "Select ".length;
-      }).length;
+      return fieldSlots.filter(isFieldSlotFilled).length;
     }
     return document.querySelectorAll('button[aria-label^="Remove " i]').length;
   }
@@ -4107,7 +4119,7 @@ import type {
 
   /** The helpers sit in the bottom corner that the dock does not use, so neither covers the other. */
   function helperSideCss(): string {
-    return /right$/.test(autoOpenFlags.launcherPosition) ? `left: ${computeLeftSidebarOffset()}px;` : "right: 18px;";
+    return /right$/.test(autoOpenFlags.launcherPosition) ? `left: ${computeLeftSidebarOffset(340)}px;` : "right: 18px;";
   }
 
   function promoteHostToTopLayer(host: HTMLElement): void {
@@ -4133,7 +4145,6 @@ import type {
     autoHighlightFirst = false,
   ): void {
     activeHudCleanup?.();
-    activeHudCleanup = null;
     clearActiveTileHighlight();
     dailyPanelOpen = false;
     renderDailyChecklistOverlay();
@@ -4205,6 +4216,9 @@ import type {
       .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: #f8fafc; }
       .sub-meta { font-size: 11px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .row.done .name { text-decoration: line-through; color: #94a3b8; }
+      .row.skipped { border-color: rgba(251, 191, 36, 0.5); background: rgba(245, 158, 11, 0.12); }
+      .skip-tag { display: none; font-size: 11px; font-weight: 700; color: #fde68a; flex-shrink: 0; }
+      .row.skipped .skip-tag { display: inline; }
       .footer {
         margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
         display: flex; flex-direction: column; gap: 6px;
@@ -4218,7 +4232,7 @@ import type {
     const hud = document.createElement("div");
     hud.className = "surface hud";
     hud.setAttribute("role", "region");
-    hud.setAttribute("aria-label", host.id === "jamassist-scrap-hud" ? "Set scrap helper" : "Lineup helper");
+    hud.setAttribute("aria-label", "Lineup helper");
 
     const hdr = document.createElement("div");
     hdr.className = "hdr";
@@ -4254,7 +4268,7 @@ import type {
     }
 
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && (autoFillActive || stepBusy)) {
+      if (ev.key === "Escape" && ev.isTrusted && (autoFillActive || stepBusy)) {
         stopAutoFill("Stopped (Esc). Review & Confirm manually on Sorare.");
       }
     };
@@ -4278,14 +4292,12 @@ import type {
       hudLayerObserver?.disconnect();
       hudLayerObserver = null;
       window.removeEventListener("keydown", onKeyDown);
+      host.remove();
       if (activeHudCleanup === teardownHud) activeHudCleanup = null;
     };
     activeHudCleanup = teardownHud;
 
-    const closeBtn = makeIconButton("×", "Close lineup helper", () => {
-      teardownHud();
-      host.remove();
-    });
+    const closeBtn = makeIconButton("×", "Close lineup helper", teardownHud);
     hdr.append(left, closeBtn);
 
     const list = document.createElement("div");
@@ -4308,10 +4320,26 @@ import type {
     const checkboxes: HTMLInputElement[] = [];
     const rows: HTMLDivElement[] = [];
     const findButtons: HTMLButtonElement[] = [];
+    /** Players Sorare did not let us pick. Their slots stay open. */
+    const skipped = new Map<number, PickerMiss>();
+    let slotsMayDiffer = false;
+
+    const nextOpenIndex = (): number => checkboxes.findIndex((cb, i) => !cb.checked && !skipped.has(i));
+
+    function endText(): string {
+      return lineupEndText(
+        resolvedSlots.length,
+        Array.from(skipped, ([i, miss]) => pickerMissText(resolvedSlots[i].playerName, formatSlotEditionBadge(resolvedSlots[i]), miss)),
+        slotsMayDiffer,
+      );
+    }
 
     function syncActiveRow(): void {
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
-      rows.forEach((r, i) => r.classList.toggle("active", i === nextIdx));
+      const nextIdx = nextOpenIndex();
+      rows.forEach((r, i) => {
+        r.classList.toggle("active", i === nextIdx);
+        r.classList.toggle("skipped", skipped.has(i));
+      });
       findButtons.forEach((fb) => {
         fb.disabled = stepBusy || autoFillActive;
       });
@@ -4325,10 +4353,10 @@ import type {
       setActionKind(autoFillBtn, "primary");
       if (nextIdx === -1) {
         fillNextBtn.disabled = true;
-        fillNextBtn.textContent = "All Picked";
-        autoFillBtn.disabled = true;
-        autoFillBtn.textContent = "Done";
-        statusEl.textContent = "All slots filled! Review & Confirm manually on Sorare.";
+        fillNextBtn.textContent = skipped.size > 0 ? "Fill Next" : "All Picked";
+        autoFillBtn.disabled = skipped.size === 0;
+        autoFillBtn.textContent = skipped.size > 0 ? "Try skipped again" : "Done";
+        statusEl.textContent = endText();
       } else if (stepBusy) {
         fillNextBtn.disabled = true;
         autoFillBtn.disabled = false;
@@ -4433,10 +4461,7 @@ import type {
 
         stepBusy = false;
         onDone();
-        const allDone = checkboxes.every((cb) => cb.checked);
-        statusEl.textContent = allDone
-          ? "All slots filled! Review & Confirm manually on Sorare."
-          : `Placed ${playerName} - ready for next slot.`;
+        statusEl.textContent = nextOpenIndex() === -1 ? endText() : `Placed ${playerName} - ready for next slot.`;
       };
       const firstId = window.setTimeout(poll, 140);
       activeTimers.push(firstId);
@@ -4450,7 +4475,7 @@ import type {
       slot: LineupHighlightSlot,
       andClick: boolean,
       onSuccess?: () => void,
-      onFail?: (msg: string) => void,
+      onFail?: (msg: string, miss?: PickerMiss) => void,
     ): void {
       if (stepBusy) {
         if (autoFillActive) pendingAutoResume = true;
@@ -4459,15 +4484,6 @@ import type {
       clearStepTimers();
       const mySeq = runSeq;
       const editionHint = formatSlotEditionBadge(slot);
-      const slotNotFoundMessage = (wasSearched: boolean) => {
-        if (!wasSearched) {
-          return `Open a Sorare slot drawer for ${slot.playerName} first.`;
-        }
-        return editionHint
-          ? `Exact ${slot.playerName} (${editionHint}) card not found in this drawer.`
-          : `Card "${slot.playerName}" not found in this drawer.`;
-      };
-
       const scheduleRetryLoop = () => {
         if (runSeq !== mySeq || !document.body.contains(host)) {
           stepBusy = false;
@@ -4521,7 +4537,7 @@ import type {
               syncActiveRow();
               return;
             }
-            const delayedTile = findCardTile(slot, false);
+            const delayedTile = findCardTile(slot);
             if (delayedTile) {
               highlightTile(delayedTile);
               if (andClick) {
@@ -4558,9 +4574,20 @@ import type {
             activeTimers.push(tId);
           } else {
             stepBusy = false;
-            const failMsg = slotNotFoundMessage(typedInSearch);
-            statusEl.textContent = failMsg;
-            onFail?.(failMsg);
+            const pickerOpen = typedInSearch && getVisibleDrawerRoots().length > 0;
+            if (!pickerOpen || isDrawerLoadingCards()) {
+              // Without a finished search in an open picker nothing is known about the player.
+              const failMsg = pickerOpen
+                ? "Sorare's card list is still loading. Try again in a moment."
+                : `Open a Sorare slot drawer for ${slot.playerName} first.`;
+              statusEl.textContent = failMsg;
+              onFail?.(failMsg);
+            } else {
+              const miss = readPickerMiss(slot);
+              const failMsg = pickerMissText(slot.playerName, editionHint, miss);
+              statusEl.textContent = failMsg;
+              onFail?.(failMsg, miss);
+            }
             syncActiveRow();
           }
         };
@@ -4604,7 +4631,7 @@ import type {
             runAutoFillStep();
             return;
           }
-          const immediateTile = findCardTile(slot, false);
+          const immediateTile = findCardTile(slot);
           if (immediateTile) {
             highlightTile(immediateTile);
             if (andClick) {
@@ -4640,7 +4667,7 @@ import type {
       scheduleRetryLoop();
     }
 
-    resolvedSlots.forEach((slot) => {
+    resolvedSlots.forEach((slot, idx) => {
       const row = document.createElement("div");
       row.className = "row";
 
@@ -4650,6 +4677,7 @@ import type {
       cb.type = "checkbox";
       cb.addEventListener("change", () => {
         row.classList.toggle("done", cb.checked);
+        skipped.delete(idx);
         syncActiveRow();
       });
 
@@ -4721,41 +4749,78 @@ import type {
         locateSlot(slot, false);
       });
 
-      row.append(label, findBtn);
+      const skipTag = document.createElement("span");
+      skipTag.className = "skip-tag";
+      skipTag.textContent = "Skipped";
+      row.append(label, skipTag, findBtn);
       list.append(row);
       checkboxes.push(cb);
       rows.push(row);
       findButtons.push(findBtn);
     });
 
+    /** Places the next open player, or skips one that Sorare does not offer. */
+    function fillNextSlot(onDone: () => void, onStuck: (msg: string) => void): void {
+      const idx = nextOpenIndex();
+      const slot = resolvedSlots[idx];
+      const place = () =>
+        locateSlot(
+          slot,
+          true,
+          () => {
+            checkboxes[idx].checked = true;
+            rows[idx].classList.add("done");
+            syncActiveRow();
+            onDone();
+          },
+          (msg, miss) => {
+            if (!miss) {
+              onStuck(msg);
+              return;
+            }
+            skipped.set(idx, miss);
+            syncActiveRow();
+            onDone();
+          },
+        );
+      if (skipped.size === 0) {
+        place();
+        return;
+      }
+      // The picker still stands on the slot that was left open: move on to this player's own slot.
+      if (!openLineupSlot(idx, resolvedSlots.length)) {
+        slotsMayDiffer = true;
+        place();
+        return;
+      }
+      stepBusy = true;
+      syncActiveRow();
+      activeTimers.push(
+        window.setTimeout(() => {
+          stepBusy = false;
+          place();
+        }, 400),
+      );
+    }
+
     function runAutoFillStep(): void {
       if (!autoFillActive) return;
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
+      const nextIdx = nextOpenIndex();
       if (nextIdx === -1) {
         autoFillActive = false;
         syncActiveRow();
-        statusEl.textContent = "All slots filled! Review & Confirm manually on Sorare.";
+        // The search still holds a player Sorare does not offer: show the whole list again.
+        const search = skipped.size > 0 ? findDrawerSearchInput() : null;
+        if (search?.value) setReactInputValue(search, "");
         return;
       }
       const slot = resolvedSlots[nextIdx];
-      const cb = checkboxes[nextIdx];
-      const row = rows[nextIdx];
       statusEl.textContent = `Auto-filling ${slot.slotLabel}: ${slot.playerName}...`;
-      locateSlot(
-        slot,
-        true,
+      fillNextSlot(
         () => {
-          cb.checked = true;
-          row.classList.add("done");
-          syncActiveRow();
-          if (autoFillActive) {
-            const nextTimer = window.setTimeout(() => runAutoFillStep(), 280);
-            activeTimers.push(nextTimer);
-          }
+          if (autoFillActive) activeTimers.push(window.setTimeout(runAutoFillStep, 280));
         },
-        (failMsg) => {
-          stopAutoFill(`Paused at ${slot.playerName}: ${failMsg}`);
-        },
+        (failMsg) => stopAutoFill(`Paused at ${slot.playerName}: ${failMsg}`),
       );
     }
 
@@ -4764,8 +4829,11 @@ import type {
         stopAutoFill("Stopped. Review & Confirm manually on Sorare.");
         return;
       }
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
-      if (nextIdx === -1) return;
+      if (nextOpenIndex() === -1) {
+        skipped.clear();
+        slotsMayDiffer = false;
+      }
+      if (nextOpenIndex() === -1) return;
       autoFillActive = true;
       syncActiveRow();
       if (stepBusy) {
@@ -4777,17 +4845,8 @@ import type {
     });
 
     fillNextBtn.addEventListener("click", () => {
-      if (autoFillActive) return;
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
-      if (nextIdx === -1) return;
-      const slot = resolvedSlots[nextIdx];
-      const cb = checkboxes[nextIdx];
-      const row = rows[nextIdx];
-      locateSlot(slot, true, () => {
-        cb.checked = true;
-        row.classList.add("done");
-        syncActiveRow();
-      });
+      if (autoFillActive || nextOpenIndex() === -1) return;
+      fillNextSlot(() => {}, () => {});
     });
 
     syncActiveRow();
@@ -4918,7 +4977,19 @@ import type {
         : largeCardMedia > 1 && anchors.length === 0
           ? 1
           : 0;
-    return Math.max(stampedCount, anchorCount, mediaFallback);
+    // Identical copies share one picture: only their own button below the card tells them apart.
+    const footerCount = Array.from(container.querySelectorAll("button")).filter(isScrapFooterButton).length;
+    return Math.max(stampedCount, anchorCount, mediaFallback, footerCount);
+  }
+
+  /** The one button below each card in scrap mode: its Essence, or "Undo (n)" once it is selected. */
+  function isScrapFooterButton(btn: Element): boolean {
+    const text = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (/^undo\s*\(\s*[\d,\s]+\s*\)$/i.test(text) || btn.querySelector('svg[data-icon="iconRotateLeft"]')) return true;
+    return (
+      isScrapFooterEssenceButtonText(text) &&
+      (btn.classList.contains("fullWidth") || btn.querySelector('svg[viewBox="0 0 27 36"]') !== null)
+    );
   }
 
   /**
@@ -4960,19 +5031,41 @@ import type {
       const slug = extractCardSlugFromTextOrHref(a.getAttribute("href") ?? "");
       if (!slug || !isValidContentCardSlug(slug)) continue;
       const cell = findScrapCardCell(a);
-      if (cell && !cell.getAttribute("data-jamassist-card-slug")) {
-        cell.setAttribute("data-jamassist-card-slug", slug);
-      }
+      if (!cell || cell.getAttribute("data-jamassist-card-slug") === slug) continue;
+      // The link is Sorare's own and always up to date; an older mark belongs to another card.
+      clearScrapStamp(cell);
+      cell.setAttribute("data-jamassist-card-slug", slug);
     }
   }
 
+  function clearScrapStamp(el: Element): void {
+    for (const key of ["slug", "player", "edition", "skin", "variant", "power", "uuid", "sealed"]) {
+      el.removeAttribute(`data-jamassist-card-${key}`);
+    }
+  }
+
+  /** The element that carries the card's marks: the cell, its inside, or a wrapper around this one card. */
+  function readScrapStamp(cell: HTMLElement): HTMLElement | null {
+    const around = cell.closest<HTMLElement>("[data-jamassist-card-slug]");
+    if (around && countDistinctCardsInContainer(around) <= 1) return around;
+    const inside = Array.from(cell.querySelectorAll<HTMLElement>("[data-jamassist-card-slug]"));
+    const slugs = new Set(inside.map((el) => el.getAttribute("data-jamassist-card-slug")));
+    return slugs.size === 1 ? inside[0] : null;
+  }
+
+  /**
+   * Marks every visible card with its exact slug, read from Sorare's page right now. Old marks go first:
+   * Sorare reuses page elements for other cards, so a mark from a moment ago can name the wrong copy.
+   */
   async function requestMainWorldScrapStamp(): Promise<void> {
+    document.querySelectorAll("[data-jamassist-card-slug]").forEach(clearScrapStamp);
     if (!isContextValid()) return;
     try {
       await chrome.runtime.sendMessage({ type: "STAMP_SCRAP_GALLERY_CELLS" });
     } catch {
-      // Non-fatal fallback
+      // Non-fatal: cards with a link still get their slug below
     }
+    stampVisibleCardSlugsFromLinks();
   }
 
   /**
@@ -5185,12 +5278,6 @@ import type {
     return false;
   }
 
-  function isTileAlreadySelectedForScrap(cell: HTMLElement): boolean {
-    if (cell.getAttribute("data-jamassist-scrap-picked") === "1") return true;
-    if (cell.querySelector('[data-jamassist-scrap-picked="1"]')) return true;
-    return isTileSelectedBySorareDom(cell);
-  }
-
   function getScrapControlLabel(el: HTMLElement): string {
     return `${el.textContent ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`
       .replace(/\s+/g, " ")
@@ -5257,6 +5344,9 @@ import type {
   ): HTMLElement | null {
     // Verify cell strictly scopes to 1 card so we never grab a page-level bar button.
     if (countDistinctCardsInContainer(cell) > 1) return null;
+    // Before scrap mode there is no button below each card yet: the same picture twice means two copies.
+    const pictures = Array.from(cell.querySelectorAll('img[src*="cardsamplepicture"]')).map((img) => img.getAttribute("src"));
+    if (!inMultiSelectMode && new Set(pictures).size < pictures.length) return null;
     if (isTileSelectedBySorareDom(cell)) return null;
 
     const allCellButtons = Array.from(cell.querySelectorAll('button, [role="button"]')).filter(
@@ -5423,13 +5513,20 @@ import type {
     return false;
   }
 
-  function findEligibleScrapTilesForTarget(target: ScrapTargetPlayer): HTMLElement[] {
-    stampVisibleCardSlugsFromLinks();
-    const normName = normalizeNameForMatch(target.playerName);
-    const slugLower = target.playerSlug.trim().toLowerCase();
+  interface ScrapCardOnPage {
+    slug: string;
+    cell: HTMLElement;
+    /** Sorare itself shows the card as selected. */
+    selected: boolean;
+  }
+
+  /**
+   * The planned copies of this player that are on the page and safe to select. Only an exact card slug
+   * counts: a name or a picture is the same for the copy to keep, a sealed one or one in a lineup.
+   */
+  function findScrapCardsOnPage(target: ScrapTargetPlayer): ScrapCardOnPage[] {
     const targetCardSlugs = new Set(target.cardSlugs.map((s) => s.toLowerCase()));
-    const targetPicUuids = new Set((target.pictureUuids ?? []).map((u) => u.toLowerCase()));
-    const matches: Array<{ cell: HTMLElement; exactSlug: boolean }> = [];
+    const found = new Map<string, ScrapCardOnPage>();
     const seen = new Set<HTMLElement>();
 
     const nodes = document.querySelectorAll(
@@ -5441,13 +5538,20 @@ import type {
       const cell = findScrapCardCell(node);
       if (!cell || seen.has(cell)) continue;
       if (cell.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud')) continue;
-      if (isTileAlreadySelectedForScrap(cell)) continue;
-      if (cell.getAttribute("data-jamassist-card-sealed") === "1") continue;
+      seen.add(cell);
+      const stamp = readScrapStamp(cell);
+      const slug = (stamp?.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
+      if (!stamp || !targetCardSlugs.has(slug) || found.has(slug)) continue;
+      if (isTileSelectedBySorareDom(cell)) {
+        found.set(slug, { slug, cell, selected: true });
+        continue;
+      }
+      if (stamp.getAttribute("data-jamassist-card-sealed") === "1") continue;
 
-      const stampedEdition = (cell.getAttribute("data-jamassist-card-edition") ?? "").toLowerCase();
-      const stampedSkin = (cell.getAttribute("data-jamassist-card-skin") ?? "").toLowerCase();
-      const stampedVariant = (cell.getAttribute("data-jamassist-card-variant") ?? "").toLowerCase();
-      const stampedPower = Number(cell.getAttribute("data-jamassist-card-power") ?? "");
+      const stampedEdition = (stamp.getAttribute("data-jamassist-card-edition") ?? "").toLowerCase();
+      const stampedSkin = (stamp.getAttribute("data-jamassist-card-skin") ?? "").toLowerCase();
+      const stampedVariant = (stamp.getAttribute("data-jamassist-card-variant") ?? "").toLowerCase();
+      const stampedPower = Number(stamp.getAttribute("data-jamassist-card-power") ?? "");
       const scrapBoostPct =
         Number.isFinite(stampedPower) && stampedPower >= 0.99
           ? Math.round((stampedPower - 1) * 100)
@@ -5464,42 +5568,15 @@ import type {
 
       const anchor = cell.querySelector('a[href*="/nba/cards/"], a[href*="?card="]');
       const img = cell.querySelector('img[src*="assets.sorare.com"], img[alt]');
-      const cellUuids = readTilePictureUuids(cell);
       const video = cell.querySelector("video");
       const src = `${node.getAttribute("src") ?? ""} ${img?.getAttribute("src") ?? ""} ${video?.getAttribute("poster") ?? ""} ${video?.getAttribute("src") ?? ""} ${video?.getAttribute("style") ?? ""}`.toLowerCase();
       const href = `${node.getAttribute("href") ?? ""} ${anchor?.getAttribute("href") ?? ""}`.toLowerCase();
-      const stampedSlug = (cell.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
-      const dataSlug = (
-        stampedSlug ||
-        node.getAttribute("data-card-slug") ||
-        cell.getAttribute("data-card-slug") ||
-        cell.querySelector("[data-card-slug]")?.getAttribute("data-card-slug") ||
-        ""
-      ).toLowerCase();
       const alt = `${node.getAttribute("alt") ?? ""} ${img?.getAttribute("alt") ?? ""}`;
       const aria = `${node.getAttribute("aria-label") ?? ""} ${cell.getAttribute("aria-label") ?? ""}`;
-      const stampedPlayer = cell.getAttribute("data-jamassist-card-player") ?? "";
+      const stampedPlayer = stamp.getAttribute("data-jamassist-card-player") ?? "";
       const text = `${stampedPlayer} ${cell.textContent ?? ""}`;
 
-      // When the cell's exact slug is stamped and we know which duplicate copies to scrap, enforce exact slug match
-      // so we never click a protected/keeper copy of the same player.
-      if (dataSlug && targetCardSlugs.size > 0 && !targetCardSlugs.has(dataSlug)) {
-        continue;
-      }
-
-      const uuidMatched =
-        targetPicUuids.size > 0 && cellUuids.some((u) => targetPicUuids.has(u));
-      const exactSlug =
-        (dataSlug && targetCardSlugs.has(dataSlug)) ||
-        Array.from(targetCardSlugs).some(
-          (s) => containsExactSlug(src, s) || containsExactSlug(href, s),
-        );
-
-      // Never scrap lazy unverified <svg> loading placeholders before card media/slug resolves.
-      if (!dataSlug && cellUuids.length === 0 && cell.querySelector("svg")) {
-        continue;
-      }
-      // Unconditional hard safety guards (NEVER bypassed even when exactSlug matches!):
+      // Unconditional hard safety guards (also for an exact slug):
       // Standard cards never render <video>; block all <video>, >= +10%, variants, Holo, and Legendary cards.
       if (cell.querySelector("video")) continue;
       if (scrapBoostPct !== null && scrapBoostPct >= 10) continue;
@@ -5526,16 +5603,6 @@ import type {
       ) {
         continue;
       }
-      const playerMatch =
-        exactSlug ||
-        uuidMatched ||
-        (slugLower && (dataSlug.includes(slugLower) || src.includes(slugLower) || href.includes(slugLower))) ||
-        (normName &&
-          (normalizeNameForMatch(alt).includes(normName) ||
-            normalizeNameForMatch(aria).includes(normName) ||
-            normalizeNameForMatch(text).includes(normName)));
-      if (!playerMatch) continue;
-
       if (
         !isSafeScrapTileMetadata({
           text,
@@ -5549,23 +5616,24 @@ import type {
         continue;
       }
 
-      seen.add(cell);
-      matches.push({ cell, exactSlug: exactSlug || uuidMatched });
+      found.set(slug, { slug, cell, selected: false });
     }
-
-    // Prefer exact slug matches first.
-    matches.sort((a, b) => Number(b.exactSlug) - Number(a.exactSlug));
-    return matches.map((m) => m.cell);
+    return Array.from(found.values());
   }
 
-  function showScrapHelperHud(
-    targets: ScrapTargetPlayer[],
-    totalCards: number,
-    totalEssence: number,
-    hasEstimates: boolean,
-  ): void {
-    const existing = document.getElementById("jamassist-scrap-hud");
-    if (existing) existing.remove();
+  /** The text of an error Sorare shows right now, or null. */
+  function findSorareError(): string | null {
+    for (const el of Array.from(document.querySelectorAll('[role="alert"], [role="status"], p, span, h1, h2, h3'))) {
+      if (el.childElementCount > 0 && !el.hasAttribute("role")) continue;
+      const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (isPageErrorText(text) && isElementVisible(el) && !el.closest('[id^="jamassist-"]')) return text;
+    }
+    return null;
+  }
+
+  function showScrapHelperHud(targets: ScrapTargetPlayer[]): void {
+    activeScrapCleanup?.();
+    document.getElementById("jamassist-scrap-hud")?.remove();
     if (!document.body || targets.length === 0) return;
 
     // Restore any prior hide-unselected filter.
@@ -5609,8 +5677,9 @@ import type {
         background: rgba(17, 23, 38, 0.78); border: 1px solid rgba(255, 255, 255, 0.07);
       }
       .row.active { border-color: rgba(56, 189, 248, 0.6); background: rgba(56, 189, 248, 0.12); }
-
       .row.done .name { text-decoration: line-through; color: #94a3b8; }
+      .row.missing { border-color: rgba(251, 191, 36, 0.5); background: rgba(245, 158, 11, 0.12); }
+      .row.missing .badge { color: #fde68a; }
       .name { font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
       .badge { font-size: 11px; color: #cbd5e1; flex-shrink: 0; font-variant-numeric: tabular-nums; }
       .footer {
@@ -5625,30 +5694,33 @@ import type {
     const hud = document.createElement("div");
     hud.className = "surface hud";
     hud.setAttribute("role", "region");
-    hud.setAttribute("aria-label", host.id === "jamassist-scrap-hud" ? "Set scrap helper" : "Lineup helper");
+    hud.setAttribute("aria-label", "Set scrap helper");
 
     const hdr = document.createElement("div");
     hdr.className = "hdr";
     const left = document.createElement("div");
     const titleEl = document.createElement("div");
     titleEl.className = "title";
-    titleEl.textContent = `Set Scrap Helper • ${totalCards} cards (${hasEstimates ? "~" : ""}${totalEssence}E)`;
     const metaEl = document.createElement("div");
     metaEl.className = "meta";
-    metaEl.textContent = `${targets.length} player${targets.length === 1 ? "" : "s"} • Standard copies only`;
     left.append(titleEl, metaEl);
 
     let running = false;
-    let aborted = false;
+    /** Goes up on every start and stop, so an older run ends at its next step. */
+    let runId = 0;
+    let waitTimer: number | null = null;
     let waitingForFirstCard = false;
-    let currentIndex = 0;
-    let totalPicked = 0;
-    let timers: number[] = [];
-    let unlockWatcherObserver: MutationObserver | null = null;
-    let unlockWatcherInterval: number | null = null;
-    let pendingFirstCell: HTMLElement | null = null;
+    let currentIndex = -1;
+    /** Time spent waiting for the player or in the background: not part of the pace. */
+    let idleMs = 0;
+    const pace = { ms: 0, players: 0, units: 0 };
     let scrapConfirmRecorded = false;
     const liveEssenceBySlug: Record<string, number> = {};
+    const states: ScrapRowState[] = targets.map(() => "todo");
+    /** The copies Sorare showed as selected, per player. */
+    const picked: Array<Set<string>> = targets.map(() => new Set());
+    const plannedCards = targets.reduce((s, t) => s + t.count, 0);
+    const pickedCards = (): number => picked.reduce((s, set) => s + set.size, 0);
 
     function mergeLiveEssence(entries: Record<string, number>): void {
       for (const [slug, val] of Object.entries(entries)) {
@@ -5690,29 +5762,6 @@ import type {
       return { essence: sum, estimated: est };
     }
 
-    function clearTimers(): void {
-      for (const id of timers) window.clearTimeout(id);
-      timers = [];
-    }
-
-    function stopFirstCardUnlockWatcher(): void {
-      waitingForFirstCard = false;
-      pendingFirstCell = null;
-      if (unlockWatcherObserver) {
-        try {
-          unlockWatcherObserver.disconnect();
-        } catch {
-          // Ignore disconnect error
-        }
-        unlockWatcherObserver = null;
-      }
-      if (unlockWatcherInterval !== null) {
-        window.clearInterval(unlockWatcherInterval);
-        unlockWatcherInterval = null;
-      }
-      stepPromptEl.classList.remove("show");
-    }
-
     function applyHideUnselected(enable: boolean): void {
       // Always restore any previously hidden elements directly by attribute (never depend on 0x0 rects).
       document.querySelectorAll("[data-jamassist-scrap-hidden]").forEach((el) => {
@@ -5735,7 +5784,7 @@ import type {
         if (!cell.closest("main") || cell.closest("#jamassist-scrap-hud, #jamassist-lineup-hud")) continue;
         if (countDistinctCardsInContainer(cell) > 1) continue;
         seenCells.add(cell);
-        if (isTileAlreadySelectedForScrap(cell)) {
+        if (isTileSelectedBySorareDom(cell)) {
           selectedCells.push(cell);
         } else {
           unselectedCells.push(cell);
@@ -5766,7 +5815,8 @@ import type {
     // Passive listener: if the USER themselves clicks Sorare's bottom-middle Scrap confirmation button,
     // log the scrapped card count & Essence to Wrapped history (never auto-clicked).
     const onTrustedUserScrapConfirm = (ev: MouseEvent) => {
-      if (!ev.isTrusted || scrapConfirmRecorded || totalPicked <= 0) return;
+      const count = pickedCards();
+      if (!ev.isTrusted || scrapConfirmRecorded || count <= 0) return;
       const targetEl = ev.target instanceof Element ? ev.target.closest('button, [role="button"]') : null;
       if (!(targetEl instanceof HTMLElement) || targetEl.closest("#jamassist-scrap-hud")) return;
       const label = getScrapControlLabel(targetEl);
@@ -5774,14 +5824,11 @@ import type {
       // Ignore any stray card-level clicks; only count genuine bottom sticky bar confirmation clicks.
       if (isInsideGalleryCardCell(targetEl)) return;
       scrapConfirmRecorded = true;
-      const liveSummary = resolveCurrentTotalEssence();
-      const estimatedEssence = Math.round(
-        liveSummary.essence * (totalPicked / Math.max(1, totalCards)),
-      );
+      const estimatedEssence = Math.round(resolveCurrentTotalEssence().essence * (count / Math.max(1, plannedCards)));
       try {
         chrome.runtime.sendMessage({
           type: "RECORD_WRAPPED_SCRAP_EVENT",
-          count: totalPicked,
+          count,
           essence: Math.max(0, estimatedEssence),
         });
       } catch {
@@ -5790,27 +5837,39 @@ import type {
     };
     document.addEventListener("click", onTrustedUserScrapConfirm, true);
 
-    function cleanupAndClose(): void {
+    function endRun(): void {
+      runId += 1;
       running = false;
-      aborted = true;
-      stopFirstCardUnlockWatcher();
-      clearTimers();
+      waitingForFirstCard = false;
+      if (waitTimer !== null) window.clearTimeout(waitTimer);
+      waitTimer = null;
+      stepPromptEl.classList.remove("show");
+    }
+
+    /** Ends the run with a message. The player it was on stays open, so Resume starts there again. */
+    function stopRun(message: string): void {
+      endRun();
+      statusEl.textContent = message;
+      syncUi();
+    }
+
+    function stopByPlayer(): void {
+      clearSearchInputSafely();
+      stopRun(`Stopped. ${pickedCards()} of ${plannedCards} selected.`);
+    }
+
+    function cleanupAndClose(): void {
+      endRun();
       applyHideUnselected(false);
       window.removeEventListener("keydown", onEsc);
       document.removeEventListener("click", onTrustedUserScrapConfirm, true);
       host.remove();
+      if (activeScrapCleanup === cleanupAndClose) activeScrapCleanup = null;
     }
+    activeScrapCleanup = cleanupAndClose;
 
     const onEsc = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && (running || waitingForFirstCard)) {
-        running = false;
-        aborted = true;
-        stopFirstCardUnlockWatcher();
-        clearTimers();
-        clearSearchInputSafely();
-        statusEl.textContent = `Stopped (Esc). Selected ${totalPicked}/${totalCards} cards. Review & click Scrap on Sorare.`;
-        syncUi();
-      }
+      if (ev.key === "Escape" && ev.isTrusted && running) stopByPlayer();
     };
     window.addEventListener("keydown", onEsc);
 
@@ -5824,38 +5883,28 @@ import type {
 
     const stepPromptEl = document.createElement("div");
     stepPromptEl.className = "step-prompt";
-    stepPromptEl.textContent =
-      "Step 1: Hover & click 'Select to scrap' on the highlighted card (or any 1 card) to unlock Sorare's big buttons below each card. Auto-Select resumes automatically.";
 
     const list = document.createElement("div");
     list.className = "list";
-    const rowEls: HTMLDivElement[] = [];
-    const pickedCounts: number[] = targets.map(() => 0);
-
-    targets.forEach((t, idx) => {
+    const rowEls = targets.map((t) => {
       const r = document.createElement("div");
-      r.className = "row";
       const n = document.createElement("span");
       n.className = "name";
       n.textContent = t.playerName;
       const b = document.createElement("span");
       b.className = "badge";
-      b.textContent = `0/${t.count} • ${t.hasEstimates ? "~" : ""}${t.estimatedEssence}E`;
       r.append(n, b);
       list.append(r);
-      rowEls.push(r);
-      void idx;
+      return r;
     });
 
     const statusEl = document.createElement("div");
     statusEl.className = "status";
     statusEl.setAttribute("role", "status");
-    statusEl.textContent = "Click Auto-Select All (or Select Next). Press Esc or Stop anytime.";
+    statusEl.textContent = "It works at a calm pace, to go easy on Sorare's site. Stop or Esc ends it anytime.";
 
     const autoBtn = document.createElement("button");
     autoBtn.type = "button";
-    autoBtn.className = "act primary";
-    autoBtn.textContent = "Auto-Select All";
 
     const nextBtn = document.createElement("button");
     nextBtn.type = "button";
@@ -5871,413 +5920,261 @@ import type {
     });
     hideLabel.append(hideCb, document.createTextNode("Hide unselected on screen"));
 
-    function startFirstCardUnlockWatcher(
-      cellToWatch: HTMLElement,
-      idx: number,
-      playerName: string,
-      autoResumeLoop: boolean,
-    ): void {
-      stopFirstCardUnlockWatcher();
-      waitingForFirstCard = true;
-      pendingFirstCell = cellToWatch;
-      running = false;
-      stepPromptEl.textContent =
-        `Step 1: Hover & click "Select to scrap" on ${playerName} (highlighted) to unlock Sorare's big buttons below each card. Auto-Select will resume automatically!`;
-      stepPromptEl.classList.add("show");
-      statusEl.textContent = `Waiting for 1st card selection on ${playerName}... (Esc to cancel)`;
-      syncUi();
-
-      const checkUnlocked = () => {
-        if (!waitingForFirstCard || aborted) return;
-        const target = targets[idx];
-        let matchedSelectedCell: HTMLElement | null =
-          pendingFirstCell && document.contains(pendingFirstCell) && isTileSelectedBySorareDom(pendingFirstCell)
-            ? pendingFirstCell
-            : null;
-        const modeActive = isScrapSelectionModeActive();
-        if (!modeActive && !matchedSelectedCell) return;
-
-        // If React remounted the card wrapper on entering scrap mode, find the selected tile for targets[idx].
-        if (!matchedSelectedCell && target) {
-          const normName = normalizeNameForMatch(target.playerName);
-          const slugLower = target.playerSlug.trim().toLowerCase();
-          const candidates = document.querySelectorAll(
-            'video, [style*="--mask-shape"], img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
-          );
-          for (const node of Array.from(candidates)) {
-            const c = findScrapCardCell(node);
-            if (!c || c.closest("#jamassist-scrap-hud") || !isTileSelectedBySorareDom(c)) continue;
-            const hay = `${c.textContent ?? ""} ${node.getAttribute("alt") ?? ""} ${node.getAttribute("src") ?? ""} ${node.getAttribute("href") ?? ""}`;
-            if (
-              (slugLower && hay.toLowerCase().includes(slugLower)) ||
-              (normName && normalizeNameForMatch(hay).includes(normName))
-            ) {
-              matchedSelectedCell = c;
-              break;
-            }
-          }
-        }
-
-        // Reconcile if the user selected the highlighted target card so we never click/deselect it.
-        if (matchedSelectedCell && target && pickedCounts[idx] < target.count) {
-          matchedSelectedCell.setAttribute("data-jamassist-scrap-picked", "1");
-          pickedCounts[idx] += 1;
-          totalPicked += 1;
-          if (pickedCounts[idx] >= target.count) {
-            currentIndex = idx + 1;
-          }
-        }
-        stopFirstCardUnlockWatcher();
-        if (autoResumeLoop) {
-          statusEl.textContent = "Multi-select unlocked! Selecting remaining cards via per-card buttons...";
-          aborted = false;
-          running = true;
-          syncUi();
-          timers.push(window.setTimeout(runAllLoop, 260));
-        } else {
-          statusEl.textContent = "Multi-select unlocked! Click Select Next or Resume Auto-Select to continue.";
-          syncUi();
-        }
-      };
-
-      try {
-        unlockWatcherObserver = new MutationObserver(checkUnlocked);
-        unlockWatcherObserver.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["aria-checked", "aria-selected", "aria-pressed", "class"],
-        });
-      } catch {
-        // Fallback to interval only
-      }
-      unlockWatcherInterval = window.setInterval(checkUnlocked, 350);
-    }
-
     function syncUi(): void {
-      const liveSummary = resolveCurrentTotalEssence();
-      titleEl.textContent = `Set Scrap Helper • ${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E)`;
+      const total = resolveCurrentTotalEssence();
+      titleEl.textContent = `Set Scrap Helper • ${plannedCards} card${plannedCards === 1 ? "" : "s"} (${total.estimated ? "~" : ""}${total.essence.toLocaleString()}E)`;
+      const unitsLeft = targets.reduce((s, t, i) => s + (states[i] === "todo" ? t.count + 1 : 0), 0);
+      const timeLeft = running && !waitingForFirstCard ? scrapTimeLeft({ ...pace, unitsLeft }) : null;
+      metaEl.textContent = `${targets.length} player${targets.length === 1 ? "" : "s"}${timeLeft ? ` • ${timeLeft}` : ""}`;
       rowEls.forEach((r, idx) => {
-        const t = targets[idx];
-        const rowInfo = resolveTargetEssence(t);
-        const done = pickedCounts[idx] >= t.count;
-        r.classList.toggle("done", done);
-        r.classList.toggle("active", !done && idx === currentIndex);
+        const essence = resolveTargetEssence(targets[idx]);
+        const active = states[idx] === "todo" && idx === currentIndex;
+        r.className = `row ${active ? "active" : states[idx]}`;
         const badge = r.querySelector(".badge");
         if (badge) {
-          badge.textContent = `${pickedCounts[idx]}/${t.count} • ${rowInfo.estimated ? "~" : ""}${rowInfo.essence.toLocaleString()}E`;
+          badge.textContent = scrapRowText(
+            states[idx],
+            picked[idx].size,
+            targets[idx].count,
+            `${essence.estimated ? "~" : ""}${essence.essence.toLocaleString()}E`,
+          );
         }
       });
-      if (running) {
-        autoBtn.className = "act stop";
-        autoBtn.textContent = "Stop (Esc)";
-        autoBtn.disabled = false;
-        nextBtn.disabled = true;
-      } else {
-        const allDone = currentIndex >= targets.length;
-        autoBtn.className = "act primary";
-        autoBtn.textContent = allDone
-          ? "Completed"
-          : waitingForFirstCard || currentIndex > 0 || totalPicked > 0
+      const todo = states.includes("todo");
+      const missing = states.includes("missing");
+      autoBtn.className = running ? "act stop" : "act primary";
+      autoBtn.disabled = !running && !todo && !missing;
+      autoBtn.textContent = running
+        ? "Stop (Esc)"
+        : todo
+          ? currentIndex >= 0
             ? "Resume Auto-Select"
-            : "Auto-Select All";
-        autoBtn.disabled = allDone;
-        nextBtn.disabled = allDone;
-      }
+            : "Auto-Select All"
+          : missing
+            ? "Try the missing ones again"
+            : "All selected";
+      nextBtn.disabled = running || !todo;
+      hideCb.disabled = running;
     }
 
-    function processSingleTarget(idx: number, onComplete: () => void, fromAutoLoop = false): void {
-      if (aborted || idx >= targets.length) {
-        onComplete();
-        return;
+    /** Waits, and stands still while the tab is in the background. False when this run has ended. */
+    async function pause(ms: number, id: number): Promise<boolean> {
+      const sleep = (time: number) =>
+        new Promise<void>((resolve) => {
+          waitTimer = window.setTimeout(resolve, time);
+        });
+      if (id !== runId) return false;
+      await sleep(ms);
+      if (id === runId && document.hidden) {
+        const text = statusEl.textContent;
+        const since = Date.now();
+        statusEl.textContent = "Paused while this tab is in the background.";
+        while (id === runId && document.hidden) await sleep(1000);
+        idleMs += Date.now() - since;
+        if (id === runId) statusEl.textContent = text;
       }
-      const target = targets[idx];
-      currentIndex = idx;
+      return id === runId;
+    }
+
+    /** Sorare only opens scrap mode for a real hover on some pages: then the player picks the first card. */
+    async function waitForFirstCard(cell: HTMLElement, playerName: string, id: number): Promise<boolean> {
+      const since = Date.now();
+      waitingForFirstCard = true;
+      highlightTile(cell);
+      stepPromptEl.textContent = `Hover the card of ${playerName} with the green outline and press "Select to scrap" once. The helper then goes on by itself.`;
+      stepPromptEl.classList.add("show");
+      statusEl.textContent = "Waiting for your first card.";
       syncUi();
-
-      // Never run inside an individual card detail page/drawer: Sorare only exposes "Select to scrap" in the gallery.
-      if (isCardDetailLocation(window.location.pathname, window.location.search)) {
-        const closed = tryCloseOpenCardDetailDrawer();
-        if (!closed) {
-          running = false;
-          statusEl.textContent =
-            "You are viewing a single card. Return to the Set Common gallery so 'Select to scrap' controls are visible, then click Resume.";
-          syncUi();
-          return;
-        }
+      while (!isScrapSelectionModeActive()) {
+        if (!(await pause(350, id))) return false;
       }
+      waitingForFirstCard = false;
+      stepPromptEl.classList.remove("show");
+      idleMs += Date.now() - since;
+      return pause(460, id);
+    }
 
-      // Never click any page-level or bottom-bar "Scrap" button: selection enters ONLY via a single card.
-      stampVisibleCardSlugsFromLinks();
-      void requestMainWorldScrapStamp();
-      mergeLiveEssence(scanVisibleScrapEssence(true));
+    /** Clicks the card's own select button. "once" = a second click could undo it, so it is never repeated. */
+    async function clickScrapControl(cell: HTMLElement, id: number): Promise<"clicked" | "once" | "none"> {
+      const inMulti = isScrapSelectionModeActive();
+      const control = findPerCardScrapControl(cell, inMulti);
+      if (control && !isForbiddenScrapClickTarget(control, cell)) {
+        highlightTile(cell);
+        const repeatable = !inMulti || isScrapFooterButton(control);
+        control.click();
+        return repeatable ? "clicked" : "once";
+      }
+      // Fallback: the card's "more actions" menu with a "Select to scrap" entry.
+      const menuBtn = findCardActionMenuButton(cell);
+      if (!menuBtn || isForbiddenScrapClickTarget(menuBtn, cell)) return "none";
+      openMenuTrigger(menuBtn);
+      if (!(await pause(140, id))) return "none";
+      const item = findOpenScrapMenuItem(inMulti);
+      if (item && !isInsideScrapConfirmBar(item) && !isScrapConfirmationButtonText(getScrapControlLabel(item))) {
+        highlightTile(cell);
+        item.click();
+        return "once";
+      }
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      return "none";
+    }
 
+    /**
+     * Selects this player's planned copies: one search, then one card after the other. Sorare's own page
+     * decides what counts as selected, and every click is checked against the exact card slug first.
+     * Null when the run was stopped.
+     */
+    async function pickTarget(idx: number, id: number): Promise<ScrapRowState | null> {
+      const target = targets[idx];
+      const playerSlug = target.playerSlug?.trim().toLowerCase();
+      const clicks = new Map<string, number>();
+      let playerSeen = false;
+
+      // Sorare shows the scrap buttons in the gallery only, never on a single card's page.
+      if (isCardDetailLocation(window.location.pathname, window.location.search) && !tryCloseOpenCardDetailDrawer()) {
+        stopRun("This is a single card. Go back to your Set Common cards, then press Resume.");
+        return null;
+      }
       const searchInput = findSetScrapSearchInput();
-      if (searchInput) {
-        setReactInputValue(searchInput, target.playerName);
-        statusEl.textContent = `Searching "${target.playerName}" (${idx + 1}/${targets.length})...`;
-      } else {
-        statusEl.textContent = `Scanning "${target.playerName}" in Set gallery...`;
-      }
+      if (searchInput) setReactInputValue(searchInput, target.playerName);
+      statusEl.textContent = `Searching ${target.playerName} (${idx + 1} of ${targets.length})...`;
+      if (!(await pause(340, id))) return null;
 
-      let attempts = 0;
-      let clickFailures = 0;
-      let pollInFlight = false;
-      let missingControlCell: HTMLElement | null = null;
+      const readCards = async (): Promise<ScrapCardOnPage[]> => {
+        await requestMainWorldScrapStamp();
+        return id === runId ? findScrapCardsOnPage(target) : [];
+      };
 
-      const clickScrapControlOnCell = (
-        cell: HTMLElement,
-        wasFirstSelection: boolean,
-        done: (picked: boolean, openedCardDetail: boolean) => void,
-      ): void => {
-        const inMulti = isScrapSelectionModeActive();
-        revealCardScrapControls(cell);
+      // "quiet" counts looks at the page in a row without a new pick.
+      for (let quiet = 0; quiet < (playerSeen ? 10 : 20); quiet += 1) {
+        const error = findSorareError();
+        if (error) {
+          stopRun(`Paused: Sorare shows "${error.slice(0, 80)}". Wait a few minutes, then press Resume.`);
+          return null;
+        }
+        const found = await readCards();
+        if (id !== runId) return null;
+        mergeLiveEssence(scanVisibleScrapEssence(true));
+        for (const card of found) {
+          if (card.selected) picked[idx].add(card.slug);
+          else picked[idx].delete(card.slug);
+        }
+        syncUi();
+        if (picked[idx].size >= target.count) return "done";
 
-        const verifySelectionAfterClick = (clickedBtn?: HTMLElement | null, clickedInMulti?: boolean) => {
+        const stamped = Array.from(document.querySelectorAll<HTMLElement>("main [data-jamassist-card-slug]")).filter(isElementVisible);
+        const ofPlayer = stamped.filter((el) => playerSlug && (el.getAttribute("data-jamassist-card-slug") ?? "").includes(playerSlug));
+        playerSeen ||= found.length > 0 || ofPlayer.length > 0;
+
+        const next = found.find((c) => !c.selected && (clicks.get(c.slug) ?? 0) < 2);
+        if (!next) {
+          // More copies can load further down the list.
+          if (quiet === 3 || quiet === 7) ofPlayer[ofPlayer.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (!(await pause(260, id))) return null;
+          continue;
+        }
+
+        revealCardScrapControls(next.cell);
+        if (!(await pause(110, id))) return null;
+        // The page may have changed meanwhile: look the same copy up again right before the click.
+        const cell = (await readCards()).find((c) => c.slug === next.slug && !c.selected)?.cell;
+        if (id !== runId) return null;
+        if (!cell) continue;
+        const wasInMulti = isScrapSelectionModeActive();
+        const result = await clickScrapControl(cell, id);
+        if (id !== runId) return null;
+        clicks.set(next.slug, result === "once" ? 2 : (clicks.get(next.slug) ?? 0) + 1);
+
+        // Sorare can be slow to answer; nothing else is clicked until this card is settled.
+        let confirmed = false;
+        for (let waited = 0; result !== "none" && !confirmed && waited < 2000; waited += 200) {
+          if (!(await pause(wasInMulti ? 200 : 260, id))) return null;
           if (isCardDetailLocation(window.location.pathname, window.location.search)) {
             tryCloseOpenCardDetailDrawer();
-            done(false, true);
-            return;
+            stopRun(`Stopped: Sorare opened the card of ${target.playerName}. Go back to your cards, then press Resume.`);
+            return null;
           }
-          // On the 1st card, confirm Sorare actually entered scrap selection mode or selected the card
-          // so we never falsely report a pick when CSS :hover blocked synthetic selection.
-          if (wasFirstSelection && !isScrapSelectionModeActive() && !isTileSelectedBySorareDom(cell)) {
-            done(false, false);
-            return;
-          }
-          // On Cards #2+, verify Sorare actually swapped/selected the footer control so we never report a false positive.
-          if (
-            !wasFirstSelection &&
-            clickedInMulti &&
-            clickedBtn &&
-            isScrapFooterEssenceButtonText((clickedBtn.textContent ?? "").replace(/\s+/g, " ").trim())
-          ) {
-            if (!isTileSelectedBySorareDom(cell) && document.contains(clickedBtn)) {
-              done(false, false);
-              return;
-            }
-          }
-          cell.setAttribute("data-jamassist-scrap-picked", "1");
-          done(true, false);
-        };
-
-        const tryDirectOrMenu = () => {
-          if (aborted) {
-            done(false, false);
-            return;
-          }
-          const activeMulti = inMulti || isScrapSelectionModeActive();
-          const directControl = findPerCardScrapControl(cell, activeMulti);
-          if (directControl && !isForbiddenScrapClickTarget(directControl, cell)) {
-            highlightTile(cell);
-            directControl.click();
-            // Verify after a short tick that Sorare stayed in the gallery and activated selection.
-            timers.push(
-              window.setTimeout(
-                () => verifySelectionAfterClick(directControl, activeMulti),
-                wasFirstSelection ? 260 : 200,
-              ),
-            );
-            return;
-          }
-
-          // Fallback: check if the card cell has a kebab/more-actions menu button containing "Select to scrap".
-          const menuBtn = findCardActionMenuButton(cell);
-          if (menuBtn && !isForbiddenScrapClickTarget(menuBtn, cell)) {
-            openMenuTrigger(menuBtn);
-            timers.push(
-              window.setTimeout(() => {
-                if (aborted) {
-                  done(false, false);
-                  return;
-                }
-                const menuItem = findOpenScrapMenuItem(inMulti || isScrapSelectionModeActive());
-                if (menuItem && !isInsideScrapConfirmBar(menuItem) && !isScrapConfirmationButtonText(getScrapControlLabel(menuItem))) {
-                  highlightTile(cell);
-                  menuItem.click();
-                  timers.push(
-                    window.setTimeout(
-                      () => verifySelectionAfterClick(menuItem, inMulti || isScrapSelectionModeActive()),
-                      wasFirstSelection ? 260 : 200,
-                    ),
-                  );
-                } else {
-                  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-                  done(false, false);
-                }
-              }, 140),
-            );
-            return;
-          }
-
-          // Hard safety rule: NEVER fall back to clicking the <a href> card tile or bottom Scrap bar.
-          done(false, false);
-        };
-
-        timers.push(window.setTimeout(tryDirectOrMenu, 110));
-      };
-
-      const hasVisibleUnstampedCells = (): boolean => {
-        const imgs = document.querySelectorAll(
-          'main img[src*="assets.sorare.com"], main video, main [style*="--mask-shape"]',
-        );
-        for (const node of Array.from(imgs)) {
-          if (!isElementVisible(node)) continue;
-          const c = findScrapCardCell(node);
-          if (c && !c.getAttribute("data-jamassist-card-slug")) return true;
+          // Redrawn by Sorare: the next look at the page finds the card again by its slug.
+          if (!cell.isConnected) break;
+          confirmed = isTileSelectedBySorareDom(cell);
         }
-        return false;
-      };
-
-      const pollSelect = async () => {
-        if (aborted || pollInFlight) return;
-        if (isCardDetailLocation(window.location.pathname, window.location.search)) {
-          running = false;
-          statusEl.textContent =
-            "Paused: a card detail view opened. Close it back to the gallery, then click Resume.";
+        if (confirmed) {
+          picked[idx].add(next.slug);
+          // The search moves on to the next player before this card is read again.
+          if (liveEssenceBySlug[next.slug]) scrapPicks.set(next.slug, liveEssenceBySlug[next.slug]);
+          quiet = -1;
           syncUi();
+          if (picked[idx].size >= target.count) return "done";
+        } else if (!isScrapSelectionModeActive() && (clicks.get(next.slug) ?? 0) >= 2) {
+          if (!(await waitForFirstCard(cell, target.playerName, id))) return null;
+          clicks.clear();
+          quiet = -1;
+          continue;
+        }
+        if (!(await pause(wasInMulti ? 220 : 460, id))) return null;
+      }
+
+      const unread =
+        document.querySelector("[data-jamassist-card-slug]") === null &&
+        Array.from(document.querySelectorAll('main img[src*="assets.sorare.com"]')).some(isElementVisible);
+      if (unread) {
+        stopRun("The helper cannot tell your copies apart on this page, so it selects nothing. Reload the page and try again.");
+        return null;
+      }
+      return "missing";
+    }
+
+    async function run(all: boolean): Promise<void> {
+      endRun();
+      const id = runId;
+      running = true;
+      // A hidden element can be reused for the next search and would hide that card too.
+      hideCb.checked = false;
+      applyHideUnselected(false);
+      for (;;) {
+        const idx = states.indexOf("todo");
+        if (idx < 0) break;
+        currentIndex = idx;
+        syncUi();
+        list.scrollTop = rowEls[idx].offsetTop - list.offsetTop - 60;
+        const startedAt = Date.now();
+        idleMs = 0;
+        const state = await pickTarget(idx, id);
+        if (state === null || id !== runId) return;
+        states[idx] = state;
+        syncUi();
+        if (!all && states.includes("todo")) {
+          stopRun(`${picked[idx].size} of ${targets[idx].count} selected for ${targets[idx].playerName}.`);
           return;
         }
-        pollInFlight = true;
-        try {
-          attempts += 1;
-          stampVisibleCardSlugsFromLinks();
-          if (attempts === 1 || (isScrapSelectionModeActive() && hasVisibleUnstampedCells())) {
-            await requestMainWorldScrapStamp();
-            if (aborted) return;
-          }
-          mergeLiveEssence(scanVisibleScrapEssence(true));
-          const cells = findEligibleScrapTilesForTarget(target);
-          const remaining = target.count - pickedCounts[idx];
-          if (cells.length > 0 && remaining > 0) {
-            const nextCell = cells[0];
-            const wasFirstSelection = totalPicked === 0 && !isScrapSelectionModeActive();
-            clickScrapControlOnCell(nextCell, wasFirstSelection, (picked, openedDetail) => {
-              if (aborted) return;
-              if (openedDetail) {
-                running = false;
-                statusEl.textContent =
-                  `Stopped to avoid opening card details for ${target.playerName}. Hover & click "Select to scrap" on one card first, then Resume.`;
-                syncUi();
-                return;
-              }
-              if (picked) {
-                missingControlCell = null;
-                clickFailures = 0;
-                pickedCounts[idx] += 1;
-                totalPicked += 1;
-                syncUi();
-                if (pickedCounts[idx] >= target.count) {
-                  statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName}.`;
-                  currentIndex = idx + 1;
-                  syncUi();
-                  // After the 1st pick, wait slightly longer so Sorare activates big per-card buttons on all other cards.
-                  timers.push(window.setTimeout(onComplete, wasFirstSelection ? 460 : 180));
-                  return;
-                }
-                // Still need more copies of this same player: wait for Sorare's multi-select UI to settle before next pick.
-                timers.push(window.setTimeout(pollSelect, wasFirstSelection ? 460 : 220));
-                return;
-              }
-
-              // Card was found in gallery, but its hover/footer control didn't register a pick.
-              missingControlCell = nextCell;
-              clickFailures += 1;
-              if (clickFailures < 3) {
-                timers.push(window.setTimeout(pollSelect, 240));
-              } else {
-                highlightTile(nextCell);
-                nextCell.scrollIntoView({ behavior: "smooth", block: "center" });
-                if (!isScrapSelectionModeActive()) {
-                  startFirstCardUnlockWatcher(nextCell, idx, target.playerName, fromAutoLoop);
-                } else {
-                  statusEl.textContent = `Skipped ${target.playerName} (${pickedCounts[idx]}/${target.count} selectable).`;
-                  currentIndex = idx + 1;
-                  syncUi();
-                  onComplete();
-                }
-              }
-            });
-            return;
-          }
-          if (attempts < 10) {
-            timers.push(window.setTimeout(pollSelect, 260));
-          } else {
-            if (missingControlCell && !isScrapSelectionModeActive()) {
-              highlightTile(missingControlCell);
-              startFirstCardUnlockWatcher(missingControlCell, idx, target.playerName, fromAutoLoop);
-              return;
-            }
-            statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName} (moving on).`;
-            currentIndex = idx + 1;
-            syncUi();
-            onComplete();
-          }
-        } finally {
-          pollInFlight = false;
-        }
-      };
-
-      timers.push(window.setTimeout(pollSelect, 340));
-    }
-
-    function runAllLoop(): void {
-      if (!running || aborted) return;
-      if (currentIndex >= targets.length) {
-        running = false;
-        clearSearchInputSafely();
-        const liveSummary = resolveCurrentTotalEssence();
-        statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
-        syncUi();
-        return;
+        if (!(await pause(440, id))) return;
+        pace.ms += Date.now() - startedAt - idleMs;
+        pace.players += 1;
+        pace.units += targets[idx].count + 1;
       }
-      processSingleTarget(
-        currentIndex,
-        () => {
-          if (running && !aborted) {
-            timers.push(window.setTimeout(runAllLoop, 260));
-          }
-        },
-        true,
-      );
+      clearSearchInputSafely();
+      stopRun(scrapEndText(targets.map((t, i) => ({ picked: picked[i].size, planned: t.count }))));
     }
+
+    const start = (all: boolean): void => {
+      run(all).catch(() => stopRun("The helper ran into a problem and stopped. Press Resume to go on."));
+    };
 
     autoBtn.addEventListener("click", () => {
       if (running) {
-        running = false;
-        aborted = true;
-        stopFirstCardUnlockWatcher();
-        clearTimers();
-        clearSearchInputSafely();
-        statusEl.textContent = `Stopped. Selected ${totalPicked}/${totalCards} cards. Review & click Scrap on Sorare.`;
-        syncUi();
+        stopByPlayer();
         return;
       }
-      stopFirstCardUnlockWatcher();
-      aborted = false;
-      running = true;
-      syncUi();
-      runAllLoop();
+      if (!states.includes("todo")) {
+        states.forEach((state, i) => {
+          if (state === "missing") states[i] = "todo";
+        });
+      }
+      start(true);
     });
 
     nextBtn.addEventListener("click", () => {
-      if (running || currentIndex >= targets.length) return;
-      stopFirstCardUnlockWatcher();
-      aborted = false;
-      nextBtn.disabled = true;
-      autoBtn.disabled = true;
-      processSingleTarget(
-        currentIndex,
-        () => {
-          if (currentIndex >= targets.length) {
-            clearSearchInputSafely();
-            const liveSummary = resolveCurrentTotalEssence();
-            statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
-          }
-          syncUi();
-        },
-        false,
-      );
+      if (!running) start(false);
     });
 
     const footer = document.createElement("div");
@@ -6295,51 +6192,13 @@ import type {
   }
 
   // ---------------------------------------------------------------------------
-  // Live NBA Craft Advisor Overlay HUD & Read-Only Per-Card Badges (v3.1.1-exp5)
+  // Craft helper on the craft page: the current step, and a mark on the card to pick.
   // Strictly read-only: zero automated clicks or mutations of Sorare controls.
   // ---------------------------------------------------------------------------
 
-  const CRAFT_POS_SHORT: Record<string, string> = {
-    basketball_guard: "G",
-    basketball_forward: "F",
-    basketball_center: "C",
-  };
-
-  const CRAFT_DIV_SHORT: Record<string, string> = {
-    ATLANTIC: "ATL",
-    CENTRAL: "CEN",
-    SOUTHEAST: "SE",
-    NORTHWEST: "NW",
-    PACIFIC: "PAC",
-    SOUTHWEST: "SW",
-  };
-
-  const CRAFT_TIER_SHORT: Record<string, string> = {
-    GOAT: "5.0★",
-    STAR_PLUS: "4.5★",
-    STAR: "4.0★",
-    IMPACT_PLUS: "3.5★",
-    IMPACT: "3.0★",
-    ROSTER_PLUS: "2.5★",
-    ROSTER: "2.0★",
-    DNP_PLUS: "1.5★",
-    DNP: "1.0★",
-  };
-
-  const CRAFT_CLUE_SHORT: Record<string, string> = {
-    DIVISION: "Div",
-    POSITION: "Pos",
-    FIFTY_FIFTY: "50/50",
-    BEST_STAR_RANK: "Best ★",
-    RESHUFFLE: "Shuffle",
-  };
-
-  function formatCraftMoney(cents: number | null, currency: "USD" | "EUR"): string {
-    if (cents === null || !Number.isFinite(cents)) return "--";
-    const sym = currency === "EUR" ? "€" : "$";
-    const sign = cents < 0 ? "-" : "";
-    const abs = Math.abs(cents) / 100;
-    return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
+  /** Sorare's NBA craft page, with "Show live craft odds on Sorare's craft page" switched on. */
+  function isLiveCraftPage(): boolean {
+    return autoOpenFlags.autoShowInPageWizards && isCraftRoute() && isNbaSorareUrl(window.location.href);
   }
 
   function detectCraftRarityFromUrl(): Rarity {
@@ -6359,9 +6218,9 @@ import type {
       clearTimeout(craftMoveAnnounceTimer);
       craftMoveAnnounceTimer = null;
     }
-    if (craftCountdownTimer !== null) {
-      clearInterval(craftCountdownTimer);
-      craftCountdownTimer = null;
+    if (craftClockTimer !== null) {
+      clearTimeout(craftClockTimer);
+      craftClockTimer = null;
     }
     craftHudHostEl?.remove();
     craftHudHostEl = null;
@@ -6372,10 +6231,13 @@ import type {
   }
 
   function clampCraftOverlayPositionToViewport(): void {
-    if (!craftHudShadowRoot || !craftOverlayPos) return;
-    const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
+    const panel = craftHudShadowRoot?.querySelector<HTMLElement>(".craft-hud");
     if (!panel) return;
-    const width = panel.offsetWidth || 332;
+    if (!craftOverlayPos) {
+      placeCraftOverlayInFreeSpot(panel);
+      return;
+    }
+    const width = panel.offsetWidth || 264;
     const height = panel.offsetHeight || 220;
     const maxLeft = Math.max(8, window.innerWidth - width - 8);
     const maxTop = Math.max(8, window.innerHeight - Math.min(height, window.innerHeight - 16) - 8);
@@ -6388,8 +6250,66 @@ import type {
     panel.style.right = "auto";
   }
 
+  /** Until you move it yourself, the helper keeps off Sorare's own buttons and cards. */
+  function placeCraftOverlayInFreeSpot(panel: HTMLElement): void {
+    const width = panel.offsetWidth || 264;
+    const height = panel.offsetHeight || 220;
+    const left = computeLeftSidebarOffset();
+    const viewHeight = window.innerHeight || 800;
+    const right = (window.innerWidth || 1280) - width - 16;
+    const spots: Box[] = [
+      { left, top: 72 },
+      { left, top: viewHeight - height - 90 },
+      { left: right, top: (viewHeight - height) / 2 },
+      { left: right, top: 72 },
+    ].map((spot) => ({ left: Math.max(8, Math.round(spot.left)), top: Math.max(8, Math.round(spot.top)), width, height }));
+    const keepFree = Array.from(
+      document.querySelectorAll<HTMLElement>('button, a, input[type="range"], [role="slider"]'),
+    )
+      .filter(
+        (el) =>
+          el.getAttribute("role") === "slider" ||
+          el.getAttribute("type") === "range" ||
+          el.getAttribute("data-revealing-card") === "true" ||
+          isCraftControlText(el.textContent || el.getAttribute("aria-label") || ""),
+      )
+      .concat(launcherWrapEl ?? [])
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0);
+    // It stays where it is while that place is free, so it does not jump around.
+    if (pickFreeSpot([spots[craftOverlaySpot], ...spots], keepFree) !== 0) craftOverlaySpot = pickFreeSpot(spots, keepFree);
+    const spot = spots[craftOverlaySpot];
+    panel.style.left = `${spot.left}px`;
+    panel.style.top = `${spot.top}px`;
+    panel.style.right = "auto";
+  }
+
+  /** Counts down every second without drawing the helper again. */
+  function updateCraftClock(): void {
+    if (craftClockTimer !== null) clearTimeout(craftClockTimer);
+    craftClockTimer = null;
+    const step = craftOverlayPayload?.analysis?.step;
+    if (!step?.clock || !craftHudShadowRoot) return;
+    const clock = craftClock(step.clock.expiresAtMs, Date.now());
+    const late = clock.level === "now";
+    const clockEl = craftHudShadowRoot.querySelector<HTMLElement>(".clock");
+    if (clockEl) {
+      clockEl.textContent = craftOverlayCollapsed ? (clock.short ?? "") : clock.text;
+      clockEl.className = `clock ${clock.level}`;
+    }
+    const headline = craftHudShadowRoot.querySelector<HTMLElement>(".headline");
+    if (headline) {
+      headline.textContent = late ? step.clock.lateTitle : step.title;
+      headline.className = `headline ${late ? "now" : step.tone}`;
+    }
+    const title = craftHudShadowRoot.querySelector<HTMLElement>(".title");
+    if (title && craftOverlayCollapsed) title.textContent = `Craft helper: ${late ? step.clock.lateTitle : step.short}`;
+    if (late) scheduleCraftCardBadgePositionUpdate();
+    if (step.clock.expiresAtMs !== null && clock.level !== "over") craftClockTimer = window.setTimeout(updateCraftClock, 1000);
+  }
+
   function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
-    if (!isContextValid() || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    if (!isContextValid() || !isLiveCraftPage()) return;
     const now = Date.now();
     if (craftOverlayPollInFlight && now - lastCraftPollAt > 6000) {
       craftOverlayPollInFlight = false;
@@ -6418,42 +6338,14 @@ import type {
   }
 
   function applyLiveCraftPayload(payload: LiveCraftOverlayPayload): void {
-    const sig = JSON.stringify({
-      pid: payload.snapshot?.activePull?.id ?? null,
-      cur: payload.currency,
-      m: payload.analysis?.mode,
-      r: payload.analysis?.rarity,
-      d: payload.analysis?.drawType,
-      c: payload.analysis?.activeClueLabels,
-      b: payload.analysis?.bestSlotIndex,
-      ps: payload.poolStatus,
-      pc: payload.poolCount,
-      pr: payload.pricedCount,
-      ro: payload.analysis?.ruledOutTeams.length,
-      cb: payload.snapshot?.clueBalances,
-      ec: payload.snapshot?.extraClues,
-      pe: payload.snapshot?.promoEvents ?? payload.snapshot?.promoEvent,
-      ch: payload.snapshot?.chestsByRarity,
-      es: payload.snapshot?.essenceBalance,
-      pp: payload.analysis?.postPick
-        ? `${payload.analysis.postPick.primaryAction ?? ""}:${payload.analysis.postPick.refundVerdict}:${payload.analysis.postPick.refundPct}:${payload.analysis.postPick.refundEssence}:${payload.analysis.postPick.reshuffleVerdict}:${payload.analysis.postPick.snowglobeUpgradeChancePct ?? ""}:${payload.analysis.postPick.snowglobeAlreadyUsed ? 1 : 0}:${payload.analysis.postPick.snowglobePoolCount ?? 0}:${payload.analysis.postPick.pickedPlayerName}:${payload.analysis.postPick.pickedFloorCents ?? ""}`
-        : null,
-      err: payload.error,
-      slots: payload.analysis?.slots.map(
-        (s) =>
-          `${s.index}:${s.status}:${s.division}:${s.position}:${s.countryCode}:${s.gameplayTier}:${s.goatPct}:${s.starPlusPct}:${s.revealedCard?.playerSlug ?? ""}`,
-      ),
-    });
+    const sig = JSON.stringify([
+      payload.analysis?.rarity,
+      payload.analysis?.step,
+      payload.poolStatus,
+      payload.poolCount === 0,
+      payload.error,
+    ]);
     craftOverlayPayload = payload;
-    if (
-      craftOverlayFocusedSlot !== null &&
-      (!payload.analysis ||
-        !payload.analysis.slots.some(
-          (s) => s.index === craftOverlayFocusedSlot && s.status === "selectable",
-        ))
-    ) {
-      craftOverlayFocusedSlot = null;
-    }
     if (sig !== lastCraftPayloadSig || !craftHudHostEl || !craftHudHostEl.isConnected) {
       lastCraftPayloadSig = sig;
       if (craftOverlayDragging) {
@@ -6461,20 +6353,21 @@ import type {
       } else {
         renderLiveCraftOverlay();
       }
+    } else if (!craftOverlayDragging && !craftOverlayPos) {
+      // Sorare can add its buttons a moment after the step changed.
+      clampCraftOverlayPositionToViewport();
     }
     scheduleCraftCardBadgePositionUpdate();
   }
 
   function syncLiveCraftOverlayOnRoute(): void {
-    const onNbaCraft = isCraftRoute() && isNbaSorareUrl(window.location.href);
-    if (!onNbaCraft) {
+    if (!isLiveCraftPage()) {
       lastCraftOverlayRarity = null;
       teardownLiveCraftOverlay();
       return;
     }
     const routeRarity = detectCraftRarityFromUrl();
     if (lastCraftOverlayRarity !== null && lastCraftOverlayRarity !== routeRarity) {
-      craftOverlayFocusedSlot = null;
       lastCraftPollAt = 0;
       lastCraftPayloadSig = "";
       craftOverlayPayload = null;
@@ -6487,7 +6380,7 @@ import type {
   }
 
   function scheduleCraftCardBadgePositionUpdate(): void {
-    if (!isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    if (!isLiveCraftPage()) return;
     if (craftBadgeRafId !== null) return;
     craftBadgeRafId = requestAnimationFrame(() => {
       craftBadgeRafId = null;
@@ -6497,16 +6390,16 @@ import type {
 
   function renderCraftCardBadges(): void {
     const analysis = craftOverlayPayload?.analysis;
-    if (
-      !document.body ||
-      !analysis ||
-      analysis.mode !== "active_draw" ||
-      analysis.slots.length === 0 ||
-      (!analysis.slotsDifferentiated && !analysis.fiftyFiftyActive && analysis.activeClueLabels.length === 0)
-    ) {
+    const clock = analysis?.step?.clock;
+    const isLate = Boolean(clock) && craftClock(clock?.expiresAtMs ?? null, Date.now()).level === "now";
+    const pickIndex = analysis?.step?.slotIndex ?? (isLate ? analysis?.bestSlotIndex : null) ?? null;
+    const clearBadge = () => {
       craftBadgeHostEl?.remove();
       craftBadgeHostEl = null;
       craftBadgeShadowRoot = null;
+    };
+    if (!document.body || !analysis || pickIndex === null) {
+      clearBadge();
       return;
     }
 
@@ -6516,19 +6409,12 @@ import type {
       const r = btn.getBoundingClientRect();
       return r.width > 24 && r.height > 24;
     });
-    if (buttons.length === 0) {
-      craftBadgeHostEl?.remove();
-      craftBadgeHostEl = null;
-      craftBadgeShadowRoot = null;
-      return;
-    }
-
     const selectableSlots = analysis.slots.filter((s) => s.status === "selectable");
     let mappedSlots: LiveCraftSlotAnalysis[] | null = null;
     if (buttons.length === analysis.slots.length) {
       mappedSlots = analysis.slots;
       // Guard against visual card reordering after 50/50: if Sorare disables the 5 eliminated
-      // buttons and their DOM disabled flags conflict with analysis.slots order, skip badges.
+      // buttons and their DOM disabled flags conflict with analysis.slots order, skip the badge.
       if (analysis.fiftyFiftyActive) {
         const disabledFlags = buttons.map(
           (b) =>
@@ -6536,9 +6422,7 @@ import type {
             b.getAttribute("aria-disabled") === "true",
         );
         const disabledCount = disabledFlags.filter(Boolean).length;
-        const eliminatedCount = analysis.slots.filter(
-          (s) => s.status === "eliminated_5050",
-        ).length;
+        const eliminatedCount = analysis.slots.filter((s) => s.status === "eliminated_5050").length;
         if (disabledCount === eliminatedCount && disabledCount > 0) {
           const orderMatches = analysis.slots.every(
             (s, i) => disabledFlags[i] === (s.status === "eliminated_5050"),
@@ -6549,10 +6433,16 @@ import type {
     } else if (buttons.length === selectableSlots.length) {
       mappedSlots = selectableSlots;
     }
-    if (!mappedSlots) {
-      craftBadgeHostEl?.remove();
-      craftBadgeHostEl = null;
-      craftBadgeShadowRoot = null;
+    const target = buttons[mappedSlots?.findIndex((s) => s.index === pickIndex) ?? -1];
+    const rect = target?.getBoundingClientRect();
+    if (
+      !rect ||
+      rect.bottom < 0 ||
+      rect.top > window.innerHeight ||
+      rect.right < 0 ||
+      rect.left > window.innerWidth
+    ) {
+      clearBadge();
       return;
     }
 
@@ -6564,94 +6454,57 @@ import type {
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent = `${OVERLAY_BASE_CSS}
-        .layer { position: fixed; inset: 0; pointer-events: none; }
         .pill {
           position: fixed;
           transform: translate(-50%, -100%);
           pointer-events: none;
           border-radius: 999px;
-          padding: 2px 7px;
+          padding: 3px 9px;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
-          font-size: 11px;
+          font-size: 12px;
           font-weight: 700;
-          letter-spacing: 0.01em;
           white-space: nowrap;
-          border: 1px solid rgba(255,255,255,0.2);
-          background: rgba(14, 17, 24, 0.9);
-          color: #e2e8f0;
+          border: 1px solid #7dd3fc;
+          background: #38bdf8;
+          color: #020617;
           box-shadow: 0 4px 12px rgba(0,0,0,0.55);
         }
-        .pill.best {
-          border-color: rgba(251, 191, 36, 0.85);
-          background: linear-gradient(180deg, rgba(245, 158, 11, 0.96), rgba(217, 119, 6, 0.96));
-          color: #0b0d12;
-        }
-        .pill.cut {
-          border-color: rgba(148, 163, 184, 0.25);
-          background: rgba(15, 23, 42, 0.72);
-          color: #94a3b8;
-          font-weight: 600;
-        }
       `;
-      const layer = document.createElement("div");
-      layer.className = "layer";
-      shadow.append(style, layer);
+      const pill = document.createElement("div");
+      pill.className = "pill";
+      pill.textContent = "Pick this card";
+      shadow.append(style, pill);
       document.body.appendChild(host);
       craftBadgeHostEl = host;
       craftBadgeShadowRoot = shadow;
     }
+    const pill = craftBadgeShadowRoot.querySelector<HTMLElement>(".pill");
+    if (!pill) return;
+    pill.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+    pill.style.top = `${Math.max(24, Math.round(rect.top - 4))}px`;
+  }
 
-    const layer = craftBadgeShadowRoot.querySelector<HTMLElement>(".layer");
-    if (!layer) return;
-    layer.replaceChildren();
+  function saveCraftOverlayState(): void {
+    void chrome.storage.local.set({
+      [CRAFT_OVERLAY_KEY]: { collapsed: craftOverlayCollapsed, pos: craftOverlayPos },
+    });
+  }
 
-    buttons.forEach((btn, idx) => {
-      const slot = mappedSlots?.[idx];
-      if (!slot) return;
-      const rect = btn.getBoundingClientRect();
-      if (
-        rect.bottom < 0 ||
-        rect.top > window.innerHeight ||
-        rect.right < 0 ||
-        rect.left > window.innerWidth
-      ) {
-        return;
-      }
-
-      const parts: string[] = [];
-      if (slot.status === "revealed" || slot.status === "picked") {
-        return;
-      }
-      if (slot.status === "eliminated_5050") {
-        parts.push("50/50 Cut");
-      } else {
-        if (slot.isBestSlot && analysis.slotsDifferentiated) parts.push("BEST");
-        if (slot.division) parts.push(CRAFT_DIV_SHORT[slot.division] ?? slot.division);
-        if (slot.position) parts.push(CRAFT_POS_SHORT[slot.position] ?? "");
-        if (slot.goatPct >= 5) {
-          parts.push(`5★ ${slot.goatPct.toFixed(0)}%`);
-        } else {
-          parts.push(`4★+ ${slot.starPlusPct.toFixed(1)}%`);
-        }
-      }
-      if (parts.length === 0) return;
-
-      const pill = document.createElement("div");
-      pill.className =
-        slot.status === "eliminated_5050"
-          ? "pill cut"
-          : slot.isBestSlot && analysis.slotsDifferentiated
-            ? "pill best"
-            : "pill";
-      pill.textContent = parts.filter(Boolean).join(" • ");
-      pill.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
-      pill.style.top = `${Math.max(24, Math.round(rect.top - 4))}px`;
-      layer.appendChild(pill);
+  function loadCraftOverlayState(): void {
+    if (craftOverlayStateLoaded || !isContextValid()) return;
+    craftOverlayStateLoaded = true;
+    chrome.storage.local.get(CRAFT_OVERLAY_KEY, (raw) => {
+      const saved = raw?.[CRAFT_OVERLAY_KEY] as { collapsed?: unknown; pos?: { left?: unknown; top?: unknown } | null } | undefined;
+      if (!saved) return;
+      craftOverlayCollapsed = saved.collapsed === true;
+      const { left, top } = saved.pos ?? {};
+      if (typeof left === "number" && typeof top === "number") craftOverlayPos = { left, top };
+      renderLiveCraftOverlay();
     });
   }
 
   function renderLiveCraftOverlay(): void {
-    if (!document.body || !isCraftRoute() || !isNbaSorareUrl(window.location.href)) return;
+    if (!document.body || !isLiveCraftPage()) return;
 
     if (craftHudHostEl && !craftHudHostEl.isConnected) {
       craftHudHostEl = null;
@@ -6667,288 +6520,77 @@ import type {
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent = `${OVERLAY_BASE_CSS}
-        *, *::before, *::after { box-sizing: border-box; }
-        button { font-family: inherit; }
         .sr-only {
           position: absolute;
           width: 1px;
           height: 1px;
-          padding: 0;
           margin: -1px;
           overflow: hidden;
           clip: rect(0, 0, 0, 0);
           white-space: nowrap;
-          border: 0;
         }
         .craft-hud {
           position: fixed;
-          top: 68px;
-          right: 14px;
-          width: 324px;
+          width: 264px;
           max-width: calc(100vw - 24px);
           max-height: calc(100vh - 88px);
-          z-index: 2147483647;
           display: flex;
           flex-direction: column;
-          font-size: 11px;
+          font-size: 12px;
+          line-height: 1.4;
           overflow: hidden;
         }
-        .craft-hud.collapsed {
-          width: auto;
-          max-width: 256px;
-          border-radius: 999px;
-        }
+        .craft-hud.collapsed { width: auto; border-radius: 999px; }
         .hdr {
           display: flex;
           align-items: center;
-          justify-content: space-between;
-          gap: 6px;
-          padding: 7px 9px;
+          gap: 4px;
+          padding: 5px 6px;
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(255, 255, 255, 0.025);
         }
-        .craft-hud.collapsed .hdr {
-          border-bottom: none;
-          padding: 7px 11px;
-        }
-        .hdr-left {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          min-width: 0;
-        }
-        .drag-handle {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 26px;
-          height: 26px;
-          border-radius: 6px;
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          background: rgba(255, 255, 255, 0.04);
-          color: #94a3b8;
-          font-size: 11px;
-          cursor: grab;
-          touch-action: none;
-          -webkit-user-select: none;
-          user-select: none;
-          flex-shrink: 0;
-        }
-        .drag-handle:hover, .drag-handle:focus-visible {
-          color: #f8fafc;
-          border-color: rgba(56, 189, 248, 0.55);
-        }
+        .craft-hud.collapsed .hdr { border-bottom: none; gap: 8px; }
+        .craft-hud.collapsed .title { white-space: nowrap; }
+        .title { flex: 1; min-width: 0; font-weight: 600; color: #cbd5e1; }
+        .drag-handle { cursor: grab; touch-action: none; user-select: none; font-size: 12px; }
         .drag-handle.dragging { cursor: grabbing; color: #38bdf8; }
-        .title-wrap { min-width: 0; }
-        .title {
-          font-size: 13px;
-          font-weight: 700;
-          color: #f8fafc;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .sub {
-          font-size: 11px;
-          color: #94a3b8;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .hdr-btns { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
         .body {
           overflow-y: auto;
-          padding: 8px 9px;
+          padding: 10px 12px;
           display: flex;
           flex-direction: column;
           gap: 6px;
         }
-        .pill-row { display: flex; flex-wrap: wrap; gap: 4px; }
-        .chip {
-          display: inline-flex;
-          align-items: center;
-          gap: 3px;
-          border-radius: 6px;
-          padding: 2px 6px;
-          font-size: 11px;
-          font-weight: 600;
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          background: rgba(15, 23, 42, 0.72);
-          color: #cbd5e1;
-        }
-        .chip.amber { border-color: rgba(251, 191, 36, 0.45); background: rgba(245, 158, 11, 0.16); color: #fde68a; }
-        .chip.emerald { border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
-        .chip.sky { border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.15); color: #bae6fd; }
-        .chip.rose { border-color: rgba(251, 113, 133, 0.4); background: rgba(244, 63, 94, 0.14); color: #fecdd3; }
-        .kpi-grid {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 5px;
-        }
-        .kpi {
-          border-radius: 9px;
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(15, 23, 42, 0.65);
-          padding: 5px 7px;
-        }
-        .kpi-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; }
-        .kpi-val { font-size: 12.5px; font-weight: 700; color: #f8fafc; margin-top: 1px; font-variant-numeric: tabular-nums; }
-        .kpi-val.gold { color: #fbbf24; }
-        .kpi-val.green { color: #34d399; }
-        .kpi-val.red { color: #fb7185; }
-        .callout {
-          border-radius: 10px;
-          border: 1px solid rgba(251, 191, 36, 0.45);
-          background: rgba(245, 158, 11, 0.12);
-          padding: 7px 8px;
-          display: flex;
-          flex-direction: column;
-          gap: 3px;
-        }
-        .callout.post {
-          border-color: rgba(52, 211, 153, 0.45);
-          background: rgba(16, 185, 129, 0.12);
-        }
-        .callout.globe {
-          border-color: rgba(167, 139, 250, 0.55);
-          background: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(245, 158, 11, 0.14));
-        }
-        .callout.refund {
-          border-color: rgba(56, 189, 248, 0.5);
-          background: rgba(14, 165, 233, 0.14);
-        }
-        .callout-title { font-size: 11px; font-weight: 700; color: #fde68a; }
-        .callout.post .callout-title { color: #a7f3d0; }
-        .callout.globe .callout-title { color: #ede9fe; }
-        .callout.refund .callout-title { color: #bae6fd; }
-        .callout-sub { font-size: 11px; color: #e2e8f0; line-height: 1.3; }
-        .slot-bar {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 3px;
-        }
-        .slot-btn {
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          background: rgba(15, 23, 42, 0.72);
-          color: #cbd5e1;
-          border-radius: 6px;
+        .stages { display: flex; justify-content: space-between; margin: 0; padding: 0; list-style: none; }
+        .stages li { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #94a3b8; }
+        .stages li::before { content: ""; width: 7px; height: 7px; border-radius: 999px; border: 1px solid #64748b; }
+        .stages li.on { color: #e0f2fe; font-weight: 700; }
+        .stages li.on::before { background: #38bdf8; border-color: #38bdf8; }
+        .headline { font-size: 15px; line-height: 1.3; font-weight: 700; color: #7dd3fc; }
+        .headline.good { color: #6ee7b7; }
+        .headline.attention { color: #fcd34d; }
+        .why { color: #e2e8f0; }
+        .fact { font-weight: 600; color: #f8fafc; font-variant-numeric: tabular-nums; }
+        .headline.now { color: #fda4af; }
+        .clock { font-weight: 600; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .clock.soon { color: #fcd34d; }
+        .clock.now, .clock.over { color: #fda4af; }
+        .more {
+          align-self: flex-start;
           min-height: 24px;
-          padding: 2px 7px;
+          padding: 2px 0;
+          border: 0;
+          background: transparent;
+          color: #94a3b8;
           font-size: 11px;
-          font-weight: 600;
+          text-decoration: underline;
           cursor: pointer;
         }
-        .slot-btn.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.22); color: #e0f2fe; }
-        .slot-btn.best { border-color: rgba(251, 191, 36, 0.7); color: #fde68a; }
-        .slot-btn.cut { opacity: 0.42; cursor: default; text-decoration: line-through; }
-        .sec {
-          border-radius: 10px;
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(15, 23, 42, 0.56);
-          padding: 7px 8px;
-        }
-        .sec-hdr {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 5px;
-          font-size: 11px;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.04em;
-          color: #94a3b8;
-        }
-        .row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 6px;
-          padding: 3.5px 0;
-          border-top: 1px solid rgba(255, 255, 255, 0.05);
-        }
-        .row:first-of-type { border-top: none; padding-top: 0; }
-        .row-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
-        .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
-        .name-col { min-width: 0; flex: 1; }
-        .name {
-          font-size: 11px;
-          font-weight: 600;
-          color: #f8fafc;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .meta {
-          font-size: 11px;
-          color: #94a3b8;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .pct {
-          font-size: 11px;
-          font-weight: 700;
-          color: #fbbf24;
-          font-variant-numeric: tabular-nums;
-          flex-shrink: 0;
-        }
-        .pct.green { color: #34d399; }
-        details.sec summary {
-          cursor: pointer;
-          list-style: none;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          font-size: 11px;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.04em;
-          color: #fda4af;
-        }
-        details.sec.clues summary { color: #7dd3fc; }
-        details.sec[open] summary { margin-bottom: 6px; }
-        .out-grid {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 3px;
-        }
-        .out-tag {
-          border-radius: 5px;
-          padding: 1.5px 5px;
-          font-size: 11px;
-          font-weight: 700;
-          border: 1px solid rgba(244, 63, 94, 0.35);
-          background: rgba(244, 63, 94, 0.12);
-          color: #fecdd3;
-        }
-        .clue-item {
-          padding: 4px 0;
-          border-top: 1px solid rgba(255, 255, 255, 0.05);
-          display: flex;
-          flex-direction: column;
-          gap: 2px;
-        }
-        .clue-item:first-of-type { border-top: none; padding-top: 0; }
-        .clue-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-        .clue-name { font-size: 11px; font-weight: 700; color: #e2e8f0; }
-        .clue-desc { font-size: 11px; color: #94a3b8; line-height: 1.3; }
-        .footer {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 6px;
-          padding: 7px 10px;
-          border-top: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(0, 0, 0, 0.25);
-          font-size: 11px;
-          color: #94a3b8;
-        }
-        .footer-btns { display: flex; align-items: center; gap: 5px; }
+        .more:hover { color: #e2e8f0; }
       `;
       const container = document.createElement("div");
       container.className = "surface craft-hud";
       container.setAttribute("role", "region");
-      container.setAttribute("aria-label", "Live craft advisor");
+      container.setAttribute("aria-label", "Craft helper");
       const liveRegion = document.createElement("div");
       liveRegion.className = "sr-only";
       liveRegion.setAttribute("aria-live", "polite");
@@ -6956,6 +6598,7 @@ import type {
       document.body.appendChild(host);
       craftHudHostEl = host;
       craftHudShadowRoot = shadow;
+      loadCraftOverlayState();
     }
 
     // Re-promote above any newly opened Sorare modal dialog (Top Layer) without losing state
@@ -6976,8 +6619,8 @@ import type {
       }
     }
 
-    const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
-    const liveRegion = craftHudShadowRoot.querySelector<HTMLElement>(".sr-only");
+    const panel = craftHudShadowRoot?.querySelector<HTMLElement>(".craft-hud");
+    const liveRegion = craftHudShadowRoot?.querySelector<HTMLElement>(".sr-only");
     if (!panel) return;
 
     const announceMove = (msg: string) => {
@@ -6990,60 +6633,25 @@ import type {
     };
 
     const movePanelTo = (left: number, top: number) => {
-      const width = panel.offsetWidth || 332;
-      const height = panel.offsetHeight || 220;
-      const maxLeft = Math.max(8, window.innerWidth - width - 8);
-      const maxTop = Math.max(8, window.innerHeight - Math.min(height, window.innerHeight - 16) - 8);
-      craftOverlayPos = {
-        left: Math.max(8, Math.min(left, maxLeft)),
-        top: Math.max(8, Math.min(top, maxTop)),
-      };
-      panel.style.left = `${craftOverlayPos.left}px`;
-      panel.style.top = `${craftOverlayPos.top}px`;
-      panel.style.right = "auto";
+      craftOverlayPos = { left, top };
+      clampCraftOverlayPositionToViewport();
     };
 
-    const prevBodyScrollTop = panel.querySelector<HTMLElement>(".body")?.scrollTop ?? 0;
-
     panel.classList.toggle("collapsed", craftOverlayCollapsed);
-    if (craftOverlayPos) {
-      panel.style.left = `${craftOverlayPos.left}px`;
-      panel.style.top = `${craftOverlayPos.top}px`;
-      panel.style.right = "auto";
-    } else if (craftOverlayDockedLeft) {
-      panel.style.left = "16px";
-      panel.style.top = "72px";
-      panel.style.right = "auto";
-    } else {
-      panel.style.left = "auto";
-      panel.style.top = "72px";
-      panel.style.right = "16px";
-    }
-
     panel.replaceChildren();
 
     const payload = craftOverlayPayload;
-    const analysis = payload?.analysis ?? null;
-    const snapshot = payload?.snapshot ?? null;
-    const currency = payload?.currency ?? "USD";
+    const step = payload?.analysis?.step ?? null;
+    const rarityName = (payload?.analysis?.rarity ?? detectCraftRarityFromUrl())
+      .split("_")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
 
-    // Header
+    // Header: move, name, hide
     const hdr = document.createElement("div");
     hdr.className = "hdr";
-
-    const hdrLeft = document.createElement("div");
-    hdrLeft.className = "hdr-left";
-
-    const dragBtn = document.createElement("button");
-    dragBtn.type = "button";
-    dragBtn.className = "drag-handle";
-    dragBtn.textContent = "⋮⋮";
-    dragBtn.title = "Drag to move (or focus and use Arrow keys)";
-    dragBtn.setAttribute(
-      "aria-label",
-      "Drag Live Craft Advisor overlay. Use arrow keys to move.",
-    );
-
+    const dragBtn = makeIconButton("⋮⋮", "Move the craft helper: drag it, or use the arrow keys", () => {});
+    dragBtn.classList.add("drag-handle");
     let dragOffsetX = 0;
     let dragOffsetY = 0;
     let dragMoved = false;
@@ -7058,775 +6666,121 @@ import type {
     });
     dragBtn.addEventListener("pointermove", (ev) => {
       if (!dragBtn.hasPointerCapture(ev.pointerId)) return;
-      if (!dragMoved) {
-        dragMoved = true;
-        dragBtn.classList.add("dragging");
-      }
+      dragMoved = true;
+      dragBtn.classList.add("dragging");
       movePanelTo(ev.clientX - dragOffsetX, ev.clientY - dragOffsetY);
     });
     dragBtn.addEventListener("lostpointercapture", () => {
       dragBtn.classList.remove("dragging");
       craftOverlayDragging = false;
-      if (dragMoved) announceMove("Live Craft Advisor moved.");
+      if (dragMoved) {
+        saveCraftOverlayState();
+        announceMove("Craft helper moved.");
+      }
       if (craftRenderDeferredDuringDrag) {
         craftRenderDeferredDuringDrag = false;
         renderLiveCraftOverlay();
       }
     });
     dragBtn.addEventListener("keydown", (ev) => {
-      const step = 15;
+      const by: Record<string, [number, number, string]> = {
+        ArrowLeft: [-15, 0, "left"],
+        ArrowRight: [15, 0, "right"],
+        ArrowUp: [0, -15, "up"],
+        ArrowDown: [0, 15, "down"],
+      };
+      const move = by[ev.key];
+      if (!move) return;
+      ev.preventDefault();
       const rect = panel.getBoundingClientRect();
-      if (ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        movePanelTo(rect.left - step, rect.top);
-        announceMove("Live Craft Advisor moved left.");
-      } else if (ev.key === "ArrowRight") {
-        ev.preventDefault();
-        movePanelTo(rect.left + step, rect.top);
-        announceMove("Live Craft Advisor moved right.");
-      } else if (ev.key === "ArrowUp") {
-        ev.preventDefault();
-        movePanelTo(rect.left, rect.top - step);
-        announceMove("Live Craft Advisor moved up.");
-      } else if (ev.key === "ArrowDown") {
-        ev.preventDefault();
-        movePanelTo(rect.left, rect.top + step);
-        announceMove("Live Craft Advisor moved down.");
-      }
+      movePanelTo(rect.left + move[0], rect.top + move[1]);
+      saveCraftOverlayState();
+      announceMove(`Craft helper moved ${move[2]}.`);
     });
 
-    const titleWrap = document.createElement("div");
-    titleWrap.className = "title-wrap";
     const title = document.createElement("div");
     title.className = "title";
-    const rarityLabel = (analysis?.rarity ?? detectCraftRarityFromUrl()).replace("_", " ").toUpperCase();
-    title.textContent = craftOverlayCollapsed
-      ? `Live Craft • ${analysis ? `4★+ ${analysis.boardStarPlusPct.toFixed(1)}%` : rarityLabel}`
-      : `Live Craft • ${rarityLabel}`;
-
-    const sub = document.createElement("div");
-    sub.className = "sub";
-    if (!payload || payload.poolStatus === "loading") {
-      sub.textContent = "Loading live NBA crafting pool...";
-    } else if (payload.poolStatus === "error") {
-      sub.textContent = payload.error ?? "Pool load paused (rate limit)";
-    } else if (analysis) {
-      const modeText =
-        analysis.mode === "post_pick"
-          ? "Post-Pick Verdict"
-          : analysis.mode === "active_draw"
-            ? `${analysis.drawName} • ${analysis.selectableSlotCount} left`
-            : `Pre-Craft • ${analysis.totalPoolCount} players`;
-      sub.textContent = modeText;
-    } else {
-      sub.textContent = "Waiting for Sorare craft state...";
-    }
-    titleWrap.append(title);
-    if (!craftOverlayCollapsed) titleWrap.append(sub);
-    hdrLeft.append(dragBtn, titleWrap);
-
-    const hdrBtns = document.createElement("div");
-    hdrBtns.className = "hdr-btns";
-    if (!craftOverlayCollapsed) {
-      const dockBtn = document.createElement("button");
-      dockBtn.type = "button";
-      dockBtn.className = "act";
-      dockBtn.textContent = craftOverlayDockedLeft ? "Move right" : "Move left";
-      dockBtn.title = "Move to the other side of the page";
-      dockBtn.addEventListener("click", () => {
-        craftOverlayPos = null;
-        craftOverlayDockedLeft = !craftOverlayDockedLeft;
-        renderLiveCraftOverlay();
-        announceMove(
-          craftOverlayDockedLeft
-            ? "Live Craft Advisor docked left."
-            : "Live Craft Advisor docked right.",
-        );
-      });
-      hdrBtns.appendChild(dockBtn);
-    }
+    title.textContent = craftOverlayCollapsed && step ? `Craft helper: ${step.short}` : `Craft helper - ${rarityName}`;
 
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
-    toggleBtn.className = "act";
-    toggleBtn.textContent = craftOverlayCollapsed ? "Expand" : "Hide";
+    toggleBtn.className = "act toggle";
+    toggleBtn.textContent = craftOverlayCollapsed ? "Show" : "Hide";
     toggleBtn.setAttribute("aria-expanded", String(!craftOverlayCollapsed));
     toggleBtn.addEventListener("click", () => {
       craftOverlayCollapsed = !craftOverlayCollapsed;
+      saveCraftOverlayState();
       renderLiveCraftOverlay();
+      craftHudShadowRoot?.querySelector<HTMLElement>(".toggle")?.focus();
     });
-    hdrBtns.appendChild(toggleBtn);
-    hdr.append(hdrLeft, hdrBtns);
+    hdr.append(dragBtn, title);
+    const clockEl = document.createElement("div");
+    clockEl.className = "clock";
+    if (step?.clock && craftOverlayCollapsed) hdr.appendChild(clockEl);
+    hdr.appendChild(toggleBtn);
     panel.appendChild(hdr);
 
-    if (craftOverlayCollapsed) {
-      if (craftCountdownTimer !== null) {
-        clearInterval(craftCountdownTimer);
-        craftCountdownTimer = null;
-      }
-      return;
-    }
+    if (!craftOverlayCollapsed) {
+      const body = document.createElement("div");
+      body.className = "body";
+      const line = (cls: string, text: string) => {
+        const el = document.createElement("div");
+        el.className = cls;
+        el.textContent = text;
+        body.appendChild(el);
+      };
+      const button = (cls: string, text: string, onClick: () => void) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = cls;
+        el.textContent = text;
+        el.addEventListener("click", onClick);
+        body.appendChild(el);
+      };
 
-    const body = document.createElement("div");
-    body.className = "body";
-
-    const activeRarity: Rarity = analysis?.rarity ?? detectCraftRarityFromUrl();
-    const nowMs = Date.now();
-    const hudMeta = buildLiveCraftHudMetaView(snapshot, activeRarity, nowMs);
-    const {
-      displayEssenceBalance,
-      activeChestThresholdCount,
-      matchingEvents,
-      otherHighlights,
-      rarityExtraClues,
-      hasLiveTimer,
-      reshuffleEventLabel,
-    } = hudMeta;
-
-    if (hasLiveTimer && craftCountdownTimer === null) {
-      craftCountdownTimer = window.setInterval(() => {
-        if (!craftHudHostEl || craftOverlayCollapsed || craftOverlayDragging) return;
-        renderLiveCraftOverlay();
-      }, 30_000);
-    } else if (!hasLiveTimer && craftCountdownTimer !== null) {
-      clearInterval(craftCountdownTimer);
-      craftCountdownTimer = null;
-    }
-
-    // Active Clues & Live Balances Strip
-    const pillRow = document.createElement("div");
-    pillRow.className = "pill-row";
-    if (displayEssenceBalance !== null && displayEssenceBalance !== undefined) {
-      const essChip = document.createElement("span");
-      essChip.className = "chip emerald";
-      essChip.textContent = `${displayEssenceBalance.toLocaleString()}E`;
-      if (activeChestThresholdCount) {
-        essChip.title = `${activeChestThresholdCount} craft draw config${activeChestThresholdCount === 1 ? "" : "s"} detected`;
-      }
-      pillRow.appendChild(essChip);
-    }
-    if (analysis && analysis.activeClueLabels.length > 0) {
-      for (const lbl of analysis.activeClueLabels) {
-        const c = document.createElement("span");
-        c.className = "chip amber";
-        c.textContent = lbl;
-        pillRow.appendChild(c);
-      }
-    }
-    const rarityClues = (snapshot?.clueBalances ?? []).filter(
-      (b) => b.rarity === activeRarity,
-    );
-    for (const b of rarityClues) {
-      const c = document.createElement("span");
-      c.className = "chip sky";
-      c.textContent = `${CRAFT_CLUE_SHORT[b.clueType] ?? b.clueType} ${b.amount}`;
-      if (b.cap) c.title = `${b.amount}/${b.cap} (${b.currencyKey})`;
-      pillRow.appendChild(c);
-    }
-    for (const ec of rarityExtraClues) {
-      const c = document.createElement("span");
-      c.className = "chip sky";
-      c.textContent =
-        ec.amount !== null
-          ? `${ec.label} ${ec.amount}`
-          : ec.essenceCost !== null
-            ? `${ec.label} (${ec.essenceCost}E)`
-            : ec.label;
-      const tipParts = [
-        ec.amount !== null ? `Balance: ${ec.amount}${ec.cap ? `/${ec.cap}` : ""}` : null,
-        ec.clueCost !== null ? `Cost: ${ec.clueCost} clues` : null,
-        ec.essenceCost !== null ? `${ec.essenceCost}E` : null,
-      ].filter(Boolean);
-      if (tipParts.length > 0) c.title = tipParts.join(" • ");
-      pillRow.appendChild(c);
-    }
-    for (const ev of matchingEvents) {
-      const promo = document.createElement("span");
-      promo.className = "chip amber";
-      promo.textContent = ev.label;
-      if (ev.description) promo.title = ev.description;
-      pillRow.appendChild(promo);
-    }
-    if (pillRow.childElementCount > 0) {
-      body.appendChild(pillRow);
-    }
-
-    if (otherHighlights.length > 0) {
-      const otherRow = document.createElement("div");
-      otherRow.className = "pill-row";
-      for (const h of otherHighlights) {
-        const chip = document.createElement("span");
-        chip.className = `chip${h.eventLabel || h.countdownLabel ? " amber" : ""}`;
-        const parts = [
-          h.label,
-          h.balance !== null ? `${h.balance.toLocaleString()}E` : null,
-          h.eventLabel,
-          h.countdownLabel,
-        ].filter(Boolean);
-        chip.textContent = parts.join(" • ");
-        otherRow.appendChild(chip);
-      }
-      body.appendChild(otherRow);
-    }
-
-    if (analysis) {
-      // Post-pick verdict banner & Snowglobe Decision Matrix
-      if (analysis.mode === "post_pick" && analysis.postPick) {
-        const pp = analysis.postPick;
-        const box = document.createElement("div");
-        box.className =
-          pp.primaryAction === "USE_SNOWGLOBE"
-            ? "callout globe"
-            : pp.primaryAction === "REFUND_ESSENCE"
-              ? "callout refund"
-              : "callout post";
-        const ct = document.createElement("div");
-        ct.className = "callout-title";
-        const actionHeadline =
-          pp.primaryActionLabel ??
-          `Picked: ${pp.pickedPlayerName}${pp.pickedTeamName ? ` (${pp.pickedTeamName})` : ""}`;
-        const pickedMetaParts = [
-          pp.pickedStars ? `${pp.pickedStars}★` : null,
-          pp.pickedL10 !== null ? `L10 ${pp.pickedL10}` : null,
-          pp.pickedFloorCents !== null ? formatCraftMoney(pp.pickedFloorCents, currency) : null,
-        ].filter(Boolean);
-        ct.textContent = `${actionHeadline}${pickedMetaParts.length > 0 ? ` · ${pickedMetaParts.join(" · ")}` : ""}`;
-        const cs = document.createElement("div");
-        cs.className = "callout-sub";
-        cs.textContent = pp.primaryActionReason ?? formatHudPostPickVerdictLine(pp, currency, reshuffleEventLabel);
-        box.append(ct, cs);
-        body.appendChild(box);
-
-        if ((pp.snowglobePoolCount ?? 0) > 0) {
-          const sgKpis = document.createElement("div");
-          sgKpis.className = "kpi-grid";
-          const addSgKpi = (lbl: string, val: string, cls = "") => {
-            const k = document.createElement("div");
-            k.className = "kpi";
-            const l = document.createElement("div");
-            l.className = "kpi-lbl";
-            l.textContent = lbl;
-            const v = document.createElement("div");
-            v.className = `kpi-val${cls ? ` ${cls}` : ""}`;
-            v.textContent = val;
-            k.append(l, v);
-            sgKpis.appendChild(k);
-          };
-          addSgKpi(
-            pp.snowglobeAlreadyUsed ? "Used" : "Upgrade",
-            pp.snowglobeAlreadyUsed
-              ? "Shuffled"
-              : `${(pp.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`,
-            pp.snowglobeAlreadyUsed
-              ? ""
-              : (pp.snowglobeUpgradeChancePct ?? 0) >= 50
-                ? "green"
-                : "gold",
-          );
-          const avgTxt = [
-            pp.snowglobeAvgStars !== null && pp.snowglobeAvgStars !== undefined
-              ? `${pp.snowglobeAvgStars.toFixed(1)}★`
-              : null,
-            pp.snowglobeAvgL10 !== null && pp.snowglobeAvgL10 !== undefined
-              ? `L${Math.round(pp.snowglobeAvgL10)}`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" ");
-          addSgKpi("Globe Avg", avgTxt || "--");
-          const bestHit = pp.snowglobeBestTarget;
-          addSgKpi(
-            "Best Hit",
-            bestHit
-              ? `${bestHit.playerName.split(" ").slice(-1)[0]} ${(bestHit.hitChancePct).toFixed(0)}%`
-              : "--",
-            "gold",
-          );
-          body.appendChild(sgKpis);
-        }
-
-        // Remaining snowglobe board targets (sorted best -> worst) + picked status
-        const topTargets = pp.snowglobeTopTargets ?? [];
-        if (topTargets.length > 0) {
-          const revSec = document.createElement("div");
-          revSec.className = "sec";
-          const revHdr = document.createElement("div");
-          revHdr.className = "sec-hdr";
-          const rLeft = document.createElement("span");
-          rLeft.textContent = pp.snowglobeAlreadyUsed
-            ? "Missed Board Cards"
-            : `Snowglobe Targets (${pp.snowglobePoolCount ?? topTargets.length})`;
-          const rRight = document.createElement("span");
-          rRight.textContent = `${(pp.snowglobePerCardChancePct ?? 0).toFixed(1)}% each`;
-          revHdr.append(rLeft, rRight);
-          revSec.appendChild(revHdr);
-
-          for (const t of topTargets.slice(0, 5)) {
-            const r = document.createElement("div");
-            r.className = "row";
-            const rl = document.createElement("div");
-            rl.className = "row-left";
-            const dot = document.createElement("span");
-            dot.className = "dot";
-            dot.style.backgroundColor = t.betterThanPicked ? "#34d399" : "#64748b";
-            const nc = document.createElement("div");
-            nc.className = "name-col";
-            const nm = document.createElement("div");
-            nm.className = "name";
-            nm.textContent = `${t.starCost}★ ${t.playerName}`;
-            const mt = document.createElement("div");
-            mt.className = "meta";
-            mt.textContent = [
-              t.teamAbbr ?? "",
-              t.l10 !== null ? `L10 ${t.l10}` : "",
-              t.floorCents !== null ? formatCraftMoney(t.floorCents, currency) : "",
-            ]
-              .filter(Boolean)
-              .join(" • ");
-            nc.append(nm, mt);
-            rl.append(dot, nc);
-            const tag = document.createElement("span");
-            tag.className = `pct${t.betterThanPicked ? " green" : ""}`;
-            tag.textContent = `${t.hitChancePct.toFixed(1)}%`;
-            r.append(rl, tag);
-            revSec.appendChild(r);
+      if (step) {
+        const stages = document.createElement("ol");
+        stages.className = "stages";
+        ["Best star", "Clues", "Pick", "Keep"].forEach((name, i) => {
+          const li = document.createElement("li");
+          li.textContent = name;
+          if (i === step.stage) {
+            li.className = "on";
+            li.setAttribute("aria-current", "step");
           }
-          body.appendChild(revSec);
-        } else {
-          const revealedSlots = analysis.slots
-            .filter((s) => s.revealedCard !== null)
-            .sort((a, b) => {
-              if (a.status === "picked" && b.status !== "picked") return -1;
-              if (b.status === "picked" && a.status !== "picked") return 1;
-              return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
-            });
-          if (revealedSlots.length > 0) {
-            const revSec = document.createElement("div");
-            revSec.className = "sec";
-            const revHdr = document.createElement("div");
-            revHdr.className = "sec-hdr";
-            const rLeft = document.createElement("span");
-            rLeft.textContent = "Revealed Board";
-            const rRight = document.createElement("span");
-            rRight.textContent = `${revealedSlots.length} cards`;
-            revHdr.append(rLeft, rRight);
-            revSec.appendChild(revHdr);
-
-            for (const s of revealedSlots.slice(0, 5)) {
-              const rc = s.revealedCard;
-              if (!rc) continue;
-              const r = document.createElement("div");
-              r.className = "row";
-              const rl = document.createElement("div");
-              rl.className = "row-left";
-              const nc = document.createElement("div");
-              nc.className = "name-col";
-              const nm = document.createElement("div");
-              nm.className = "name";
-              const tierPrefix = s.gameplayTier ? `${CRAFT_TIER_SHORT[s.gameplayTier] ?? ""} ` : "";
-              nm.textContent = `${tierPrefix}${rc.playerName}${s.status === "picked" ? " (Picked)" : ""}`;
-              const mt = document.createElement("div");
-              mt.className = "meta";
-              mt.textContent = [
-                rc.teamName ?? "",
-                rc.averageScore !== null ? `L10 ${rc.averageScore}` : "",
-              ]
-                .filter(Boolean)
-                .join(" • ");
-              nc.append(nm, mt);
-              rl.appendChild(nc);
-              const tag = document.createElement("span");
-              tag.className = `pct${s.status === "picked" ? " green" : ""}`;
-              tag.textContent = s.status === "picked" ? "PICKED" : `#${s.index + 1}`;
-              r.append(rl, tag);
-              revSec.appendChild(r);
-            }
-            body.appendChild(revSec);
-          }
-        }
-      }
-
-      if (analysis.mode !== "post_pick") {
-        // Focused slot vs Board view
-        const focusedSlot =
-          craftOverlayFocusedSlot !== null
-            ? analysis.slots.find((s) => s.index === craftOverlayFocusedSlot && s.status === "selectable") ?? null
-            : null;
-
-        // Compact 1-line Recommended Action Callout (Best Card or Next Best Clue)
-        const recClue = analysis.clueAdvice.find((c) => !c.used && c.verdict === "RECOMMENDED");
-        if (
-          analysis.mode === "active_draw" &&
-          analysis.slotsDifferentiated &&
-          analysis.bestSlotIndex !== null
-        ) {
-          const bestSlot = analysis.slots.find((s) => s.index === analysis.bestSlotIndex);
-          if (bestSlot) {
-            const box = document.createElement("div");
-            box.className = "callout";
-            const ct = document.createElement("div");
-            ct.className = "callout-title";
-            const tagParts = [
-              `Pick Card #${bestSlot.index + 1}`,
-              bestSlot.divisionLabel ?? bestSlot.division ?? "",
-              bestSlot.position ? CRAFT_POS_SHORT[bestSlot.position] ?? "" : "",
-            ].filter(Boolean);
-            ct.textContent = tagParts.join(" • ");
-            const cs = document.createElement("div");
-            cs.className = "callout-sub";
-            const topHit = bestSlot.topPlayers[0]
-              ? `Top: ${bestSlot.topPlayers[0].playerName} (${bestSlot.topPlayers[0].probabilityPct.toFixed(1)}%)`
-              : "";
-            cs.textContent = `5★ ${bestSlot.goatPct.toFixed(1)}% • 4★+ ${bestSlot.starPlusPct.toFixed(1)}%${topHit ? ` • ${topHit}` : ""}`;
-            box.append(ct, cs);
-            body.appendChild(box);
-          }
-        } else if (recClue) {
-          const box = document.createElement("div");
-          box.className = "callout";
-          const ct = document.createElement("div");
-          ct.className = "callout-title";
-          ct.textContent = `Suggested Clue: ${recClue.label}${recClue.canUseFreeClues ? ` (${recClue.clueBalance}/${recClue.clueCost} free)` : ""}`;
-          const cs = document.createElement("div");
-          cs.className = "callout-sub";
-          cs.textContent = recClue.reason;
-          box.append(ct, cs);
-          body.appendChild(box);
-        }
-
-        // Card Slot Selector Chips (during active draw)
-        if (analysis.mode === "active_draw" && analysis.slots.length > 0) {
-          const slotBar = document.createElement("div");
-          slotBar.className = "slot-bar";
-
-          const allBtn = document.createElement("button");
-          allBtn.type = "button";
-          allBtn.className = `slot-btn${craftOverlayFocusedSlot === null ? " active" : ""}`;
-          allBtn.textContent = "All";
-          allBtn.addEventListener("click", () => {
-            craftOverlayFocusedSlot = null;
-            renderLiveCraftOverlay();
-          });
-          slotBar.appendChild(allBtn);
-
-          for (const s of analysis.slots) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            const isCut = s.status === "eliminated_5050";
-            const isNonSelectable = s.status !== "selectable";
-            const isActive = craftOverlayFocusedSlot === s.index;
-            btn.className = `slot-btn${isActive ? " active" : ""}${s.isBestSlot && analysis.slotsDifferentiated ? " best" : ""}${isNonSelectable ? " cut" : ""}`;
-            btn.disabled = isNonSelectable;
-            const divPart = s.division ? ` ${CRAFT_DIV_SHORT[s.division] ?? ""}` : "";
-            const posPart = s.position ? `/${CRAFT_POS_SHORT[s.position] ?? ""}` : "";
-            btn.textContent = `#${s.index + 1}${divPart}${posPart}`;
-            btn.title = isCut
-              ? "Eliminated by 50/50 Keep Best 5"
-              : isNonSelectable
-                ? `Card #${s.index + 1}: ${s.revealedCard?.playerName ?? "Revealed"}`
-                : `Card #${s.index + 1}: 5★ ${s.goatPct.toFixed(1)}%, 4★+ ${s.starPlusPct.toFixed(1)}%, ${s.ruledOutTeamCount}/30 teams ruled out`;
-            btn.addEventListener("click", () => {
-              craftOverlayFocusedSlot = s.index;
-              renderLiveCraftOverlay();
-            });
-            slotBar.appendChild(btn);
-          }
-          body.appendChild(slotBar);
-        }
-
-        const activeGoatPct = focusedSlot ? focusedSlot.goatPct : analysis.boardGoatPct;
-        const activeStarPlusPct = focusedSlot ? focusedSlot.starPlusPct : analysis.boardStarPlusPct;
-        const activeTeams = focusedSlot ? focusedSlot.topTeams : analysis.topTeams;
-        const activePlayers = focusedSlot ? focusedSlot.topPlayers : analysis.topBestPlayers;
-        const activeRuledOut = focusedSlot ? focusedSlot.ruledOutTeams : analysis.ruledOutTeams;
-
-        // KPI Strip
-        const kpis = document.createElement("div");
-        kpis.className = "kpi-grid";
-        const addKpi = (lbl: string, val: string, valCls = "") => {
-          const k = document.createElement("div");
-          k.className = "kpi";
-          const l = document.createElement("div");
-          l.className = "kpi-lbl";
-          l.textContent = lbl;
-          const v = document.createElement("div");
-          v.className = `kpi-val${valCls ? ` ${valCls}` : ""}`;
-          v.textContent = val;
-          k.append(l, v);
-          kpis.appendChild(k);
-        };
-        addKpi("5★ GOAT", `${activeGoatPct.toFixed(1)}%`, "gold");
-        addKpi("4★+ Star", `${activeStarPlusPct.toFixed(1)}%`, "green");
-        addKpi("Ruled Out", `${activeRuledOut.length}/30`, activeRuledOut.length > 0 ? "red" : "");
-        body.appendChild(kpis);
-
-        // Best Team Odds Section
-        const teamSec = document.createElement("div");
-        teamSec.className = "sec";
-        const teamHdr = document.createElement("div");
-        teamHdr.className = "sec-hdr";
-        const tLeft = document.createElement("span");
-        tLeft.textContent = focusedSlot
-          ? `Card #${focusedSlot.index + 1} Best Team Odds`
-          : "Best Team Odds";
-        const tRight = document.createElement("span");
-        tRight.textContent = `${activeTeams.length} possible`;
-        teamHdr.append(tLeft, tRight);
-        teamSec.appendChild(teamHdr);
-
-        if (activeTeams.length === 0) {
-          const empty = document.createElement("div");
-          empty.className = "meta";
-          empty.textContent =
-            payload?.poolStatus === "loading"
-              ? "Loading live crafting pool..."
-              : "No matching teams in pool.";
-          teamSec.appendChild(empty);
-        } else {
-          for (const t of activeTeams.slice(0, 3)) {
-            const r = document.createElement("div");
-            r.className = "row";
-            const rl = document.createElement("div");
-            rl.className = "row-left";
-            const dot = document.createElement("span");
-            dot.className = "dot";
-            dot.style.backgroundColor = t.color;
-            const nc = document.createElement("div");
-            nc.className = "name-col";
-            const nm = document.createElement("div");
-            nm.className = "name";
-            nm.textContent = `${t.abbr} • ${t.teamName}`;
-            const mt = document.createElement("div");
-            mt.className = "meta";
-            mt.textContent = `${t.eligiblePlayerCount} elig${t.topPlayers.length > 0 ? ` • ${t.topPlayers.join(", ")}` : ""}`;
-            nc.append(nm, mt);
-            rl.append(dot, nc);
-            const pct = document.createElement("span");
-            pct.className = "pct";
-            pct.textContent = `${t.probabilityPct.toFixed(1)}%`;
-            r.append(rl, pct);
-            teamSec.appendChild(r);
-          }
-        }
-        body.appendChild(teamSec);
-
-        // Top Best Players Section
-        const playerSec = document.createElement("div");
-        playerSec.className = "sec";
-        const playerHdr = document.createElement("div");
-        playerHdr.className = "sec-hdr";
-        const pLeft = document.createElement("span");
-        pLeft.textContent = focusedSlot
-          ? `Card #${focusedSlot.index + 1} Top Best Players`
-          : "Top Best Players";
-        const pRight = document.createElement("span");
-        pRight.textContent = "Tier • Odds";
-        playerHdr.append(pLeft, pRight);
-        playerSec.appendChild(playerHdr);
-
-        if (activePlayers.length === 0) {
-          const empty = document.createElement("div");
-          empty.className = "meta";
-          empty.textContent =
-            payload?.poolStatus === "loading"
-              ? "Loading top players..."
-              : "No matching players.";
-          playerSec.appendChild(empty);
-        } else {
-          for (const p of activePlayers.slice(0, 3)) {
-            const r = document.createElement("div");
-            r.className = "row";
-            const rl = document.createElement("div");
-            rl.className = "row-left";
-            const nc = document.createElement("div");
-            nc.className = "name-col";
-            const nm = document.createElement("div");
-            nm.className = "name";
-            nm.textContent = `${CRAFT_TIER_SHORT[p.gameplayTier] ?? `${p.starCost}★`} ${p.playerName}`;
-            const mt = document.createElement("div");
-            mt.className = "meta";
-            const floorPart = p.floorCents !== null ? ` • ${formatCraftMoney(p.floorCents, currency)}` : "";
-            const l10Part = p.averageL10 !== null ? `L10 ${p.averageL10}` : "";
-            const slotHint =
-              !focusedSlot && analysis.slotsDifferentiated && p.bestSlotIndex !== null
-                ? ` • Best #${p.bestSlotIndex + 1}`
-                : "";
-            mt.textContent = [p.teamAbbr ?? "", l10Part].filter(Boolean).join(" • ") + floorPart + slotHint;
-            nc.append(nm, mt);
-            rl.appendChild(nc);
-            const pct = document.createElement("span");
-            pct.className = "pct green";
-            pct.textContent = `${p.probabilityPct.toFixed(2)}%`;
-            r.append(rl, pct);
-            playerSec.appendChild(r);
-          }
-        }
-        body.appendChild(playerSec);
-
-        // Teams Ruled Out (0% - Won't Be For Sure)
-        const outDetails = document.createElement("details");
-        outDetails.className = "sec";
-        const defaultOutOpen = activeRuledOut.length > 0 && activeRuledOut.length < 30;
-        outDetails.open = craftRuledOutOpenPref !== null ? craftRuledOutOpenPref : defaultOutOpen;
-        outDetails.addEventListener("toggle", () => {
-          craftRuledOutOpenPref = outDetails.open;
+          stages.appendChild(li);
         });
-        const outSummary = document.createElement("summary");
-        const osLeft = document.createElement("span");
-        osLeft.textContent = `Ruled out: ${activeRuledOut.length} of 30 teams`;
-        const osRight = document.createElement("span");
-        osRight.textContent = activeRuledOut.length > 0 ? "Show" : "None yet";
-        outSummary.append(osLeft, osRight);
-        outDetails.appendChild(outSummary);
-
-        if (activeRuledOut.length === 0) {
-          const none = document.createElement("div");
-          none.className = "meta";
-          none.textContent = "All 30 teams are still possible. Division, Best Rank and 50/50 clues rule teams out.";
-          outDetails.appendChild(none);
-        } else {
-          const grid = document.createElement("div");
-          grid.className = "out-grid";
-          for (const rt of activeRuledOut) {
-            const tag = document.createElement("span");
-            tag.className = "out-tag";
-            tag.textContent = rt.abbr;
-            tag.title = `${rt.teamName} (${rt.reason})`;
-            grid.appendChild(tag);
-          }
-          outDetails.appendChild(grid);
-        }
-        body.appendChild(outDetails);
+        body.appendChild(stages);
+        line(`headline ${step.tone}`, step.title);
+        line("why", step.why);
+        for (const fact of step.facts) line("fact", fact);
+        if (step.clock) body.appendChild(clockEl);
+      } else if (payload?.poolStatus === "error") {
+        line("headline attention", "The card pool did not load");
+        line("why", payload.error ?? "Sorare did not answer.");
+      } else if (payload?.poolStatus === "ready" && payload.poolCount === 0) {
+        line("headline attention", `Sorare has no ${rarityName} crafting right now`);
+      } else {
+        line("why", "Loading the card pool...");
       }
-
-      // Next Clue Advisor (collapsible)
-      if (analysis.clueAdvice.length > 0) {
-        const clueDetails = document.createElement("details");
-        clueDetails.className = "sec clues";
-        clueDetails.open = craftCluesOpenPref;
-        clueDetails.addEventListener("toggle", () => {
-          craftCluesOpenPref = clueDetails.open;
+      if (payload?.poolStatus === "error") {
+        button("act", "Try again", () => {
+          lastCraftPollAt = 0;
+          pollLiveCraftAnalysis(true);
         });
-        const cSum = document.createElement("summary");
-        const bestRec = analysis.clueAdvice.find((c) => !c.used && c.verdict === "RECOMMENDED");
-        const csLeft = document.createElement("span");
-        csLeft.textContent = bestRec
-          ? `Next Clue: ${bestRec.label}`
-          : "Clue Strategy & Balances";
-        const csRight = document.createElement("span");
-        csRight.textContent = "Details";
-        cSum.append(csLeft, csRight);
-        clueDetails.appendChild(cSum);
-
-        for (const ca of analysis.clueAdvice) {
-          const item = document.createElement("div");
-          item.className = "clue-item";
-          const top = document.createElement("div");
-          top.className = "clue-top";
-          const nm = document.createElement("span");
-          nm.className = "clue-name";
-          nm.textContent = ca.label;
-          const badge = document.createElement("span");
-          badge.className = `chip ${
-            ca.used
-              ? ""
-              : ca.verdict === "RECOMMENDED"
-                ? "emerald"
-                : ca.verdict === "CAUTION"
-                  ? "rose"
-                  : "sky"
-          }`;
-          badge.textContent = ca.used
-            ? "Active"
-            : ca.canUseFreeClues
-              ? `${ca.clueBalance}/${ca.clueCost} free`
-              : `${ca.essenceCost}E`;
-          top.append(nm, badge);
-          const desc = document.createElement("div");
-          desc.className = "clue-desc";
-          desc.textContent = ca.reason;
-          item.append(top, desc);
-          clueDetails.appendChild(item);
-        }
-        for (const ec of rarityExtraClues) {
-          const item = document.createElement("div");
-          item.className = "clue-item";
-          const top = document.createElement("div");
-          top.className = "clue-top";
-          const nm = document.createElement("span");
-          nm.className = "clue-name";
-          nm.textContent = `${ec.label} (New)`;
-          const badge = document.createElement("span");
-          const canFree =
-            ec.amount !== null && ec.clueCost !== null && ec.amount >= ec.clueCost;
-          badge.className = `chip ${canFree ? "emerald" : "sky"}`;
-          badge.textContent =
-            ec.amount !== null && ec.clueCost !== null
-              ? `${ec.amount}/${ec.clueCost} clues`
-              : ec.amount !== null
-                ? `${ec.amount}${ec.cap ? `/${ec.cap}` : ""} clues`
-                : ec.essenceCost !== null
-                  ? `${ec.essenceCost}E`
-                  : "Detected";
-          top.append(nm, badge);
-          const desc = document.createElement("div");
-          desc.className = "clue-desc";
-          const descParts = [
-            ec.clueCost !== null ? `${ec.clueCost} clues` : null,
-            ec.essenceCost !== null ? `${ec.essenceCost}E` : null,
-            ec.currencyKey ? `(${ec.currencyKey})` : null,
-          ].filter(Boolean);
-          desc.textContent =
-            descParts.length > 0
-              ? `Auto-detected Sorare crafting clue: ${descParts.join(" or ")}.`
-              : "Auto-detected Sorare crafting clue.";
-          item.append(top, desc);
-          clueDetails.appendChild(item);
-        }
-        body.appendChild(clueDetails);
       }
+
+      button("more", step?.needsPrices ? "Get prices in the panel" : "More in the panel", () => {
+        try {
+          chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", targetTab: "craft" });
+        } catch {
+          // Ignore
+        }
+      });
+      panel.appendChild(body);
     }
-
-    panel.appendChild(body);
-    if (prevBodyScrollTop > 0) {
-      body.scrollTop = prevBodyScrollTop;
-    }
-
-    // Footer
-    const footer = document.createElement("div");
-    footer.className = "footer";
-    const note = document.createElement("span");
-    note.textContent = "Never clicks for you";
-    const fBtns = document.createElement("div");
-    fBtns.className = "footer-btns";
-
-    const syncBtn = document.createElement("button");
-    syncBtn.type = "button";
-    syncBtn.className = "act";
-    syncBtn.textContent = "Sync";
-    syncBtn.addEventListener("click", () => {
-      lastCraftPollAt = 0;
-      pollLiveCraftAnalysis(payload?.poolStatus === "error");
-    });
-
-    const openPanelBtn = document.createElement("button");
-    openPanelBtn.type = "button";
-    openPanelBtn.className = "act";
-    openPanelBtn.textContent = "Full Advisor";
-    openPanelBtn.addEventListener("click", () => {
-      try {
-        chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", targetTab: "craft" });
-      } catch {
-        // Ignore
-      }
-    });
-
-    fBtns.append(syncBtn, openPanelBtn);
-    footer.append(note, fBtns);
-    panel.appendChild(footer);
-    if (craftOverlayPos) {
-      clampCraftOverlayPositionToViewport();
-    }
+    updateCraftClock();
+    clampCraftOverlayPositionToViewport();
   }
 
   // Initial attach when landing directly on a Sorare NBA Craft URL
@@ -7850,9 +6804,6 @@ import type {
       slots?: unknown[];
       autoHighlightFirst?: boolean;
       targets?: ScrapTargetPlayer[];
-      totalCards?: number;
-      totalEssence?: number;
-      hasEstimates?: boolean;
     }) => {
       if (
         msg.type === "SHOW_LINEUP_CHECKLIST" &&
@@ -7890,20 +6841,14 @@ import type {
             Boolean(t) &&
             typeof t.playerName === "string" &&
             typeof t.count === "number" &&
-            t.count >= 1,
+            t.count >= 1 &&
+            Array.isArray(t.cardSlugs),
         );
         if (safeTargets.length > 0) {
-          showScrapHelperHud(
-            safeTargets,
-            typeof msg.totalCards === "number"
-              ? msg.totalCards
-              : safeTargets.reduce((s, t) => s + t.count, 0),
-            typeof msg.totalEssence === "number" ? msg.totalEssence : 0,
-            Boolean(msg.hasEstimates),
-          );
+          showScrapHelperHud(safeTargets);
         }
       } else if (msg.type === "LIVE_CRAFT_ANALYSIS_UPDATED" && msg.payload) {
-        if (isCraftRoute() && isNbaSorareUrl(window.location.href)) {
+        if (isLiveCraftPage()) {
           const pageRarity = detectCraftRarityFromUrl();
           const payloadRarity =
             msg.payload.snapshot?.activePull?.rarity ??

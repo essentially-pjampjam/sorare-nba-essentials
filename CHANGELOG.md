@@ -2,6 +2,40 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.4 (2026-12-24)
+
+Added:
+- **Pack advisor on Sorare's Shop page:** a "Worth it?" button next to the price of each pack ("Best pick" for the recommended one). It shows the chance for good cards, what is special about the pack, the odds per card slot and the best use of your gems or Essence. Packs you already own show "What's inside?" before you open them.
+- **Set Collections:** the Collections tab now works in Set too. Your progress, the teams closest to complete, who is missing and which pack fits best.
+- **Play or skip today** for Set Solo and Squad, in the builder and on Sorare's Set pages. Solo: how many teams to enter today and how many lives to keep for the next game day. Squad: your captain's call first (a request, not a rule), then a rough chance from your squad's past stages.
+- **Cards update by themselves:** after you scrap, craft, open a pack or claim something, the panel loads your new cards about 10 seconds later, at most once every 2 minutes. Scrapped Set cards leave the lists right away.
+- **Real scores with and without a teammate** in Who Steps Up and next to suggested players, for example "Without Embiid: median 14 in 6 games (with: 8 in 7)". Suggested players get one word: Star, Starter or Cheap pick.
+- **Craft helper with one step at a time,** with the time left to pick, Sorare's own button names and what your clues can do.
+
+Changed:
+- **Portfolio rebuilt:** one total, one change line, a clean chart, a profit card that adds up, and the rest folded. New cards no longer look like profit.
+- **Settings** in five clear groups, with a question before anything is deleted. Backups include card tags and saved lineups.
+- **Gallery:** value first, then your cards, then extra copies and the Vault.
+- **Less text everywhere:** the answer comes first, details are folded. Craft, XP Boost, Collections and the Set tabs are much shorter.
+- **New look for the Essentials bar** on Sorare, with the number of dailies left on the small logo.
+- One odds engine for all of Craft, with clue costs, refund share and draw chances live from Sorare.
+- Craft prices count only cards of this season, because a craft gives you one of those.
+- Star estimates use Sorare's real limits, one star step per 5 points. Solo step targets come from your board.
+
+Fixed:
+- **Scrap helper:** works through the whole list instead of 100 players, no longer misses copies, and says what is left with a "Try the missing ones again" button. It keeps a calm pace on purpose.
+- **Lineup helper:** no longer stops at a player Sorare does not offer. It places the others and lists who was skipped.
+- **Large collections load completely when you are signed in.** Before, everything after 1,500 Set cards or 500 Pro cards was left out without a word. Without a sign-in only the first 360 Set and 110 Pro cards load, and the Gallery now says so.
+- The shuffle advice said "shuffle" too often. The odds now count your own card too: Sorare puts it back in with the others, so each card has 1 in 10 (1 in 5 after a 50/50).
+- "Best Clue" suggested clues that do not exist in Sorare NBA (team, conference, age, nationality).
+- "Detected on sorare.com: @star": the name is read only from Sorare's own menu.
+- Essence at the top could read 600 instead of 6000.
+- Cloud Sync downloads and merges before it uploads, so two computers no longer delete each other's tags and lineups. A Sorare outage no longer signs you out.
+- Injury alerts work with the panel closed, and the watchlist alert works again.
+- Set Solo: teams that share players no longer look safer than they are.
+- Players coming back from injury are no longer rated too low.
+- No more requests with fields that Sorare is about to remove.
+
 ## 3.1.3 (2026-12-23)
 
 Fixed:

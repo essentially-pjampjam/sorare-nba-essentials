@@ -196,6 +196,8 @@ export interface ScanResult {
   pricedCollectionSlugs: string[];
   /** Lightweight first-owner/team summary for live NBA League Quest progress */
   questCards?: QuestCardSummary[];
+  /** The quest cards could not be read, so quest counts are too low. */
+  questCardsFailed?: boolean;
   /** Previously owned 1st-owner active-season cards recorded before a sale (still count on Sorare Collect) */
   soldFirstOwnerQuestCards?: QuestCardSummary[];
   /** Exact Collect modal / Apollo progress snapshot synced from open Sorare tabs */
@@ -245,12 +247,6 @@ export type LiveCraftDrawType =
   | "full_roster"
   | "full_key"
   | "special_star";
-
-export type CraftDrawType =
-  | LiveCraftDrawType
-  | "special_t2_plus"
-  | "special_aim_star"
-  | "special_full_star";
 
 export type LiveCraftClueType =
   | "DIVISION"
@@ -348,6 +344,8 @@ export interface LiveCraftEssenceChest {
   balance: number | null;
   thresholdCount?: number | null;
   drawNames?: string[];
+  /** Live chance (0..1) of each draw type. */
+  drawMix?: Record<LiveCraftDrawType, number>;
   cardSetName?: string | null;
   cardSetSlug?: string | null;
   cardSetEndDate?: string | null;
@@ -362,145 +360,116 @@ export interface LiveCraftSnapshot {
   clueBalances: LiveCraftClueBalance[];
   /** Newly released or unrecognized crafting clues discovered dynamically from Apollo. */
   extraClues?: LiveCraftExtraClue[];
+  /** Live odds table; Sorare loads it when "Draw and odds" is opened in its Rules window, then it is kept. */
+  drawOdds?: CraftDrawOdds | null;
   promoEvent: LiveCraftPromoEvent | null;
   /** All active or upcoming NBA crafting promotional events auto-detected from Apollo. */
   promoEvents?: LiveCraftPromoEvent[];
   /** Per-rarity Essence chests detected across Limited, Rare, Super Rare, Unique, and Common/Set. */
   chestsByRarity?: Partial<Record<CraftChestRarity, LiveCraftEssenceChest>>;
+  /** Your own last crafts, newest first; kept from one page read to the next. */
+  recentCrafts?: LiveCraftLogEntry[];
   scannedAt: number;
 }
 
-export interface LiveCraftTeamOdds {
-  teamSlug: string;
-  teamName: string;
-  abbr: string;
-  color: string;
-  division: NbaDivision | null;
-  /** Probability (%) that a single selectable pick (or focused card) is from this team. */
-  probabilityPct: number;
-  /** Probability (%) that at least one card across selectable slots belongs to this team. */
-  anyCardChancePct: number;
-  /** Probability (%) of landing a 4-star+ (STAR / STAR_PLUS / GOAT) player from this team. */
-  starPlusPct: number;
-  eligiblePlayerCount: number;
-  topPlayers: string[];
-}
-
-export interface LiveCraftRuledOutTeam {
-  teamSlug: string;
-  teamName: string;
-  abbr: string;
-  division: NbaDivision;
-  reason: string;
-}
-
-export interface LiveCraftPlayerOdds {
-  playerSlug: string;
+export interface LiveCraftLogEntry {
+  id: string;
+  seenAt: number;
+  rarity: Rarity;
+  drawType: LiveCraftDrawType;
   playerName: string;
-  teamSlug: string | null;
-  teamName: string | null;
-  teamAbbr: string | null;
-  division: NbaDivision | null;
-  positions: NbaPosition[];
   gameplayTier: NbaGameplayTier;
-  starCost: number;
-  averageL10: number | null;
-  floorCents: number | null;
-  marketUrl: string;
-  probabilityPct: number;
-  bestSlotIndex: number | null;
-  bestSlotProbabilityPct: number;
-  advancesCollection: boolean;
-  questLabels: string[];
 }
 
 export interface LiveCraftSlotAnalysis {
   index: number;
   cardId: string;
   status: "selectable" | "eliminated_5050" | "revealed" | "picked";
-  division: NbaDivision | null;
-  divisionLabel: string | null;
-  position: NbaPosition | null;
-  countryCode: string | null;
   gameplayTier: NbaGameplayTier | null;
   revealedCard: LiveCraftRevealedCard | null;
+  /** Real price of a shown card; null when it is not loaded or nobody sells one. */
+  floorCents: number | null;
+  /** You still need this shown player for a collection. */
+  needed: boolean;
   eligibleCount: number;
   goatPct: number;
   starPlusPct: number;
-  keyPlusPct: number;
-  expectedL10: number | null;
-  expectedValueCents: number | null;
+  /** Chance (%) that this is the best star tier Sorare showed for the board; null when it is not shown. */
+  bestCardPct: number | null;
   isBestSlot: boolean;
-  ruledOutTeamCount: number;
-  topTeams: LiveCraftTeamOdds[];
-  topPlayers: LiveCraftPlayerOdds[];
-  ruledOutTeams: LiveCraftRuledOutTeam[];
 }
 
 export interface LiveCraftClueAdvice {
   clueType: LiveCraftClueType;
   label: string;
   used: boolean;
-  disabledReason: string | null;
   clueCost: number;
+  /** False for Rare and Super Rare without a live draw: Sorare names two different prices. */
+  priceKnown: boolean;
   clueBalance: number | null;
+  clueCap: number | null;
   canUseFreeClues: boolean;
   essenceCost: number;
-  impactLabel: string;
   verdict: "RECOMMENDED" | "FREE_ONLY" | "WAIT" | "CAUTION";
+  /** The verdict in words, the same in the panel and on the page. */
+  verdictLabel: string;
   reason: string;
 }
 
-export interface LiveCraftSnowglobeTarget {
-  playerName: string;
-  playerSlug: string;
-  teamAbbr: string | null;
-  starCost: number;
-  gameplayTier: NbaGameplayTier | null;
-  l10: number | null;
-  floorCents: number | null;
-  hitChancePct: number;
-  betterThanPicked: boolean;
-}
-
 export interface LiveCraftPostPickSummary {
-  pickedSlotIndex: number;
   pickedPlayerName: string;
   pickedPlayerSlug: string;
-  pickedTeamName: string | null;
   pickedFloorCents: number | null;
-  pickedL10: number | null;
-  pickedStars?: number | null;
-  pickedGameplayTier?: NbaGameplayTier | null;
-  pickedQuestLabels: string[];
+  pickedStars: number | null;
+  pickedNeeded: boolean;
+  /** Cards that take part in a shuffle, your own card included. */
   boardCount: number;
+  boardPricedCount: number;
   boardAvgFloorCents: number | null;
-  boardMaxFloorCents: number | null;
+  boardAvgStars: number | null;
   refundEssence: number;
   refundPct: number;
   refundBreakEvenCents: number | null;
   refundVerdict: "REFUND" | "KEEP" | "NEED_PRICES";
   canReshuffle: boolean;
-  reshuffleCostEssence: number;
-  reshuffleFreeCluesReady: boolean;
-  reshuffleNetGainCents: number | null;
-  reshuffleBetterChancePct: number | null;
-  reshuffleVerdict: "SHUFFLE" | "KEEP" | "UNAVAILABLE" | "NEED_PRICES";
-  snowglobeDetected?: boolean;
-  snowglobeAlreadyUsed?: boolean;
-  snowglobePoolCount?: number;
-  snowglobePerCardChancePct?: number;
-  snowglobeUpgradeChancePct?: number;
-  snowglobeDowngradeChancePct?: number;
-  snowglobeStarPlusChancePct?: number;
-  snowglobeKeyPlusChancePct?: number;
-  snowglobeAvgL10?: number | null;
-  snowglobeAvgStars?: number | null;
-  snowglobeBestTarget?: LiveCraftSnowglobeTarget | null;
-  snowglobeTopTargets?: LiveCraftSnowglobeTarget[];
-  primaryAction?: "USE_SNOWGLOBE" | "CLAIM_PLAYER" | "REFUND_ESSENCE";
-  primaryActionLabel?: string;
-  primaryActionReason?: string;
+  /** You have enough shuffle clues; null when the clues were not read. */
+  shuffleIsFree: boolean | null;
+  shuffleGainCents: number | null;
+  shuffleVerdict: "SHUFFLE" | "KEEP" | "UNAVAILABLE" | "NEED_PRICES";
+  primaryAction: "SHUFFLE" | "KEEP" | "RETURN" | "NEED_PRICES";
+}
+
+/** What to do right now: one step, shown with the same words in the panel and on the page. */
+export interface LiveCraftStep {
+  /** 0 = best star, 1 = clues, 2 = pick, 3 = keep. */
+  stage: 0 | 1 | 2 | 3;
+  tone: "do" | "good" | "attention";
+  title: string;
+  /** The step in 2 or 3 words, for the folded helper on the page. */
+  short: string;
+  why: string;
+  /** At most two short numbers; only one next to the clock. */
+  facts: string[];
+  /** Card to pick (0-based) when one is better than the others. */
+  slotIndex: number | null;
+  needsPrices: boolean;
+  /** Only while you still have to pick. `lateTitle` replaces the title in the last minute. */
+  clock: { expiresAtMs: number | null; lateTitle: string } | null;
+}
+
+/** The short summary before a craft. */
+export interface LiveCraftBefore {
+  craftsAffordable: number | null;
+  /** Chance (%) of a 4 star card or better over all four draws. */
+  fourStarPct: number;
+  /** The same with all your free clues; null without any. */
+  fourStarWithCluesPct: number | null;
+  averageCents: number | null;
+  neededCount: number;
+  neededPct: number;
+  event: string | null;
+  /** Clues at their maximum: new ones are lost. */
+  fullClues: string[];
 }
 
 export interface LiveCraftAnalysis {
@@ -510,7 +479,6 @@ export interface LiveCraftAnalysis {
   drawName: string;
   totalPoolCount: number;
   selectableSlotCount: number;
-  activeClueLabels: string[];
   bestGameplayTier: NbaGameplayTier | null;
   fiftyFiftyActive: boolean;
   reshuffled: boolean;
@@ -518,17 +486,14 @@ export interface LiveCraftAnalysis {
   bestSlotIndex: number | null;
   boardGoatPct: number;
   boardStarPlusPct: number;
-  boardKeyPlusPct: number;
-  boardExpectedValueCents: number | null;
   pricedPlayerCount: number;
-  topTeams: LiveCraftTeamOdds[];
-  ruledOutTeams: LiveCraftRuledOutTeam[];
-  topBestPlayers: LiveCraftPlayerOdds[];
-  mostLikelyPlayers: LiveCraftPlayerOdds[];
   slots: LiveCraftSlotAnalysis[];
   clueAdvice: LiveCraftClueAdvice[];
   postPick: LiveCraftPostPickSummary | null;
   tierProbabilities: Record<NbaGameplayTier, number>;
+  /** Null while there is no card pool to calculate with. */
+  step: LiveCraftStep | null;
+  before: LiveCraftBefore | null;
 }
 
 export interface LiveCraftOverlayPayload {
@@ -563,7 +528,21 @@ export interface CraftPoolPlayer {
   marketUrl: string;
 }
 
+/** Sorare's odds (%) per star tier for each draw; `guaranteedSlotOddsPct` = the one sure star card. */
+export type CraftDrawOdds = Record<
+  LiveCraftDrawType,
+  { tierOddsPct: Partial<Record<NbaGameplayTier, number>>; guaranteedSlotOddsPct?: Partial<Record<NbaGameplayTier, number>> }
+>;
+
+/** Clue costs and refund share per draw, from Sorare's public `cardPullConfigs`. */
+export interface CraftRules {
+  refundRatio: number;
+  revealCosts: Partial<Record<LiveCraftDrawType, Partial<Record<LiveCraftClueType, LiveCraftRevealCost>>>>;
+}
+
 export interface CraftPoolResult {
+  /** Null when Sorare did not answer: the built-in costs are used. */
+  rules?: CraftRules | null;
   rarity: Rarity;
   currency: Currency;
   computedAt: string | null;
@@ -574,19 +553,14 @@ export interface CraftPoolResult {
 }
 
 export interface CraftClueFilter {
-  tiers: CardQualityTier[];
+  /** "any" = the four draws together, weighted by how often each one comes. */
+  drawType: LiveCraftDrawType | "any";
+  /** These three are real clues: they change the odds. */
   positions: NbaPosition[];
-  conference: NbaConference | "ALL";
-  division?: NbaDivision | "ALL";
-  drawType?: CraftDrawType;
-  nationalityScope?: "ALL" | "USA" | "INTL";
-  minStars?: number | null;
-  maxStars?: number | null;
-  teamSlug: string; // "" for all
-  ageMin: number | null;
-  ageMax: number | null;
-  minL10: number;
+  division: NbaDivision | "ALL";
   excludedPlayerSlugs: string[];
+  /** These two only hide rows. */
+  minStars: number | null;
   searchQuery: string;
 }
 
@@ -617,7 +591,21 @@ export interface InjuryReportEntry {
   status: InjuryStatus;
   rawStatus: string;
   comment: string;
+  /** ESPN's estimated return day (YYYY-MM-DD), often only the team's next game. */
+  returnDate?: string;
 }
+
+/** One player's finished games out of his last 15 team games, newest first; null = did not play. */
+export interface PlayerRecentScores {
+  playerSlug: string;
+  playerName: string;
+  scores: (number | null)[];
+  /** On this team in all of these games. Only then the lists of two teammates line up. */
+  sameTeamThroughout: boolean;
+}
+
+/** Per team slug. A team that could not be loaded is missing. */
+export type RecentScoresByTeam = Record<string, PlayerRecentScores[]>;
 
 export interface GalleryCard {
   slug: string;
@@ -645,6 +633,12 @@ export interface GalleryCard {
   lowestAskCents?: number | null;
   lowestAskCurrency?: Currency;
   lowestAskCardSlug?: string | null;
+  /** Last time Sorare answered a price check for this card, with or without a listing. */
+  floorCheckedAtMs?: number;
+  /** Last time a listing was found. Older than `floorCheckedAtMs` = nobody sells the card now. */
+  floorSeenAtMs?: number;
+  /** The cheapest listing is one of the manager's own cards, so it is not a market price. */
+  floorIsOwnListing?: boolean;
   auctionBidCents?: number | null;
   auctionBidCurrency?: Currency;
   powerBreakdown?: {
@@ -679,6 +673,8 @@ export interface GalleryCard {
   positions: NbaPosition[];
   l10: number | null;
   l5: number | null;
+  /** Did not play in his team's last 5 games (Sorare's L5 is 0 then; `l5` is null here). */
+  noRecentGames?: boolean;
   sorareClassicProjected: number | null;
   sorareDailyProjected: number | null;
   starCost: number;
@@ -717,6 +713,10 @@ export interface CurrentLineupEntry {
   score?: number | null;
   /** Lineups in its leaderboard, when the source knows it (page data). */
   totalEntries?: number | null;
+  /** Page data only: the Game Week is closed, so rank and score are final. */
+  final?: boolean;
+  /** Page data only: end of the Game Week (ms). */
+  weekEndMs?: number;
 }
 
 /** One lineup read from Sorare's own page data (Apollo cache) on a logged-in sorare.com tab. */
@@ -762,6 +762,10 @@ export interface ProProgressRecord {
   paidPlaces: number | null;
   cashPlaces: number | null;
   updatedAt: number;
+  /** true = Game Week closed, final rank. false = last seen while games ran. Missing = saved before 3.1.4. */
+  final?: boolean;
+  /** End of the Game Week (ms), when Sorare's page gave it. */
+  weekEndMs?: number;
 }
 
 export interface LeaderboardBenchmark {
@@ -1053,19 +1057,63 @@ export interface SquadSnapshot {
   /** Empty until the Squad Members page was opened in that tab. */
   members: Array<{ slug: string; nickname: string }>;
   steps: SquadStepSnapshot[];
+  /** Captain's call for the running game day (`Squad.playsCurrentMatchday`). */
+  playsCurrentMatchday?: boolean | null;
+  /** Start of the following game day on Sorare's Squad board, which dates the captain's call. */
+  nextMatchdayAt?: string | null;
   scannedAt: number;
+}
+
+/** One step of the Set Solo board (`CareerStep`). */
+export interface SetBoardStep {
+  level: number;
+  target: number;
+  state: string;
+  /** Lives of a step (one life = one team). */
+  maxLineups: number;
+  /** Teams set that can still be edited. */
+  pendingLineups: number;
+  /** Teams with a started game. */
+  lockedLineups: number;
+  /** Lives without a team. */
+  remainingLineups: number;
+}
+
+/** Set Solo board read from an open sorare.com Set page. */
+export interface SetBoardSnapshot {
+  soloSteps: SetBoardStep[];
+  setEndDate: string | null;
+  scannedAt: number;
+}
+
+/** Play-or-skip advice for Set Solo and Squad, shown in the panel and on Sorare's Set pages. */
+export interface SetPlayCalls {
+  solo: import("../calculators/playOrSkipMath").PlayCall | null;
+  squad: import("../calculators/playOrSkipMath").PlayCall | null;
+  todayGames: number;
+  nextLabel: string | null;
+  soloTargets: number[] | null;
+  /** The one running Set your cards belong to (only its cards are used here); null when unknown. */
+  activeSetSlug?: string | null;
+  /** When the older of the two boards was read from Sorare. */
+  readAt: number;
+  computedAt: number;
 }
 
 /** When ESPN's injury report and schedule were read; null = not available, so do not show zeros. */
 export interface NbaFeedStatus {
   injuriesAt: number | null;
   scheduleAt: number | null;
+  /** ESPN did not answer for one of the days, so games can be missing. */
+  scheduleIncomplete?: boolean;
 }
 
 export interface GalleryResult {
   username: string;
   cards: GalleryCard[];
   commonCards: GalleryCard[];
+  /** Cards owned according to Sorare, only for a side that could not be loaded completely. */
+  partialOf?: { pro?: number; common?: number };
   fixtures: So5FixtureSummary[];
   currentLineups: CurrentLineupEntry[];
   leaderboardBenchmarks?: LeaderboardBenchmark[];
@@ -1079,7 +1127,21 @@ export interface GalleryResult {
   floorsCurrency?: Currency;
   fxEurToUsd?: number;
   fetchedAt: number;
+  /** When Sorare's full card list was last read, per pool. Missing on older saves: use fetchedAt. */
+  poolFetchedAt?: Record<GalleryPool, number>;
   fromCache: boolean;
+}
+
+/** "set" = Common cards, "pro" = Limited and up. */
+export type GalleryPool = "pro" | "set";
+
+/** Whether the saved cards still match what Sorare's own page showed last. */
+export interface GalleryLiveStatus {
+  username: string;
+  /** When something changed on Sorare that the saved cards of this pool do not have yet. */
+  changed: Partial<Record<GalleryPool, number>>;
+  /** True while the extension will load the change by itself. */
+  updating: boolean;
 }
 
 /** seal_value = cheapest Instant Buy per player with live Sealing Points, for Vault sealing. */
@@ -1274,6 +1336,8 @@ export interface UserSettings {
   cloudSyncUserId?: string;
   /** ISO timestamp of the last successful Cloud Sync pull or push. */
   cloudLastSyncedAtIso?: string;
+  /** Why the last Cloud Sync failed ("" after a good one). */
+  cloudSyncError?: string;
   /** Latest GitHub release version dismissed by the user. */
   dismissedUpdateVersion?: string;
   /** Show subtle 25% / 50% / 75% etched milestone lines on the Essence progress tube (default false). */
@@ -1339,6 +1403,8 @@ export type BackgroundRequest =
       forceRefresh?: boolean;
       cacheOnly?: boolean;
       scope?: "all" | "pro" | "set";
+      /** Started by the panel, not by the player: at most one of these per 2 minutes. */
+      automatic?: boolean;
     }
   | {
       type: "FETCH_BARGAINS";
@@ -1412,6 +1478,7 @@ export type BackgroundRequest =
   | { type: "SEND_TEST_ALERT_NOTIFICATION" }
   | { type: "GET_ALERT_FEED" }
   | { type: "GET_DAILY_PICKER_POOL"; refresh?: boolean; withRosters?: boolean }
+  | { type: "GET_RECENT_SCORES"; teamSlugs: string[] }
   | { type: "SCAN_SQUAD_ACTIVITY" }
   | { type: "SYNC_PAGE_LINEUPS"; username?: string }
   | { type: "GET_PICKER_MISSIONS" }
@@ -1421,7 +1488,12 @@ export type BackgroundRequest =
   | { type: "GET_NBA_FINALS_RESULT"; seasonEndYear: number }
   | { type: "GET_SET_PACK_ADVISOR"; refresh?: boolean }
   | { type: "SCAN_SET_SHOP_STATUS" }
+  | { type: "GET_SET_SHOP"; full?: boolean; refresh?: boolean }
+  | { type: "GET_PAGE_PACKS" }
+  | { type: "GET_OWNED_PACK"; slug: string; full?: boolean }
+  | { type: "GET_SET_COLLECTIONS"; username: string; refresh?: boolean; missing?: "cached" | "nearest" | "all" }
   | { type: "GET_SQUAD_SNAPSHOT" }
+  | { type: "GET_SET_PLAY_CALLS" }
   | { type: "CLEAR_WATCHLIST_ALERTS" }
   | { type: "DETECTED_USERNAME_FROM_CONTENT"; username: string; sourceUrl: string }
   | {
@@ -1442,15 +1514,7 @@ export type BackgroundRequest =
     }
   | { type: "GET_UPDATE_STATUS"; force?: boolean }
   | { type: "DISMISS_UPDATE"; version: string }
-  | { type: "GET_PORTFOLIO_SNAPSHOTS" }
-  | {
-      type: "RECORD_PORTFOLIO_SNAPSHOT";
-      totalFloorCents: number;
-      cardCount: number;
-      pricedCardCount: number;
-      rarity: PortfolioRarityScope;
-      currency: Currency;
-    }
+  | { type: "GET_PORTFOLIO_SNAPSHOTS"; username: string }
   | {
       type: "FETCH_PORTFOLIO_PNL";
       username: string;
@@ -1465,6 +1529,7 @@ export type BackgroundRequest =
       playerSlug: string;
       rarity: Rarity;
       currency: Currency;
+      seasonEligibility: SeasonEligibility;
       forceRefresh?: boolean;
     }
   | {
@@ -1478,11 +1543,6 @@ export type BackgroundRequest =
       challengeCode: string;
       workerUrl: string;
     }
-  | {
-      type: "CLOUD_PUSH_TAGS";
-      tags: Record<string, CardTag>;
-      workerUrl: string;
-    }
   | { type: "CLOUD_DELETE_ACCOUNT" }
   | { type: "CLOUD_LOGOUT" }
   | {
@@ -1491,10 +1551,6 @@ export type BackgroundRequest =
     }
   | {
       type: "CLOUD_SYNC_NOW";
-      workerUrl?: string;
-    }
-  | {
-      type: "CLOUD_PULL_STATE";
       workerUrl?: string;
     }
   | {
@@ -1531,6 +1587,12 @@ export type BackgroundRequest =
   | {
       type: "RECORD_WRAPPED_SCRAP_EVENT";
       count: number;
+      essence: number;
+    }
+  | {
+      /** The player pressed Sorare's Scrap button for exactly these cards. */
+      type: "SCRAP_PRESSED_ON_PAGE";
+      cardSlugs: string[];
       essence: number;
     }
   | { type: "STAMP_SCRAP_GALLERY_CELLS" }
@@ -1623,7 +1685,10 @@ export interface PriceBaselineRecord {
   playerSlug: string;
   playerName: string;
   currency: Currency;
+  /** Lowest price of the last 7 days. */
   baselineFloorCents: number;
+  /** Lowest price per UTC day (YYYY-MM-DD), oldest first, at most 7 days back. */
+  dailyLows?: Array<{ date: string; cents: number }>;
   recordedAtMs: number;
   updatedAtMs: number;
 }
@@ -1679,7 +1744,8 @@ export interface UpdateCheckState {
 
 export type PortfolioRarityScope = Rarity | "all";
 export type PortfolioTimeRange = "24h" | "day" | "week" | "month" | "year" | "all";
-export type PortfolioBucketGranularity = "auto" | "hour" | "day" | "week" | "month" | "year";
+/** Sorare sells this season's cards and older cards at very different prices. */
+export type SeasonEligibility = "IN_SEASON" | "CLASSIC";
 
 export interface PortfolioSnapshot {
   /** YYYY-MM-DD (UTC) */
@@ -1692,6 +1758,13 @@ export interface PortfolioSnapshot {
   rarity: PortfolioRarityScope;
   currency: Currency;
   capturedAtMs: number;
+  /** Lowercase manager name. Missing on dots saved before 3.1.4. */
+  username?: string;
+  /**
+   * Price change since the dot before this one, only for cards that had a price both times.
+   * Missing on the first dot and on dots saved before 3.1.4.
+   */
+  priceChangeCents?: number;
 }
 
 export type CardAcquisitionType =
@@ -1714,6 +1787,12 @@ export interface CardOwnershipRecord {
   acquisitionType: CardAcquisitionType;
   currentFloorCents: number | null;
   currency: Currency;
+  /** When Sorare last answered for this card's ownership history. Missing = ask again if unknown. */
+  historyCheckedAtMs?: number;
+  /** Same meaning as on `GalleryCard`. */
+  floorCheckedAtMs?: number;
+  floorSeenAtMs?: number;
+  floorIsOwnListing?: boolean;
 }
 
 export interface PlayerPricePoint {
@@ -1754,6 +1833,8 @@ export interface AccountCashFlowSummary {
   feeCount: number;
   currency: Currency;
   source: "oauth" | "api_key" | "unavailable";
+  /** True when Sorare had more entries than the sync reads. */
+  truncated?: boolean;
   syncedAtMs: number;
 }
 

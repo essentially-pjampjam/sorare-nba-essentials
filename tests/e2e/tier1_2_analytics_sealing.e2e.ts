@@ -946,8 +946,10 @@ describe("Feature 10: Research-Backed Projection, Variance, Correlation & Vegas/
       expect(res.pricedCount).toBe(2);
       expect(res.expectedValueCents).toBe(15250);
       expect(res.tier0ChancePct).toBe(100);
-      expect(res.tier0DeltaPct).toBe(80);
-      expect(res.candidates[0]?.oddsMultiplier).toBe(5);
+      // Baseline is Sorare's tier odds (0.3% against 15.5%), not the share of card supply.
+      const base = (0.3 / 15.8) * 100;
+      expect(res.tier0DeltaPct).toBeCloseTo(100 - base, 6);
+      expect(res.candidates[0]?.oddsMultiplier).toBeCloseTo(100 / base, 6);
     });
   });
 

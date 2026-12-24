@@ -20,6 +20,21 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.4",
+    title: "v3.1.4: Pack advice, Set collections and a calmer look",
+    items: [
+      "Shop on Sorare: a small button next to each pack says if it is worth it, with the odds per card and the best use of your gems or Essence.",
+      "Set has its own Collections: your progress, who is missing and which pack fits best.",
+      "Your cards update by themselves after you scrap, craft, open a pack or claim something.",
+      "New Portfolio: clean chart, real profit, and new cards no longer count as profit.",
+      "Craft helper shows one step at a time and the time left to pick.",
+      "Scrap helper goes through your whole list and tries missed copies again. Lineup helper skips a player Sorare does not offer.",
+      "See how a player really scores with and without an injured teammate.",
+      "Set Solo and Squad: should you play today or wait? Shows how many teams to enter, how many lives to keep and your captain's call.",
+      "Signed in, large collections now load completely.",
+    ],
+  },
+  {
     version: "3.1.3",
     title: "v3.1.3: Minutes follow a player's current role",
     items: [

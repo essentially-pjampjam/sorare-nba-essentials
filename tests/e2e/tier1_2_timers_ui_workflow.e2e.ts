@@ -775,7 +775,7 @@ describe("Feature 13: Side Panel & Dashboard UI / Green-to-Blue Outlined Button 
     expect(css).toContain('[data-density="compact"]');
   });
 
-  it("F13-T1-6: LineupsTab renders mode switchers, format buttons, Auto-Build, and Scan Market Buys cleanly", async () => {
+  it("F13-T1-6: LineupsTab renders mode switchers, format buttons, Show lineups, and Scan Market Buys cleanly", async () => {
     const mod = await requireContractModule<Record<string, unknown>>(
       "src/sidepanel/tabs/LineupsTab.tsx",
     );
@@ -791,7 +791,7 @@ describe("Feature 13: Side Panel & Dashboard UI / Green-to-Blue Outlined Button 
     const labels = controls.map((c) => c.text);
     expect(labels.some((l) => /Champion/i.test(l))).toBe(true);
     expect(labels.some((l) => /Contender/i.test(l))).toBe(true);
-    expect(labels.some((l) => /Auto-Build/i.test(l))).toBe(true);
+    expect(labels.some((l) => /Show lineups/i.test(l))).toBe(true);
     expect(labels.some((l) => /Scan Market Buys/i.test(l))).toBe(true);
   });
 
@@ -930,8 +930,7 @@ describe("Feature 13: Side Panel & Dashboard UI / Green-to-Blue Outlined Button 
         makeLineupsProps({ gallery: null, hasUsername: false }),
       ),
     );
-    const noUserBtns = extractButtonsAndControls(noUserLineupsHtml);
-    expect(noUserBtns.some((b) => b.disabled)).toBe(true);
+    expect(noUserLineupsHtml).toContain("Type your Sorare username at the top");
 
     const emptyGalleryHtml = renderUiComponentToHtml(
       React.createElement(
@@ -1672,7 +1671,7 @@ describe("Feature 16: Multi-Event Alert & Price Tracker with Browser Notificatio
 
       const combined = `${settingsHtml}\n${bargainsHtml}\n${appHtml}`;
       expect(
-        /price surge|price tracker|sell opportunity/i.test(combined),
+        /went up in price/i.test(combined),
         "[F16] UI must surface Price Surge / Sell Opportunity alert toggle",
       ).toBe(true);
       expect(

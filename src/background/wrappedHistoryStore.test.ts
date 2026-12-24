@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadWrappedLedger,
+  MAX_ACQUISITIONS,
   mergeWrappedAcquisitions,
+  mergeWrappedPortfolioSync,
   mergeWrappedSales,
   recordEssenceBalancesToLedger,
   recordGalleryXpToLedger,
@@ -9,7 +11,7 @@ import {
   recordSoloProgressToLedger,
   recordSquadSnapshotToLedger,
 } from "./wrappedHistoryStore";
-import type { GalleryCard, SquadSnapshot } from "../shared/types";
+import type { CardOwnershipRecord, GalleryCard, SquadSnapshot } from "../shared/types";
 
 describe("wrappedHistoryStore persistence & deduplication", () => {
   let mem: Record<string, unknown> = {};
@@ -240,5 +242,40 @@ describe("wrappedHistoryStore persistence & deduplication", () => {
     expect(ledger.soloRecord?.highestLevel).toBe(3);
     expect(ledger.scrapEvents).toHaveLength(1);
     expect(ledger.sales).toHaveLength(1);
+  });
+
+  const owned = (cardSlug: string, extra: Partial<CardOwnershipRecord>): CardOwnershipRecord => ({
+    cardSlug,
+    playerSlug: cardSlug,
+    playerName: cardSlug,
+    teamSlug: null,
+    rarity: "limited",
+    seasonYear: 2026,
+    acquiredAtMs: 1000,
+    acquiredPriceCents: 500,
+    acquisitionType: "auction",
+    currentFloorCents: null,
+    currency: "EUR",
+    ...extra,
+  });
+
+  it("keeps the costs of owned cards when the list is full", async () => {
+    const sold = Array.from({ length: MAX_ACQUISITIONS }, (_, i) => owned(`sold-${i}`, { acquiredAtMs: 5000 + i }));
+    const ledger = await mergeWrappedPortfolioSync("pjampjam", {
+      acquisitions: [owned("mine", {}), ...sold],
+      ownedCardSlugs: new Set(["mine"]),
+    });
+    expect(ledger.acquisitions).toHaveLength(MAX_ACQUISITIONS);
+    expect(ledger.acquisitions[0].cardSlug).toBe("mine");
+  });
+
+  it("replaces the first purchase of a card that was bought back or crafted again", async () => {
+    await mergeWrappedPortfolioSync("pjampjam", { acquisitions: [owned("a", {})] });
+    const ledger = await mergeWrappedPortfolioSync("pjampjam", {
+      acquisitions: [
+        owned("a", { acquiredAtMs: 9000, acquiredPriceCents: null, acquisitionType: "craft", historyCheckedAtMs: 9500 }),
+      ],
+    });
+    expect(ledger.acquisitions[0]).toMatchObject({ acquiredAtMs: 9000, acquiredPriceCents: null, acquisitionType: "craft" });
   });
 });
