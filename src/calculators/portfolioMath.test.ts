@@ -5,6 +5,7 @@ import {
   buildPortfolioDots,
   computePortfolioPnl,
   describePortfolioChange,
+  dropPartialCombinedDots,
   getLiveFloorCents,
   needsOwnershipCheck,
   resolveChartGapMs,
@@ -161,6 +162,27 @@ describe("value dots", () => {
       dot(NOW - DAY, 10_000, { rarity: "limited" }),
     ];
     expect(allPoints(list).map((p) => p.totalFloorCents)).toEqual([50_000]);
+  });
+
+  it("does not count one priced rarity as the whole collection before the others are checked", () => {
+    const rare = card("r", null, { rarity: "rare", floorCheckedAtMs: undefined });
+    let s = check(EMPTY, [card("a", 10_000), rare], NOW - 3 * DAY);
+    s = check(s, [card("a", 10_000), card("r", 40_000, { rarity: "rare" })], NOW - DAY);
+    expect(allPoints(s.list).map((p) => p.totalFloorCents)).toEqual([50_000]);
+  });
+
+  it("drops combined dots an older version saved with a rarity missing", () => {
+    const full = [
+      dot(NOW - 3 * DAY, 10_000, { rarity: "limited", cardCount: 5 }),
+      dot(NOW - 3 * DAY, 40_000, { rarity: "rare", cardCount: 5 }),
+      dot(NOW - 3 * DAY, 50_000),
+    ];
+    const partial = dot(NOW - DAY, 10_000, { pricedCardCount: 5 });
+    const limitedOnly = dot(NOW - DAY, 10_000, { rarity: "limited", cardCount: 5 });
+    expect(dropPartialCombinedDots([...full, limitedOnly, partial])).toEqual([...full, limitedOnly]);
+    // All rare cards sold: the combined dot counts only the cards that are left, so it stays.
+    const sold = dot(NOW - DAY, 10_000, { cardCount: 5, pricedCardCount: 5 });
+    expect(dropPartialCombinedDots([...full, limitedOnly, sold])).toHaveLength(5);
   });
 
   it("shows no price change when one dot was saved before it was tracked", () => {

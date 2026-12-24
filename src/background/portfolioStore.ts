@@ -1,5 +1,6 @@
 import {
   buildPortfolioDots,
+  dropPartialCombinedDots,
   upsertPortfolioSnapshot,
   type PriceBaselines,
 } from "../calculators/portfolioMath";
@@ -22,7 +23,7 @@ const userKey = (username: string): string => username.trim().toLowerCase().repl
 
 /**
  * Reads every dot. Dots saved before 3.1.4 have no manager name: they are given to `ownerUsername`
- * (the manager in the settings) once.
+ * (the manager in the settings) once, without the combined dots that missed a rarity.
  */
 async function readSnapshots(ownerUsername: string): Promise<PortfolioSnapshot[]> {
   const res = await chrome.storage.local.get(PORTFOLIO_SNAPSHOTS_KEY);
@@ -30,7 +31,10 @@ async function readSnapshots(ownerUsername: string): Promise<PortfolioSnapshot[]
   const list = Array.isArray(raw) ? (raw as PortfolioSnapshot[]) : [];
   const owner = userKey(ownerUsername);
   if (!owner || list.every((s) => s.username)) return list;
-  const named = list.map((s) => (s.username ? s : { ...s, username: owner }));
+  const named = [
+    ...dropPartialCombinedDots(list.filter((s) => !s.username)).map((s) => ({ ...s, username: owner })),
+    ...list.filter((s) => s.username),
+  ];
   await chrome.storage.local.set({ [PORTFOLIO_SNAPSHOTS_KEY]: named });
   return named;
 }

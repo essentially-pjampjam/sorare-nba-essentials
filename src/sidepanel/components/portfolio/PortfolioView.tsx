@@ -222,7 +222,7 @@ function Movers({
                 type="button"
                 onClick={() => onPick(row)}
                 title="Show last sales"
-                className="flex w-full items-center justify-between gap-2 rounded text-left text-[11px] hover:bg-raised"
+                className="flex min-h-6 w-full items-center justify-between gap-2 rounded text-left text-[11px] hover:bg-raised"
               >
                 <span className="truncate text-slate-200">{row.playerName}</span>
                 <span className={`shrink-0 font-semibold tabular-nums ${gainClass(row.pnlCents)}`}>
@@ -280,11 +280,13 @@ export function PortfolioView({
   player,
   onPlayer,
 }: PortfolioViewProps) {
-  const [scope, setScope] = useState<PortfolioRarityScope>("all");
+  const [pickedScope, setScope] = useState<PortfolioRarityScope>("all");
   const [pickedRange, setPickedRange] = useState<PortfolioTimeRange | null>(null);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
   const breakdown = useMemo(() => computeRarityBreakdown(cards), [cards]);
+  // Back to all cards when the last card of the picked rarity is gone.
+  const scope = cards.some((c) => c.rarity === pickedScope) ? pickedScope : "all";
   const scopedCards = useMemo(
     () => cards.filter((c) => (scope === "all" ? c.rarity !== "common" : c.rarity === scope)),
     [cards, scope],
@@ -345,7 +347,8 @@ export function PortfolioView({
     </p>
   );
 
-  if (priced.length === 0 && !lastPoint && scope === "all") {
+  const wasChecked = scopedCards.some((c) => c.floorCheckedAtMs !== undefined);
+  if (priced.length === 0 && !lastPoint && scope === "all" && !pnl && !wasChecked) {
     return (
       <div className="space-y-2 py-3 text-center">
         <p className="text-sm font-semibold text-slate-100">What are your cards worth?</p>
@@ -373,7 +376,9 @@ export function PortfolioView({
       ? `${priced.length} of ${countCards(scopedCards.length)} priced${priceAgeText(priced, nowMs)}`
       : lastPoint
         ? `Last saved ${formatDay(lastPoint.capturedAtMs, nowMs)}. Sync to see today's value.`
-        : "No prices yet. Sync to see today's value.";
+        : wasChecked
+          ? "None of these cards has a price right now."
+          : "No prices yet. Sync to see today's value.";
   const pickRow = (row: CardPnlHighlight) => {
     if (row.rarity === "common") return;
     onPlayer({ playerSlug: row.playerSlug, playerName: row.playerName, rarity: row.rarity });
@@ -389,9 +394,10 @@ export function PortfolioView({
           <SyncButton label="Sync" syncing={syncing} onSync={onSync} />
         </div>
         <p className="text-[11px] tabular-nums text-slate-400">{caption}</p>
-        {change && (
-          <div className="mt-1">
-            <ChangeLine
+        {/* Fixed height: the chart must not jump away from the mouse while it moves. */}
+        {points.length >= 2 && (
+          <div className="mt-1 min-h-9">
+            {change && <ChangeLine
               change={change}
               currency={currency}
               period={
@@ -399,7 +405,7 @@ export function PortfolioView({
                   ? `${formatDay(change.fromMs, nowMs)} to ${formatDay(change.toMs, nowMs)}`
                   : `since ${dayLabel(change.fromMs)}`
               }
-            />
+            />}
           </div>
         )}
         {progressLine}
@@ -510,7 +516,7 @@ export function PortfolioView({
       )}
 
       <div className="space-y-1.5">
-        <SellFold health={health} currency={currency} />
+        {priced.length > 0 && <SellFold health={health} currency={currency} />}
         {pnl && (
           <>
             <DealsFold

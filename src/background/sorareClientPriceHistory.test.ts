@@ -90,6 +90,14 @@ describe("SorareClient.fetchPlayerPriceHistory (live schema contract)", () => {
     expect(pts[pts.length - 1].currency).toBe("EUR");
   });
 
+  it("throws when the request fails, so it is not shown as no sales", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 400 })));
+    const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, minSpacingMs: 0 }));
+    await expect(
+      client.fetchPlayerPriceHistory("lebron-james-19841230", "limited", "EUR", "CLASSIC"),
+    ).rejects.toThrow();
+  });
+
   it("returns empty array without network call for blank playerSlug", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

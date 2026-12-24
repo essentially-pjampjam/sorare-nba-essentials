@@ -292,8 +292,33 @@ function resolveSnapshotsForCurrency(
 }
 
 /**
- * Adds up old per-rarity dots that have no saved "all" dot. A slot that misses a rarity seen
- * before is skipped: adding up what is there would draw a crash that never happened.
+ * Removes combined dots an older version saved while only some rarities had a price: they count
+ * every card but miss the value of a rarity that had one before, so they look like a crash.
+ */
+export function dropPartialCombinedDots(dots: PortfolioSnapshot[]): PortfolioSnapshot[] {
+  const partsBySlot = new Map<string, PortfolioSnapshot[]>();
+  const slotOf = (s: PortfolioSnapshot) => `${s.bucketKey ?? s.date}|${s.currency}`;
+  for (const s of dots) {
+    if (s.rarity !== "all") partsBySlot.set(slotOf(s), [...(partsBySlot.get(slotOf(s)) ?? []), s]);
+  }
+  const firstSeenMs = new Map<PortfolioRarityScope, number>();
+  for (const s of dots) {
+    firstSeenMs.set(s.rarity, Math.min(firstSeenMs.get(s.rarity) ?? Infinity, s.capturedAtMs));
+  }
+  return dots.filter((s) => {
+    const parts = partsBySlot.get(slotOf(s)) ?? [];
+    if (s.rarity !== "all" || parts.length === 0) return true;
+    const countsMoreCards = s.cardCount > parts.reduce((sum, p) => sum + p.cardCount, 0);
+    const missesKnownRarity = PRO_RARITIES.some(
+      (r) => (firstSeenMs.get(r) ?? Infinity) < s.capturedAtMs && !parts.some((p) => p.rarity === r),
+    );
+    return !(countsMoreCards && missesKnownRarity);
+  });
+}
+
+/**
+ * Adds up per-rarity dots that have no saved "all" dot. A slot that misses a rarity seen at any
+ * time is skipped: adding up what is there would draw a jump that never happened.
  */
 function buildAllRarityPoints(dots: PortfolioSnapshot[]): PortfolioSnapshot[] {
   const bySlot = new Map<string, PortfolioSnapshot[]>();
@@ -303,12 +328,11 @@ function buildAllRarityPoints(dots: PortfolioSnapshot[]): PortfolioSnapshot[] {
     if (list) list.push(s);
     else bySlot.set(slotKey, [s]);
   }
-  const seen = new Set<PortfolioRarityScope>();
+  const seen = new Set(dots.filter((s) => s.rarity !== "all").map((s) => s.rarity));
   const out: PortfolioSnapshot[] = [];
   for (const items of bySlot.values()) {
     const explicitAll = items.find((item) => item.rarity === "all");
     const parts = items.filter((item) => item.rarity !== "all");
-    for (const item of parts) seen.add(item.rarity);
     if (explicitAll) {
       out.push(explicitAll);
       continue;

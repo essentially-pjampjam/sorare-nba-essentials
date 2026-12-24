@@ -159,7 +159,24 @@ describe("PortfolioView", () => {
     const total = cards.reduce((sum, c) => sum + (c.lowestAskCents ?? 0), 0);
     expect(t).toContain(`€${(total / 100).toFixed(2)}`);
     expect(t).toContain("6 of 6 cards priced, just now");
-    expect(t).toMatch(/[+-]€\d+\.\d\d \([+-]?\d+(\.\d)?%\) from prices since 24 Nov/);
+    // Worked out from the prices alone: 30D runs from day 29 (five cards) to day 59.
+    const start = cardsOnDay(29, NOW);
+    const moves = start.reduce(
+      (sum, c, i) => sum + (cards[i].lowestAskCents ?? 0) - (c.lowestAskCents ?? 0),
+      0,
+    );
+    const joined = total - start.reduce((sum, c) => sum + (c.lowestAskCents ?? 0), 0) - moves;
+    const hart = cardsOnDay(30, NOW)[5].lowestAskCents ?? 0;
+    const signed = (c: number) => `${c < 0 ? "-" : "+"}€${(Math.abs(c) / 100).toFixed(2)}`;
+    // Josh Hart joins on day 30 with his price of that day; his later moves are price moves.
+    const hartMoves = joined - hart;
+    expect(t).toContain(signed(moves + hartMoves));
+    expect(t).toContain(`${signed(hart)} from cards added, gone or newly priced`);
+    expect(t).toMatch(/%\) from prices since 24 Nov/);
+    const now = [0, 1, 4, 5].reduce((sum, i) => sum + (cards[i].lowestAskCents ?? 0), 0);
+    expect(t).toContain(
+      `Paid €165.00 Worth now €${(now / 100).toFixed(2)} Profit ${signed(now - 16_500)}`,
+    );
     expect(html.match(/<polyline/g)).toHaveLength(1);
     expect(t).not.toContain("Dashed line");
     expect(t).toContain("Profit on cards you bought");
@@ -178,6 +195,13 @@ describe("PortfolioView", () => {
     const html = render({ cards, snapshots: old });
     expect(text(html)).toMatch(/Value [+-]€\d+\.\d\d since 5 Dec/);
     expect(html).not.toMatch(/text-(emerald|rose)-300/);
+  });
+
+  it("checked, but nobody sells the cards: says so instead of asking for a first sync", () => {
+    const cards = cardsOnDay(0, NOW).map((c) => ({ ...c, lowestAskCents: null, floorSeenAtMs: 0 }));
+    const t = text(render({ cards, pnl: PNL }));
+    expect(t).toContain("None of these cards has a price right now.");
+    expect(t).not.toContain("What could I sell now?");
   });
 
   it("nothing priced now: shows the last saved value with its date", () => {

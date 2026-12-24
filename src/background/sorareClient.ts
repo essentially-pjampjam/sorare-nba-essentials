@@ -2531,7 +2531,10 @@ export class SorareClient {
           key: buildMarketPriceKey(slot.playerSlug, slot.rarity, slot.seasonYear),
           isPageFull: fullPageTeams.has(`${slot.teamName}::${slot.seasonYear}`),
         }))
-        .filter(({ key, isPageFull }) => !isPageFull || Boolean(prices[key]))
+        // A listing that was found but closed since: a dearer one may exist, so nothing is known.
+        .filter(({ key, isPageFull }) =>
+          prices[key] ? prices[key].instantBuyCents !== null : !isPageFull,
+        )
         .map(({ key }) => key),
     );
     return { prices, checkedKeys };
@@ -3312,6 +3315,14 @@ export class SorareClient {
           currency,
           liveEurToUsdRate,
         ),
+        // Without a price the saved one stays, together with its own check times.
+        ...(typeof card.lowestAskCents === "number"
+          ? {
+              floorCheckedAtMs: card.floorCheckedAtMs,
+              floorSeenAtMs: card.floorSeenAtMs,
+              floorIsOwnListing: card.floorIsOwnListing,
+            }
+          : {}),
         currency,
       };
     });
@@ -3936,7 +3947,8 @@ export class SorareClient {
 
   /**
    * Fetches the last 20 public sales (Sorare's maximum) of a player's cards of one rarity, either
-   * this season's cards or older ones: they sell at very different prices. Depth 4, complexity ~40, safe for unauthenticated and API-key modes.
+   * this season's cards or older ones: they sell at very different prices. A failed request throws,
+   * so it is never shown or cached as "no sales". Depth 4, complexity ~40.
    */
   async fetchPlayerPriceHistory(
     playerSlug: string,
@@ -3970,35 +3982,30 @@ export class SorareClient {
       }
     `;
 
-    try {
-      const data = await this.postGraphQL<{
-        tokens?: {
-          tokenPrices?: Array<{
-            date?: string | null;
-            amounts?: MonetaryAmountsRaw | null;
-            deal?: { __typename?: string | null } | null;
-          }> | null;
-        } | null;
-      }>(query, { playerSlug: cleanSlug, rarity }, `token_prices_v2_${cleanSlug}_${rarity}_${seasonEligibility}`, signal);
+    const data = await this.postGraphQL<{
+      tokens?: {
+        tokenPrices?: Array<{
+          date?: string | null;
+          amounts?: MonetaryAmountsRaw | null;
+          deal?: { __typename?: string | null } | null;
+        }> | null;
+      } | null;
+    }>(query, { playerSlug: cleanSlug, rarity }, `token_prices_v2_${cleanSlug}_${rarity}_${seasonEligibility}`, signal);
 
-      const out: PlayerPricePoint[] = [];
-      for (const node of data.tokens?.tokenPrices ?? []) {
-        if (!node.date) continue;
-        const ts = Date.parse(node.date);
-        const cents = convertAmountsToCurrencyCents(node.amounts, currency);
-        if (!Number.isFinite(ts) || cents === null || cents <= 0) continue;
-        out.push({
-          date: node.date,
-          timestampMs: ts,
-          priceCents: cents,
-          currency,
-          source: node.deal?.__typename ?? undefined,
-        });
-      }
-      return out.sort((a, b) => a.timestampMs - b.timestampMs);
-    } catch (err) {
-      if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
-      return [];
+    const out: PlayerPricePoint[] = [];
+    for (const node of data.tokens?.tokenPrices ?? []) {
+      if (!node.date) continue;
+      const ts = Date.parse(node.date);
+      const cents = convertAmountsToCurrencyCents(node.amounts, currency);
+      if (!Number.isFinite(ts) || cents === null || cents <= 0) continue;
+      out.push({
+        date: node.date,
+        timestampMs: ts,
+        priceCents: cents,
+        currency,
+        source: node.deal?.__typename ?? undefined,
+      });
     }
+    return out.sort((a, b) => a.timestampMs - b.timestampMs);
   }
 }

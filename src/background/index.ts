@@ -2161,7 +2161,12 @@ async function fetchGalleryForLineups(
     );
     const mergedFloorCards = cards.map((card) => {
       const prev = prevCardBySlug.get(card.slug);
-      if (prev && (typeof prev.lowestAskCents === "number" || typeof prev.auctionBidCents === "number")) {
+      if (
+        prev &&
+        (typeof prev.lowestAskCents === "number" ||
+          typeof prev.auctionBidCents === "number" ||
+          prev.floorCheckedAtMs !== undefined)
+      ) {
         return {
           ...card,
           lowestAskCents: prev.lowestAskCents ?? card.lowestAskCents ?? null,
@@ -2408,7 +2413,7 @@ function buildPortfolioPnlResultFromLedger(args: {
       fxRate,
     );
     const fallbackFloor = convertCardPriceCents(
-      r.currentFloorCents,
+      getLiveFloorCents({ lowestAskCents: r.currentFloorCents, ...pickFloorCheck(r) }),
       r.currency,
       currency,
       fxRate,
@@ -3594,7 +3599,7 @@ async function handleMessage(
           (await fetchGalleryForLineups(cleanUser, false, true)) ??
           (await fetchGalleryForLineups(cleanUser, false, false));
         if (!gallery) {
-          throw new Error("Load your Gallery first before syncing Portfolio & P&L.");
+          throw new Error("Load your gallery first, then sync your portfolio.");
         }
         await loadSettings();
         await assertNoCooldown();
@@ -4646,6 +4651,7 @@ async function handleMessage(
             acquisitions: fetched.acquisitions,
             sales: fetched.sales,
             deals: fetched.deals,
+            ownedCardSlugs: new Set(gallery.cards.map((c) => c.slug)),
             authMode: fetched.authMode,
             markSynced: true,
           });

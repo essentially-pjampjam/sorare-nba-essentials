@@ -171,7 +171,7 @@ export function PortfolioTrackerSection({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="flex w-full items-center gap-1.5 text-left text-xs font-semibold text-slate-100"
+          className="flex min-h-6 w-full items-center gap-1.5 text-left text-xs font-semibold text-slate-100"
         >
           <LineChart className="h-3.5 w-3.5 text-slate-400" aria-hidden />
           <span className="flex-1">Portfolio</span>
@@ -183,6 +183,7 @@ export function PortfolioTrackerSection({
       </h3>
       {open && (
         <PortfolioView
+          key={user}
           cards={convertedCards}
           currency={currency}
           eurToUsd={eurToUsd}

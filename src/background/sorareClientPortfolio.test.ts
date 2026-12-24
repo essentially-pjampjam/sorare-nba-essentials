@@ -100,6 +100,42 @@ describe("priceGalleryCards", () => {
   });
 });
 
+describe("priceGalleryCards with uncertain answers", () => {
+  const group = (i: number) => ({
+    searchGroupedCards: {
+      groups: [
+        { hits: [{ slug: `x-${i}`, card: { assetId: `a-${i}`, anyPlayer: { slug: `player-${i}`, displayName: "x" } } }] },
+      ],
+    },
+  });
+
+  it("does not call a card unlisted when its cheapest listing just closed", async () => {
+    answer(({ query }) =>
+      query.includes("searchGroupedCards")
+        ? group(0)
+        : {
+            anyCards: [
+              {
+                slug: "x-0",
+                assetId: "a-0",
+                anyPlayer: { slug: "player-0", displayName: "x" },
+                liveSingleSaleOffer: null,
+              },
+            ],
+          },
+    );
+    const { checkedKeys } = await client().priceGalleryCards(cards(1), "limited", "EUR");
+    expect(checkedKeys.size).toBe(0);
+  });
+
+  it("stops with an error when one team fails, instead of calling its cards unlisted", async () => {
+    answer(({ query, variables }) =>
+      !query.includes("searchGroupedCards") ? { anyCards: [] } : variables.query === "Team 1" ? null : group(0),
+    );
+    await expect(client().priceGalleryCards(cards(2), "limited", "EUR")).rejects.toThrow();
+  });
+});
+
 describe("fetchCardAcquisitionHistory", () => {
   it("returns only answered cards and knows crafted cards and accepted offers", async () => {
     answer(({ variables }) => {

@@ -199,7 +199,7 @@ function priceNowText(
 ): string {
   if (row.currentFloorCents !== null) return formatMoney(row.currentFloorCents, currency);
   if (!card?.lowestAskCents) return "no price";
-  if (card.floorIsOwnListing) return "only your listing";
+  if (card.floorIsOwnListing) return "yours is the cheapest";
   const old = formatMoney(card.lowestAskCents, currency);
   return card.floorSeenAtMs ? `was ${old} on ${formatDay(card.floorSeenAtMs, nowMs)}` : `was ${old}`;
 }
@@ -238,7 +238,7 @@ export function CardsFold({
             type="button"
             onClick={() => setSort(s.id)}
             aria-pressed={sort === s.id}
-            className={`rounded-md px-1.5 py-0.5 font-semibold ${
+            className={`min-h-6 rounded-md px-1.5 font-semibold ${
               sort === s.id ? "bg-sky-500/20 text-sky-100" : "text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -300,7 +300,7 @@ export function CountedFold() {
     <Fold title="How this is counted">
       <ul className="list-disc space-y-1 pl-4 text-slate-400">
         <li>A card is worth the lowest price it is for sale at now. Auction bids are not used.</li>
-        <li>Cards nobody else sells now are left out, also when only your own listing exists.</li>
+        <li>Left out: cards nobody sells now, and cards where your own listing is the cheapest.</li>
         <li>Each price check saves one point for the chart. Nothing is saved in between.</li>
         <li>
           Price moves compare every card with its own last price, so new or sold cards never look
