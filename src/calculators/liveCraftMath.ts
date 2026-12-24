@@ -983,7 +983,7 @@ export function evaluateLiveCraftBoard(
   const beforeStep = (b: LiveCraftBefore): LiveCraftStep => {
     const chance = `4★ or better: ${b.fourStarPct}%${b.fourStarWithCluesPct !== null ? `, with your free clues ${b.fourStarWithCluesPct}%` : ""}`;
     if (essence === null || b.craftsAffordable === null) {
-      return makeStep(0, "attention", "Essence not read yet", "Read Essence", "Open the craft page on Sorare to read your Essence and clues.", [chance]);
+      return makeStep(0, "attention", "Essence not read yet", "Read Essence", "Read from Sorare's craft page. If the page is open and nothing changes, reload it.", [chance]);
     }
     const firstClue = scoutFirst ? "BEST_STAR_RANK" : freePick.find((c) => useNow.has(c));
     const first = firstClue

@@ -740,7 +740,10 @@ export function BargainsTab({
               item.positions.map((p) => NBA_POSITION_LABELS[p]).join("/") || "--";
             const isHot = item.l5 !== null && item.l5 > item.l10 + 3;
             const isNeeded = collectionNeedSlugs?.has(item.playerSlug) ?? false;
-            const tierShift = evaluateStarTierShift(item.l10, item.l5);
+            const tierShift = evaluateStarTierShift(item.l10, item.l5, {
+              starCost: item.starCost,
+              injured: Boolean(item.injuryStatus && item.injuryStatus !== "ACTIVE"),
+            });
 
             return (
               <PlayerCardRow
@@ -836,8 +839,7 @@ export function BargainsTab({
                 }
                 subline={
                   <>
-                    <span>{item.seasonYear}</span>
-                    <span>• {posLabel}</span>
+                    <span>{item.inSeasonEligible ? posLabel : `${item.seasonYear} • ${posLabel}`}</span>
                     <span>• L10 {item.l10}</span>
                     {item.l5 !== null && (
                       <span className={isHot ? "text-emerald-300" : item.l5 < item.l10 - 3 ? "text-rose-300" : undefined}>

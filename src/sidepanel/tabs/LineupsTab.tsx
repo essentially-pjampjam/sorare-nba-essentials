@@ -5452,6 +5452,8 @@ export function LineupsTab({
         hidden={arenaMode === "pro" && proSubTab !== "upgrades"}
         className={arenaMode !== "pro" || proSubTab === "upgrades" ? "space-y-3" : "hidden"}
       >
+      {/* Pro rules only: Set has its own guide. */}
+      {arenaMode === "pro" && (
       <details id="sec-guides" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
         <summary className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[11px] hover:bg-white/[0.03]">
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
@@ -5484,6 +5486,7 @@ export function LineupsTab({
           ))}
         </div>
       </details>
+      )}
 
       <LiveRulesCard
         data={gameData}
