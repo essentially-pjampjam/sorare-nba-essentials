@@ -4,6 +4,7 @@ import {
   extractBoostPctFromPillText,
   extractBoostPctFromText,
   extractCardSamplePictureUuid,
+  isCollectModalText,
   isNbaSorareUrl,
   isOwnCardsOrLineupsRoute,
   isTopLevelSiteHeaderElement,
@@ -19,6 +20,17 @@ import {
   rankLineupCardTileCandidates,
   type CardTileCandidateDescriptor,
 } from "./sorareDomParser";
+
+describe("isCollectModalText", () => {
+  it("knows Sorare's Collect window in any season, and no other window", () => {
+    expect(isCollectModalText("Collect Draft 26' 3 / 5")).toBe(true);
+    expect(isCollectModalText("Collect Draft 27' 0 / 5")).toBe(true);
+    expect(isCollectModalText("Collect 26' Non-Playoffs 4 / 10")).toBe(true);
+    expect(isCollectModalText("Collect 26' Conference Finals 1 / 4")).toBe(true);
+    expect(isCollectModalText("Full Collection")).toBe(false);
+    expect(isCollectModalText("Collect your reward")).toBe(false);
+  });
+});
 
 describe("parseWalletAmount", () => {
   it("parses standard US and EU decimal formats", () => {

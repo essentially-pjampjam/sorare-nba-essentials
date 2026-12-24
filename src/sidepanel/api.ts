@@ -26,7 +26,6 @@ import type {
   LiveCraftOverlayPayload,
   Rarity,
   BargainListing,
-  CardTag,
   CloudAuthChallenge,
   CloudAuthVerifyResult,
   CloudOAuthLoginResult,
@@ -35,6 +34,7 @@ import type {
   PortfolioPnlResult,
   PortfolioRarityScope,
   PortfolioSnapshot,
+  SeasonEligibility,
   ScanProgress,
   ScanResult,
   StorageUsageInfo,
@@ -337,6 +337,7 @@ export function connectProgressPort(
     reason: "purchase" | "claim" | "craft";
   }) => void,
   onGameData?: (data: GameDataSnapshot | null) => void,
+  onSettingsChanged?: (settings: Partial<UserSettings>) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -362,6 +363,7 @@ export function connectProgressPort(
     gallery?: GalleryResult;
     addedPlayerNames?: string[];
     gameData?: GameDataSnapshot;
+    settings?: Partial<UserSettings>;
   }) => {
     if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
@@ -422,6 +424,8 @@ export function connectProgressPort(
       onLiveCraftUpdated(msg.payload);
     } else if (msg.type === "GAME_DATA_UPDATED" && msg.gameData && onGameData) {
       onGameData(msg.gameData);
+    } else if (msg.type === "SETTINGS_CHANGED" && msg.settings && onSettingsChanged) {
+      onSettingsChanged(msg.settings);
     } else if (msg.type === "GAME_DATA_CHECKED" && onGameData) {
       onGameData(null);
     } else if (msg.type === "GALLERY_UPDATED" && msg.gallery && onGalleryUpdated) {
@@ -549,21 +553,8 @@ export function dismissUpdate(version: string): Promise<boolean> {
   return sendBackground<boolean>({ type: "DISMISS_UPDATE", version });
 }
 
-export function getPortfolioSnapshots(): Promise<PortfolioSnapshot[]> {
-  return sendBackground<PortfolioSnapshot[]>({ type: "GET_PORTFOLIO_SNAPSHOTS" });
-}
-
-export function recordPortfolioSnapshotNow(params: {
-  totalFloorCents: number;
-  cardCount: number;
-  pricedCardCount: number;
-  rarity: PortfolioRarityScope;
-  currency: Currency;
-}): Promise<PortfolioSnapshot[]> {
-  return sendBackground<PortfolioSnapshot[]>({
-    type: "RECORD_PORTFOLIO_SNAPSHOT",
-    ...params,
-  });
+export function getPortfolioSnapshots(username: string): Promise<PortfolioSnapshot[]> {
+  return sendBackground<PortfolioSnapshot[]>({ type: "GET_PORTFOLIO_SNAPSHOTS", username });
 }
 
 export function fetchPortfolioPnl(
@@ -591,14 +582,14 @@ export function fetchPlayerPriceHistory(
   playerSlug: string,
   rarity: Rarity,
   currency: Currency,
-  forceRefresh = false,
+  seasonEligibility: SeasonEligibility,
 ): Promise<PlayerPricePoint[]> {
   return sendBackground<PlayerPricePoint[]>({
     type: "FETCH_PLAYER_PRICE_HISTORY",
     playerSlug,
     rarity,
     currency,
-    forceRefresh,
+    seasonEligibility,
   });
 }
 
@@ -626,17 +617,6 @@ export function verifyCloudAuth(
   });
 }
 
-export function pushCloudTags(
-  tags: Record<string, CardTag>,
-  workerUrl: string,
-): Promise<{ count: number; updatedAtIso: string }> {
-  return sendBackground<{ count: number; updatedAtIso: string }>({
-    type: "CLOUD_PUSH_TAGS",
-    tags,
-    workerUrl,
-  });
-}
-
 /** Deletes all data stored on the sync server and signs out. */
 export function cloudDeleteAccount(): Promise<boolean> {
   return sendBackground<boolean>({ type: "CLOUD_DELETE_ACCOUNT" });
@@ -656,13 +636,6 @@ export function cloudOAuthLogin(workerUrl?: string): Promise<CloudOAuthLoginResu
 export function cloudSyncNow(workerUrl?: string): Promise<CloudSyncStatePayload> {
   return sendBackground<CloudSyncStatePayload>({
     type: "CLOUD_SYNC_NOW",
-    workerUrl,
-  });
-}
-
-export function cloudPullState(workerUrl?: string): Promise<CloudSyncStatePayload> {
-  return sendBackground<CloudSyncStatePayload>({
-    type: "CLOUD_PULL_STATE",
     workerUrl,
   });
 }

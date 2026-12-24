@@ -195,48 +195,37 @@ describe("v2.7.5-exp4 pure calculators", () => {
   });
 
   describe("Vault Unseal & Reseal Profit Detector", () => {
-    it("merges sealed baselines and detects ready vs cooldown profit opportunities", () => {
-      const now = Date.parse("2026-11-22T12:00:00Z");
-      const cardA = makeCard({
-        slug: "sealed-ready",
-        playerName: "Ready Star",
-        sealed: true,
-        sealingPoints: 120,
-        unsealableAt: "2026-11-20T00:00:00Z",
-      });
-      const cardB = makeCard({
-        slug: "sealed-cool",
-        playerName: "Cooldown Star",
-        sealed: true,
-        sealingPoints: 100,
-        unsealableAt: "2026-11-27T12:00:00Z",
-      });
-      const cardC = makeCard({
-        slug: "unsealed",
-        playerName: "Playable",
-        sealed: false,
-        sealingPoints: 80,
-      });
+    const now = Date.parse("2026-11-22T12:00:00Z");
+    const seenAt = now - 5 * 86_400_000;
+    const open = (slug: string, sealingPoints: number) => makeCard({ slug, sealed: false, sealingPoints });
+    const sealed = (slug: string, sealingPoints: number, extra: Partial<GalleryCard> = {}) =>
+      makeCard({ slug, sealed: true, sealingPoints, sealedAt: new Date(seenAt + 3_600_000).toISOString(), ...extra });
 
-      const initialBaselines = mergeSealedBaselineSnapshots({}, [cardA, cardB, cardC], now - 86_400_000);
-      expect(initialBaselines["sealed-ready"]?.sp).toBe(120);
-      expect(initialBaselines["unsealed"]).toBeUndefined();
+    it("shows a gain only for cards whose points were seen just before sealing", () => {
+      const before = mergeSealedBaselineSnapshots({}, [open("ready", 5), open("cool", 5), open("flat", 5)], seenAt);
+      const cards = [
+        sealed("ready", 20, { unsealableAt: "2026-11-20T00:00:00Z" }),
+        sealed("cool", 20, { unsealableAt: "2026-11-27T12:00:00Z" }),
+        sealed("flat", 5),
+        sealed("never-seen-open", 50),
+      ];
+      const opps = evaluateUnsealResealOpportunities(cards, mergeSealedBaselineSnapshots(before, cards, now), now);
+      expect(opps.map((o) => [o.cardSlug, o.status, o.netSpGain, o.cooldownDaysLeft])).toEqual([
+        ["ready", "PROFIT_READY", 15, 0],
+        ["cool", "PROFIT_COOLDOWN", 15, 5],
+      ]);
+    });
 
-      // Simulate live SP rising on both sealed cards
-      const updatedA = { ...cardA, sealingPoints: 180 };
-      const updatedB = { ...cardB, sealingPoints: 145 };
-      const opps = evaluateUnsealResealOpportunities([updatedA, updatedB, cardC], initialBaselines, now);
-
-      expect(opps).toHaveLength(2);
-      expect(opps[0].cardSlug).toBe("sealed-ready");
-      expect(opps[0].status).toBe("PROFIT_READY");
-      expect(opps[0].netSpGain).toBe(60);
-      expect(opps[0].canUnsealNow).toBe(true);
-
-      expect(opps[1].cardSlug).toBe("sealed-cool");
-      expect(opps[1].status).toBe("PROFIT_COOLDOWN");
-      expect(opps[1].netSpGain).toBe(45);
-      expect(opps[1].cooldownDaysLeft).toBe(5);
+    it("drops old-style, outdated and resealed readings, and keeps cards missing from the load", () => {
+      const oldStyle = { a: { sp: 5, recordedAt: seenAt } };
+      expect(mergeSealedBaselineSnapshots(oldStyle, [sealed("a", 20)], now)).toEqual({});
+      const longBefore = mergeSealedBaselineSnapshots({}, [open("b", 5)], seenAt - 3 * 86_400_000);
+      expect(mergeSealedBaselineSnapshots(longBefore, [sealed("b", 20)], now)).toEqual({});
+      const known = mergeSealedBaselineSnapshots(mergeSealedBaselineSnapshots({}, [open("c", 5)], seenAt), [sealed("c", 5)], now);
+      expect(known.c.state).toBe("sealed");
+      expect(mergeSealedBaselineSnapshots(known, [], now)).toEqual(known);
+      const again = sealed("c", 20, { sealedAt: new Date(now).toISOString() });
+      expect(mergeSealedBaselineSnapshots(known, [again], now)).toEqual({});
     });
   });
 });

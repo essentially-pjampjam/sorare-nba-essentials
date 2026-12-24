@@ -1,6 +1,7 @@
 import { isUpdateAvailable, shouldCheckForUpdate } from "../calculators/updateCheckerMath";
 import { GITHUB_RELEASES_API_URL, GITHUB_RELEASES_PAGE_URL } from "../shared/constants";
 import type { UpdateCheckState } from "../shared/types";
+import { ensureAlarm } from "./alarms";
 
 const UPDATE_CACHE_KEY = "jamassist_update_check_v1";
 export const UPDATE_CHECK_ALARM_NAME = "jamassist-update-check";
@@ -41,12 +42,7 @@ async function writeCache(cache: StoredUpdateCache): Promise<void> {
 }
 
 export function ensureUpdateCheckAlarm(): void {
-  if (!chrome.alarms) return;
-  try {
-    chrome.alarms.create(UPDATE_CHECK_ALARM_NAME, { periodInMinutes: 60 * 24 });
-  } catch {
-    // Ignore if alarms unavailable
-  }
+  void ensureAlarm(UPDATE_CHECK_ALARM_NAME, 60 * 24);
 }
 
 export async function checkForExtensionUpdate(

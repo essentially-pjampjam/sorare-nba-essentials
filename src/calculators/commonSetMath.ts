@@ -9,6 +9,7 @@ import {
   computeTeamOutUsageBoostMap,
   evaluateCardForLineup,
   generateTopLineups,
+  injuryFactor,
   normalCdf,
   parseCustomProjections,
   type EvaluatedLineupCard,
@@ -177,6 +178,8 @@ export interface DailyPickerOptions {
   allowedTeamSlugs?: string[];
   /** Players of those teams not in the manager's gallery (any player can be picked). */
   extraPlayers?: GalleryCard[];
+  /** Points the pick must score above his L10 (live mission rule). */
+  overperformBy?: number;
 }
 
 export interface DailyPickerCandidate {
@@ -195,6 +198,7 @@ export interface DailyPickerCandidate {
 /**
  * Ranks Common/Set cards for the Sorare NBA Daily Picker quest:
  * "Pick a player who outperforms his L10 by 7 points AND scores >= 20 fantasy points."
+ * The margin comes from the live mission when it is known.
  */
 export function rankDailyPickerCandidates(
   commonCards: GalleryCard[],
@@ -205,6 +209,7 @@ export function rankDailyPickerCandidates(
 ): DailyPickerCandidate[] {
   const seenPlayers = new Set<string>();
   const candidates: DailyPickerCandidate[] = [];
+  const margin = options.overperformBy ?? 7;
 
   // Live Daily Picker: only players whose team plays in today's window (before the next
   // 07:00 UTC reset), owned or not. Each such team plays exactly one game in that daily slate.
@@ -226,32 +231,34 @@ export function rankDailyPickerCandidates(
       new Map(),
       injuriesByName,
       games,
+      undefined,
+      { singleGameScoring: true },
     );
-    if (ev.injuryStatus === "OUT" || ev.injuryStatus === "DOUBTFUL") continue;
+    if (ev.injuryStatus === "OUT" || ev.injuryStatus === "DOUBTFUL" || ev.injuryAdjustedBase <= 0) continue;
 
     const l10 = card.l10 ?? 0;
-    // Sorare's own next-daily projection when present, else the blended injury-adjusted base.
+    // Points if he plays: Sorare's own next-daily projection when present, else the blend.
     const daily = allowed && typeof card.sorareDailyProjected === "number" ? card.sorareDailyProjected : null;
-    const projectedScore = Math.round((daily ?? ev.injuryAdjustedBase) * 10) / 10;
+    const projectedScore = Math.round((daily ?? ev.baseProjection) * 10) / 10;
     if (projectedScore < 12) continue;
 
     seenPlayers.add(card.playerSlug);
-    const targetScore = Math.round(Math.max(20, l10 + 7) * 10) / 10;
+    const targetScore = Math.round(Math.max(20, l10 + margin) * 10) / 10;
     const edgeVsTarget = Math.round((projectedScore - targetScore) * 10) / 10;
 
     const sigma = projectedScore * singleGameCv(projectedScore);
     const z = (projectedScore - targetScore) / sigma;
     const hitChancePct = Math.round(
-      Math.max(1, Math.min(92, (1 - normalCdf(-z)) * 100)),
+      Math.max(1, Math.min(92, (1 - normalCdf(-z)) * 100 * injuryFactor(ev.injuryStatus))),
     );
 
-    let rationale = "Balanced floor vs L10+7 target";
+    let rationale = `Balanced floor vs L10+${margin} target`;
     if (l10 <= 13 && projectedScore >= 20) {
       rationale = `Depressed L10 (${l10}) keeps target at 20.0 floor while projecting ${projectedScore}`;
     } else if (ev.allSources.l5 !== null && ev.allSources.l5 > l10 + 5) {
       rationale = `Hot L5 form (${ev.allSources.l5.toFixed(1)} vs ${l10} L10)`;
     } else if (edgeVsTarget >= 0) {
-      rationale = `Projection clears L10+7 bar by +${edgeVsTarget.toFixed(1)} pts`;
+      rationale = `Projection clears L10+${margin} bar by +${edgeVsTarget.toFixed(1)} pts`;
     }
 
     candidates.push({
@@ -383,6 +390,8 @@ export function buildSetTeams(
     todayTeamSlugs?: string[];
     /** Teams with a game in the next daily window (tomorrow), for today_tomorrow / all_days. */
     laterTeamSlugs?: string[];
+    /** US game day the teams play (YYYY-MM-DD): turns on that game's rest and betting line. */
+    gameDay?: string | null;
     /** Live Solo step targets; the built-in list without them. */
     stepTargets?: readonly number[];
   },
@@ -433,6 +442,7 @@ export function buildSetTeams(
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam,
     singleGameScoring: true,
+    gameDay: options.gameDay,
   };
 
   if (options.mode === "solo") {
@@ -486,6 +496,7 @@ export function buildSetTeams(
       avgMinutesByName: options.avgMinutesByName,
       usageBoostPctByTeam,
       singleGameScoring: true,
+      gameDay: options.gameDay,
       scoreWeightByTeam: weights,
       excludeOut: options.excludeOut,
       excludeQuestionable: Boolean(options.excludeQuestionable),
@@ -528,6 +539,7 @@ export function buildSetTeams(
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam,
     singleGameScoring: true,
+    gameDay: options.gameDay,
     excludeOut: options.excludeOut,
     excludeQuestionable: Boolean(options.excludeQuestionable),
     inSeasonOnly: false,

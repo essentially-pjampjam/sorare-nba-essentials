@@ -8,6 +8,8 @@
 export const MODEL = {
   /** Blend of Sorare's projection, L5 and L10. */
   blend: { sorare: 0.55, l5: 0.25, l10: 0.2 },
+  /** L5 more than `gap` (share) away from L10, often one or two games, gets this smaller weight. */
+  unsteadyL5: { gap: 0.4, weight: 0.05 },
   /** Single-game spread: sd = base + slope x projected points. */
   spread: { base: 7.5, slope: 0.115, minCv: 0.16, maxCv: 0.75 },
   /** Extra relative spread for special situations. */
@@ -38,12 +40,16 @@ export const MODEL = {
     maxAdjustment: 0.3,
   },
   craft: {
-    /** A clue must raise the average card by this share before it is suggested. */
-    minClueGain: 0.05,
+    /**
+     * Use a clue when it adds at least this share of what it adds on an average new board; else save it.
+     * Checked on the real Limited pool (2026-12-24): a 3.5★ board gives 1.0 to 1.1 for 50/50 and 0.8 to 0.9 for
+     * Division + Position, a 3★ board 0.65 to 0.8 and 0.3 to 0.5.
+     */
+    useClueShare: { fiftyFifty: 0.95, divisionPosition: 0.75 },
+    /** A clue that raises the average card by less than this share does nothing here. */
+    minClueGain: 0.03,
     /** Price factor per extra star, used while real prices are not loaded. */
     worthPerStar: 2,
-    /** From this share of weak boards on, "Highest rank" is worth using before a 50/50. */
-    scoutWeakBoards: 0.25,
   },
   /** Set play-or-skip advice (shares, 0..1). */
   playOrSkip: {
@@ -52,6 +58,8 @@ export const MODEL = {
     /** Squad chance gap between two days that counts as clearly better. */
     clearGap: 0.1,
     goodSquadChance: 0.5,
+    /** Most the next day's squad total may differ from the usual one. */
+    maxDayEffect: 0.05,
   },
   /** Reward odds (%) from which a suggested lineup is called strong / solid. */
   confidence: { strong: 45, solidInSeason: 25, solidClassic: 15 },

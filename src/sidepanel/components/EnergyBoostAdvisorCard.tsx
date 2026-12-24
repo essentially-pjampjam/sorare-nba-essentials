@@ -417,14 +417,14 @@ export function EnergyBoostAdvisorCard({
         </span>
         <span className="shrink-0 text-[11px] font-semibold text-emerald-300">
           {analysis.highImpactCount > 0
-            ? `${analysis.highImpactCount} High Impact • ${analysis.actionableCount} Boosts`
-            : `${analysis.actionableCount} Boost${analysis.actionableCount === 1 ? "" : "s"}`}
+            ? `${analysis.highImpactCount} worth a look`
+            : null}
         </span>
       </summary>
 
       <div className="space-y-2.5 border-t border-white/8 bg-inset p-3 text-[11px]">
         <div className="rounded-lg border border-amber-400/20 bg-amber-500/[0.06] px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-300">
-          <strong className="text-amber-200">How XP Reserve works:</strong> Spend reserve XP on any Pro card to push its level (+1% score/level up to Lv 10). Boosting triggers a card cooldown (1d Lv1, 1w Lv2-3, 2-4w Lv4+). Selling a card halves its XP.
+          <strong className="text-amber-200">How XP Reserve works:</strong> Each level adds 1% to a Pro card's score, up to level 10. The level stays for all later weeks. After a boost this card has to wait before the next one. Selling a card halves its XP.
         </div>
         {activeCooldownCards.length > 0 && (
           <div className="rounded-lg border border-sky-400/20 bg-card px-2.5 py-1.5 text-[11px]">

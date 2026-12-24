@@ -47,14 +47,18 @@ export function deriveGameOdds(
   return { home: side(homeSpread), away: side(-homeSpread) };
 }
 
-/** True when any two game dates (YYYY-MM-DD) are consecutive days. */
-export function hasBackToBackDates(dates: string[]): boolean {
-  const sorted = [...new Set(dates)].sort();
-  for (let i = 1; i < sorted.length; i += 1) {
-    const diff = Date.parse(sorted[i]) - Date.parse(sorted[i - 1]);
-    if (diff > 0 && diff <= 86_400_000 * 1.1) return true;
-  }
-  return false;
+/** US game day (YYYY-MM-DD) of a tip-off: a day runs 07:00 to 07:00 UTC, so late games keep their US date. */
+export function usGameDay(tipOff: string | number): string {
+  const t = typeof tipOff === "number" ? tipOff : Date.parse(tipOff);
+  return Number.isFinite(t) ? new Date(t - 7 * 3_600_000).toISOString().slice(0, 10) : "";
+}
+
+/** True when the team also played on the day before `day` (both YYYY-MM-DD US game days). */
+export function playedDayBefore(day: string, playedDays: Iterable<string>): boolean {
+  const t = Date.parse(day);
+  if (!Number.isFinite(t)) return false;
+  const before = new Date(t - 86_400_000).toISOString().slice(0, 10);
+  return [...playedDays].includes(before);
 }
 
 /** Whether a game tip-off falls inside the Game Week range [start, end]. */

@@ -1,4 +1,4 @@
-import { ImageDown, RefreshCw, TrendingUp } from "lucide-react";
+import { ChevronRight, ImageDown, RefreshCw, TrendingUp } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { selectOpenGameWeek } from "../../calculators/countdownMath";
 import {
@@ -83,26 +83,28 @@ export function ProProgressCard({
     }
   };
 
+  const recapGroup = useMemo(
+    () => groups.find((g) => g.phase !== "upcoming") ?? (weeks[0] ? null : (groups[0] ?? null)),
+    [groups, weeks],
+  );
   const recapData = useMemo(() => {
-    const scoredGroup =
-      groups.find((g) => g.phase !== "upcoming") ?? (weeks[0] ? null : (groups[0] ?? null));
     return buildGameWeekRecapData({
       username: gallery?.username ?? null,
-      group: scoredGroup,
+      group: recapGroup,
       weekSummary: weeks[0] ?? null,
       historyRecords: history,
       pulse,
     });
-  }, [gallery?.username, groups, weeks, history, pulse]);
+  }, [gallery?.username, recapGroup, weeks, history, pulse]);
 
   const exportRecap = async () => {
     if (!recapData) return;
     try {
-      const outcome = await shareGameWeekRecapCard(recapData);
-      setRecapStatus(outcome === "copied" ? "Recap PNG copied" : "Recap PNG saved");
+      const outcome = await shareGameWeekRecapCard(recapData, recapGroup?.phase === "live");
+      setRecapStatus(outcome === "copied" ? "Picture copied" : "Picture saved");
       window.setTimeout(() => setRecapStatus(null), 2500);
     } catch {
-      setRecapStatus("Export failed");
+      setRecapStatus("Did not work");
     }
   };
 
@@ -117,11 +119,11 @@ export function ProProgressCard({
             <button
               type="button"
               onClick={() => void exportRecap()}
-              title="Copy or download a 16:9 PNG Game Week Recap card"
-              className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold"
+              title="Copy a picture of this Game Week's results to share"
+              className="jam-btn-secondary inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold"
             >
               <ImageDown className="h-3 w-3" />
-              {recapStatus ?? "Recap"}
+              {recapStatus ?? "Share"}
             </button>
           )}
           <button
@@ -129,7 +131,7 @@ export function ProProgressCard({
             onClick={() => void sync()}
             disabled={syncing}
             title="Re-read your lineups from open sorare.com tabs"
-            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:border-sky-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 px-2 py-1 text-[11px] font-semibold text-sky-200 hover:border-sky-300 disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${syncing ? "animate-spin" : ""}`} />
             Sync
@@ -147,14 +149,14 @@ export function ProProgressCard({
             <button
               type="button"
               onClick={() => void openInActiveTab(buildArenaOngoingUrl())}
-              className="rounded-lg border border-rose-400/40 px-2 py-0.5 font-semibold text-rose-200 hover:border-rose-300"
+              className="rounded-lg border border-rose-400/40 px-2 py-1 font-semibold text-rose-200 hover:border-rose-300"
             >
               Live Game Week
             </button>
             <button
               type="button"
               onClick={() => void openInActiveTab(buildArenaLineupsUrl(openGw?.fixture.slug ?? null))}
-              className="rounded-lg border border-sky-400/40 px-2 py-0.5 font-semibold text-sky-200 hover:border-sky-300"
+              className="rounded-lg border border-sky-400/40 px-2 py-1 font-semibold text-sky-200 hover:border-sky-300"
             >
               Upcoming Game Week
             </button>
@@ -190,7 +192,7 @@ export function ProProgressCard({
                     </span>
                   )}
                   <span className="text-[11px] font-semibold text-slate-300">
-                    {rewardedCount}/{liveRows.length} paying
+                    {rewardedCount}/{liveRows.length} in rewards
                   </span>
                 </div>
               </div>
@@ -265,15 +267,18 @@ export function ProProgressCard({
       {syncNote && <div className="mt-1 text-[11px] text-amber-300/90">{syncNote}</div>}
 
       {weeks.length > 0 && (
-        <div className="mt-2">
-          <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-semibold text-slate-300">Game Week history (saved on this device)</span>
+        <details className="cascade-section mt-2">
+          <summary className="mb-1 flex cursor-pointer list-none items-center justify-between gap-2 py-1 text-[11px]">
+            <span className="inline-flex items-center gap-1 font-semibold text-slate-300">
+              <ChevronRight className="cascade-chevron h-3.5 w-3.5 text-slate-400" />
+              Past Game Weeks
+            </span>
             {pulse && pulse.currentRewardStreak >= 2 && (
               <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-px text-[11px] font-semibold text-emerald-300">
-                {pulse.currentRewardStreak} GW streak
+                {pulse.currentRewardStreak} Game Weeks in a row
               </span>
             )}
-          </div>
+          </summary>
           {pulse && (
             <div className="mb-1.5 grid grid-cols-4 gap-1 text-center">
               <div className="rounded-lg border border-white/6 bg-inset px-1 py-1">
@@ -309,7 +314,10 @@ export function ProProgressCard({
             <tbody>
               {weeks.map((w) => (
                 <tr key={w.fixtureSlug} className="border-t border-white/5 text-slate-200">
-                  <td className="py-0.5">{w.fixtureSlug.replace(/^nba-/, "")}</td>
+                  <td className="py-0.5">
+                    {w.fixtureSlug.replace(/^nba-/, "")}
+                    {!w.isFinal && <span className="text-amber-300"> (not final)</span>}
+                  </td>
                   <td>{w.lineups}</td>
                   <td className="text-emerald-300">{w.rewarded}</td>
                   <td className="font-semibold text-emerald-200">{w.cash}</td>
@@ -318,7 +326,12 @@ export function ProProgressCard({
               ))}
             </tbody>
           </table>
-        </div>
+          {weeks.some((w) => !w.isFinal) && (
+            <p className="mt-1 text-[11px] text-slate-400">
+              Not final: open that Game Week&apos;s lineups on Sorare after it ends to save your final ranks.
+            </p>
+          )}
+        </details>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronDown, Layers, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { AlertTriangle, ChevronDown, Layers, RefreshCw, SlidersHorizontal } from "lucide-react";
 import {
   getAllocatedEntryKey,
   type GameweekPlanReplacementReport,
@@ -11,10 +11,10 @@ import type {
   UnusedBenchReason,
 } from "../../calculators/portfolioAllocatorMath";
 import type { StarDisplayMode } from "../../shared/types";
+import { FILTER_HINT, FilterChip } from "./FilterChip";
 import { SuggestedPortfolioCard } from "./SuggestedPortfolioCard";
 
 interface GameweekSuggestorPanelProps {
-  rarityLabel: string;
   portfolioPlan: GameweekPortfolioPlanReport | null;
   activePlan: GameweekPortfolioPlan | null;
   planChoices: GameweekPortfolioPlan[];
@@ -44,24 +44,20 @@ interface GameweekSuggestorPanelProps {
 function formatUnusedBenchReason(reason: UnusedBenchReason, unusedCount: number): string {
   switch (reason) {
     case "all_placed":
-      return "All active eligible cards placed across your Gameweek lineups.";
+      return "All your active cards are in a lineup.";
     case "fewer_than_5_left":
-      return `Fewer than 5 cards left (${unusedCount} idle card${unusedCount === 1 ? "" : "s"}).`;
+      return `${unusedCount} card${unusedCount === 1 ? "" : "s"} left, too few for another lineup.`;
     case "free_caps_full":
-      return "All 0-Energy free Pro contest entry caps are full for this rarity.";
+      return "All free contests of this rarity already have the most lineups you can enter.";
     case "duplicate_players_only":
-      return "Only duplicate copies of the same player(s) remain (Sorare allows 1 per player in a lineup).";
+      return "Only second copies of the same players are left (a lineup takes each player once).";
     case "cap_or_season_unfit":
-      return "Remaining stars or out-of-season cards do not fit open free star/season limits.";
+      return "The cards left do not fit the star or season limits of the free contests.";
   }
 }
 
-/**
- * Primary Gameweek Suggestor panel: shows solid-chance optimal lineups instantly
- * above the fold, and tucks low-odds 0-Energy free XP fill lineups into a crisp drawer.
- */
+/** Suggested tab: one plan for this Game Week, its lineups first and the numbers behind it folded below. */
 export function GameweekSuggestorPanel({
-  rarityLabel,
   portfolioPlan,
   activePlan,
   planChoices,
@@ -141,23 +137,40 @@ export function GameweekSuggestorPanel({
 
   return (
     <div className="space-y-2.5">
-      {/* Row 1: Rarity scope + Filter Drawer trigger */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-100">
-            <Sparkles className="h-3 w-3 text-sky-300" />
-            {rarityLabel}
-          </span>
-          <span className="text-[11px] text-slate-400">
-            up to 5 Arena/In-Season entries
-          </span>
-        </div>
-
+      <div className="flex flex-wrap items-center gap-1.5">
+        <FilterChip
+          active={includeArenaInPlan}
+          onClick={onToggleIncludeArena}
+          title="Also suggest Arena contests, which cost Energy to enter"
+        >
+          Use Arena
+        </FilterChip>
+        <FilterChip active={excludeOut} onClick={onToggleExcludeOut} title={FILTER_HINT.out}>
+          Hide OUT
+        </FilterChip>
+        <FilterChip active={excludeQuestionable} onClick={onToggleExcludeQuestionable} title={FILTER_HINT.gtd}>
+          Hide GTD
+        </FilterChip>
+        {submittedCardsCount > 0 && (
+          <FilterChip active={excludeSubmittedCards} onClick={onToggleExcludeSubmittedCards} title={FILTER_HINT.used}>
+            Skip used cards ({submittedCardsCount})
+          </FilterChip>
+        )}
+        {excludedCount > 0 && (
+          <button
+            type="button"
+            onClick={onClearExcluded}
+            className="cursor-pointer rounded-lg border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
+          >
+            Bring back skipped ({excludedCount})
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setFiltersOpen((prev) => !prev)}
           aria-expanded={filtersOpen}
-          className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+          title="Projection source, rarity and age"
+          className={`ml-auto inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
             filtersOpen
               ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
               : "border-white/10 bg-card text-slate-300 hover:border-white/20 hover:text-white"
@@ -165,100 +178,12 @@ export function GameweekSuggestorPanel({
         >
           <SlidersHorizontal className="h-3 w-3" />
           Filters
-          <ChevronDown
-            className={`h-3 w-3 transition-transform ${filtersOpen ? "rotate-180" : ""}`}
-          />
+          <ChevronDown className={`h-3 w-3 transition-transform ${filtersOpen ? "rotate-180" : ""}`} />
         </button>
       </div>
 
-      {/* Collapsible Advanced Filters Slot (Ref source, Lobby Rules, Age, CSV Paste) */}
       {filtersOpen && filtersContent && (
-        <div className="rounded-xl border border-white/10 bg-card/90 p-2.5">
-          {filtersContent}
-        </div>
-      )}
-
-      {/* Row 2: Compact Quick Chips + Plan Strategy Toggle */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={onToggleIncludeArena}
-          aria-pressed={includeArenaInPlan}
-          className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
-            includeArenaInPlan
-              ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-              : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          Use Arena
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleExcludeOut}
-          aria-pressed={excludeOut}
-          className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
-            excludeOut
-              ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-              : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          Hide OUT
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleExcludeQuestionable}
-          aria-pressed={excludeQuestionable}
-          className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
-            excludeQuestionable
-              ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-              : "border-white/10 bg-card text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          Hide GTD
-        </button>
-
-        {submittedCardsCount > 0 && (
-          <button
-            type="button"
-            onClick={onToggleExcludeSubmittedCards}
-            aria-pressed={excludeSubmittedCards}
-            className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
-              excludeSubmittedCards
-                ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                : "border-white/10 bg-card text-slate-300 hover:border-sky-400/35"
-            }`}
-          >
-            Skip Locked ({submittedCardsCount})
-          </button>
-        )}
-
-        {excludedCount > 0 && (
-          <button
-            type="button"
-            onClick={onClearExcluded}
-            className="cursor-pointer rounded-lg border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
-          >
-            Reset Skipped ({excludedCount})
-          </button>
-        )}
-      </div>
-
-      {/* 1-Click Submitted Banner when synced lineups exist */}
-      {submittedCardsCount > 0 && !excludeSubmittedCards && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-400/35 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-100">
-          <span>
-            <strong>{submittedCardsCount}</strong> card{submittedCardsCount === 1 ? "" : "s"} already in upcoming lineups - plan remaining unused cards?
-          </span>
-          <button
-            type="button"
-            onClick={onToggleExcludeSubmittedCards}
-            className="jam-btn-secondary shrink-0 cursor-pointer rounded-lg px-2 py-0.5 text-[11px] font-bold"
-          >
-            Skip Locked
-          </button>
-        </div>
+        <div className="rounded-xl border border-white/10 bg-card/90 p-2.5">{filtersContent}</div>
       )}
 
       {/* Replacement Warning Banner when submitted upcoming lineups have injuries or better options */}
@@ -278,20 +203,20 @@ export function GameweekSuggestorPanel({
                 <RefreshCw className="h-3.5 w-3.5 shrink-0 text-sky-300" />
               )}
               <span>
-                {totalAlertCount} Submitted Lineup{totalAlertCount === 1 ? "" : "s"} could be better
+                {totalAlertCount} entered lineup{totalAlertCount === 1 ? "" : "s"} could be better
               </span>
             </div>
             {replacementReport.drawerReplaceCount > 0 && (
               <button
                 type="button"
                 onClick={openAndScrollToDrawer}
-                className={`shrink-0 cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                className={`shrink-0 cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-bold ${
                   hasUrgentAlerts
                     ? "border-rose-300/45 bg-rose-500/20 text-white hover:bg-rose-500/30"
                     : "border-sky-300/45 bg-sky-500/20 text-white hover:bg-sky-500/30"
                 }`}
               >
-                View {replacementReport.drawerReplaceCount} in Free Fills
+                Show {replacementReport.drawerReplaceCount} in extra lineups
               </button>
             )}
           </div>
@@ -299,7 +224,7 @@ export function GameweekSuggestorPanel({
             {adviseItems.slice(0, 3).map((item) => (
               <li key={item.entryKey} className="truncate">
                 <span className="font-semibold">
-                  {item.matchedSubmittedName ?? "Submitted Lineup"}:
+                  {item.matchedSubmittedName ?? "Entered lineup"}:
                 </span>{" "}
                 {item.reasons[0] ?? item.headline}
                 {item.scoreDelta !== null && item.scoreDelta > 0 && !(item.reasons[0] ?? item.headline).includes(" pts")
@@ -319,22 +244,19 @@ export function GameweekSuggestorPanel({
         </div>
       )}
 
-      {/* Portfolio Summary & Roster Utilization Bar */}
       <div
         id="sec-entry"
-        className="rounded-xl border border-emerald-400/30 bg-gradient-to-b from-emerald-500/10 to-card p-2.5"
+        className="rounded-xl border border-emerald-400/30 bg-gradient-to-b from-emerald-500/10 to-card px-2.5 py-2"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
-              Recommended Entry · Gameweek Plan
-            </div>
+            <div className="text-[11px] font-semibold text-emerald-300">Recommended Entry</div>
             <div className="text-xs font-bold text-slate-100">
-              {activePlan
-                ? activePlan.promotedFallback
-                  ? "Best Available Plan (Long-Shot)"
-                  : `${solidToDisplay.length} Solid Lineup${solidToDisplay.length === 1 ? "" : "s"} Ready`
-                : "Not Enough Active Cards"}
+              {!activePlan || solidToDisplay.length === 0
+                ? "Not enough cards"
+                : activePlan.promotedFallback
+                  ? "Your best lineup, but the chance is low"
+                  : `Enter ${solidToDisplay.length === 1 ? "this lineup" : `these ${solidToDisplay.length} lineups`}`}
             </div>
           </div>
 
@@ -344,15 +266,14 @@ export function GameweekSuggestorPanel({
               onClick={openAndScrollToDrawer}
               className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
             >
-              +{drawerLongShots.length} Free Fills
+              +{drawerLongShots.length} free extra{drawerLongShots.length === 1 ? "" : "s"}
               <ChevronDown className="h-3 w-3" />
             </button>
           )}
         </div>
 
-        {/* Alternative Plan Switcher (Best EV / Split vs Best Single) */}
         {planChoices.length > 1 && activePlan && (
-          <div className="mt-2 flex flex-wrap items-center gap-1">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
             {planChoices.map((p, idx) => {
               const selected = (selectedPlanId ?? activePlan.planId) === p.planId;
               return (
@@ -361,7 +282,7 @@ export function GameweekSuggestorPanel({
                   type="button"
                   onClick={() => onSelectPlanId(p.planId)}
                   aria-pressed={selected}
-                  className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                  className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
                     selected
                       ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                       : "border-white/10 bg-inset/70 text-slate-300 hover:text-white"
@@ -373,79 +294,6 @@ export function GameweekSuggestorPanel({
             })}
           </div>
         )}
-
-        {/* Segmented Roster Coverage Bar */}
-        {activeTotal > 0 && activePlan && (
-          <div className="mt-2">
-            <div className="flex items-center justify-between text-[11px] text-slate-300 tabular-nums">
-              <span className="inline-flex items-center gap-1 font-semibold">
-                <Layers className="h-3 w-3 text-emerald-300" />
-                {fullUsed} / {activeTotal} active cards placed
-              </span>
-              <span className="text-slate-400">
-                {unusedCount > 0 ? `${unusedCount} bench` : "100% deployed"}
-              </span>
-            </div>
-            <div
-              className="mt-1 flex h-2 w-full overflow-hidden rounded-full bg-slate-800"
-              aria-label={`Roster coverage: ${solidCardsCount} in solid lineups, ${drawerCardsCount} in free fills, ${unusedCount} bench`}
-            >
-              {solidPct > 0 && (
-                <div
-                  className="bg-emerald-400 transition-all"
-                  style={{ width: `${solidPct}%` }}
-                  title={`${solidCardsCount} cards in Solid lineups`}
-                />
-              )}
-              {fillPct > 0 && (
-                <div
-                  className="bg-slate-400/70 transition-all"
-                  style={{ width: `${fillPct}%` }}
-                  title={`${drawerCardsCount} cards in expandable Free Fills`}
-                />
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* 3 Compact Core KPIs */}
-        {activePlan && (
-          <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
-            <div className="rounded-lg border border-white/6 bg-inset px-1.5 py-1">
-              <div className="text-slate-400">Chance of a reward</div>
-              <div className="font-bold tabular-nums text-emerald-300">
-                {activePlan.atLeastOneRewardPct}%
-              </div>
-            </div>
-            <div className="rounded-lg border border-white/6 bg-inset px-1.5 py-1">
-              <div className="text-slate-400">Average rewards</div>
-              <div className="font-bold tabular-nums text-sky-200">
-                {activePlan.expectedRewardsCount.toFixed(2)}
-                {activePlan.totalExpectedCashUsd > 0
-                  ? ` ($${activePlan.totalExpectedCashUsd.toFixed(2)})`
-                  : activePlan.totalExpectedEssence > 0
-                    ? ` (+${Math.round(activePlan.totalExpectedEssence)}E)`
-                    : ""}
-              </div>
-            </div>
-            <div className="rounded-lg border border-white/6 bg-inset px-1.5 py-1">
-              <div className="text-slate-400">Arena Cost</div>
-              <div
-                className={`font-bold tabular-nums ${
-                  activePlan.totalArenaEnergyCost > 0 ? "text-amber-300" : "text-slate-200"
-                }`}
-              >
-                {activePlan.totalArenaEnergyCost}E
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activePlan?.whyBetterThanSingle && (
-          <p className="mt-1.5 text-[11px] leading-relaxed text-emerald-200/90">
-            {activePlan.whyBetterThanSingle}
-          </p>
-        )}
       </div>
 
       {/* Empty state when < 5 active cards */}
@@ -456,7 +304,7 @@ export function GameweekSuggestorPanel({
         </div>
       )}
 
-      {/* Instant Section: Solid-Chance Lineups */}
+      {/* The lineups to enter */}
       {solidToDisplay.length > 0 && (
         <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
           {solidToDisplay.map((entry) => {
@@ -479,7 +327,7 @@ export function GameweekSuggestorPanel({
         </div>
       )}
 
-      {/* Expandable Drawer: Low-Chance 0-Energy Free XP Fills + Honest Unused Bench */}
+      {/* Free extra lineups with a low chance, and the cards left over */}
       {activePlan && (drawerLongShots.length > 0 || unusedCards.length > 0) && (
         <details
           ref={drawerRef}
@@ -489,8 +337,8 @@ export function GameweekSuggestorPanel({
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-[11px]">
             <span className="font-semibold text-slate-200">
               {drawerLongShots.length > 0
-                ? `Fill Remaining Players: +${drawerLongShots.length} Low-Chance Lineup${drawerLongShots.length === 1 ? "" : "s"} (${drawerCardsCount} cards)`
-                : `Unused Active Bench (${unusedCards.length} card${unusedCards.length === 1 ? "" : "s"})`}
+                ? `${drawerLongShots.length} free extra lineup${drawerLongShots.length === 1 ? "" : "s"} for your other cards`
+                : `Cards not used (${unusedCards.length})`}
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
               {replacementReport && replacementReport.drawerReplaceCount > 0 && (
@@ -501,12 +349,9 @@ export function GameweekSuggestorPanel({
                       : "border-sky-400/45 bg-sky-500/20 text-sky-200"
                   }`}
                 >
-                  {replacementReport.drawerReplaceCount} replace alert
+                  {replacementReport.drawerReplaceCount} to replace
                 </span>
               )}
-              <span className="shrink-0 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300">
-                0 Energy · Free XP + upside
-              </span>
             </div>
           </summary>
 
@@ -515,15 +360,15 @@ export function GameweekSuggestorPanel({
               <>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] text-slate-400">
-                    0-Energy free Pro entries only - low reward odds, free Card XP &amp; ceiling upside.
+                    Free to enter and good for card XP, but a reward is not likely.
                   </p>
                   {drawerLongShots.length > 2 && (
                     <button
                       type="button"
                       onClick={() => setForceCompactFills(!useCompactFills)}
-                      className="shrink-0 cursor-pointer rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:text-white"
+                      className="shrink-0 cursor-pointer rounded border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white"
                     >
-                      {useCompactFills ? "Card View" : "Compact View"}
+                      {useCompactFills ? "Show pictures" : "Show as list"}
                     </button>
                   )}
                 </div>
@@ -556,10 +401,9 @@ export function GameweekSuggestorPanel({
               </>
             )}
 
-            {/* Honest Unused Bench Footer */}
             <div className="rounded-lg border border-white/8 bg-inset px-2.5 py-2 text-[11px]">
               <div className="font-semibold text-slate-200">
-                Bench Status: {formatUnusedBenchReason(activePlan.unusedBenchReason, unusedCards.length)}
+                {formatUnusedBenchReason(activePlan.unusedBenchReason, unusedCards.length)}
               </div>
               {unusedCards.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] text-slate-300">
@@ -583,11 +427,63 @@ export function GameweekSuggestorPanel({
         </details>
       )}
 
-      {/* Optional Collapsed Contest Benchmark Table */}
+      {/* The numbers behind the plan */}
+      {activePlan && activeTotal > 0 && (
+        <details className="rounded-xl border border-white/8 bg-card/70">
+          <summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-slate-300 hover:text-white">
+            Plan details
+          </summary>
+          <div className="space-y-2 border-t border-white/8 p-2.5 text-[11px]">
+            <div>
+              <div className="flex items-center justify-between text-slate-300 tabular-nums">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <Layers className="h-3 w-3 text-emerald-300" />
+                  {fullUsed} / {activeTotal} active cards placed
+                </span>
+                {unusedCount > 0 && <span className="text-slate-400">{unusedCount} not used</span>}
+              </div>
+              <div
+                className="mt-1 flex h-2 w-full overflow-hidden rounded-full bg-slate-800"
+                role="img"
+                aria-label={`${solidCardsCount} cards in the main lineups, ${drawerCardsCount} in free extras, ${unusedCount} not used`}
+              >
+                <div className="bg-emerald-400" style={{ width: `${solidPct}%` }} />
+                <div className="bg-slate-400/70" style={{ width: `${fillPct}%` }} />
+              </div>
+            </div>
+            <dl className="space-y-1 tabular-nums text-slate-300">
+              {solidToDisplay.length > 1 && (
+                <div className="flex justify-between gap-2">
+                  <dt>Chance of at least one reward</dt>
+                  <dd className="font-bold text-emerald-300">{activePlan.atLeastOneRewardPct}%</dd>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <dt>Rewards per Game Week, on average</dt>
+                <dd className="font-bold text-slate-100">
+                  {activePlan.expectedRewardsCount.toFixed(2)}
+                  {activePlan.totalExpectedCashUsd > 0
+                    ? ` ($${activePlan.totalExpectedCashUsd.toFixed(2)})`
+                    : activePlan.totalExpectedEssence > 0
+                      ? ` (+${Math.round(activePlan.totalExpectedEssence)} Essence)`
+                      : ""}
+                </dd>
+              </div>
+              {activePlan.totalArenaEnergyCost > 0 && (
+                <div className="flex justify-between gap-2">
+                  <dt>Arena entry cost</dt>
+                  <dd className="font-bold text-amber-300">{activePlan.totalArenaEnergyCost} Energy</dd>
+                </div>
+              )}
+            </dl>
+          </div>
+        </details>
+      )}
+
       {benchmarksContent && (
         <details className="rounded-xl border border-white/8 bg-card/70">
           <summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-slate-300 hover:text-white">
-            Contest Benchmarks &amp; Payout Odds Table
+            Compare all contests
           </summary>
           <div className="border-t border-white/8 p-2">{benchmarksContent}</div>
         </details>

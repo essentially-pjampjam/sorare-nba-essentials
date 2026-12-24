@@ -271,11 +271,26 @@ describe("Pane position", () => {
   });
 });
 
-it("runs inside the real page script without errors", async () => {
+it("the page script asks for the packs on the shop page only", async () => {
   vi.unstubAllGlobals();
   const mock = installChromeAndFetchMock({});
+  const asked = () => mock.sentMessages.filter((m) => (m.message as { type?: string }).type === "GET_SET_SHOP").length;
   try {
-    expect((await runContentScriptInVm(PAGE, SHOP, mock)).errors).toEqual([]);
+    const res = await runContentScriptInVm(PAGE, "https://sorare.com/nba/series/play", mock, async (page) => {
+      page.mutate();
+      await page.wait(330);
+      expect(asked()).toBe(0);
+      page.setUrl(SHOP);
+      page.mutate();
+      await page.wait(330);
+      page.mutate();
+      await page.wait(330);
+      expect(asked()).toBe(1);
+      page.disconnectExtension();
+      page.mutate();
+    });
+    expect(res.errors).toEqual([]);
+    expect(asked()).toBe(1);
   } finally {
     mock.restore();
   }

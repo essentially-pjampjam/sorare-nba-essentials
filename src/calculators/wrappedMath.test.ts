@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { detectDefaultWrappedMode } from "./wrappedMath";
+import type { ProProgressRecord } from "../shared/types";
+import { detectDefaultWrappedMode, inferRecordSeasonStartYear } from "./wrappedMath";
 
 describe("detectDefaultWrappedMode", () => {
   it("selects Regular Season in April", () => {
@@ -40,5 +41,17 @@ describe("detectDefaultWrappedMode", () => {
       mode: "regular_season",
       seasonBadge: "Season-to-Date Recap",
     });
+  });
+});
+
+describe("inferRecordSeasonStartYear", () => {
+  it("puts January to September Game Weeks in the season that started the year before", () => {
+    const season = (fixtureSlug: string) =>
+      inferRecordSeasonStartYear({ fixtureSlug } as ProProgressRecord, 2000);
+    expect(season("nba-1-3-jan-2027")).toBe(2026);
+    expect(season("nba-30-dec-2-jan-2027")).toBe(2026);
+    expect(season("nba-5-8-jun-2027")).toBe(2026);
+    expect(season("nba-23-26-oct-2026")).toBe(2026);
+    expect(season("nba-25-28-dec-2026")).toBe(2026);
   });
 });

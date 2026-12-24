@@ -14,7 +14,7 @@ function rankSpan(t: LeaderboardRewardTier): string {
 
 /**
  * Compact visual preview of live Sorare leaderboard reward tiers (Cash $, Essence, XP)
- * paired with live expected Dollar and Essence EV badges.
+ * with the average cash and Essence your lineup can expect.
  */
 export function RewardPreviewStrip({
   tiers,
@@ -34,10 +34,10 @@ export function RewardPreviewStrip({
       {hasEv && (
         <span
           className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/12 px-1.5 py-0.5 font-semibold text-emerald-200 tabular-nums"
-          title="Estimated expected reward value from live Sorare reward tiers and closed-GW cutoffs"
+          title="Estimated from Sorare's reward list and the scores of finished Game Weeks"
         >
           <Trophy className="h-3 w-3 text-emerald-300" />
-          EV:
+          On average:
           {typeof expectedCashUsd === "number" && expectedCashUsd > 0 && (
             <span>${expectedCashUsd.toFixed(2)}</span>
           )}
@@ -46,7 +46,7 @@ export function RewardPreviewStrip({
             typeof expectedEssence === "number" &&
             expectedEssence > 0 && <span className="text-emerald-400/70">+</span>}
           {typeof expectedEssence === "number" && expectedEssence > 0 && (
-            <span className="text-violet-200">{Math.round(expectedEssence)}E</span>
+            <span className="text-violet-200">{Math.round(expectedEssence)} Essence</span>
           )}
         </span>
       )}

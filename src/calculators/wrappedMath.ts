@@ -10,6 +10,7 @@ import type {
   WrappedActivityLedger,
   WrappedMode,
 } from "../shared/types";
+import { getActiveNbaSeasonYear } from "../shared/seasonData";
 import { computePortfolioPnl } from "./portfolioMath";
 import { summarizeProHistory } from "./proProgressMath";
 
@@ -756,12 +757,13 @@ function formatSeasonLabel(startYear: number): string {
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
 }
 
-/** Infers the NBA season start year (e.g. Oct 2025 - Sep 2026 -> 2025) from a record timestamp or fixture slug. */
-function inferRecordSeasonStartYear(record: ProProgressRecord, fallbackYear: number): number {
-  const slugYear = record.fixtureSlug.match(/\b(20\d{2})\b/);
-  if (slugYear) {
-    const y = Number(slugYear[1]);
-    if (y >= 2021 && y <= 2040) return y;
+/** Infers the NBA season start year (e.g. Oct 2025 - Sep 2026 -> 2025) from a fixture slug or record timestamp. */
+export function inferRecordSeasonStartYear(record: ProProgressRecord, fallbackYear: number): number {
+  // Slugs carry the calendar year and the end month, e.g. "nba-1-3-jan-2027" is season 2026-27.
+  const slugDate = record.fixtureSlug.match(/(?:\b(jan|feb|mar|apr|may|jun|jul|aug|sep)[a-z]*-)?\b(20\d{2})\b/);
+  if (slugDate) {
+    const y = Number(slugDate[2]);
+    if (y >= 2021 && y <= 2040) return slugDate[1] ? y - 1 : y;
   }
   if (typeof record.updatedAt === "number" && record.updatedAt > 1_600_000_000_000) {
     const d = new Date(record.updatedAt);
@@ -1119,7 +1121,7 @@ export function buildWrappedSummary(params: {
   const {
     mode,
     username = null,
-    seasonYear = 2026,
+    seasonYear = getActiveNbaSeasonYear(),
     wrappedYear = getWrappedYearForDate(),
     favoriteTeamSlug: explicitFavoriteTeamSlug = null,
     finalsRecordOverride,

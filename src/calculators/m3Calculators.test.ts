@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeCountdownSnapshot } from "./countdownMath";
 import { estimateSealingPoints } from "./sealingPoints";
 import { buildTierStarMap, detectDepressedStarTier, resolveStarRating } from "./starRatings";
-import { deriveGameOdds, hasBackToBackDates, isInGameWeekRange } from "./vegasMath";
+import { deriveGameOdds, isInGameWeekRange, playedDayBefore, usGameDay } from "./vegasMath";
 
 describe("starRatings", () => {
   it("uses Sorare's gameplay tier and falls back to the L10 estimate", () => {
@@ -24,7 +24,7 @@ describe("starRatings", () => {
     });
     expect(banchero).toMatchObject({
       liveStars: 1,
-      healthyStars: 4.5,
+      healthyStars: 4,
       isDnpTier: true,
     });
 
@@ -50,8 +50,10 @@ describe("vegasMath", () => {
   });
 
   it("detects back-to-backs and the Game Week window", () => {
-    expect(hasBackToBackDates(["2026-11-21", "2026-11-22"])).toBe(true);
-    expect(hasBackToBackDates(["2026-11-21", "2026-11-23"])).toBe(false);
+    expect(playedDayBefore("2026-11-22", ["2026-11-21", "2026-11-22"])).toBe(true);
+    expect(playedDayBefore("2026-11-23", ["2026-11-21", "2026-11-23"])).toBe(false);
+    // Atlanta, 26-27 Dec 2026: the late game is already Dec 28 in UTC.
+    expect(["2026-12-26T20:30Z", "2026-12-28T00:00Z"].map(usGameDay)).toEqual(["2026-12-26", "2026-12-27"]);
     const w = { startIso: "2026-11-21T00:00:00Z", endIso: "2026-11-23T04:24:11Z" };
     expect(isInGameWeekRange("2026-11-22T01:00:00Z", w)).toBe(true);
     expect(isInGameWeekRange("2026-11-24T01:00:00Z", w)).toBe(false);

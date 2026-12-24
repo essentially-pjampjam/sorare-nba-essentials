@@ -9,7 +9,8 @@ import {
 } from "../shared/gameRules";
 import { scoreBargainListing } from "../calculators/bargainHunterMath";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
-import { DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
+import { readL5 } from "../calculators/lineupOptimizerMath";
+import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../calculators/portfolioMath";
 import { classifyListingQuestLabels } from "../calculators/questOptimizerMath";
 import { summarizeRewardTiers, type RawRankReward } from "../calculators/rewardTiersMath";
 import { buildTierStarMap, resolveStarRating } from "../calculators/starRatings";
@@ -25,6 +26,7 @@ import {
 } from "../shared/constants";
 import type {
   AccountCashFlowSummary,
+  SeasonEligibility,
   AccountDealKind,
   AccountDealRecord,
   BargainListing,
@@ -70,6 +72,19 @@ function combineWithTimeout(signal: AbortSignal | undefined, timeoutMs = 20_000)
 }
 
 let liveEurToUsdRate = DEFAULT_EUR_TO_USD;
+
+/** Value of 1 ETH in cents. These start values (Sorare, 2026-12-24) are used until the first daily read. */
+let ethCents: Record<Currency, number> = { EUR: 143_087, USD: 152_930 };
+
+export interface ExchangeRates {
+  eurToUsd: number;
+  ethCents: Record<Currency, number>;
+}
+
+export function setExchangeRates(rates: ExchangeRates): void {
+  liveEurToUsdRate = rates.eurToUsd;
+  ethCents = rates.ethCents;
+}
 
 /** Returns the latest live EUR->USD ratio observed from Sorare GraphQL monetary amounts. */
 export function getLiveEurToUsdRate(): number {
@@ -119,6 +134,8 @@ interface CardDetailsRaw {
   latestEnglishAuction?: AuctionRaw | null;
 }
 
+/** Pack names Sorare does not know that one load may drop, each with a new request. */
+const MAX_UNKNOWN_PACKS = 3;
 const MAX_REALISTIC_AUCTION_REMAINING_MS = 60 * 60 * 1000;
 
 export function extractSeasonFromFilters(
@@ -139,22 +156,20 @@ export function extractSeasonFromFilters(
   return null;
 }
 
+/** Only for prices of cards listed now: old deals carry the rate of their own day. */
+function rememberLiveRate(amounts: MonetaryAmountsRaw | null | undefined): void {
+  const eur = amounts?.eurCents ?? 0;
+  const usd = amounts?.usdCents ?? 0;
+  if (eur < 100 || usd < 100) return;
+  const ratio = usd / eur;
+  if (ratio >= 0.8 && ratio <= 1.5) liveEurToUsdRate = Math.round(ratio * 10000) / 10000;
+}
+
 export function convertAmountsToCurrencyCents(
   amounts: MonetaryAmountsRaw | null | undefined,
   targetCurrency: Currency,
 ): number | null {
   if (!amounts) return null;
-  if (
-    typeof amounts.eurCents === "number" &&
-    amounts.eurCents >= 100 &&
-    typeof amounts.usdCents === "number" &&
-    amounts.usdCents >= 100
-  ) {
-    const ratio = amounts.usdCents / amounts.eurCents;
-    if (ratio >= 0.8 && ratio <= 1.5) {
-      liveEurToUsdRate = Math.round(ratio * 10000) / 10000;
-    }
-  }
   if (targetCurrency === "USD") {
     if (typeof amounts.usdCents === "number" && amounts.usdCents > 0) {
       return amounts.usdCents;
@@ -211,9 +226,7 @@ function parseAuctionPriceCents(
       if (auction.currency === "WEI") {
         const eth = num / 1e18;
         if (Number.isFinite(eth) && eth > 0) {
-          const ethCents =
-            targetCurrency === "EUR" ? Math.round(eth * 166_000) : Math.round(eth * 182_500);
-          return Math.max(1, ethCents);
+          return Math.max(1, Math.round(eth * ethCents[targetCurrency]));
         }
       }
     }
@@ -390,6 +403,19 @@ export class SorareClient {
       dedupeKey,
       signal,
     );
+  }
+
+  /** Sorare's own exchange rates (public). Null when the answer makes no sense. */
+  async fetchExchangeRates(): Promise<ExchangeRates | null> {
+    const data = await this.postGraphQL<{
+      config?: { exchangeRate?: { rates?: { eth?: { eur?: number; usd?: number } } } | null } | null;
+    }>(`query ExchangeRates { config { exchangeRate { rates } } }`, {}, "exchange_rates_v1");
+    const eth = data.config?.exchangeRate?.rates?.eth;
+    const eur = Number(eth?.eur);
+    const usd = Number(eth?.usd);
+    const eurToUsd = Math.round((usd / eur) * 10_000) / 10_000;
+    if (!(eur > 0) || !(eurToUsd >= 0.8 && eurToUsd <= 1.5)) return null;
+    return { eurToUsd, ethCents: { EUR: Math.round(eur * 100), USD: Math.round(usd * 100) } };
   }
 
   async fetchUserCollections(
@@ -645,6 +671,8 @@ export class SorareClient {
     currency: Currency,
     signal?: AbortSignal,
     onStep?: (done: number, total: number) => void,
+    /** Filled with teams whose listings did not fit on one page: a missing player proves nothing. */
+    fullPageTeams?: Set<string>,
   ): Promise<Record<string, CardMarketPrice>> {
     const uniqueGroups = new Map<
       string,
@@ -757,6 +785,9 @@ export class SorareClient {
         signal,
       );
 
+      if ((data.searchGroupedCards?.groups ?? []).length >= groupedPageSize) {
+        fullPageTeams?.add(`${group.teamName}::${group.seasonYear}`);
+      }
       for (const grp of data.searchGroupedCards?.groups ?? []) {
         const hit = grp.hits?.[0];
         if (!hit?.card?.assetId) continue;
@@ -848,6 +879,7 @@ export class SorareClient {
           (!sso.dealStatus ||
             sso.dealStatus === "opened" ||
             sso.dealStatus === "UNKNOWN");
+        rememberLiveRate(ssoOpen ? sso.receiverSide?.amounts : card.livePrimaryOffer?.price);
         const instantBuyCents =
           convertAmountsToCurrencyCents(
             ssoOpen ? sso.receiverSide?.amounts : null,
@@ -1071,7 +1103,8 @@ export class SorareClient {
   }
 
   /**
-   * Hydrates live Instant Buy floor prices for up to 10 selected craft-pool candidates.
+   * Cheapest Instant Buy price of this season for up to 30 craft-pool players. A craft gives a card of this
+   * season, and older cards are much cheaper. Offers in crypto have no price in euros or dollars: skipped.
    */
   async priceCraftPlayers(
     players: CraftPoolPlayer[],
@@ -1079,6 +1112,7 @@ export class SorareClient {
     currency: Currency,
     signal?: AbortSignal,
   ): Promise<Record<string, { floorCents: number | null; floorCardSlug: string | null }>> {
+    const seasonYear = getActiveNbaSeasonYear();
     const query = `
       query CraftPlayerFloor($filters: [SearchFilterInput!], $query: String) {
         searchCards(
@@ -1086,7 +1120,7 @@ export class SorareClient {
           query: $query
           onSaleOnly: true
           sorts: [{ field: "price", direction: ASC }]
-          pageSize: 5
+          pageSize: 20
         ) {
           hits {
             slug
@@ -1107,6 +1141,8 @@ export class SorareClient {
     const filters = [
       { field: "sport", operator: "EQUAL", values: [{ stringValue: "nba" }] },
       { field: "rarity", operator: "EQUAL", values: [{ stringValue: rarity }] },
+      { field: "sale.type", operator: "EQUAL", values: [{ stringValue: "SingleSaleOffer" }] },
+      { field: "season", operator: "EQUAL", values: [{ stringValue: String(seasonYear) }] },
     ];
 
     const out: Record<
@@ -1114,7 +1150,7 @@ export class SorareClient {
       { floorCents: number | null; floorCardSlug: string | null }
     > = {};
 
-    await this.runWithFastPipelining(players.slice(0, 10), signal, async (player) => {
+    await this.runWithFastPipelining(players.slice(0, 30), signal, async (player) => {
       try {
         const res = await this.postGraphQL<{
           searchCards: {
@@ -1130,7 +1166,7 @@ export class SorareClient {
         }>(
           query,
           { filters, query: player.playerName },
-          `craft_floor:${player.playerSlug}:${rarity}`,
+          `craft_floor:${player.playerSlug}:${rarity}:${seasonYear}`,
           signal,
         );
 
@@ -1398,7 +1434,7 @@ export class SorareClient {
       playerName: n.anyPlayer.displayName,
       positions,
       l10: n.anyPlayer.l10,
-      l5: n.anyPlayer.l5,
+      ...readL5(n.anyPlayer.l5, n.anyPlayer.l10),
       sorareClassicProjected: n.anyPlayer.nextClassicFixtureProjectedScore,
       sorareDailyProjected: n.anyPlayer.nextDailyFixtureProjectedScore,
       starCost: rating.stars,
@@ -1914,34 +1950,36 @@ export class SorareClient {
   /**
    * Set shop packs (public `market`): today's Live Today packs from `setSections`, plus the set's
    * standard Gold / Silver / Bronze packs (slug pattern `<set>-nba-<quality>-pack`, set taken from
-   * the Live Today slug). Slot odds (`slotGameplayTierOdds`) need an API key (complexity ~1000 per slot).
+   * the active Set, else from a pack slug). Slot odds (`slotGameplayTierOdds`) need an API key (complexity ~1000 per slot).
    */
   async fetchSetPacks(
     discovered: Array<{ slug: string; firstSeen: number }> = [],
     signal?: AbortSignal,
   ): Promise<SetPackInfo[]> {
     interface Sections {
+      cardSets?: { nodes?: Array<{ slug: string }> | null } | null;
       market?: { setSections?: Array<{ __typename?: string; cardPacks?: Array<{ slug: string }> | null }> | null } | null;
     }
     const sections = await this.postGraphQL<Sections>(
-      `query SetShopSections { market { setSections(sport: NBA) { __typename ... on MarketLiveOps { cardPacks { slug } } } } }`,
+      `query SetShopSections { cardSets(active: true, first: 2, sport: NBA) { nodes { slug } } market { setSections(sport: NBA) { __typename ... on MarketLiveOps { cardPacks { slug } } } } }`,
       {},
-      "set_shop_sections_v1",
+      "set_shop_sections_v2",
       signal,
     );
     const liveSlugs = (sections.market?.setSections ?? [])
       .flatMap((s) => s.cardPacks ?? [])
       .map((p) => p.slug)
       .filter((slug) => /^[a-z0-9-]+$/.test(slug));
+    // Two active Sets (the days of a change) do not say which one the shop sells.
+    const activeSets = (sections.cardSets?.nodes ?? []).map((s) => s.slug).filter((s) => /^[a-z0-9-]+$/.test(s));
     const setPrefix =
-      liveSlugs[0]?.split("-nba-")[0] ??
-      discovered[0]?.slug.split("-nba-")[0] ??
-      "divination";
+      (activeSets.length === 1 ? activeSets[0] : undefined) ??
+      [...liveSlugs, ...discovered.map((d) => d.slug)].find((s) => s.includes("-nba-"))?.split("-nba-")[0];
     const standard = setPrefix ? ["gold", "silver", "bronze"].map((q) => `${setPrefix}-nba-${q}-pack`) : [];
     // Special offers (e.g. "Emirates Cup Platinum") are only listed for logged-in users: the
     // extension finds them on the user's Shop page, then reads price and odds publicly by slug.
     const special = discovered.map((d) => d.slug).filter((slug) => /^[a-z0-9-]+$/.test(slug));
-    const slugs = Array.from(new Set([...special, ...liveSlugs, ...standard])).slice(0, 10);
+    let slugs = Array.from(new Set([...special, ...liveSlugs, ...standard])).slice(0, 10);
     if (slugs.length === 0) return [];
     const withOdds = this.hasElevatedAuth();
     type Odds = Array<{ gameplayTier: string; probabilityBasisPoint: number }> | null;
@@ -1959,14 +1997,27 @@ export class SorareClient {
       s3?: Odds;
       s4?: Odds;
     }
-    const plain = await this.postGraphQL<{ market?: Record<string, RawPack | null> | null }>(
-      `query SetShopPacks { market { ${slugs
-        .map((slug, i) => `p${i}: cardPack(slug: "${slug}") { slug title price currency category endDate cardsCount }`)
-        .join(" ")} } }`,
-      {},
-      `set_shop_packs_v2:${slugs.join(",")}`,
-      signal,
-    );
+    const fetchPlain = () =>
+      this.postGraphQL<{ market?: Record<string, RawPack | null> | null }>(
+        `query SetShopPacks { market { ${slugs
+          .map((slug, i) => `p${i}: cardPack(slug: "${slug}") { slug title price currency category endDate cardsCount }`)
+          .join(" ")} } }`,
+        {},
+        `set_shop_packs_v2:${slugs.join(",")}`,
+        signal,
+      );
+    // One unknown name makes Sorare refuse the whole query: leave that name out and ask again.
+    let plain: Awaited<ReturnType<typeof fetchPlain>> | null = null;
+    for (let attempt = 0; plain === null; attempt += 1) {
+      try {
+        plain = await fetchPlain();
+      } catch (err) {
+        const unknown = /PackConfig\(slug=([a-z0-9-]+)\) not found/.exec(err instanceof Error ? err.message : "")?.[1];
+        if (!unknown || !slugs.includes(unknown) || attempt >= MAX_UNKNOWN_PACKS) throw err;
+        slugs = slugs.filter((s) => s !== unknown);
+        if (slugs.length === 0) return [];
+      }
+    }
     // Only packs you can buy: Squad / mission reward packs (price 0) are rewards, not shop offers.
     const rawPacks = Object.values(plain.market ?? {}).filter(
       (p): p is RawPack => p !== null && Number(p.price ?? 0) > 0 && Boolean(p.currency),
@@ -2051,6 +2102,8 @@ export class SorareClient {
               l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
               l5: averageScore(type: LAST_FIVE_AVERAGE_ALL_AROUND_SCORE)
               daily: nextDailyFixtureProjectedScore
+              classic: nextClassicFixtureProjectedScore
+              rawPlayerGameScores(last: 15)
             }
           }
         }`,
@@ -2066,13 +2119,15 @@ export class SorareClient {
           l10?: number | null;
           l5?: number | null;
           daily?: number | null;
+          classic?: number | null;
+          rawPlayerGameScores?: (number | null)[] | null;
         }>;
       } | null;
     }
     const data = await this.postGraphQL<Record<string, RosterTeam | null>>(
       `query DailyPickerRosters { ${blocks.join("\n")} }`,
       {},
-      `daily_rosters_v4:${slugs.slice().sort().join(",")}`,
+      `daily_rosters_v5:${slugs.slice().sort().join(",")}`,
       signal,
     );
     const round1 = (v: number | null | undefined): number | null =>
@@ -2102,8 +2157,10 @@ export class SorareClient {
           playerName: p.displayName,
           positions,
           l10,
-          l5: round1(p.l5),
-          sorareClassicProjected: null,
+          ...readL5(round1(p.l5), l10),
+          ...(p.rawPlayerGameScores ? { recentScores: p.rawPlayerGameScores } : {}),
+          // A 0 can belong to another Game Week, so only a real projection counts.
+          sorareClassicProjected: (p.classic ?? 0) > 0 ? round1(p.classic) : null,
           sorareDailyProjected: round1(p.daily),
           starCost: rating.stars,
           starSource: rating.source,
@@ -2474,15 +2531,17 @@ export class SorareClient {
   }
 
   /**
-   * Prices up to 30 owned Pro cards via grouped market floor lookup so the Gallery tab
-   * can sort and identify liquid cards to sell for Cash / ETH.
+   * Looks up the cheapest listing for every owned Pro card of one rarity, grouped by team and
+   * season. `checkedKeys` holds the cards Sorare gave a full answer for: a checked card without a
+   * price has no listing now.
    */
   async priceGalleryCards(
     cards: GalleryCard[],
     rarity: Rarity,
     currency: Currency,
     signal?: AbortSignal,
-  ): Promise<Record<string, CardMarketPrice>> {
+    onStep?: (done: number, total: number) => void,
+  ): Promise<{ prices: Record<string, CardMarketPrice>; checkedKeys: Set<string> }> {
     const seen = new Set<string>();
     const syntheticSlots: MissingSlot[] = [];
 
@@ -2507,15 +2566,30 @@ export class SorareClient {
         displayedRequirements: null,
         transferMarketFilters: "",
       });
-      if (syntheticSlots.length >= 30) break;
     }
 
-    if (syntheticSlots.length === 0) return {};
-    return this.fetchMarketPricesForMissingSlots(
+    if (syntheticSlots.length === 0) return { prices: {}, checkedKeys: new Set() };
+    const fullPageTeams = new Set<string>();
+    const prices = await this.fetchMarketPricesForMissingSlots(
       syntheticSlots,
       currency,
       signal,
+      onStep,
+      fullPageTeams,
     );
+    const checkedKeys = new Set(
+      syntheticSlots
+        .map((slot) => ({
+          key: buildMarketPriceKey(slot.playerSlug, slot.rarity, slot.seasonYear),
+          isPageFull: fullPageTeams.has(`${slot.teamName}::${slot.seasonYear}`),
+        }))
+        // A listing that was found but closed since: a dearer one may exist, so nothing is known.
+        .filter(({ key, isPageFull }) =>
+          prices[key] ? prices[key].instantBuyCents !== null : !isPageFull,
+        )
+        .map(({ key }) => key),
+    );
+    return { prices, checkedKeys };
   }
 
   /**
@@ -3147,8 +3221,8 @@ export class SorareClient {
   }
 
   /**
-   * Fetches ownership / acquisition history for owned cards (strictly batched under
-   * Sorare's 500 complexity / 7 depth caps) to power Portfolio P&L & historical timelines.
+   * Fetches how and when the manager got each card (strictly batched under Sorare's 500
+   * complexity / 7 depth caps). Cards of a failed batch are left out, so the next sync asks again.
    */
   async fetchCardAcquisitionHistory(
     cards: GalleryCard[],
@@ -3188,14 +3262,16 @@ export class SorareClient {
     const mapTransferType = (raw?: string | null): CardAcquisitionType => {
       const upper = (raw ?? "").toUpperCase();
       if (upper.includes("AUCTION")) return "auction";
-      if (upper.includes("SINGLE_SALE") || upper.includes("PRIMARY") || upper.includes("INSTANT")) {
+      // SINGLE_BUY_OFFER = the manager's own offer was accepted.
+      if (upper.includes("SINGLE_BUY") || upper.includes("SINGLE_SALE") || upper.includes("PRIMARY") || upper.includes("INSTANT")) {
         return "instant_buy";
       }
       if (upper.includes("DIRECT") || upper.includes("TRADE") || upper.includes("SWAP")) {
         return "trade";
       }
       if (upper.includes("REWARD")) return "reward";
-      if (upper.includes("CRAFT") || upper.includes("PACK") || upper.includes("MINT")) {
+      // SHARDS = made with essence.
+      if (upper.includes("SHARDS") || upper.includes("CRAFT") || upper.includes("PACK") || upper.includes("MINT")) {
         return "craft";
       }
       return "unknown";
@@ -3240,7 +3316,14 @@ export class SorareClient {
 
         for (const node of data.anyCards ?? []) {
           const hist = node.ownershipHistory ?? [];
-          if (hist.length === 0) continue;
+          if (hist.length === 0) {
+            bySlug.set(node.slug, {
+              acquiredAtMs: null,
+              acquiredPriceCents: null,
+              acquisitionType: "unknown",
+            });
+            continue;
+          }
           // Pick the entry with the most recent `from` timestamp (order-independent);
           // fall back to the last entry if timestamps are absent.
           let latest = hist[hist.length - 1];
@@ -3261,12 +3344,14 @@ export class SorareClient {
         }
       } catch (err) {
         if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
-        // Skip chunk gracefully if Sorare rejects or omits ownershipHistory
+        // Skip this batch: its cards are not in the result, so the next sync asks again.
       }
     }
 
-    return proCards.map((card) => {
+    const historyCheckedAtMs = Date.now();
+    return proCards.flatMap((card) => {
       const found = bySlug.get(card.slug);
+      if (!found) return [];
       return {
         cardSlug: card.slug,
         playerSlug: card.playerSlug,
@@ -3274,10 +3359,22 @@ export class SorareClient {
         teamSlug: card.teamSlug,
         rarity: card.rarity,
         seasonYear: card.seasonYear,
-        acquiredAtMs: found?.acquiredAtMs ?? null,
-        acquiredPriceCents: found?.acquiredPriceCents ?? null,
-        acquisitionType: found?.acquisitionType ?? "unknown",
-        currentFloorCents: card.lowestAskCents ?? null,
+        ...found,
+        historyCheckedAtMs,
+        currentFloorCents: convertCardPriceCents(
+          card.lowestAskCents,
+          card.lowestAskCurrency,
+          currency,
+          liveEurToUsdRate,
+        ),
+        // Without a price the saved one stays, together with its own check times.
+        ...(typeof card.lowestAskCents === "number"
+          ? {
+              floorCheckedAtMs: card.floorCheckedAtMs,
+              floorSeenAtMs: card.floorSeenAtMs,
+              floorIsOwnListing: card.floorIsOwnListing,
+            }
+          : {}),
         currency,
       };
     });
@@ -3806,6 +3903,7 @@ export class SorareClient {
     let feesCents = 0;
     let feeCount = 0;
     let sawAnyResponse = false;
+    let truncated = false;
     let after: string | null = null;
 
     for (let page = 0; page < maxPages; page += 1) {
@@ -3878,6 +3976,7 @@ export class SorareClient {
       if (!pageInfo?.hasNextPage || !pageInfo.endCursor || nodes.length === 0) {
         break;
       }
+      truncated = page === maxPages - 1;
       after = pageInfo.endCursor;
     }
 
@@ -3893,18 +3992,21 @@ export class SorareClient {
       feeCount,
       currency,
       source,
+      truncated,
       syncedAtMs: Date.now(),
     };
   }
 
   /**
-   * Fetches recent Sorare public sale price history (tokens.tokenPrices) for a player + rarity.
-   * Depth 4, complexity ~40, safe for unauthenticated and API-key modes.
+   * Fetches the last 20 public sales (Sorare's maximum) of a player's cards of one rarity, either
+   * this season's cards or older ones: they sell at very different prices. A failed request throws,
+   * so it is never shown or cached as "no sales". Depth 4, complexity ~40.
    */
   async fetchPlayerPriceHistory(
     playerSlug: string,
     rarity: Rarity,
     currency: Currency,
+    seasonEligibility: SeasonEligibility,
     signal?: AbortSignal,
   ): Promise<PlayerPricePoint[]> {
     const cleanSlug = playerSlug.trim();
@@ -3915,6 +4017,8 @@ export class SorareClient {
           tokenPrices(
             playerSlug: $playerSlug
             rarity: $rarity
+            first: 20
+            seasonEligibility: ${seasonEligibility}
           ) {
             date
             amounts {
@@ -3930,35 +4034,30 @@ export class SorareClient {
       }
     `;
 
-    try {
-      const data = await this.postGraphQL<{
-        tokens?: {
-          tokenPrices?: Array<{
-            date?: string | null;
-            amounts?: MonetaryAmountsRaw | null;
-            deal?: { __typename?: string | null } | null;
-          }> | null;
-        } | null;
-      }>(query, { playerSlug: cleanSlug, rarity }, `token_prices_${cleanSlug}_${rarity}`, signal);
+    const data = await this.postGraphQL<{
+      tokens?: {
+        tokenPrices?: Array<{
+          date?: string | null;
+          amounts?: MonetaryAmountsRaw | null;
+          deal?: { __typename?: string | null } | null;
+        }> | null;
+      } | null;
+    }>(query, { playerSlug: cleanSlug, rarity }, `token_prices_v2_${cleanSlug}_${rarity}_${seasonEligibility}`, signal);
 
-      const out: PlayerPricePoint[] = [];
-      for (const node of data.tokens?.tokenPrices ?? []) {
-        if (!node.date) continue;
-        const ts = Date.parse(node.date);
-        const cents = convertAmountsToCurrencyCents(node.amounts, currency);
-        if (!Number.isFinite(ts) || cents === null || cents <= 0) continue;
-        out.push({
-          date: node.date,
-          timestampMs: ts,
-          priceCents: cents,
-          currency,
-          source: node.deal?.__typename ?? undefined,
-        });
-      }
-      return out.sort((a, b) => a.timestampMs - b.timestampMs).slice(-60);
-    } catch (err) {
-      if (err instanceof RateLimitedError || err instanceof ScanCancelledError) throw err;
-      return [];
+    const out: PlayerPricePoint[] = [];
+    for (const node of data.tokens?.tokenPrices ?? []) {
+      if (!node.date) continue;
+      const ts = Date.parse(node.date);
+      const cents = convertAmountsToCurrencyCents(node.amounts, currency);
+      if (!Number.isFinite(ts) || cents === null || cents <= 0) continue;
+      out.push({
+        date: node.date,
+        timestampMs: ts,
+        priceCents: cents,
+        currency,
+        source: node.deal?.__typename ?? undefined,
+      });
     }
+    return out.sort((a, b) => a.timestampMs - b.timestampMs);
   }
 }

@@ -112,8 +112,8 @@ export function CommandPaletteModal({
       {
         id: "nav-collections",
         group: "Tab",
-        title: "Collections & League Quests",
-        subtitle: `Track ${QUEST_LABEL.draft}, Playoffs, Non-Playoffs & Team Floors`,
+        title: "Collections",
+        subtitle: `Team collections and quests such as ${QUEST_LABEL.draft}`,
         onSelect: () => {
           onSwitchTab("collections");
           onClose();
@@ -122,8 +122,8 @@ export function CommandPaletteModal({
       {
         id: "nav-lineups",
         group: "Tab",
-        title: "Lineup Builder, 4+1 Classic & Dual Buy Advisor",
-        subtitle: "Autobuilder, Portfolio Optimizer, Schedule & Market Buys",
+        title: "Lineups",
+        subtitle: "Suggested lineups, your own lineups and the schedule",
         onSelect: () => {
           onSwitchTab("lineups");
           onClose();
@@ -132,8 +132,8 @@ export function CommandPaletteModal({
       {
         id: "nav-bargains",
         group: "Tab",
-        title: "Deals & Auction Sniper Watchlist",
-        subtitle: "1ST Instant Buys, Ending Auctions, $/L10 & Sniper Alerts",
+        title: "Deals",
+        subtitle: "Instant buys, ending auctions and your watchlist",
         onSelect: () => {
           onSwitchTab("bargains");
           onClose();
@@ -142,8 +142,8 @@ export function CommandPaletteModal({
       {
         id: "nav-gallery",
         group: "Tab",
-        title: "My Gallery, Vault & Sell Advisor",
-        subtitle: "Sort by ★, L10, L5, Star Tier Shift & Vault ROI",
+        title: "Gallery",
+        subtitle: "Your cards, their value, extra copies and the Vault",
         onSelect: () => {
           onSwitchTab("gallery");
           onClose();
@@ -152,8 +152,8 @@ export function CommandPaletteModal({
       {
         id: "nav-craft",
         group: "Tab",
-        title: "Craft Reveal & Probability EV",
-        subtitle: "Calculate Essence pull odds & collection overlaps",
+        title: "Craft",
+        subtitle: "What you can get from a craft and which clue to use",
         onSelect: () => {
           onSwitchTab("craft");
           onClose();
@@ -162,8 +162,8 @@ export function CommandPaletteModal({
       {
         id: "nav-dashboard",
         group: "Tab",
-        title: "Pop-Out Full Screen Website Dashboard",
-        subtitle: "Expand into full wide multi-column view",
+        title: "Open in a full tab",
+        subtitle: "The same tools with more room",
         onSelect: () => {
           onOpenDashboard();
           onClose();
@@ -174,8 +174,8 @@ export function CommandPaletteModal({
             {
               id: "nav-guides",
               group: "Tab" as const,
-              title: "Guides & Strategy Hub",
-              subtitle: "NBA Scoring Calculator, Caps, Stars, Vault, Set F2P & Pre-Lock Checklist",
+              title: "Guides",
+              subtitle: "Scoring, competitions, stars, Vault, Set and a checklist",
               onSelect: () => {
                 onOpenGuides();
                 onClose();
@@ -186,8 +186,8 @@ export function CommandPaletteModal({
       {
         id: "nav-settings",
         group: "Tab",
-        title: "Settings, Themes & API Key",
-        subtitle: "Switch color theme, Fast API Key & Alerts",
+        title: "Settings",
+        subtitle: "Colors, alerts, sync, API key and backup",
         onSelect: () => {
           onOpenSettings();
           onClose();
@@ -326,15 +326,15 @@ export function CommandPaletteModal({
               items[safeIdx].onSelect();
             }
           }}
-          placeholder="Search tabs, players, deals, or teams (Ctrl+K)..."
-          aria-label="Quick command search"
+          placeholder="Search tabs, players, teams or deals"
+          aria-label="Search"
           className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-400 focus:outline-none"
         />
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
           className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
-          aria-label="Close command palette"
+          aria-label="Close search"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -343,7 +343,7 @@ export function CommandPaletteModal({
       <div className="max-h-[60vh] overflow-y-auto p-2">
         {items.length === 0 ? (
           <div className="py-6 text-center text-xs text-slate-400">
-            No matching tabs, owned cards, collections, or scanned deals.
+            Nothing found in your tabs, cards, collections or loaded deals.
           </div>
         ) : (
           <div className="space-y-1">

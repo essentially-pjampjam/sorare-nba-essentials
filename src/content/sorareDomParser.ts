@@ -4,7 +4,6 @@ import type {
   CraftChestRarity,
   CurrentLineupEntry,
   LiveCraftExtraClue,
-  LiveCraftPostPickSummary,
   LiveCraftPromoEvent,
   LiveCraftSnapshot,
   Rarity,
@@ -2498,6 +2497,14 @@ export interface ParsedCollectModalRow {
   rewardEssence?: number;
 }
 
+/** True for Sorare's Collect window. No fixed season, so it keeps working after the next draft. */
+export function isCollectModalText(text: string): boolean {
+  return (
+    /\bcollect\b/i.test(text) &&
+    /Draft\s*\d{2}|Full Collection|Non[ -]?Playoffs|Conference Finals/.test(text)
+  );
+}
+
 /**
  * Classifies one NBA League Collect modal row/card into its canonical quest id + progress.
  * Careful with descriptions that mention other quests (e.g. "did not qualify for the 26' NBA
@@ -2822,40 +2829,6 @@ export function buildLiveCraftHudMetaView(
     hasLiveTimer,
     reshuffleEventLabel,
   };
-}
-
-/** Formats the post-pick Refund + Event Reshuffle summary line for the Live Craft HUD. */
-export function formatHudPostPickVerdictLine(
-  pp: LiveCraftPostPickSummary,
-  currency: "USD" | "EUR",
-  reshuffleEventLabel: string,
-): string {
-  const fmtMoney = (cents: number | null): string => {
-    if (cents === null || !Number.isFinite(cents)) return "--";
-    const sym = currency === "EUR" ? "€" : "$";
-    const sign = cents < 0 ? "-" : "";
-    const abs = Math.abs(cents) / 100;
-    return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
-  };
-  const refundPrefix = `${pp.refundPct}% Refund (+${pp.refundEssence}E)`;
-  if (pp.primaryActionLabel && pp.primaryActionReason) {
-    return `${pp.primaryActionLabel} (${refundPrefix}): ${pp.primaryActionReason}`;
-  }
-  const refundTxt =
-    pp.refundVerdict === "REFUND"
-      ? `${refundPrefix}: REFUND (floor ${fmtMoney(pp.pickedFloorCents)} < ${fmtMoney(pp.refundBreakEvenCents)})`
-      : pp.refundVerdict === "KEEP"
-        ? `${refundPrefix}: KEEP (floor ${fmtMoney(pp.pickedFloorCents)} >= ${fmtMoney(pp.refundBreakEvenCents)})`
-        : `${refundPrefix}: Price cards in Side Panel for exact break-even.`;
-  const shufTxt =
-    pp.reshuffleVerdict === "SHUFFLE"
-      ? `${reshuffleEventLabel}: SHUFFLE (+${fmtMoney(pp.reshuffleNetGainCents)} EV, ${pp.reshuffleBetterChancePct ?? 0}% beat)`
-      : pp.reshuffleVerdict === "KEEP"
-        ? `${reshuffleEventLabel}: KEEP (${fmtMoney(pp.reshuffleNetGainCents)} net vs ${pp.boardCount}-card avg ${fmtMoney(pp.boardAvgFloorCents)})`
-        : pp.reshuffleVerdict === "UNAVAILABLE"
-          ? `${reshuffleEventLabel}: Already used on this draw.`
-          : `${reshuffleEventLabel}: Price board cards in Side Panel for Shuffle EV.`;
-  return `${refundTxt} | ${shufTxt}`;
 }
 
 /**

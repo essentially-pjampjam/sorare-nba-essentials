@@ -429,7 +429,6 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
     >(routesMod, "buildSetPlayUrl", "src/shared/routes.ts");
     const SET_ARCADE_RULES = requireExport<{
       livesPerRun: number;
-      collectionBonusPctMax: number;
       dailyPickerMinScore: number;
       duplicateScrapReward: string;
     }>(constantsMod, "SET_ARCADE_RULES", "src/shared/constants.ts");
@@ -453,7 +452,6 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
     >(setMathMod, "buildSetTeams", "src/calculators/commonSetMath.ts");
 
     expect(SET_ARCADE_RULES.livesPerRun).toBe(4);
-    expect(SET_ARCADE_RULES.collectionBonusPctMax).toBe(5);
     expect(SET_ARCADE_RULES.dailyPickerMinScore).toBe(20);
     expect(SET_ARCADE_RULES.duplicateScrapReward).toBe("Essence");
 
@@ -1351,6 +1349,21 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
           e.kind === "price_surge" && e.cardSlug === "wendell-carter-jr-2026-limited-1",
       ),
     ).toBe(true);
+  });
+
+  it("Delete value history keeps the quest record of first-owner cards you sold", async () => {
+    const quests = { "someone:limited": [{ playerSlug: "sold-player" }] };
+    resetSharedMockState({
+      jamassist_portfolio_snapshots_v1: { a: 1 },
+      wrapped_activity_ledger_v1: { a: 1 },
+      jamassist_quest_first_owner_history_v1: quests,
+      jamassist_collect_quest_progress_v1: { a: 1 },
+    });
+    expect((await sendExtMessage({ type: "RESET_LOCAL_HISTORY" })).ok).toBe(true);
+    expect(sharedHandle.storageData.jamassist_portfolio_snapshots_v1).toBeUndefined();
+    expect(sharedHandle.storageData.wrapped_activity_ledger_v1).toBeUndefined();
+    expect(sharedHandle.storageData.jamassist_quest_first_owner_history_v1).toEqual(quests);
+    expect(sharedHandle.storageData.jamassist_collect_quest_progress_v1).toEqual({ a: 1 });
   });
 
   it("Pair 15 [F13 + F16]: SettingsModal renders Alert & Price Tracker toggles and respects disabled config", async () => {
