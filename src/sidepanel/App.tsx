@@ -34,6 +34,7 @@ import {
 import {
   API_KEY_SPEEDUP,
   DEFAULT_CLOUD_SYNC_WORKER_URL,
+  MAX_ESSENCE_BALANCE,
   DEFAULT_SETTINGS,
   getActiveNbaSeasonYear,
   RARITIES,
@@ -833,6 +834,10 @@ export function App() {
         setIsCheckingRules(false);
         if (data) applyGameData(data);
       },
+      // Changed outside this panel: Cloud Sync, or a card tag set on a Sorare page.
+      (changed) => {
+        setSettings((prev) => ({ ...prev, ...changed }));
+      },
     );
 
     void (async () => {
@@ -1344,7 +1349,7 @@ export function App() {
   }, []);
 
   const handleEssenceChange = (val: string) => {
-    const parsed = Math.max(0, Math.min(1_000_000, Math.floor(Number(val) || 0)));
+    const parsed = Math.max(0, Math.min(MAX_ESSENCE_BALANCE, Math.floor(Number(val) || 0)));
     const targetRarity = activeRarity;
     setSettings((prev) => {
       const nextMap = {
@@ -1373,7 +1378,7 @@ export function App() {
 
   const handleCommonEssenceChange = (val: string) => {
     const trimmed = val.trim();
-    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(1_000_000, Math.floor(Number(trimmed) || 0)));
+    const parsed = trimmed === "" ? 0 : Math.max(0, Math.min(MAX_ESSENCE_BALANCE, Math.floor(Number(trimmed) || 0)));
     setSettings((prev) => ({
       ...prev,
       commonEssence: parsed,
@@ -2472,6 +2477,11 @@ export function App() {
             tabIndex={0}
             className="jam-panel-enter"
           >
+            {scanResult?.questCardsFailed && (
+              <p className="mb-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                Quest cards could not be loaded, so quest counts may be too low. Refresh to try again.
+              </p>
+            )}
             <CollectionsTab
               analyses={analysis.analyses}
               summary={analysis.summary}

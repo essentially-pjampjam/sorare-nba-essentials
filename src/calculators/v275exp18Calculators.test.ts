@@ -139,6 +139,7 @@ describe("v2.7.5-exp18 recapShareMath", () => {
         cash: 1,
         bestTopPct: 2.1,
         totalScore: 448.5,
+        isFinal: true,
       },
       historyRecords: history,
       pulse: {

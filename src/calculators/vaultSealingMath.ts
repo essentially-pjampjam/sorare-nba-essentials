@@ -118,6 +118,14 @@ export function evaluateSealCandidates(
 export interface SealedBaselineEntry {
   sp: number;
   recordedAt: number;
+  /**
+   * "unsealed" = points seen while the card was still playable. "sealed" = that reading was taken
+   * just before sealing, so it is what the Vault gave. Entries of older versions have no state:
+   * they were read after sealing and say nothing about that.
+   */
+  state?: "unsealed" | "sealed";
+  /** The sealing this entry belongs to (`Card.sealedAt`). */
+  sealedAt?: string;
 }
 
 export type SealedBaselineMap = Record<string, SealedBaselineEntry>;
@@ -132,14 +140,16 @@ export interface UnsealResealOpportunity {
   canUnsealNow: boolean;
   cooldownDaysLeft: number;
   unsealableAt: string | null;
-  status: "PROFIT_READY" | "PROFIT_COOLDOWN" | "FLAT_OR_LOSS";
-  reason: string;
+  status: "PROFIT_READY" | "PROFIT_COOLDOWN";
 }
 
+/** Points can change between games: only a reading this short before sealing counts. */
+const MAX_AGE_AT_SEALING_MS = 24 * 3_600_000;
+
 /**
- * Pure helper that updates local baseline SP snapshots for sealed cards:
- * - When a card is first seen sealed with a live `sealingPoints` value, records it as baseline.
- * - Drops cards that are no longer sealed so re-sealing starts fresh next time.
+ * Updates the saved Sealing Points per card. Unsealed cards get today's points; when such a card is
+ * sealed within a day, those points become its known value at sealing. Cards missing from the list
+ * keep their entry: the gallery can be loaded in part.
  */
 export function mergeSealedBaselineSnapshots(
   existing: SealedBaselineMap,
@@ -147,30 +157,40 @@ export function mergeSealedBaselineSnapshots(
   nowMs: number = Date.now(),
 ): SealedBaselineMap {
   const next: SealedBaselineMap = {};
-  const sealedSlugs = new Set<string>();
-  for (const c of cards) {
-    if (!c.sealed) continue;
-    sealedSlugs.add(c.slug);
-    const liveSp = typeof c.sealingPoints === "number" && c.sealingPoints > 0 ? c.sealingPoints : null;
-    if (existing[c.slug]) {
-      next[c.slug] = existing[c.slug];
-    } else if (liveSp !== null) {
-      next[c.slug] = { sp: liveSp, recordedAt: nowMs };
-    }
-  }
-  // Keep any existing entries for cards not in the current partial list? No, gallery holds all cards for the user.
   for (const [slug, entry] of Object.entries(existing)) {
-    if (sealedSlugs.has(slug) && !next[slug]) {
-      next[slug] = entry;
+    const isOldReading = entry.state === "unsealed" && nowMs - entry.recordedAt > 30 * MAX_AGE_AT_SEALING_MS;
+    if (entry.state && !isOldReading) next[slug] = entry;
+  }
+  for (const c of cards) {
+    if (!SEALABLE_RARITIES.has(c.rarity)) continue;
+    if (!c.sealed) {
+      if (typeof c.sealingPoints === "number" && c.sealingPoints > 0) {
+        next[c.slug] = { sp: c.sealingPoints, recordedAt: nowMs, state: "unsealed" };
+      } else {
+        delete next[c.slug];
+      }
+      continue;
+    }
+    const entry = next[c.slug];
+    // A seal just seen on the page has no time yet: decide when Sorare gives it.
+    if (!entry || !c.sealedAt) continue;
+    if (entry.state === "sealed") {
+      if (entry.sealedAt !== c.sealedAt) delete next[c.slug];
+      continue;
+    }
+    const ageMs = Date.parse(c.sealedAt) - entry.recordedAt;
+    if (ageMs >= 0 && ageMs <= MAX_AGE_AT_SEALING_MS) {
+      next[c.slug] = { ...entry, state: "sealed", sealedAt: c.sealedAt };
+    } else {
+      delete next[c.slug];
     }
   }
   return next;
 }
 
 /**
- * Vault "Unseal & Reseal" Profit Detector:
- * Compares each sealed card's recorded baseline SP against its live `sealableFor` SP
- * and respects Sorare's `unsealableAt` 14-day cooldown per scarcity.
+ * Sealed cards that are worth more Sealing Points now than when they were sealed. Cards whose
+ * points at sealing are unknown are left out: a gain for them would be a guess.
  */
 export function evaluateUnsealResealOpportunities(
   cards: GalleryCard[],
@@ -182,26 +202,17 @@ export function evaluateUnsealResealOpportunities(
     if (!c.sealed || !SEALABLE_RARITIES.has(c.rarity)) continue;
     const liveSp = typeof c.sealingPoints === "number" && c.sealingPoints > 0 ? c.sealingPoints : 0;
     const base = baselines[c.slug];
-    if (!base || liveSp <= 0) continue;
+    if (base?.state !== "sealed") continue;
 
     const netSpGain = liveSp - base.sp;
+    if (netSpGain <= 0) continue;
     const unsealMs = c.unsealableAt ? Date.parse(c.unsealableAt) : NaN;
     const canUnsealNow = !Number.isFinite(unsealMs) || unsealMs <= nowMs;
     const cooldownDaysLeft = canUnsealNow
       ? 0
       : Math.max(1, Math.ceil((unsealMs - nowMs) / 86_400_000));
 
-    let status: UnsealResealOpportunity["status"] = "FLAT_OR_LOSS";
-    if (netSpGain > 0) {
-      status = canUnsealNow ? "PROFIT_READY" : "PROFIT_COOLDOWN";
-    }
-
-    const reason =
-      status === "PROFIT_READY"
-        ? `+${netSpGain} SP gain (${base.sp} -> ${liveSp} SP), ready to unseal & reseal (uses 14d ${c.rarity.replace("_", " ")} cooldown).`
-        : status === "PROFIT_COOLDOWN"
-          ? `+${netSpGain} SP gain (${base.sp} -> ${liveSp} SP), unsealable in ${cooldownDaysLeft}d.`
-          : `No SP gain (${base.sp} -> ${liveSp} SP): keep sealed.`;
+    const status = canUnsealNow ? "PROFIT_READY" : "PROFIT_COOLDOWN";
 
     out.push({
       cardSlug: c.slug,
@@ -214,13 +225,11 @@ export function evaluateUnsealResealOpportunities(
       cooldownDaysLeft,
       unsealableAt: c.unsealableAt ?? null,
       status,
-      reason,
     });
   }
 
   return out.sort((a, b) => {
-    const rank = (s: UnsealResealOpportunity["status"]) =>
-      s === "PROFIT_READY" ? 0 : s === "PROFIT_COOLDOWN" ? 1 : 2;
+    const rank = (s: UnsealResealOpportunity["status"]) => (s === "PROFIT_READY" ? 0 : 1);
     if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
     return b.netSpGain - a.netSpGain;
   });

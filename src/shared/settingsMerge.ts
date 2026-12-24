@@ -1,4 +1,5 @@
 import { sanitizeCardTagsMap } from "../calculators/cardTagsMath";
+import { MAX_ESSENCE_BALANCE } from "./constants";
 import type {
   CardTag,
   LauncherPosition,
@@ -173,6 +174,14 @@ export function mergeUserSettingsPatch(
             patch.walletBalance.energyAmount ??
             current.walletBalance?.energyAmount ??
             null,
+          // An explicit null clears the Gems the user typed in.
+          gemsAmount:
+            patch.walletBalance.gemsAmount !== undefined
+              ? patch.walletBalance.gemsAmount
+              : (current.walletBalance?.gemsAmount ?? null),
+          marketCredits: patch.walletBalance.marketCredits ?? current.walletBalance?.marketCredits,
+          xpReserveByRarity:
+            patch.walletBalance.xpReserveByRarity ?? current.walletBalance?.xpReserveByRarity,
           updatedAt:
             patch.walletBalance.updatedAt ??
             current.walletBalance?.updatedAt ??
@@ -186,7 +195,7 @@ export function mergeUserSettingsPatch(
     },
     commonEssence:
       typeof patch.commonEssence === "number" && Number.isFinite(patch.commonEssence)
-        ? Math.max(0, Math.min(50000, Math.floor(patch.commonEssence)))
+        ? Math.max(0, Math.min(MAX_ESSENCE_BALANCE, Math.floor(patch.commonEssence)))
         : current.commonEssence,
     milestoneRulesByRarity: {
       ...current.milestoneRulesByRarity,
@@ -218,6 +227,7 @@ export function mergeUserSettingsPatch(
     cloudSyncUsername: nextCloudUsername,
     cloudSyncUserId: nextCloudUserId,
     cloudLastSyncedAtIso: nextCloudLastSynced,
+    cloudSyncError: workerUrlChanged ? "" : (patch.cloudSyncError ?? current.cloudSyncError),
     dismissedUpdateVersion:
       typeof patch.dismissedUpdateVersion === "string"
         ? patch.dismissedUpdateVersion.trim()

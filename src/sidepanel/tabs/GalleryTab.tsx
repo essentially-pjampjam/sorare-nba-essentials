@@ -21,7 +21,7 @@ import {
   countCardTags,
 } from "../../calculators/cardTagsMath";
 import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   evaluateStarTierShift,
   evaluateVaultVsSellRoi,
@@ -37,6 +37,7 @@ import {
   evaluateUnsealResealOpportunities,
   mergeSealedBaselineSnapshots,
   type SealedBaselineMap,
+  unsealCooldownDays,
 } from "../../calculators/vaultSealingMath";
 import {
   activeSeasonLabel,
@@ -237,6 +238,15 @@ export function GalleryTab({
     [hideSealed, sourceCards],
   );
 
+  const starShift = useCallback(
+    (c: GalleryCard) =>
+      evaluateStarTierShift(c.l10, isInactiveThisSeason(c) ? null : c.l5, {
+        starCost: c.starCost,
+        injured: (gallery?.injuriesByName?.[normalizePlayerName(c.playerName)]?.status ?? "ACTIVE") !== "ACTIVE",
+      }),
+    [gallery],
+  );
+
   const formCounts = useMemo(() => {
     let hot = 0;
     let cold = 0;
@@ -246,7 +256,7 @@ export function GalleryTab({
     for (const c of listCards) {
       const fd = getFormDelta(c);
       const pe = getProjEdge(c);
-      const st = evaluateStarTierShift(c.l10, isInactiveThisSeason(c) ? null : c.l5);
+      const st = starShift(c);
       if (fd !== null && fd >= 3.5) hot += 1;
       if (fd !== null && fd <= -3.5) cold += 1;
       if (pe !== null && pe >= 3.0) proj += 1;
@@ -254,10 +264,10 @@ export function GalleryTab({
       if (isSealCandidate(c, vaultContext(c))) seal += 1;
     }
     return { hot, cold, proj, shift, seal };
-  }, [listCards, vaultContextBySlug]);
+  }, [listCards, starShift, vaultContextBySlug]);
 
 
-  // Local baseline SP snapshots for sealed cards (persisted in chrome.storage.local)
+  // Sealing Points last seen before a card was sealed (persisted in chrome.storage.local)
   const [sealedBaselines, setSealedBaselines] = useState<SealedBaselineMap>({});
   useEffect(() => {
     if (!gallery?.cards?.length) return;
@@ -325,7 +335,7 @@ export function GalleryTab({
       if (formFilter !== "all") {
         const fd = getFormDelta(c);
         const pe = getProjEdge(c);
-        const st = evaluateStarTierShift(c.l10, isInactiveThisSeason(c) ? null : c.l5);
+        const st = starShift(c);
         if (formFilter === "hot" && (fd === null || fd < 3.5)) return false;
         if (formFilter === "cold" && (fd === null || fd > -3.5)) return false;
         if (formFilter === "proj" && (pe === null || pe < 3.0)) return false;
@@ -777,7 +787,7 @@ export function GalleryTab({
             c.sorareClassicProjected ?? c.sorareDailyProjected ?? null;
           const isOnFire = formDelta !== null && formDelta >= 3.5;
           const isCold = formDelta !== null && formDelta <= -3.5;
-          const tierShift = evaluateStarTierShift(c.l10, isInactiveThisSeason(c) ? null : c.l5);
+          const tierShift = starShift(c);
           const cardInjury = gallery?.injuriesByName?.[normalizePlayerName(c.playerName)];
           const isInjured = Boolean(cardInjury && cardInjury.status !== "ACTIVE");
           const depressedTier = detectDepressedStarTier(c, isInjured);
@@ -1093,7 +1103,7 @@ export function GalleryTab({
           <div className="rounded-2xl border border-violet-400/25 bg-card p-2.5 text-[11px]">
             <div className="font-semibold text-violet-200">Worth more Sealing Points now</div>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              Unseal and seal these again to gain points. You can unseal 1 card per rarity every 14 days.
+              Unseal and seal these again to gain points. You can unseal 1 card per rarity every {unsealCooldownDays()} days.
             </p>
             <div className="mt-1.5 space-y-1">
               {unsealResealOpps.slice(0, 5).map((opp) => (
@@ -1109,7 +1119,7 @@ export function GalleryTab({
                       </span>
                     </div>
                     <div className="truncate text-[11px] text-slate-400">
-                      {opp.baselineSp} to {opp.liveSp} points
+                      {opp.baselineSp} points when sealed, {opp.liveSp} now
                     </div>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">

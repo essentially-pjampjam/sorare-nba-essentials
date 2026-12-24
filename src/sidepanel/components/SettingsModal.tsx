@@ -934,6 +934,11 @@ export function SettingsModal({
                 </div>
               )}
 
+              {settings.cloudSyncError && !cloudMsg && (
+                <div role="status" className="mt-1.5 text-[11px] text-amber-200">
+                  Last sync failed: {settings.cloudSyncError}
+                </div>
+              )}
               {cloudMsg && (
                 <div className="mt-1.5 text-[11px] text-sky-300">{cloudMsg}</div>
               )}

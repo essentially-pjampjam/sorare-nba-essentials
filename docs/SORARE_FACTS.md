@@ -290,3 +290,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 ## Prices and card history (public API, no key, checked 2026-12-24)
 - `tokens.tokenPrices(playerSlug, rarity, first, seasonEligibility)`: without `first` it returns 5 sales, the maximum is 20. `seasonEligibility` is `IN_SEASON` or `CLASSIC`; without it both kinds are mixed.
 - `ownershipHistory.transferType`: `SHARDS` = crafted with Essence (amounts null), `SINGLE_BUY_OFFER` = a buy offer was accepted (has a price), `SINGLE_SALE_OFFER` = bought from a listing, `DIRECT_OFFER` = trade (amounts can be null), `INSTANT_BUY` can also have no amounts.
+## Public reads for rates, active Set and packs (live without a key, 2026-12-24)
+- `config { exchangeRate { time rates } }`: `rates.eth.eur` 1430.87, `rates.eth.usd` 1529.30, so 1 euro = 1.0688 dollar. `time` was 02:00 UTC the same day.
+- `cardSets(active: true, first: 2, sport: NBA) { nodes { slug name endDate } }` gave one Set: `divination`, end 2027-01-07 15:00 UTC. It fits in one query with `market.setSections`.
+- `market { cardPack(slug) }` for several packs: one unknown name gives only `PackConfig(slug=...) not found` (code `NOT_FOUND`) and no data for the other packs.

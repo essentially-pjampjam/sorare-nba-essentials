@@ -90,7 +90,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
       setStatus(
         sent
           ? "Test notification sent."
-          : "Not sent: turn on Alerts and Browser notifications first.",
+          : "Not sent: turn on Alerts or the cutoff reminder, and Browser notifications.",
       );
     } catch {
       setStatus("Could not send the test notification.");
@@ -113,14 +113,14 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
     <div className="space-y-1.5 text-[11px]">
       <ToggleRow
         title="Alerts"
-        description="Checks every 15 minutes with the prices and injuries from your last visit. Open the panel to refresh them."
+        description="Checks every 15 minutes while Chrome is open, with the newest injury news. Cards, lineups and prices are from your last visit."
         checked={alertsOn}
         onChange={(v) => onUpdateSettings({ alertsEnabled: v })}
       />
 
       <ToggleRow
         title="A card of mine went up in price"
-        description="The lowest Instant Buy price rose by the amount below."
+        description="Its lowest Instant Buy price rose by this much in 7 days (at least 0.50)."
         checked={prefs.priceSurgeEnabled}
         disabled={!alertsOn}
         onChange={(v) => setPref({ priceSurgeEnabled: v })}
@@ -166,12 +166,7 @@ export function AlertSettingsSection({ settings, onUpdateSettings }: AlertSettin
         title="Game Week cutoff reminder"
         description="Reminds you before lock and flags OUT, Doubtful, or 0G starters in your lineups."
         checked={settings.cutoffReminderEnabled === true}
-        onChange={(v) =>
-          onUpdateSettings({
-            cutoffReminderEnabled: v,
-            alertPreferences: { ...prefs, cutoffAlertEnabled: v || prefs.cutoffAlertEnabled },
-          })
-        }
+        onChange={(v) => onUpdateSettings({ cutoffReminderEnabled: v })}
       />
       <div className="flex items-center justify-between gap-3 px-2.5">
         <span className="text-slate-300">Remind me</span>

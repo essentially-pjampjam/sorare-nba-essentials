@@ -87,4 +87,23 @@ describe("mergeUserSettingsPatch", () => {
       "aaron-gordon-2026-limited-42": "core",
     });
   });
+
+  it("keeps Gems, market credits and XP reserve, and clears Gems on an explicit null", () => {
+    const wallet = { ...DEFAULT_SETTINGS.walletBalance!, cashAmount: 5, updatedAt: 1 };
+    const saved = mergeUserSettingsPatch(
+      DEFAULT_SETTINGS,
+      { walletBalance: { ...wallet, gemsAmount: 120, marketCredits: [], xpReserveByRarity: { limited: 40 } } },
+      "",
+    ).next;
+    expect(saved.walletBalance).toMatchObject({ gemsAmount: 120, marketCredits: [], xpReserveByRarity: { limited: 40 } });
+    const later = mergeUserSettingsPatch(saved, { walletBalance: { ...wallet, cashAmount: null } }, "").next;
+    expect(later.walletBalance).toMatchObject({ cashAmount: 5, gemsAmount: 120, xpReserveByRarity: { limited: 40 } });
+    const cleared = mergeUserSettingsPatch(saved, { walletBalance: { ...wallet, gemsAmount: null } }, "").next;
+    expect(cleared.walletBalance?.gemsAmount).toBeNull();
+  });
+
+  it("stores Set Essence up to the same limit the input accepts", () => {
+    expect(mergeUserSettingsPatch(DEFAULT_SETTINGS, { commonEssence: 72_500 }, "").next.commonEssence).toBe(72_500);
+    expect(mergeUserSettingsPatch(DEFAULT_SETTINGS, { commonEssence: 5_000_000 }, "").next.commonEssence).toBe(1_000_000);
+  });
 });

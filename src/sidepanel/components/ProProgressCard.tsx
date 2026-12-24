@@ -314,7 +314,10 @@ export function ProProgressCard({
             <tbody>
               {weeks.map((w) => (
                 <tr key={w.fixtureSlug} className="border-t border-white/5 text-slate-200">
-                  <td className="py-0.5">{w.fixtureSlug.replace(/^nba-/, "")}</td>
+                  <td className="py-0.5">
+                    {w.fixtureSlug.replace(/^nba-/, "")}
+                    {!w.isFinal && <span className="text-amber-300"> (not final)</span>}
+                  </td>
                   <td>{w.lineups}</td>
                   <td className="text-emerald-300">{w.rewarded}</td>
                   <td className="font-semibold text-emerald-200">{w.cash}</td>
@@ -323,6 +326,11 @@ export function ProProgressCard({
               ))}
             </tbody>
           </table>
+          {weeks.some((w) => !w.isFinal) && (
+            <p className="mt-1 text-[11px] text-slate-400">
+              Not final: open that Game Week&apos;s lineups on Sorare after it ends to save your final ranks.
+            </p>
+          )}
         </details>
       )}
     </div>
