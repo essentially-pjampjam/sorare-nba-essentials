@@ -108,12 +108,13 @@ async function fetchMissing(client: Client, username: string, team: SetTeam): Pr
 export async function loadSetCollections(
   client: Client,
   username: string,
-  options: { refresh?: boolean; missing?: MissingScope } = {},
+  options: { refresh?: boolean; missing?: MissingScope; savedOnly?: boolean } = {},
 ): Promise<SetCollectionsData> {
   const user = username.trim().toLowerCase();
   if (!user) throw new Error("Type your Sorare username first.");
   const listKey = `set_collections_v1:${user}`;
   const cached = options.refresh ? null : await getCached<SetCollectionsData>(listKey, LIST_TTL_MS);
+  if (!cached && options.savedOnly) throw new Error("Set collections are not loaded yet.");
   const data = cached?.value ?? (await fetchList(client, user));
   if (!cached && data.teams.length > 0) await setCached(listKey, data, LIST_TTL_MS);
 

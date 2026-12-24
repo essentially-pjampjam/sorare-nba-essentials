@@ -3855,6 +3855,8 @@ async function handleMessage(
         const current = await loadSettings();
         if (!current.username) return { ok: true, data: false };
         await recordScrapEventToLedger(current.username, msg.count, msg.essence);
+        // Sorare needs a moment to remove the cards; then an open panel loads the shorter card list.
+        setTimeout(() => broadcastMessage({ type: "ACCOUNT_ACTIVITY_DETECTED", reason: "scrap", ts: Date.now() }), 4000);
         return { ok: true, data: true };
       }
       case "STAMP_SCRAP_GALLERY_CELLS": {

@@ -1,0 +1,93 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { NOW, shopData } from "../../../tests/fixtures/packShop";
+import type { SetShopData } from "../../calculators/packChoiceMath";
+import type { SetCollectionsData, SetTeam } from "../../calculators/setCollectionsMath";
+import { applyStorageChange } from "../utils/useSetShop";
+import { PackChoiceCard } from "./PackChoiceCard";
+import { SetCollectionsView } from "./SetCollectionsSection";
+
+const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/&#x27;/g, "'").replace(/\|+/g, "|");
+/** Special offers only show while they run, so the test pack must not end. */
+const live = (over: Partial<SetShopData> = {}): SetShopData => {
+  const d = shopData(over);
+  return { ...d, packs: d.packs.map((p) => ({ ...p, endDate: null })) };
+};
+const pack = (shop: SetShopData, goal?: "collections") => text(renderToStaticMarkup(<PackChoiceCard shop={shop} firstGoal={goal} />));
+
+const team = (name: string, owned: number, missing: string[] | null): SetTeam => ({
+  slug: name,
+  name,
+  ownedPlayers: owned,
+  totalPlayers: 16,
+  ownedVersions: owned + 3,
+  totalVersions: 50,
+  missing: missing?.map((n) => ({ slug: n, name: n })) ?? null,
+});
+const data = (teams: SetTeam[]): SetCollectionsData => ({ setName: "Divination", setEndsAt: null, teams, fetchedAt: NOW });
+const view = (d: SetCollectionsData | null, over: { shop?: SetShopData; loading?: boolean; error?: string } = {}) =>
+  text(
+    renderToStaticMarkup(
+      <SetCollectionsView data={d} shop={over.shop ?? null} loading={over.loading ?? false} error={over.error ?? null} onRefresh={() => {}} onLoadAll={() => {}} />,
+    ),
+  );
+
+describe("Which pack to open", () => {
+  it("gives one answer for the gems and one for the Essence", () => {
+    const t = pack(live());
+    expect(t).toContain("With your 70 gems|1 Gold + 2 Silver|");
+    expect(t).toContain("With your 6,000 Essence|6 Bronze|");
+    expect(t).toContain("4 more packs from the NBA Packs row unlock Bronze+.");
+    expect(t).toContain("About the same cards as Gold, 10 gems more.");
+    expect(t).toContain("1 left for you");
+    expect(t).not.toContain("free Daily Pack");
+  });
+
+  it("puts an unopened Daily Pack first", () => {
+    const d = live();
+    expect(pack({ ...d, shopStatus: { ...d.shopStatus!, dailyPackClaimed: false } })).toContain("First: open your free Daily Pack");
+  });
+
+  it("is honest without odds, without balances and with too few gems", () => {
+    const d = live({ signedIn: false });
+    const bare = { ...d, packs: d.packs.map((p) => ({ ...p, slots: [] })) };
+    expect(pack(bare)).toContain("Sign in with Sorare to compare the odds");
+    expect(pack(bare)).toContain("5% Christmas Games Solstice");
+    expect(pack(live({ gems: null }))).toContain("Not read yet");
+    expect(pack(live({ gems: 5 }))).toContain("5 gems more for the cheapest pack");
+    expect(pack(live({ missingCount: 26 }), "collections")).toContain("Your missing players are not loaded yet");
+  });
+
+  it("follows a balance that changes while the panel is open", () => {
+    const next = applyStorageChange(live(), { jamassist_settings_v2: { newValue: { commonEssence: 900, walletBalance: { gemsAmount: 10 } } } });
+    expect(next).toMatchObject({ gems: 10, essence: 900 });
+    expect(pack(next)).toContain("With your 10 gems|1 Silver|");
+    expect(applyStorageChange(next, { other: { newValue: 1 } })).toMatchObject({ gems: 10, essence: 900 });
+  });
+});
+
+describe("Set collections tab", () => {
+  const teams = [team("Bulls", 16, []), team("Suns", 15, ["Royce O'Neale"]), team("Jazz", 11, null)];
+
+  it("shows the headline, the nearest team first and folds the rest", () => {
+    const t = view(data(teams), { shop: live({ missingCount: 6 }) });
+    expect(t).toContain("42 of 48 players, 1 of 3 teams complete");
+    expect(t).toContain("1 player left: Royce O'Neale");
+    expect(t.indexOf("Suns")).toBeLessThan(t.indexOf("Jazz"));
+    expect(t).toContain("5 players left|");
+    expect(t).toContain("1 complete team|Bulls");
+    expect(t).toContain("51 of 150 versions");
+  });
+
+  it("offers to load names only for teams that have none yet", () => {
+    const many = Array.from({ length: 9 }, (_, i) => team(`Team ${i}`, 15 - i, i < 6 ? ["x"] : null));
+    expect(view(data(many))).toContain("Show missing players of 3 teams");
+    expect(view(data(many.map((t) => ({ ...t, missing: [] }))))).not.toContain("Show missing players");
+  });
+
+  it("has honest loading, failed and empty states", () => {
+    expect(view(null, { loading: true })).toContain("Loading your collections...");
+    expect(view(null, { error: "Sorare API HTTP 500" })).toContain("Collections not loaded|Update|Sorare API HTTP 500");
+    expect(view(data([]))).toContain("No team collections found");
+  });
+});

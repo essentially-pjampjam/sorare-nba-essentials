@@ -119,7 +119,7 @@ describe("Set shop data", () => {
     expect(shop.signedIn).toBe(false);
     expect(shop.packs.every((p) => p.slots.length === 0 && p.oddsAt === null && p.missingBySlot === null)).toBe(true);
     expect(shop.packs[0].boosted).toHaveLength(2);
-    expect(client.asked).not.toContain("SetPackPlayers");
+    expect(client.asked).toEqual(["SetSpecialOffers", "fetchSetPacks", "SetPackDetails"]);
   });
 
   it("uses the last loaded odds with their date after signing out", async () => {

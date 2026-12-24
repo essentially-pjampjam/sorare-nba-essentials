@@ -630,6 +630,12 @@ dialog::backdrop {
   border-color: rgba(110, 231, 183, 0.75);
 }
 
+/* Chrome keeps room for the arrows of a number field even while they are hidden: a balance of 6000 read as "600". */
+header input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 /* Native <progress> bar for scanning / loading (determinate & indeterminate) */
 .jam-progress {
   appearance: none;

@@ -196,8 +196,10 @@ export async function loadSetShop(
     error = err instanceof Error ? err.message : String(err);
   }
   const page = await readPageState(options.tabId);
+  // Player chances need a sign-in, so without one the collections are only used when they are saved already.
+  const loadPlayers = options.full === true && signedIn;
   const collections = settings.username
-    ? await loadSetCollections(client, settings.username, { missing: options.full && signedIn ? "all" : "cached" }).catch(() => null)
+    ? await loadSetCollections(client, settings.username, loadPlayers ? { missing: "all" } : { savedOnly: true }).catch(() => null)
     : null;
   const missing = collections ? allMissing(collections.teams) : null;
   const withPage = await Promise.all(
@@ -205,7 +207,7 @@ export async function loadSetShop(
       const seen = page.get(p.slug);
       const players =
         missing && missing.size > 0 && signedIn
-          ? options.full
+          ? loadPlayers
             ? await loadPlayerChances(client, p)
             : ((await getCached<Array<Record<string, number>>>(`set_pack_players_v1:${p.slug}`, PLAYER_ODDS_TTL_MS))?.value ?? null)
           : null;

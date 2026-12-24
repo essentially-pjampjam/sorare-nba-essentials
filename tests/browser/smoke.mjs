@@ -321,7 +321,7 @@ try {
   let n = 2;
   for (const mode of ["limited", "set"]) {
     await click(`document.querySelector('button[data-rarity="${mode}"]')`);
-    for (const tab of mode === "set" ? ["lineups", "gallery"] : ["lineups", "collections", "craft", "bargains", "gallery"]) {
+    for (const tab of mode === "set" ? ["lineups", "collections", "gallery"] : ["lineups", "collections", "craft", "bargains", "gallery"]) {
       await click(`document.getElementById('tab-${tab}')`);
       const visible = `[...document.querySelectorAll('main [role=tab]')].filter(e => e.checkVisibility())`;
       const subs = await run(panel, `return ${visible}.map(e => e.textContent.trim())`);

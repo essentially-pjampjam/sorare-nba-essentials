@@ -104,6 +104,9 @@ const CraftTab = lazy(() =>
 const GalleryTab = lazy(() =>
   import("./tabs/GalleryTab").then((m) => ({ default: m.GalleryTab })),
 );
+const SetCollectionsSection = lazy(() =>
+  import("./components/SetCollectionsSection").then((m) => ({ default: m.SetCollectionsSection })),
+);
 const LineupsTab = lazy(() =>
   import("./tabs/LineupsTab").then((m) => ({ default: m.LineupsTab })),
 );
@@ -238,8 +241,8 @@ export function App() {
     } catch {
       // per-device convenience only
     }
-    // Collections, Craft and Deals are Pro-only (Limited and up).
-    if (next === "set") setActiveTab((t) => (t === "collections" || t === "craft" || t === "bargains" ? "lineups" : t));
+    // Craft and Deals are Pro-only (Limited and up).
+    if (next === "set") setActiveTab((t) => (t === "craft" || t === "bargains" ? "lineups" : t));
   };
   const navigateTab = (
     tab: ActiveTab,
@@ -276,6 +279,8 @@ export function App() {
     }
     setActiveTab(tab);
   };
+  /** Goes up when the Set collections must load again (Refresh, new card). */
+  const [setCollectionsRefresh, setSetCollectionsRefresh] = useState(0);
   const [initialized, setInitialized] = useState<boolean>(false);
   // The sticky header's height feeds --jam-header-h so the quick-jump bars stick right below it.
   const stickyHeaderRef = useRef<HTMLDivElement | null>(null);
@@ -774,7 +779,9 @@ export function App() {
             ? "Collect synced"
             : event.reason === "claim"
               ? "Reward synced"
-              : "New card synced";
+              : event.reason === "scrap"
+                ? "Scrap synced"
+                : "New card synced";
         setAutoActivityNotice(label);
         if (autoNoticeTimerRef.current !== null) window.clearTimeout(autoNoticeTimerRef.current);
         autoNoticeTimerRef.current = window.setTimeout(() => {
@@ -791,15 +798,22 @@ export function App() {
           if (now - lastAutoRefreshAtRef.current < 15_000) return;
           lastAutoRefreshAtRef.current = now;
           if (event.reason === "collect_progress") {
-            if (cur.activeTab === "collections" && !cur.isLoading) {
+            if (cur.activeTab === "collections" && cur.playMode === "pro" && !cur.isLoading) {
               void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
             }
             return;
           }
-          if (Date.now() - lastGalleryHydratedAtRef.current < 8_000 && cur.activeTab !== "collections") {
+          if (event.reason === "scrap") {
+            // Only Set cards are scrapped, whatever the panel shows right now.
+            if (cur.hasGallery && !cur.isGalleryLoading) void loadGallery(cur.username, true, false, "set");
             return;
           }
-          if (cur.activeTab === "collections" && !cur.isLoading) {
+          const onProCollections = cur.activeTab === "collections" && cur.playMode === "pro";
+          if (cur.activeTab === "collections" && !onProCollections) setSetCollectionsRefresh((n) => n + 1);
+          if (Date.now() - lastGalleryHydratedAtRef.current < 8_000 && !onProCollections) {
+            return;
+          }
+          if (onProCollections && !cur.isLoading) {
             void runScan(cur.username, cur.activeRarity, cur.currency, cur.inSeasonOnly, true, false);
           } else if (cur.hasGallery && !cur.isGalleryLoading) {
             const scoped = cur.playMode === "set" ? "set" : "pro";
@@ -1075,7 +1089,7 @@ export function App() {
       setGalleryResult(null);
       setScanResult(null);
     }
-    if (activeTab === "collections") {
+    if (activeTab === "collections" && playMode === "pro") {
       await runScan(username, activeRarity, settings.currency, settings.inSeasonOnly, false, cacheOnly);
     } else {
       await loadGallery(username, false, cacheOnly);
@@ -1143,7 +1157,7 @@ export function App() {
     });
     await updateSettings({ currency: nextCurrency });
     const targetUser = (settings.username || usernameDraft).trim();
-    if (activeTab === "collections" && targetUser) {
+    if (activeTab === "collections" && playMode === "pro" && targetUser) {
       await runScan(
         targetUser,
         activeRarity,
@@ -1253,6 +1267,10 @@ export function App() {
   };
 
   const handleRefreshActiveTab = () => {
+    if (activeTab === "collections" && playMode === "set") {
+      setSetCollectionsRefresh((n) => n + 1);
+      return;
+    }
     if (activeTab === "craft") {
       void loadCraftPool(activeRarity, settings.currency, true);
       return;
@@ -1597,6 +1615,7 @@ export function App() {
   const isActiveTabInitialLoading =
     !initialized ||
     (activeTab === "collections" &&
+      playMode === "pro" &&
       isLoading &&
       (isCollectionsInitialScan || !hasCollectionsData)) ||
     (activeTab === "craft" && isCraftLoading && !hasCraftData) ||
@@ -1982,7 +2001,7 @@ export function App() {
               })}
               {playMode === "set" ? (
                 <div
-                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
+                  className="glass-pill flex h-7 w-[4.5rem] shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title="Set Essence (auto-syncs from sorare.com Set pages, or click to type)"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-set-300" />
@@ -2006,7 +2025,7 @@ export function App() {
                 </div>
               ) : (
                 <div
-                  className="glass-pill flex h-7 w-16 shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
+                  className="glass-pill flex h-7 w-[4.5rem] shrink-0 items-center gap-1 rounded-lg px-1.5 focus-within:border-sky-400"
                   title={`${RARITY_META[activeRarity].label} Essence (auto-syncs from sorare.com sidebar, or click to type)`}
                 >
                   <Sparkles className={`h-3 w-3 shrink-0 ${RARITY_META[activeRarity].accentClass}`} />
@@ -2166,12 +2185,12 @@ export function App() {
                 if (e.key === "ArrowRight") {
                   e.preventDefault();
                   const next = order[(idx + 1) % order.length];
-                  navigateTab(next);
+                  navigateTab(next, next === "collections" ? playMode : undefined);
                   document.getElementById(`tab-${next}`)?.focus();
                 } else if (e.key === "ArrowLeft") {
                   e.preventDefault();
                   const prev = order[(idx - 1 + order.length) % order.length];
-                  navigateTab(prev);
+                  navigateTab(prev, prev === "collections" ? playMode : undefined);
                   document.getElementById(`tab-${prev}`)?.focus();
                 }
               }}
@@ -2197,9 +2216,7 @@ export function App() {
                 aria-controls="panel-collections"
                 aria-selected={activeTab === "collections"}
                 tabIndex={activeTab === "collections" ? 0 : -1}
-                onClick={() => navigateTab("collections")}
-                data-pro-only={playMode === "set" ? "true" : undefined}
-                title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
+                onClick={() => navigateTab("collections", playMode)}
                 className="jam-nav-tab"
               >
                 <Trophy className="hidden h-3 w-3 min-[480px]:block" />
@@ -2278,7 +2295,7 @@ export function App() {
                   {typeof liveLineupBadge.score === "number" ? ` • ${liveLineupBadge.score.toFixed(1)}` : ""}
                 </button>
               )}
-              {scanResult && activeTab === "collections" && (
+              {scanResult && activeTab === "collections" && playMode === "pro" && (
                 <span className="hidden text-[11px] text-slate-400 min-[400px]:inline">
                   {formatRelativeAge(scanResult.fetchedAt)}
                 </span>
@@ -2486,7 +2503,13 @@ export function App() {
           />
         )}
 
-        {!isActiveTabInitialLoading && activeTab === "collections" && (
+        {!isActiveTabInitialLoading && activeTab === "collections" && playMode === "set" && (
+          <div role="tabpanel" id="panel-collections" aria-labelledby="tab-collections" tabIndex={0} className="jam-panel-enter">
+            <SetCollectionsSection username={settings.username} refreshSeq={setCollectionsRefresh} />
+          </div>
+        )}
+
+        {!isActiveTabInitialLoading && activeTab === "collections" && playMode === "pro" && (
           <div
             role="tabpanel"
             id="panel-collections"

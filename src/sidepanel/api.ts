@@ -328,7 +328,7 @@ export function connectProgressPort(
   onOAuthExpired?: () => void,
   onLiveCraftUpdated?: (payload: LiveCraftOverlayPayload) => void,
   onAccountActivityDetected?: (event: {
-    reason: "purchase" | "collect_progress" | "claim";
+    reason: "purchase" | "collect_progress" | "claim" | "scrap";
     ts: number;
   }) => void,
   onGalleryUpdated?: (payload: {
@@ -353,7 +353,7 @@ export function connectProgressPort(
     essenceByRarity?: EssenceBalances;
     commonEssence?: number;
     deltasByRarity?: Partial<Record<Rarity | "set", number>>;
-    reason?: "purchase" | "collect_progress" | "claim";
+    reason?: "purchase" | "collect_progress" | "claim" | "scrap";
     ts?: number;
     walletBalance?: WalletBalanceInfo;
     alerts?: WatchlistAlert[];

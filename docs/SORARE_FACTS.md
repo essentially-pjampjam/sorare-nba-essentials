@@ -274,3 +274,14 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - The picked card goes back in with the others (Sorare's own text, 2026-12-24: "Your card goes back into the globe - you may not get it back. Revealed clues are cleared (best 5 stays)."). So each card has 1 in 10, or 1 in 5 after a 50/50.
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.
+
+## Set shop packs and Set collections (public API, no key, 2026-12-24)
+- `market.cardPack(slug)`: `effectivePrice`, `maxPurchasePerPack`, `remainingSupply`, `competition { slug }` and `boostedPackOdds { probabilityBasisPoint cardPack { title } }` are cheap (4 packs per request fit under complexity 500). One unknown slug fails the whole request: `PackConfig(slug=...) not found`.
+- **Same name, other sport:** `divination-december-solstice` is a football pack with the same title and price as the NBA "December Solstice". NBA shop packs have `competition.slug` = `nba`; the football one has `null`, and so has the free `nba-divination-daily-free-pack`.
+- `market.setSections(sport: NBA) { ... on SpecialOffers { cardPacks { slug } } }` lists the special offers without a login. More fields per pack go over 500.
+- December Solstice: 60 gems, quality PLATINUM (no regular pack has that quality), 1 per manager. Special versions: 5% Christmas Games Solstice (+25%), 1% Full Shiny, 0.5% Full Holo.
+- `slotGameplayTierOdds(slotIndex)` costs 1,002 per card, with or without `playerOdds { probabilityBasisPoint player { slug } }`: a key or sign-in is needed. Not read live by this code yet; the shape comes from the schema.
+- `user.cardCollections(sport: NBA, rarities: [common], cardSetSlug: "divination", first: 8)`: 30 teams. `ownedPlayersCount` / `totalPlayersCount` = players, `fulfilledSlotsCount` / `slotsCount` = card versions.
+- `userCardCollection.slots(onlyFulfilled: false, stackByPlayer: true)` lists every player; missing ones have `cardCollectionCardsCount` 0.
+- `cardSets(active: true, sport: NBA)`: Divination ends 2027-01-07 15:00 UTC.
+- UNCONFIRMED by Sorare: rewards for completing Set collections (other sites name Essence and gems). Not shown in the extension.
