@@ -297,3 +297,10 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `config { exchangeRate { time rates } }`: `rates.eth.eur` 1430.87, `rates.eth.usd` 1529.30, so 1 euro = 1.0688 dollar. `time` was 02:00 UTC the same day.
 - `cardSets(active: true, first: 2, sport: NBA) { nodes { slug name endDate } }` gave one Set: `divination`, end 2027-01-07 15:00 UTC. It fits in one query with `market.setSections`.
 - `market { cardPack(slug) }` for several packs: one unknown name gives only `PackConfig(slug=...) not found` (code `NOT_FOUND`) and no data for the other packs.
+
+## Set Squad, account button and team picker (seen live, 2026-12-24)
+- Squad: after a stage failed overnight the squad was back at step 1 (450 points). On a day without NBA games the state is `PRE_MATCHDAY_LOCKED`, with "Available in 23h 47m", no captain's call button, `nextMatchdayAt` = the next 07:00 UTC and `scoresLockAt` null.
+- The account button is `button[aria-haspopup="dialog"]` with the username as text and `<img alt="username">`. The 4 star badge is `svg role="img" aria-label="Star"`, so labels like that are never a username.
+- Sorare's Solo team picker can leave out a player the manager owns: both Set copies of Derrick White were missing although he had a game, was not in a waiting team and was not on ESPN's injury list. Reason not known.
+- Hot Streak: from 2026-12-21 to 2027-01-21 managers who have not cleared level 1 of Limited In-Season Champion this season get a 2x boost there (Sorare blog; accounts from before Dec 21).
+- Sorare's terms (copy on their blog, last update 2023-10-31) forbid overburdening the site and "any robot, spider, or other automated means to access, scrape or scan" it in violation of the terms. The helpers keep a calm pace and never press the final button.
