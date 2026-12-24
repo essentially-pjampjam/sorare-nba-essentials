@@ -213,4 +213,17 @@ describe("readAccountStateFromPage", () => {
     expect(snap.energyAmount).toBe(125);
     expect(snap.xpReserveByRarity.rare).toBe(340);
   });
+
+  it("reads the card counts of the signed-in user, NBA only", () => {
+    const cache = {
+      "CurrentUser:me": {
+        slug: "me",
+        'cardCounts({"sport":"NBA"})': { total: 1345, common: 1300 },
+        'cardCounts({"sport":"FOOTBALL"})': { total: 7, common: 1 },
+      },
+    };
+    vi.stubGlobal("window", { __APOLLO_CLIENT__: { cache: { extract: () => cache } } });
+    vi.stubGlobal("location", { pathname: "/nba/play" });
+    expect(readAccountStateFromPage()).toMatchObject({ ownedCardCount: 1345, ownedCommonCount: 1300 });
+  });
 });

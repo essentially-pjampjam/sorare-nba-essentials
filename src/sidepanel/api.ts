@@ -18,6 +18,7 @@ import type {
   CurrentLineupEntry,
   PageLineupSnapshot,
   EssenceBalances,
+  GalleryLiveStatus,
   GalleryResult,
   GameDataSnapshot,
   LiveCollectQuestProgress,
@@ -169,6 +170,7 @@ export function fetchGalleryForLineups(
   forceRefresh = false,
   cacheOnly = false,
   scope: "all" | "pro" | "set" = "all",
+  automatic = false,
 ): Promise<GalleryResult | null> {
   return sendBackground<GalleryResult | null>({
     type: "FETCH_GALLERY_FOR_LINEUPS",
@@ -176,6 +178,7 @@ export function fetchGalleryForLineups(
     forceRefresh,
     cacheOnly,
     scope,
+    automatic,
   });
 }
 
@@ -336,6 +339,7 @@ export function connectProgressPort(
   }) => void,
   onGameData?: (data: GameDataSnapshot | null) => void,
   onSettingsChanged?: (settings: Partial<UserSettings>) => void,
+  onGalleryLive?: (event: { status?: GalleryLiveStatus; gallery?: GalleryResult; removedSlugs?: string[] }) => void,
 ): () => void {
   let activePort: chrome.runtime.Port | null = null;
   let disposed = false;
@@ -362,6 +366,8 @@ export function connectProgressPort(
     addedPlayerNames?: string[];
     gameData?: GameDataSnapshot;
     settings?: Partial<UserSettings>;
+    status?: GalleryLiveStatus;
+    slugs?: string[];
   }) => {
     if (msg.type === "SCAN_PROGRESS" && msg.progress && "phase" in msg.progress) {
       onProgress(msg.progress);
@@ -426,6 +432,12 @@ export function connectProgressPort(
       onSettingsChanged(msg.settings);
     } else if (msg.type === "GAME_DATA_CHECKED" && onGameData) {
       onGameData(null);
+    } else if (msg.type === "GALLERY_LIVE_STATUS" && msg.status) {
+      onGalleryLive?.({ status: msg.status });
+    } else if (msg.type === "GALLERY_REFRESHED" && msg.gallery) {
+      onGalleryLive?.({ gallery: msg.gallery });
+    } else if (msg.type === "GALLERY_CARDS_REMOVED" && Array.isArray(msg.slugs)) {
+      onGalleryLive?.({ removedSlugs: msg.slugs });
     } else if (msg.type === "GALLERY_UPDATED" && msg.gallery && onGalleryUpdated) {
       onGalleryUpdated({
         gallery: msg.gallery,
