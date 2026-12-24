@@ -1,6 +1,6 @@
 # Privacy Policy - pjampjam's Sorare NBA Essentials
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 **pjampjam's Sorare NBA Essentials** is an independent, client-side Chrome extension.
 
@@ -10,7 +10,9 @@ Last updated: 2026-12-23
 - **Read-only GitHub update check:** Once every 24 hours, the background worker sends an unauthenticated GET request to `https://api.github.com/repos/essentially-pjampjam/sorare-nba-essentials/releases/latest` solely to check if a newer release is available. No user data or identifiers are sent.
 - **Optional opt-in Cloud Sync & Login with Sorare:** Card tags (`Keep` / `Sell` / `Core` / `Trade`), theme/UI settings, saved rosters, and Pro Game Week progress stay 100% local by default, and zero data leaves your device unless you explicitly click **Sign in with Sorare** (OAuth2 via `chrome.identity`) or verify your profile. The extension includes a built-in hosted sync Worker (`https://sorare-nba-essentials-tags.pps-essentials.workers.dev`) backed by Cloudflare D1 (with an option in Advanced Settings to swap in your own Worker URL). While signed in, the Worker stores your Sorare username, Sorare user id, tags, settings, rosters and Game Week history. Only you can read them: tags are never public. To sign you in, the Worker exchanges the login code with Sorare and passes the resulting Sorare tokens to your device; tokens pass through it but are never stored there. **Settings > Account > Delete cloud data** removes everything stored for you. Short-lived counters keyed by IP address or username limit abuse. Your personal Sorare API Key stays strictly local-only and is never uploaded; JWTs are encrypted at rest locally and cleared on Worker URL change, 401 expiry, or Sign Out.
 - **Reading your open Sorare tabs (on your device only):** Some of your Sorare data is private and not in the public API (your lineups and their live rank, Squad, daily pickers, Collect quest counters, shop packs, sealed states, Essence). The extension reads it from the data your logged-in `sorare.com` tab has already loaded, inside your browser. It reads only Sorare NBA pages (on other Sorare pages it just checks the address, to notice when you go to NBA), and sends no requests with your session. Nothing leaves your computer, except the card tags, settings, rosters and Game Week history above if you turned on Cloud Sync.
-- **Direct Sorare API requests:** Queries are sent directly from Chrome's background service worker to `https://api.sorare.com/graphql` (and never include your `sorare.com` browser session cookies). If you provide a personal Sorare API key, it is sent solely in the `APIKEY` request header to `https://api.sorare.com/graphql`.
+- **Clicking for you, only when you ask:** If you press **Auto-Fill** or **Auto-Select**, the extension clicks cards on the open Sorare page for you. It never presses the final Submit or Scrap button.
+- **Wallet history (on your device only):** If you sign in or add an API key, **Sync Portfolio** also tries to read your Sorare wallet history (deposits, withdrawals, rewards, fees) directly from Sorare, if Sorare allows it. It stays on your device and is never sent to the sync server.
+- **Direct Sorare API requests:** Queries are sent directly from Chrome's background service worker to `https://api.sorare.com/graphql` (and never include your `sorare.com` browser session cookies). If you provide a personal Sorare API key, it is sent solely in the `APIKEY` request header to `https://api.sorare.com/graphql`. If you signed in with Sorare instead, these requests carry your Sorare login token, also only to Sorare.
 
 ## Chrome Permissions Explained
 - `sidePanel`: Renders the extension workspace in Chrome's native Side Panel.
@@ -18,5 +20,5 @@ Last updated: 2026-12-23
 - `scripting`: Reads the private data listed above from your own open `sorare.com` tabs (read-only, nothing is changed or submitted).
 - `identity`: Opens the official `sorare.com` OAuth2 authorization popup (`chrome.identity.launchWebAuthFlow`) when you click **Sign in with Sorare** for cross-device Cloud Sync.
 - `notifications`: Shows optional alerts you turn on (price moves, injuries, cutoff reminder).
-- `alarms`: Runs optional periodic background checks (every 10 minutes for user-configured Quest/player watchlist alerts, and every 60 minutes for local portfolio snapshots).
-- Host permissions (`https://sorare.com/*`, `https://api.sorare.com/*`, `https://site.api.espn.com/*`): Detects your Sorare handle/craft/collect route on `sorare.com`, opens Sorare market/card tabs cleanly when clicked, queries public Sorare NBA GraphQL data, and fetches public ESPN NBA injury, schedule, and season minute/stat feeds.
+- `alarms`: Runs background checks: your watchlist every 10 minutes, price and injury alerts and the Game Week reminder every 15 minutes (only if you turn them on), a portfolio snapshot every hour and the update check once a day.
+- Host permissions (`https://sorare.com/*`, `https://api.sorare.com/*`, `https://site.api.espn.com/*`): Detects your Sorare handle/craft/collect route on `sorare.com`, opens Sorare market/card tabs when clicked, selects cards when you press Auto-Fill or Auto-Select, queries public Sorare NBA GraphQL data, and fetches public ESPN NBA injury, schedule, and season minute/stat feeds.

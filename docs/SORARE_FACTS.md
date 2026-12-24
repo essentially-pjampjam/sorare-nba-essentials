@@ -132,8 +132,8 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 | Daily Pack | Free pack openable once per day | USER |
 | Gallery | Set gallery shows count per scarcity tier (e.g. 495 / 89 / 18 / 0), duplicate toggle, injury tags (OUT / GTD), star badge and power % per card | LIVE |
 | Set lives | Start each level with **4 Lives**; lose a life when a lineup misses target; restart from level 1 at 0 lives | OFFICIAL DOC ("What is Sorare Set (NBA)?") |
-| Collection Bonus | Up to **+5%** for owning multiple players of the same team | OFFICIAL DOC |
-| Set cards get no XP / In-Season bonus | Only Collection Bonus applies | OFFICIAL DOC (Set launch blog) |
+| Collection Bonus | Up to **+5%** for owning multiple players of the same team | OUTDATED: removed for the Divination Set (Sorare blog, 2026-10-30) |
+| Set cards get no XP / In-Season bonus | Only the edition bonus (Shiny, Holo, Legendary) applies in Divination | OFFICIAL DOC (Set launch blog); its "only Collection Bonus" part is OUTDATED since 2026-10-30 |
 | Squad board example | "Score more than 450+ PTS", guaranteed Shiny card reward | LIVE-VERIFIED |
 | Squad stages (data) | Page Apollo cache `SquadStep`: `state` (CLAIMED / LIVE / LOCKED), `target` (450, 580, 650, 730, 800), `totalLineups`, `minimumLineupsToStartStep` **3**, `totalScore`, `squadLeaderboardLineups[] -> lineup (TaskLineup) -> user`. `Squad`: `name`, `membersCount`, `maxMembersCount` 10, `private`, `captain`, `members[]` (members load only on `/nba/series/squad/members`). Not in the public API (logged-in only) | LIVE-VERIFIED 2026-11-20 |
 | Daily Picker day | Before the 07:00 UTC reset, Sorare still shows the current day's picker (picks locked once games tip off), not the next day's | LIVE-VERIFIED 2026-11-20 |
@@ -274,3 +274,4 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - The picked card goes back in with the others (Sorare's own text, 2026-12-24: "Your card goes back into the globe - you may not get it back. Revealed clues are cleared (best 5 stays)."). So each card has 1 in 10, or 1 in 5 after a 50/50.
 - Clue effect on the live Limited pool (474 players, Standard draw): 4 stars or better 1.7% without clues, 3.6% with 50/50, about 2% with Division or Position alone.
 - Lowest Limited prices of 54 players: about 2x per extra star.
+- **Star rating by L10** (checked 2026-12-24, 216 Limited craft-pool players, tier and L10 from the public API): under 15 = 1★, 15 = 1.5★, 20 = 2★, 25 = 2.5★, 30 = 3★, 35 = 3.5★, 40 = 4★, 45 = 4.5★, 50 = 5★. All 216 fit. The older limits in `computeStarCost` (11 / 16 / 21 / 26 / 32 / 38 / 44 / 50) fit only 119. Nobody in the sample had 40, 45 or 50 exactly. Injured stars can be rated lower for a while.

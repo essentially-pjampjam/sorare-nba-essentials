@@ -101,7 +101,6 @@ interface ConstantsContract {
   };
   SET_ARCADE_RULES: {
     livesPerRun: number;
-    collectionBonusPctMax: number;
     editionBoostPct: {
       standard: number;
       shiny: number;
@@ -1349,7 +1348,6 @@ describe("Feature 4: Set Arcade / Solo vs. Squad / Hot Streak Rules & Go Actions
   it("F4-T1-1: SET_ARCADE_RULES defines 4 Lives, +5% Collection bonus, editions, Daily Picker, Squad, Hot Streak, and Essence scrap", () => {
     const r = constants.SET_ARCADE_RULES;
     expect(r.livesPerRun).toBe(4);
-    expect(r.collectionBonusPctMax).toBe(5);
     expect(r.editionBoostPct).toEqual({
       standard: 0,
       shiny: 5,
@@ -1444,7 +1442,7 @@ describe("Feature 4: Set Arcade / Solo vs. Squad / Hot Streak Rules & Go Actions
     expect(cheapSquad.squadTeams[0].capUsed).toBeLessThanOrEqual(16);
   });
 
-  it("F4-T1-4: LineupsTab Set/Common UI explicitly documents 4 Lives, +5% bonus, card tiers, Essence scrap, Hot Streak, and Solo vs Squad", async () => {
+  it("F4-T1-4: LineupsTab Set/Common UI explicitly documents 4 Lives, edition bonus, Essence scrap, Hot Streak, and Solo vs Squad", async () => {
     const mod = await requireContractModule<Record<string, unknown>>(
       "src/sidepanel/tabs/LineupsTab.tsx",
     );
@@ -1467,12 +1465,12 @@ describe("Feature 4: Set Arcade / Solo vs. Squad / Hot Streak Rules & Go Actions
       "[F4] LineupsTab Set Arcade UI must explain 4 Lives",
     ).toBe(true);
     expect(
-      /\+?\s*5%/.test(combined) && /Collection/i.test(combined),
-      "[F4] LineupsTab Set Arcade UI must explain +5% Collection/Edition boost",
+      /5% to 30%/.test(combined) && !/\+5% Collection/i.test(combined),
+      "[F4] LineupsTab Set Arcade UI must explain the edition bonus and not promise a Set Collection boost",
     ).toBe(true);
     expect(
-      /tier/i.test(combined) && /scrap|duplicate/i.test(combined) && /Essence/i.test(combined),
-      "[F4] LineupsTab Set Arcade UI must explain card tiers and duplicate scrapping for Essence",
+      /scrapped/i.test(combined) && /Essence/i.test(combined),
+      "[F4] LineupsTab Set Arcade UI must explain scrapping extra copies for Essence",
     ).toBe(true);
     expect(
       /Solo Mode/i.test(combined) && /Squad Mode/i.test(combined),

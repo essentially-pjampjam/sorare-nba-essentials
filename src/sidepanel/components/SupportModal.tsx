@@ -18,6 +18,7 @@ interface SupportModalProps {
 
 export function SupportModal({ onClose }: SupportModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -25,6 +26,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
     if (!dialog) return;
     if (!dialog.open) {
       dialog.showModal();
+      titleRef.current?.focus();
     }
 
     const onCloseEvent = () => onClose();
@@ -78,7 +80,10 @@ export function SupportModal({ onClose }: SupportModalProps) {
         <div className="flex items-center gap-2">
           <Heart className="h-4 w-4 text-amber-400" />
           <h2
+            ref={titleRef}
             id="support-dialog-title"
+            tabIndex={-1}
+            style={{ outline: "none" }}
             className="text-sm font-semibold text-slate-100"
           >
             Support Sorare NBA Essentials
@@ -86,7 +91,6 @@ export function SupportModal({ onClose }: SupportModalProps) {
         </div>
         <button
           type="button"
-          autoFocus
           onClick={() => dialogRef.current?.close()}
           className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
           aria-label="Close support dialog"
@@ -96,11 +100,8 @@ export function SupportModal({ onClose }: SupportModalProps) {
       </div>
 
       <p className="text-xs leading-relaxed text-slate-300">
-        Sorare NBA Essentials is free, local-first, and open-source (MIT). Use at
-        your own risk - independent companion not affiliated with Sorare or the
-        NBA. Report bugs or request features directly via GitHub Issues. If this
-        helper saved you time or Essence, optional Sorare card trades or tips
-        are always appreciated!
+        Free and open source (MIT License). Not affiliated with Sorare or the NBA, use at your own risk.
+        If it saved you time or Essence, a card trade or a tip is welcome, never needed.
       </p>
 
       <div className="mt-2.5 flex flex-wrap gap-2">
@@ -113,7 +114,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
           className="jam-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-semibold"
         >
           <MessageSquare className="h-3.5 w-3.5" />
-          Send Feedback / Report Bug
+          Report a bug or an idea
           <ExternalLink className="h-3 w-3" />
         </button>
         <button
@@ -124,7 +125,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
           }}
           className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-inset px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40"
         >
-          Source Code (GitHub)
+          Source code (GitHub)
           <ExternalLink className="h-3 w-3" />
         </button>
       </div>
@@ -134,14 +135,14 @@ export function SupportModal({ onClose }: SupportModalProps) {
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-amber-200">
-              Send a Sorare Card Trade
+              Send a card trade
             </div>
             <div className="mt-0.5 text-[11px] text-slate-300">
-              Club handle:{" "}
+              My club:{" "}
               <strong className="text-amber-300">
                 {SUPPORT_DONATION_INFO.sorareHandle}
               </strong>
-              <span className="text-slate-400"> • opens my club; sign in to Sorare to send a trade</span>
+              <span className="text-slate-400"> (sign in to Sorare first)</span>
             </div>
           </div>
           <button
@@ -153,7 +154,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
             className="inline-flex shrink-0 items-center gap-1.5 rounded-xl jam-btn-primary px-3 py-1.5 text-xs font-semibold text-slate-950"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
-            Trade Cards
+            Open my club
           </button>
         </div>
       </div>
@@ -162,7 +163,7 @@ export function SupportModal({ onClose }: SupportModalProps) {
       <div className="mt-3.5">
         <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           <Wallet className="h-3 w-3 text-sky-400" />
-          Crypto Tip Wallets (1-Click Copy)
+          Crypto tips
         </div>
         <div className="space-y-1.5">
           {SUPPORT_DONATION_INFO.wallets.map((w) => {

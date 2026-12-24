@@ -429,7 +429,6 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
     >(routesMod, "buildSetPlayUrl", "src/shared/routes.ts");
     const SET_ARCADE_RULES = requireExport<{
       livesPerRun: number;
-      collectionBonusPctMax: number;
       dailyPickerMinScore: number;
       duplicateScrapReward: string;
     }>(constantsMod, "SET_ARCADE_RULES", "src/shared/constants.ts");
@@ -453,7 +452,6 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
     >(setMathMod, "buildSetTeams", "src/calculators/commonSetMath.ts");
 
     expect(SET_ARCADE_RULES.livesPerRun).toBe(4);
-    expect(SET_ARCADE_RULES.collectionBonusPctMax).toBe(5);
     expect(SET_ARCADE_RULES.dailyPickerMinScore).toBe(20);
     expect(SET_ARCADE_RULES.duplicateScrapReward).toBe("Essence");
 
