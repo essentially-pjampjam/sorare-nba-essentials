@@ -1351,6 +1351,21 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
     ).toBe(true);
   });
 
+  it("Delete value history keeps the quest record of first-owner cards you sold", async () => {
+    const quests = { "someone:limited": [{ playerSlug: "sold-player" }] };
+    resetSharedMockState({
+      jamassist_portfolio_snapshots_v1: { a: 1 },
+      wrapped_activity_ledger_v1: { a: 1 },
+      jamassist_quest_first_owner_history_v1: quests,
+      jamassist_collect_quest_progress_v1: { a: 1 },
+    });
+    expect((await sendExtMessage({ type: "RESET_LOCAL_HISTORY" })).ok).toBe(true);
+    expect(sharedHandle.storageData.jamassist_portfolio_snapshots_v1).toBeUndefined();
+    expect(sharedHandle.storageData.wrapped_activity_ledger_v1).toBeUndefined();
+    expect(sharedHandle.storageData.jamassist_quest_first_owner_history_v1).toEqual(quests);
+    expect(sharedHandle.storageData.jamassist_collect_quest_progress_v1).toEqual({ a: 1 });
+  });
+
   it("Pair 15 [F13 + F16]: SettingsModal renders Alert & Price Tracker toggles and respects disabled config", async () => {
     const settingsMod = await requireContractModule<Record<string, unknown>>(
       "src/sidepanel/components/SettingsModal.tsx",
