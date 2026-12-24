@@ -577,6 +577,11 @@ export class MiniHTMLElement implements MiniNode {
     return true;
   }
 
+  contains(node: MiniNode | null): boolean {
+    for (let cur = node; cur; cur = cur.parentNode) if (cur === this) return true;
+    return false;
+  }
+
   matches(selector: string): boolean {
     return matchesSelectorList(this, selector);
   }
@@ -1001,6 +1006,8 @@ export class MiniDocument {
   readonly documentElement: MiniHTMLElement;
   readonly head: MiniHTMLElement;
   readonly body: MiniHTMLElement;
+  /** True while the tab is in the background. */
+  hidden = false;
   private readonly listeners = new Map<string, Set<(ev: unknown) => void>>();
 
   constructor(html: string, url: string) {
@@ -1551,6 +1558,8 @@ export async function runContentScriptInVm(
     Element: MiniHTMLElement,
     Node: Object,
     Event: MockEvent,
+    MouseEvent: MockEvent,
+    KeyboardEvent: MockEvent,
     MutationObserver: MockMutationObserver,
     URL,
     URLSearchParams,

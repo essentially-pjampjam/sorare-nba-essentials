@@ -26,11 +26,12 @@ async function onPage(
   url: string,
   options: ChromeMockOptions,
   drive: (page: ContentPageHandle, mock: Mock) => Promise<void>,
+  html = PAGE,
 ): Promise<void> {
   const mock = installChromeAndFetchMock(options);
   try {
     let done = false;
-    const res = await runContentScriptInVm(PAGE, url, mock, async (page) => {
+    const res = await runContentScriptInVm(html, url, mock, async (page) => {
       await drive(page, mock);
       done = true;
     });
@@ -228,5 +229,22 @@ describe("Page overlays", () => {
       await mock.chrome.storage.local.set({ [FLAGS]: { autoShowInPageWizards: true } });
       expect(hud(page)).not.toBeNull();
     });
+  });
+
+  it("takes the username only from the account button or the own club link in the menu", async () => {
+    const star = '<svg role="img" aria-label="Star"></svg>';
+    const account = '<button aria-haspopup="dialog"><img alt="PjamPjam"><span>pjampjam</span></button>';
+    const other = '<main><button aria-haspopup="dialog"><img alt="rival">rival</button><a href="/nba/club/rival">rival</a><a href="/nba/series/my-club/rival">rival</a></main>';
+    const cases: Array<[string, string[]]> = [
+      [`<header><button aria-haspopup="dialog">${star}</button>${star}</header>${other}`, []],
+      [`<header><button aria-haspopup="dialog"><img alt="Star">4</button>${account}</header>${other}`, ["pjampjam"]],
+      [`<nav><a href="/nba/series/my-club/pjampjam/cards">My club</a></nav>${other}`, ["pjampjam"]],
+    ];
+    for (const [html, names] of cases) {
+      await onPage("https://sorare.com/nba/club/rival", {}, async (_page, mock) => {
+        const sent = mock.sentMessages.map((m) => m.message as { type?: string; username?: string });
+        expect(sent.filter((m) => m.type === "DETECTED_USERNAME_FROM_CONTENT").map((m) => m.username)).toEqual(names);
+      }, html);
+    }
   });
 });

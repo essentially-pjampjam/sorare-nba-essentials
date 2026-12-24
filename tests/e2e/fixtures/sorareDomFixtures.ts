@@ -53,7 +53,7 @@ function renderSorareShell(title: string, bodyContent: string): string {
 <body>
   <header>
     <button type="button" aria-haspopup="dialog">
-      <div role="img" aria-label="pjampjam">P</div>
+      <img alt="pjampjam" src="https://assets.sorare.com/avatar.png"><span>pjampjam</span>
     </button>
   </header>
   <aside>

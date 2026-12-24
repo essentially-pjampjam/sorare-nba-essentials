@@ -56,6 +56,7 @@ import {
 import { dailiesLeftByFilter, type DailyFilter, DOCK_TOOLS, dockLabel, dockLeftOffset } from "./dockView";
 import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
+import { isPageErrorText, scrapEndText, scrapRowText, type ScrapRowState, scrapTimeLeft } from "./scrapView";
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
@@ -294,55 +295,24 @@ import type {
     return classifyContextFromUrl(href, hasCollectModalOpen());
   }
 
+  /**
+   * The signed-in user, from Sorare's own menu only: the account button shows the name next to a picture
+   * with the same name. Page content is never used: it also names other managers and badges like "Star".
+   */
   function detectUsername(): string | null {
-    // 1. Primary: Sorare top-right account profile button (`button[aria-haspopup="dialog"] [role="img"][aria-label]`)
-    const profileImgs = document.querySelectorAll<HTMLElement>(
-      'button[aria-haspopup="dialog"] [role="img"][aria-label], header [role="img"][aria-label]',
-    );
-    for (const img of profileImgs) {
-      const label = (img.getAttribute("aria-label") || "").trim().toLowerCase();
-      if (isValidUserSlug(label)) {
-        return label;
-      }
+    for (const btn of document.querySelectorAll<HTMLElement>('button[aria-haspopup="dialog"]')) {
+      if (btn.closest('main, [role="dialog"], [aria-modal="true"], [id^="jamassist-"]')) continue;
+      const name = (btn.textContent ?? "").trim().toLowerCase();
+      const sameAlt = Array.from(btn.querySelectorAll("img[alt]")).some(
+        (img) => (img.getAttribute("alt") ?? "").trim().toLowerCase() === name,
+      );
+      if (sameAlt && isValidUserSlug(name)) return name;
     }
-
-    // 2. Fallback: explicit /club/<slug>, /u/<slug>, /gallery/<slug> URL path
-    const parts = window.location.pathname
-      .split("/")
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    for (let i = 0; i < parts.length; i += 1) {
-      const seg = parts[i].toLowerCase();
-      if ((seg === "club" || seg === "u" || seg === "gallery") && parts[i + 1]) {
-        const candidate = parts[i + 1].toLowerCase();
-        if (isValidUserSlug(candidate)) {
-          return candidate;
-        }
-      }
+    for (const link of document.querySelectorAll('nav a[href*="/my-club/"], header a[href*="/my-club/"], aside a[href*="/my-club/"]')) {
+      if (link.closest('main, [role="dialog"], [aria-modal="true"]')) continue;
+      const name = (link.getAttribute("href") ?? "").match(/\/nba\/(?:series\/)?my-club\/([^/?#]+)/i)?.[1]?.toLowerCase();
+      if (name && isValidUserSlug(name)) return name;
     }
-
-    const links = document.querySelectorAll<HTMLAnchorElement>(
-      'a[href*="/club/"], a[href*="/u/"], a[href*="/gallery/"]',
-    );
-    for (const link of links) {
-      try {
-        const url = new URL(link.href, window.location.origin);
-        const segs = url.pathname.split("/").filter(Boolean);
-        for (let i = 0; i < segs.length; i += 1) {
-          const s = segs[i].toLowerCase();
-          if ((s === "club" || s === "u" || s === "gallery") && segs[i + 1]) {
-            const candidate = segs[i + 1].toLowerCase();
-            if (isValidUserSlug(candidate)) {
-              return candidate;
-            }
-          }
-        }
-      } catch {
-        // Ignore malformed href
-      }
-    }
-
     return null;
   }
 
@@ -2314,9 +2284,6 @@ import type {
         const pending = raw?.jamassist_pending_scrap_hud as
           | {
             targets?: ScrapTargetPlayer[];
-            totalCards?: number;
-            totalEssence?: number;
-            hasEstimates?: boolean;
             createdAt?: number;
           }
           | undefined;
@@ -2328,12 +2295,7 @@ import type {
           Date.now() - pending.createdAt < 120_000
         ) {
           void chrome.storage.local.remove("jamassist_pending_scrap_hud");
-          showScrapHelperHud(
-            pending.targets,
-            pending.totalCards ?? pending.targets.reduce((s, t) => s + t.count, 0),
-            pending.totalEssence ?? 0,
-            Boolean(pending.hasEstimates),
-          );
+          showScrapHelperHud(pending.targets);
         }
       });
     } catch {
@@ -2390,7 +2352,7 @@ import type {
         }
         if (!ess) continue;
         const slug =
-          cell.getAttribute("data-jamassist-card-slug") ??
+          readScrapStamp(cell)?.getAttribute("data-jamassist-card-slug") ??
           extractCardSlugFromTextOrHref(
             node.getAttribute("data-card-slug") ??
             node.getAttribute("href") ??
@@ -2452,7 +2414,8 @@ import type {
     if (!/\/nba\/series\/my-cards\/cards\/common/i.test(window.location.href)) return;
     if (passiveScrapScanTimer !== null) window.clearTimeout(passiveScrapScanTimer);
     passiveScrapScanTimer = window.setTimeout(() => {
-      if (!isScrapSelectionModeActive()) return;
+      // An open scrap helper reads the cards itself.
+      if (activeScrapCleanup || !isScrapSelectionModeActive()) return;
       void requestMainWorldScrapStamp().then(() => {
         scanVisibleScrapEssence(true);
       });
@@ -3624,19 +3587,6 @@ import type {
     const rect = candidate.getBoundingClientRect();
     if (rect.width < 28 || rect.height < 28 || rect.height > 460) return null;
     return candidate;
-  }
-
-  function containsExactSlug(haystack: string, slug: string): boolean {
-    let idx = haystack.indexOf(slug);
-    while (idx !== -1) {
-      const before = idx > 0 ? haystack[idx - 1] : "";
-      const after = haystack[idx + slug.length] ?? "";
-      const beforeOk = !before || !/[a-z0-9-]/i.test(before);
-      const afterOk = !after || !/[a-z0-9-]/i.test(after);
-      if (beforeOk && afterOk) return true;
-      idx = haystack.indexOf(slug, idx + 1);
-    }
-    return false;
   }
 
   const PICKER_CARD_MEDIA_SELECTOR =
@@ -4892,7 +4842,19 @@ import type {
         : largeCardMedia > 1 && anchors.length === 0
           ? 1
           : 0;
-    return Math.max(stampedCount, anchorCount, mediaFallback);
+    // Identical copies share one picture: only their own button below the card tells them apart.
+    const footerCount = Array.from(container.querySelectorAll("button")).filter(isScrapFooterButton).length;
+    return Math.max(stampedCount, anchorCount, mediaFallback, footerCount);
+  }
+
+  /** The one button below each card in scrap mode: its Essence, or "Undo (n)" once it is selected. */
+  function isScrapFooterButton(btn: Element): boolean {
+    const text = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (/^undo\s*\(\s*[\d,\s]+\s*\)$/i.test(text) || btn.querySelector('svg[data-icon="iconRotateLeft"]')) return true;
+    return (
+      isScrapFooterEssenceButtonText(text) &&
+      (btn.classList.contains("fullWidth") || btn.querySelector('svg[viewBox="0 0 27 36"]') !== null)
+    );
   }
 
   /**
@@ -4934,19 +4896,41 @@ import type {
       const slug = extractCardSlugFromTextOrHref(a.getAttribute("href") ?? "");
       if (!slug || !isValidContentCardSlug(slug)) continue;
       const cell = findScrapCardCell(a);
-      if (cell && !cell.getAttribute("data-jamassist-card-slug")) {
-        cell.setAttribute("data-jamassist-card-slug", slug);
-      }
+      if (!cell || cell.getAttribute("data-jamassist-card-slug") === slug) continue;
+      // The link is Sorare's own and always up to date; an older mark belongs to another card.
+      clearScrapStamp(cell);
+      cell.setAttribute("data-jamassist-card-slug", slug);
     }
   }
 
+  function clearScrapStamp(el: Element): void {
+    for (const key of ["slug", "player", "edition", "skin", "variant", "power", "uuid", "sealed"]) {
+      el.removeAttribute(`data-jamassist-card-${key}`);
+    }
+  }
+
+  /** The element that carries the card's marks: the cell, its inside, or a wrapper around this one card. */
+  function readScrapStamp(cell: HTMLElement): HTMLElement | null {
+    const around = cell.closest<HTMLElement>("[data-jamassist-card-slug]");
+    if (around && countDistinctCardsInContainer(around) <= 1) return around;
+    const inside = Array.from(cell.querySelectorAll<HTMLElement>("[data-jamassist-card-slug]"));
+    const slugs = new Set(inside.map((el) => el.getAttribute("data-jamassist-card-slug")));
+    return slugs.size === 1 ? inside[0] : null;
+  }
+
+  /**
+   * Marks every visible card with its exact slug, read from Sorare's page right now. Old marks go first:
+   * Sorare reuses page elements for other cards, so a mark from a moment ago can name the wrong copy.
+   */
   async function requestMainWorldScrapStamp(): Promise<void> {
+    document.querySelectorAll("[data-jamassist-card-slug]").forEach(clearScrapStamp);
     if (!isContextValid()) return;
     try {
       await chrome.runtime.sendMessage({ type: "STAMP_SCRAP_GALLERY_CELLS" });
     } catch {
-      // Non-fatal fallback
+      // Non-fatal: cards with a link still get their slug below
     }
+    stampVisibleCardSlugsFromLinks();
   }
 
   /**
@@ -5159,12 +5143,6 @@ import type {
     return false;
   }
 
-  function isTileAlreadySelectedForScrap(cell: HTMLElement): boolean {
-    if (cell.getAttribute("data-jamassist-scrap-picked") === "1") return true;
-    if (cell.querySelector('[data-jamassist-scrap-picked="1"]')) return true;
-    return isTileSelectedBySorareDom(cell);
-  }
-
   function getScrapControlLabel(el: HTMLElement): string {
     return `${el.textContent ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`
       .replace(/\s+/g, " ")
@@ -5231,6 +5209,9 @@ import type {
   ): HTMLElement | null {
     // Verify cell strictly scopes to 1 card so we never grab a page-level bar button.
     if (countDistinctCardsInContainer(cell) > 1) return null;
+    // Before scrap mode there is no button below each card yet: the same picture twice means two copies.
+    const pictures = Array.from(cell.querySelectorAll('img[src*="cardsamplepicture"]')).map((img) => img.getAttribute("src"));
+    if (new Set(pictures).size < pictures.length) return null;
     if (isTileSelectedBySorareDom(cell)) return null;
 
     const allCellButtons = Array.from(cell.querySelectorAll('button, [role="button"]')).filter(
@@ -5397,13 +5378,20 @@ import type {
     return false;
   }
 
-  function findEligibleScrapTilesForTarget(target: ScrapTargetPlayer): HTMLElement[] {
-    stampVisibleCardSlugsFromLinks();
-    const normName = normalizeNameForMatch(target.playerName);
-    const slugLower = target.playerSlug.trim().toLowerCase();
+  interface ScrapCardOnPage {
+    slug: string;
+    cell: HTMLElement;
+    /** Sorare itself shows the card as selected. */
+    selected: boolean;
+  }
+
+  /**
+   * The planned copies of this player that are on the page and safe to select. Only an exact card slug
+   * counts: a name or a picture is the same for the copy to keep, a sealed one or one in a lineup.
+   */
+  function findScrapCardsOnPage(target: ScrapTargetPlayer): ScrapCardOnPage[] {
     const targetCardSlugs = new Set(target.cardSlugs.map((s) => s.toLowerCase()));
-    const targetPicUuids = new Set((target.pictureUuids ?? []).map((u) => u.toLowerCase()));
-    const matches: Array<{ cell: HTMLElement; exactSlug: boolean }> = [];
+    const found = new Map<string, ScrapCardOnPage>();
     const seen = new Set<HTMLElement>();
 
     const nodes = document.querySelectorAll(
@@ -5415,13 +5403,20 @@ import type {
       const cell = findScrapCardCell(node);
       if (!cell || seen.has(cell)) continue;
       if (cell.closest('[role="dialog"], [aria-modal="true"], #jamassist-scrap-hud')) continue;
-      if (isTileAlreadySelectedForScrap(cell)) continue;
-      if (cell.getAttribute("data-jamassist-card-sealed") === "1") continue;
+      seen.add(cell);
+      const stamp = readScrapStamp(cell);
+      const slug = (stamp?.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
+      if (!stamp || !targetCardSlugs.has(slug) || found.has(slug)) continue;
+      if (isTileSelectedBySorareDom(cell)) {
+        found.set(slug, { slug, cell, selected: true });
+        continue;
+      }
+      if (stamp.getAttribute("data-jamassist-card-sealed") === "1") continue;
 
-      const stampedEdition = (cell.getAttribute("data-jamassist-card-edition") ?? "").toLowerCase();
-      const stampedSkin = (cell.getAttribute("data-jamassist-card-skin") ?? "").toLowerCase();
-      const stampedVariant = (cell.getAttribute("data-jamassist-card-variant") ?? "").toLowerCase();
-      const stampedPower = Number(cell.getAttribute("data-jamassist-card-power") ?? "");
+      const stampedEdition = (stamp.getAttribute("data-jamassist-card-edition") ?? "").toLowerCase();
+      const stampedSkin = (stamp.getAttribute("data-jamassist-card-skin") ?? "").toLowerCase();
+      const stampedVariant = (stamp.getAttribute("data-jamassist-card-variant") ?? "").toLowerCase();
+      const stampedPower = Number(stamp.getAttribute("data-jamassist-card-power") ?? "");
       const scrapBoostPct =
         Number.isFinite(stampedPower) && stampedPower >= 0.99
           ? Math.round((stampedPower - 1) * 100)
@@ -5438,42 +5433,15 @@ import type {
 
       const anchor = cell.querySelector('a[href*="/nba/cards/"], a[href*="?card="]');
       const img = cell.querySelector('img[src*="assets.sorare.com"], img[alt]');
-      const cellUuids = readTilePictureUuids(cell);
       const video = cell.querySelector("video");
       const src = `${node.getAttribute("src") ?? ""} ${img?.getAttribute("src") ?? ""} ${video?.getAttribute("poster") ?? ""} ${video?.getAttribute("src") ?? ""} ${video?.getAttribute("style") ?? ""}`.toLowerCase();
       const href = `${node.getAttribute("href") ?? ""} ${anchor?.getAttribute("href") ?? ""}`.toLowerCase();
-      const stampedSlug = (cell.getAttribute("data-jamassist-card-slug") ?? "").toLowerCase();
-      const dataSlug = (
-        stampedSlug ||
-        node.getAttribute("data-card-slug") ||
-        cell.getAttribute("data-card-slug") ||
-        cell.querySelector("[data-card-slug]")?.getAttribute("data-card-slug") ||
-        ""
-      ).toLowerCase();
       const alt = `${node.getAttribute("alt") ?? ""} ${img?.getAttribute("alt") ?? ""}`;
       const aria = `${node.getAttribute("aria-label") ?? ""} ${cell.getAttribute("aria-label") ?? ""}`;
-      const stampedPlayer = cell.getAttribute("data-jamassist-card-player") ?? "";
+      const stampedPlayer = stamp.getAttribute("data-jamassist-card-player") ?? "";
       const text = `${stampedPlayer} ${cell.textContent ?? ""}`;
 
-      // When the cell's exact slug is stamped and we know which duplicate copies to scrap, enforce exact slug match
-      // so we never click a protected/keeper copy of the same player.
-      if (dataSlug && targetCardSlugs.size > 0 && !targetCardSlugs.has(dataSlug)) {
-        continue;
-      }
-
-      const uuidMatched =
-        targetPicUuids.size > 0 && cellUuids.some((u) => targetPicUuids.has(u));
-      const exactSlug =
-        (dataSlug && targetCardSlugs.has(dataSlug)) ||
-        Array.from(targetCardSlugs).some(
-          (s) => containsExactSlug(src, s) || containsExactSlug(href, s),
-        );
-
-      // Never scrap lazy unverified <svg> loading placeholders before card media/slug resolves.
-      if (!dataSlug && cellUuids.length === 0 && cell.querySelector("svg")) {
-        continue;
-      }
-      // Unconditional hard safety guards (NEVER bypassed even when exactSlug matches!):
+      // Unconditional hard safety guards (also for an exact slug):
       // Standard cards never render <video>; block all <video>, >= +10%, variants, Holo, and Legendary cards.
       if (cell.querySelector("video")) continue;
       if (scrapBoostPct !== null && scrapBoostPct >= 10) continue;
@@ -5500,16 +5468,6 @@ import type {
       ) {
         continue;
       }
-      const playerMatch =
-        exactSlug ||
-        uuidMatched ||
-        (slugLower && (dataSlug.includes(slugLower) || src.includes(slugLower) || href.includes(slugLower))) ||
-        (normName &&
-          (normalizeNameForMatch(alt).includes(normName) ||
-            normalizeNameForMatch(aria).includes(normName) ||
-            normalizeNameForMatch(text).includes(normName)));
-      if (!playerMatch) continue;
-
       if (
         !isSafeScrapTileMetadata({
           text,
@@ -5523,21 +5481,22 @@ import type {
         continue;
       }
 
-      seen.add(cell);
-      matches.push({ cell, exactSlug: exactSlug || uuidMatched });
+      found.set(slug, { slug, cell, selected: false });
     }
-
-    // Prefer exact slug matches first.
-    matches.sort((a, b) => Number(b.exactSlug) - Number(a.exactSlug));
-    return matches.map((m) => m.cell);
+    return Array.from(found.values());
   }
 
-  function showScrapHelperHud(
-    targets: ScrapTargetPlayer[],
-    totalCards: number,
-    totalEssence: number,
-    hasEstimates: boolean,
-  ): void {
+  /** The text of an error Sorare shows right now, or null. */
+  function findSorareError(): string | null {
+    for (const el of Array.from(document.querySelectorAll('[role="alert"], [role="status"], p, span, h1, h2, h3'))) {
+      if (el.childElementCount > 0 && !el.hasAttribute("role")) continue;
+      const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (isPageErrorText(text) && isElementVisible(el) && !el.closest('[id^="jamassist-"]')) return text;
+    }
+    return null;
+  }
+
+  function showScrapHelperHud(targets: ScrapTargetPlayer[]): void {
     activeScrapCleanup?.();
     document.getElementById("jamassist-scrap-hud")?.remove();
     if (!document.body || targets.length === 0) return;
@@ -5583,8 +5542,9 @@ import type {
         background: rgba(17, 23, 38, 0.78); border: 1px solid rgba(255, 255, 255, 0.07);
       }
       .row.active { border-color: rgba(56, 189, 248, 0.6); background: rgba(56, 189, 248, 0.12); }
-
       .row.done .name { text-decoration: line-through; color: #94a3b8; }
+      .row.missing { border-color: rgba(251, 191, 36, 0.5); background: rgba(245, 158, 11, 0.12); }
+      .row.missing .badge { color: #fde68a; }
       .name { font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
       .badge { font-size: 11px; color: #cbd5e1; flex-shrink: 0; font-variant-numeric: tabular-nums; }
       .footer {
@@ -5599,30 +5559,33 @@ import type {
     const hud = document.createElement("div");
     hud.className = "surface hud";
     hud.setAttribute("role", "region");
-    hud.setAttribute("aria-label", host.id === "jamassist-scrap-hud" ? "Set scrap helper" : "Lineup helper");
+    hud.setAttribute("aria-label", "Set scrap helper");
 
     const hdr = document.createElement("div");
     hdr.className = "hdr";
     const left = document.createElement("div");
     const titleEl = document.createElement("div");
     titleEl.className = "title";
-    titleEl.textContent = `Set Scrap Helper • ${totalCards} cards (${hasEstimates ? "~" : ""}${totalEssence}E)`;
     const metaEl = document.createElement("div");
     metaEl.className = "meta";
-    metaEl.textContent = `${targets.length} player${targets.length === 1 ? "" : "s"} • Standard copies only`;
     left.append(titleEl, metaEl);
 
     let running = false;
-    let aborted = false;
+    /** Goes up on every start and stop, so an older run ends at its next step. */
+    let runId = 0;
+    let waitTimer: number | null = null;
     let waitingForFirstCard = false;
-    let currentIndex = 0;
-    let totalPicked = 0;
-    let timers: number[] = [];
-    let unlockWatcherObserver: MutationObserver | null = null;
-    let unlockWatcherInterval: number | null = null;
-    let pendingFirstCell: HTMLElement | null = null;
+    let currentIndex = -1;
+    /** Time spent waiting for the player or in the background: not part of the pace. */
+    let idleMs = 0;
+    const pace = { ms: 0, players: 0, units: 0 };
     let scrapConfirmRecorded = false;
     const liveEssenceBySlug: Record<string, number> = {};
+    const states: ScrapRowState[] = targets.map(() => "todo");
+    /** The copies Sorare showed as selected, per player. */
+    const picked: Array<Set<string>> = targets.map(() => new Set());
+    const plannedCards = targets.reduce((s, t) => s + t.count, 0);
+    const pickedCards = (): number => picked.reduce((s, set) => s + set.size, 0);
 
     function mergeLiveEssence(entries: Record<string, number>): void {
       for (const [slug, val] of Object.entries(entries)) {
@@ -5664,29 +5627,6 @@ import type {
       return { essence: sum, estimated: est };
     }
 
-    function clearTimers(): void {
-      for (const id of timers) window.clearTimeout(id);
-      timers = [];
-    }
-
-    function stopFirstCardUnlockWatcher(): void {
-      waitingForFirstCard = false;
-      pendingFirstCell = null;
-      if (unlockWatcherObserver) {
-        try {
-          unlockWatcherObserver.disconnect();
-        } catch {
-          // Ignore disconnect error
-        }
-        unlockWatcherObserver = null;
-      }
-      if (unlockWatcherInterval !== null) {
-        window.clearInterval(unlockWatcherInterval);
-        unlockWatcherInterval = null;
-      }
-      stepPromptEl.classList.remove("show");
-    }
-
     function applyHideUnselected(enable: boolean): void {
       // Always restore any previously hidden elements directly by attribute (never depend on 0x0 rects).
       document.querySelectorAll("[data-jamassist-scrap-hidden]").forEach((el) => {
@@ -5709,7 +5649,7 @@ import type {
         if (!cell.closest("main") || cell.closest("#jamassist-scrap-hud, #jamassist-lineup-hud")) continue;
         if (countDistinctCardsInContainer(cell) > 1) continue;
         seenCells.add(cell);
-        if (isTileAlreadySelectedForScrap(cell)) {
+        if (isTileSelectedBySorareDom(cell)) {
           selectedCells.push(cell);
         } else {
           unselectedCells.push(cell);
@@ -5740,7 +5680,8 @@ import type {
     // Passive listener: if the USER themselves clicks Sorare's bottom-middle Scrap confirmation button,
     // log the scrapped card count & Essence to Wrapped history (never auto-clicked).
     const onTrustedUserScrapConfirm = (ev: MouseEvent) => {
-      if (!ev.isTrusted || scrapConfirmRecorded || totalPicked <= 0) return;
+      const count = pickedCards();
+      if (!ev.isTrusted || scrapConfirmRecorded || count <= 0) return;
       const targetEl = ev.target instanceof Element ? ev.target.closest('button, [role="button"]') : null;
       if (!(targetEl instanceof HTMLElement) || targetEl.closest("#jamassist-scrap-hud")) return;
       const label = getScrapControlLabel(targetEl);
@@ -5748,14 +5689,11 @@ import type {
       // Ignore any stray card-level clicks; only count genuine bottom sticky bar confirmation clicks.
       if (isInsideGalleryCardCell(targetEl)) return;
       scrapConfirmRecorded = true;
-      const liveSummary = resolveCurrentTotalEssence();
-      const estimatedEssence = Math.round(
-        liveSummary.essence * (totalPicked / Math.max(1, totalCards)),
-      );
+      const estimatedEssence = Math.round(resolveCurrentTotalEssence().essence * (count / Math.max(1, plannedCards)));
       try {
         chrome.runtime.sendMessage({
           type: "RECORD_WRAPPED_SCRAP_EVENT",
-          count: totalPicked,
+          count,
           essence: Math.max(0, estimatedEssence),
         });
       } catch {
@@ -5764,11 +5702,29 @@ import type {
     };
     document.addEventListener("click", onTrustedUserScrapConfirm, true);
 
-    function cleanupAndClose(): void {
+    function endRun(): void {
+      runId += 1;
       running = false;
-      aborted = true;
-      stopFirstCardUnlockWatcher();
-      clearTimers();
+      waitingForFirstCard = false;
+      if (waitTimer !== null) window.clearTimeout(waitTimer);
+      waitTimer = null;
+      stepPromptEl.classList.remove("show");
+    }
+
+    /** Ends the run with a message. The player it was on stays open, so Resume starts there again. */
+    function stopRun(message: string): void {
+      endRun();
+      statusEl.textContent = message;
+      syncUi();
+    }
+
+    function stopByPlayer(): void {
+      clearSearchInputSafely();
+      stopRun(`Stopped. ${pickedCards()} of ${plannedCards} selected.`);
+    }
+
+    function cleanupAndClose(): void {
+      endRun();
       applyHideUnselected(false);
       window.removeEventListener("keydown", onEsc);
       document.removeEventListener("click", onTrustedUserScrapConfirm, true);
@@ -5778,15 +5734,7 @@ import type {
     activeScrapCleanup = cleanupAndClose;
 
     const onEsc = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && ev.isTrusted && (running || waitingForFirstCard)) {
-        running = false;
-        aborted = true;
-        stopFirstCardUnlockWatcher();
-        clearTimers();
-        clearSearchInputSafely();
-        statusEl.textContent = `Stopped (Esc). Selected ${totalPicked}/${totalCards} cards. Review & click Scrap on Sorare.`;
-        syncUi();
-      }
+      if (ev.key === "Escape" && ev.isTrusted && running) stopByPlayer();
     };
     window.addEventListener("keydown", onEsc);
 
@@ -5800,38 +5748,28 @@ import type {
 
     const stepPromptEl = document.createElement("div");
     stepPromptEl.className = "step-prompt";
-    stepPromptEl.textContent =
-      "Step 1: Hover & click 'Select to scrap' on the highlighted card (or any 1 card) to unlock Sorare's big buttons below each card. Auto-Select resumes automatically.";
 
     const list = document.createElement("div");
     list.className = "list";
-    const rowEls: HTMLDivElement[] = [];
-    const pickedCounts: number[] = targets.map(() => 0);
-
-    targets.forEach((t, idx) => {
+    const rowEls = targets.map((t) => {
       const r = document.createElement("div");
-      r.className = "row";
       const n = document.createElement("span");
       n.className = "name";
       n.textContent = t.playerName;
       const b = document.createElement("span");
       b.className = "badge";
-      b.textContent = `0/${t.count} • ${t.hasEstimates ? "~" : ""}${t.estimatedEssence}E`;
       r.append(n, b);
       list.append(r);
-      rowEls.push(r);
-      void idx;
+      return r;
     });
 
     const statusEl = document.createElement("div");
     statusEl.className = "status";
     statusEl.setAttribute("role", "status");
-    statusEl.textContent = "Click Auto-Select All (or Select Next). Press Esc or Stop anytime.";
+    statusEl.textContent = "It works at a calm pace, to go easy on Sorare's site. Stop or Esc ends it anytime.";
 
     const autoBtn = document.createElement("button");
     autoBtn.type = "button";
-    autoBtn.className = "act primary";
-    autoBtn.textContent = "Auto-Select All";
 
     const nextBtn = document.createElement("button");
     nextBtn.type = "button";
@@ -5847,413 +5785,259 @@ import type {
     });
     hideLabel.append(hideCb, document.createTextNode("Hide unselected on screen"));
 
-    function startFirstCardUnlockWatcher(
-      cellToWatch: HTMLElement,
-      idx: number,
-      playerName: string,
-      autoResumeLoop: boolean,
-    ): void {
-      stopFirstCardUnlockWatcher();
-      waitingForFirstCard = true;
-      pendingFirstCell = cellToWatch;
-      running = false;
-      stepPromptEl.textContent =
-        `Step 1: Hover & click "Select to scrap" on ${playerName} (highlighted) to unlock Sorare's big buttons below each card. Auto-Select will resume automatically!`;
-      stepPromptEl.classList.add("show");
-      statusEl.textContent = `Waiting for 1st card selection on ${playerName}... (Esc to cancel)`;
-      syncUi();
-
-      const checkUnlocked = () => {
-        if (!waitingForFirstCard || aborted) return;
-        const target = targets[idx];
-        let matchedSelectedCell: HTMLElement | null =
-          pendingFirstCell && document.contains(pendingFirstCell) && isTileSelectedBySorareDom(pendingFirstCell)
-            ? pendingFirstCell
-            : null;
-        const modeActive = isScrapSelectionModeActive();
-        if (!modeActive && !matchedSelectedCell) return;
-
-        // If React remounted the card wrapper on entering scrap mode, find the selected tile for targets[idx].
-        if (!matchedSelectedCell && target) {
-          const normName = normalizeNameForMatch(target.playerName);
-          const slugLower = target.playerSlug.trim().toLowerCase();
-          const candidates = document.querySelectorAll(
-            'video, [style*="--mask-shape"], img[src*="assets.sorare.com"], img[alt], a[href*="/nba/cards/"], a[href*="?card="], [data-card-slug], [data-testid*="card" i]',
-          );
-          for (const node of Array.from(candidates)) {
-            const c = findScrapCardCell(node);
-            if (!c || c.closest("#jamassist-scrap-hud") || !isTileSelectedBySorareDom(c)) continue;
-            const hay = `${c.textContent ?? ""} ${node.getAttribute("alt") ?? ""} ${node.getAttribute("src") ?? ""} ${node.getAttribute("href") ?? ""}`;
-            if (
-              (slugLower && hay.toLowerCase().includes(slugLower)) ||
-              (normName && normalizeNameForMatch(hay).includes(normName))
-            ) {
-              matchedSelectedCell = c;
-              break;
-            }
-          }
-        }
-
-        // Reconcile if the user selected the highlighted target card so we never click/deselect it.
-        if (matchedSelectedCell && target && pickedCounts[idx] < target.count) {
-          matchedSelectedCell.setAttribute("data-jamassist-scrap-picked", "1");
-          pickedCounts[idx] += 1;
-          totalPicked += 1;
-          if (pickedCounts[idx] >= target.count) {
-            currentIndex = idx + 1;
-          }
-        }
-        stopFirstCardUnlockWatcher();
-        if (autoResumeLoop) {
-          statusEl.textContent = "Multi-select unlocked! Selecting remaining cards via per-card buttons...";
-          aborted = false;
-          running = true;
-          syncUi();
-          timers.push(window.setTimeout(runAllLoop, 260));
-        } else {
-          statusEl.textContent = "Multi-select unlocked! Click Select Next or Resume Auto-Select to continue.";
-          syncUi();
-        }
-      };
-
-      try {
-        unlockWatcherObserver = new MutationObserver(checkUnlocked);
-        unlockWatcherObserver.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["aria-checked", "aria-selected", "aria-pressed", "class"],
-        });
-      } catch {
-        // Fallback to interval only
-      }
-      unlockWatcherInterval = window.setInterval(checkUnlocked, 350);
-    }
-
     function syncUi(): void {
-      const liveSummary = resolveCurrentTotalEssence();
-      titleEl.textContent = `Set Scrap Helper • ${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E)`;
+      const total = resolveCurrentTotalEssence();
+      titleEl.textContent = `Set Scrap Helper • ${plannedCards} card${plannedCards === 1 ? "" : "s"} (${total.estimated ? "~" : ""}${total.essence.toLocaleString()}E)`;
+      const unitsLeft = targets.reduce((s, t, i) => s + (states[i] === "todo" ? t.count + 1 : 0), 0);
+      const timeLeft = running && !waitingForFirstCard ? scrapTimeLeft({ ...pace, unitsLeft }) : null;
+      metaEl.textContent = `${targets.length} player${targets.length === 1 ? "" : "s"}${timeLeft ? ` • ${timeLeft}` : ""}`;
       rowEls.forEach((r, idx) => {
-        const t = targets[idx];
-        const rowInfo = resolveTargetEssence(t);
-        const done = pickedCounts[idx] >= t.count;
-        r.classList.toggle("done", done);
-        r.classList.toggle("active", !done && idx === currentIndex);
+        const essence = resolveTargetEssence(targets[idx]);
+        const active = states[idx] === "todo" && idx === currentIndex;
+        r.className = `row ${active ? "active" : states[idx]}`;
         const badge = r.querySelector(".badge");
         if (badge) {
-          badge.textContent = `${pickedCounts[idx]}/${t.count} • ${rowInfo.estimated ? "~" : ""}${rowInfo.essence.toLocaleString()}E`;
+          badge.textContent = scrapRowText(
+            states[idx],
+            picked[idx].size,
+            targets[idx].count,
+            `${essence.estimated ? "~" : ""}${essence.essence.toLocaleString()}E`,
+          );
         }
       });
-      if (running) {
-        autoBtn.className = "act stop";
-        autoBtn.textContent = "Stop (Esc)";
-        autoBtn.disabled = false;
-        nextBtn.disabled = true;
-      } else {
-        const allDone = currentIndex >= targets.length;
-        autoBtn.className = "act primary";
-        autoBtn.textContent = allDone
-          ? "Completed"
-          : waitingForFirstCard || currentIndex > 0 || totalPicked > 0
+      const todo = states.includes("todo");
+      const missing = states.includes("missing");
+      autoBtn.className = running ? "act stop" : "act primary";
+      autoBtn.disabled = !running && !todo && !missing;
+      autoBtn.textContent = running
+        ? "Stop (Esc)"
+        : todo
+          ? currentIndex >= 0
             ? "Resume Auto-Select"
-            : "Auto-Select All";
-        autoBtn.disabled = allDone;
-        nextBtn.disabled = allDone;
-      }
+            : "Auto-Select All"
+          : missing
+            ? "Try the missing ones again"
+            : "All selected";
+      nextBtn.disabled = running || !todo;
+      hideCb.disabled = running;
     }
 
-    function processSingleTarget(idx: number, onComplete: () => void, fromAutoLoop = false): void {
-      if (aborted || idx >= targets.length) {
-        onComplete();
-        return;
+    /** Waits, and stands still while the tab is in the background. False when this run has ended. */
+    async function pause(ms: number, id: number): Promise<boolean> {
+      const sleep = (time: number) =>
+        new Promise<void>((resolve) => {
+          waitTimer = window.setTimeout(resolve, time);
+        });
+      if (id !== runId) return false;
+      await sleep(ms);
+      if (id === runId && document.hidden) {
+        const text = statusEl.textContent;
+        const since = Date.now();
+        statusEl.textContent = "Paused while this tab is in the background.";
+        while (id === runId && document.hidden) await sleep(1000);
+        idleMs += Date.now() - since;
+        if (id === runId) statusEl.textContent = text;
       }
-      const target = targets[idx];
-      currentIndex = idx;
+      return id === runId;
+    }
+
+    /** Sorare only opens scrap mode for a real hover on some pages: then the player picks the first card. */
+    async function waitForFirstCard(cell: HTMLElement, playerName: string, id: number): Promise<boolean> {
+      const since = Date.now();
+      waitingForFirstCard = true;
+      highlightTile(cell);
+      stepPromptEl.textContent = `Hover the card of ${playerName} with the green outline and press "Select to scrap" once. The helper then goes on by itself.`;
+      stepPromptEl.classList.add("show");
+      statusEl.textContent = "Waiting for your first card.";
       syncUi();
-
-      // Never run inside an individual card detail page/drawer: Sorare only exposes "Select to scrap" in the gallery.
-      if (isCardDetailLocation(window.location.pathname, window.location.search)) {
-        const closed = tryCloseOpenCardDetailDrawer();
-        if (!closed) {
-          running = false;
-          statusEl.textContent =
-            "You are viewing a single card. Return to the Set Common gallery so 'Select to scrap' controls are visible, then click Resume.";
-          syncUi();
-          return;
-        }
+      while (!isScrapSelectionModeActive()) {
+        if (!(await pause(350, id))) return false;
       }
+      waitingForFirstCard = false;
+      stepPromptEl.classList.remove("show");
+      idleMs += Date.now() - since;
+      return pause(460, id);
+    }
 
-      // Never click any page-level or bottom-bar "Scrap" button: selection enters ONLY via a single card.
-      stampVisibleCardSlugsFromLinks();
-      void requestMainWorldScrapStamp();
-      mergeLiveEssence(scanVisibleScrapEssence(true));
+    /** Clicks the card's own select button. "once" = a second click could undo it, so it is never repeated. */
+    async function clickScrapControl(cell: HTMLElement, id: number): Promise<"clicked" | "once" | "none"> {
+      const inMulti = isScrapSelectionModeActive();
+      const control = findPerCardScrapControl(cell, inMulti);
+      if (control && !isForbiddenScrapClickTarget(control, cell)) {
+        highlightTile(cell);
+        const repeatable = !inMulti || isScrapFooterButton(control);
+        control.click();
+        return repeatable ? "clicked" : "once";
+      }
+      // Fallback: the card's "more actions" menu with a "Select to scrap" entry.
+      const menuBtn = findCardActionMenuButton(cell);
+      if (!menuBtn || isForbiddenScrapClickTarget(menuBtn, cell)) return "none";
+      openMenuTrigger(menuBtn);
+      if (!(await pause(140, id))) return "none";
+      const item = findOpenScrapMenuItem(inMulti);
+      if (item && !isInsideScrapConfirmBar(item) && !isScrapConfirmationButtonText(getScrapControlLabel(item))) {
+        highlightTile(cell);
+        item.click();
+        return "once";
+      }
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      return "none";
+    }
 
+    /**
+     * Selects this player's planned copies: one search, then one card after the other. Sorare's own page
+     * decides what counts as selected, and every click is checked against the exact card slug first.
+     * Null when the run was stopped.
+     */
+    async function pickTarget(idx: number, id: number): Promise<ScrapRowState | null> {
+      const target = targets[idx];
+      const playerSlug = target.playerSlug?.trim().toLowerCase();
+      const clicks = new Map<string, number>();
+      let playerSeen = false;
+
+      // Sorare shows the scrap buttons in the gallery only, never on a single card's page.
+      if (isCardDetailLocation(window.location.pathname, window.location.search) && !tryCloseOpenCardDetailDrawer()) {
+        stopRun("This is a single card. Go back to your Set Common cards, then press Resume.");
+        return null;
+      }
       const searchInput = findSetScrapSearchInput();
-      if (searchInput) {
-        setReactInputValue(searchInput, target.playerName);
-        statusEl.textContent = `Searching "${target.playerName}" (${idx + 1}/${targets.length})...`;
-      } else {
-        statusEl.textContent = `Scanning "${target.playerName}" in Set gallery...`;
-      }
+      if (searchInput) setReactInputValue(searchInput, target.playerName);
+      statusEl.textContent = `Searching ${target.playerName} (${idx + 1} of ${targets.length})...`;
+      if (!(await pause(340, id))) return null;
 
-      let attempts = 0;
-      let clickFailures = 0;
-      let pollInFlight = false;
-      let missingControlCell: HTMLElement | null = null;
+      const readCards = async (): Promise<ScrapCardOnPage[]> => {
+        await requestMainWorldScrapStamp();
+        return id === runId ? findScrapCardsOnPage(target) : [];
+      };
 
-      const clickScrapControlOnCell = (
-        cell: HTMLElement,
-        wasFirstSelection: boolean,
-        done: (picked: boolean, openedCardDetail: boolean) => void,
-      ): void => {
-        const inMulti = isScrapSelectionModeActive();
-        revealCardScrapControls(cell);
+      // "quiet" counts looks at the page in a row without a new pick.
+      for (let quiet = 0; quiet < (playerSeen ? 10 : 20); quiet += 1) {
+        const error = findSorareError();
+        if (error) {
+          stopRun(`Paused: Sorare shows "${error.slice(0, 80)}". Wait a few minutes, then press Resume.`);
+          return null;
+        }
+        const found = await readCards();
+        if (id !== runId) return null;
+        mergeLiveEssence(scanVisibleScrapEssence(true));
+        for (const card of found) {
+          if (card.selected) picked[idx].add(card.slug);
+          else picked[idx].delete(card.slug);
+        }
+        syncUi();
+        if (picked[idx].size >= target.count) return "done";
 
-        const verifySelectionAfterClick = (clickedBtn?: HTMLElement | null, clickedInMulti?: boolean) => {
+        const stamped = Array.from(document.querySelectorAll<HTMLElement>("main [data-jamassist-card-slug]")).filter(isElementVisible);
+        const ofPlayer = stamped.filter((el) => playerSlug && (el.getAttribute("data-jamassist-card-slug") ?? "").includes(playerSlug));
+        playerSeen ||= found.length > 0 || ofPlayer.length > 0;
+
+        const next = found.find((c) => !c.selected && (clicks.get(c.slug) ?? 0) < 2);
+        if (!next) {
+          // More copies can load further down the list.
+          if (quiet === 3 || quiet === 7) ofPlayer[ofPlayer.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (!(await pause(260, id))) return null;
+          continue;
+        }
+
+        revealCardScrapControls(next.cell);
+        if (!(await pause(110, id))) return null;
+        // The page may have changed meanwhile: look the same copy up again right before the click.
+        const cell = (await readCards()).find((c) => c.slug === next.slug && !c.selected)?.cell;
+        if (id !== runId) return null;
+        if (!cell) continue;
+        const wasInMulti = isScrapSelectionModeActive();
+        const result = await clickScrapControl(cell, id);
+        if (id !== runId) return null;
+        clicks.set(next.slug, result === "once" ? 2 : (clicks.get(next.slug) ?? 0) + 1);
+
+        // Sorare can be slow to answer; nothing else is clicked until this card is settled.
+        let confirmed = false;
+        for (let waited = 0; result !== "none" && !confirmed && waited < 2000; waited += 200) {
+          if (!(await pause(wasInMulti ? 200 : 260, id))) return null;
           if (isCardDetailLocation(window.location.pathname, window.location.search)) {
             tryCloseOpenCardDetailDrawer();
-            done(false, true);
-            return;
+            stopRun(`Stopped: Sorare opened the card of ${target.playerName}. Go back to your cards, then press Resume.`);
+            return null;
           }
-          // On the 1st card, confirm Sorare actually entered scrap selection mode or selected the card
-          // so we never falsely report a pick when CSS :hover blocked synthetic selection.
-          if (wasFirstSelection && !isScrapSelectionModeActive() && !isTileSelectedBySorareDom(cell)) {
-            done(false, false);
-            return;
-          }
-          // On Cards #2+, verify Sorare actually swapped/selected the footer control so we never report a false positive.
-          if (
-            !wasFirstSelection &&
-            clickedInMulti &&
-            clickedBtn &&
-            isScrapFooterEssenceButtonText((clickedBtn.textContent ?? "").replace(/\s+/g, " ").trim())
-          ) {
-            if (!isTileSelectedBySorareDom(cell) && document.contains(clickedBtn)) {
-              done(false, false);
-              return;
-            }
-          }
-          cell.setAttribute("data-jamassist-scrap-picked", "1");
-          done(true, false);
-        };
-
-        const tryDirectOrMenu = () => {
-          if (aborted) {
-            done(false, false);
-            return;
-          }
-          const activeMulti = inMulti || isScrapSelectionModeActive();
-          const directControl = findPerCardScrapControl(cell, activeMulti);
-          if (directControl && !isForbiddenScrapClickTarget(directControl, cell)) {
-            highlightTile(cell);
-            directControl.click();
-            // Verify after a short tick that Sorare stayed in the gallery and activated selection.
-            timers.push(
-              window.setTimeout(
-                () => verifySelectionAfterClick(directControl, activeMulti),
-                wasFirstSelection ? 260 : 200,
-              ),
-            );
-            return;
-          }
-
-          // Fallback: check if the card cell has a kebab/more-actions menu button containing "Select to scrap".
-          const menuBtn = findCardActionMenuButton(cell);
-          if (menuBtn && !isForbiddenScrapClickTarget(menuBtn, cell)) {
-            openMenuTrigger(menuBtn);
-            timers.push(
-              window.setTimeout(() => {
-                if (aborted) {
-                  done(false, false);
-                  return;
-                }
-                const menuItem = findOpenScrapMenuItem(inMulti || isScrapSelectionModeActive());
-                if (menuItem && !isInsideScrapConfirmBar(menuItem) && !isScrapConfirmationButtonText(getScrapControlLabel(menuItem))) {
-                  highlightTile(cell);
-                  menuItem.click();
-                  timers.push(
-                    window.setTimeout(
-                      () => verifySelectionAfterClick(menuItem, inMulti || isScrapSelectionModeActive()),
-                      wasFirstSelection ? 260 : 200,
-                    ),
-                  );
-                } else {
-                  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-                  done(false, false);
-                }
-              }, 140),
-            );
-            return;
-          }
-
-          // Hard safety rule: NEVER fall back to clicking the <a href> card tile or bottom Scrap bar.
-          done(false, false);
-        };
-
-        timers.push(window.setTimeout(tryDirectOrMenu, 110));
-      };
-
-      const hasVisibleUnstampedCells = (): boolean => {
-        const imgs = document.querySelectorAll(
-          'main img[src*="assets.sorare.com"], main video, main [style*="--mask-shape"]',
-        );
-        for (const node of Array.from(imgs)) {
-          if (!isElementVisible(node)) continue;
-          const c = findScrapCardCell(node);
-          if (c && !c.getAttribute("data-jamassist-card-slug")) return true;
+          // Redrawn by Sorare: the next look at the page finds the card again by its slug.
+          if (!cell.isConnected) break;
+          confirmed = isTileSelectedBySorareDom(cell);
         }
-        return false;
-      };
-
-      const pollSelect = async () => {
-        if (aborted || pollInFlight) return;
-        if (isCardDetailLocation(window.location.pathname, window.location.search)) {
-          running = false;
-          statusEl.textContent =
-            "Paused: a card detail view opened. Close it back to the gallery, then click Resume.";
+        if (confirmed) {
+          picked[idx].add(next.slug);
+          quiet = -1;
           syncUi();
+          if (picked[idx].size >= target.count) return "done";
+        } else if (!isScrapSelectionModeActive() && (clicks.get(next.slug) ?? 0) >= 2) {
+          if (!(await waitForFirstCard(cell, target.playerName, id))) return null;
+          clicks.clear();
+          quiet = -1;
+          continue;
+        }
+        if (!(await pause(wasInMulti ? 220 : 460, id))) return null;
+      }
+
+      const unread =
+        document.querySelector("[data-jamassist-card-slug]") === null &&
+        Array.from(document.querySelectorAll('main img[src*="assets.sorare.com"]')).some(isElementVisible);
+      if (unread) {
+        stopRun("The helper cannot tell your copies apart on this page, so it selects nothing. Reload the page and try again.");
+        return null;
+      }
+      return "missing";
+    }
+
+    async function run(all: boolean): Promise<void> {
+      endRun();
+      const id = runId;
+      running = true;
+      // A hidden element can be reused for the next search and would hide that card too.
+      hideCb.checked = false;
+      applyHideUnselected(false);
+      for (;;) {
+        const idx = states.indexOf("todo");
+        if (idx < 0) break;
+        currentIndex = idx;
+        syncUi();
+        list.scrollTop = rowEls[idx].offsetTop - list.offsetTop - 60;
+        const startedAt = Date.now();
+        idleMs = 0;
+        const state = await pickTarget(idx, id);
+        if (state === null || id !== runId) return;
+        states[idx] = state;
+        syncUi();
+        if (!all && states.includes("todo")) {
+          stopRun(`${picked[idx].size} of ${targets[idx].count} selected for ${targets[idx].playerName}.`);
           return;
         }
-        pollInFlight = true;
-        try {
-          attempts += 1;
-          stampVisibleCardSlugsFromLinks();
-          if (attempts === 1 || (isScrapSelectionModeActive() && hasVisibleUnstampedCells())) {
-            await requestMainWorldScrapStamp();
-            if (aborted) return;
-          }
-          mergeLiveEssence(scanVisibleScrapEssence(true));
-          const cells = findEligibleScrapTilesForTarget(target);
-          const remaining = target.count - pickedCounts[idx];
-          if (cells.length > 0 && remaining > 0) {
-            const nextCell = cells[0];
-            const wasFirstSelection = totalPicked === 0 && !isScrapSelectionModeActive();
-            clickScrapControlOnCell(nextCell, wasFirstSelection, (picked, openedDetail) => {
-              if (aborted) return;
-              if (openedDetail) {
-                running = false;
-                statusEl.textContent =
-                  `Stopped to avoid opening card details for ${target.playerName}. Hover & click "Select to scrap" on one card first, then Resume.`;
-                syncUi();
-                return;
-              }
-              if (picked) {
-                missingControlCell = null;
-                clickFailures = 0;
-                pickedCounts[idx] += 1;
-                totalPicked += 1;
-                syncUi();
-                if (pickedCounts[idx] >= target.count) {
-                  statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName}.`;
-                  currentIndex = idx + 1;
-                  syncUi();
-                  // After the 1st pick, wait slightly longer so Sorare activates big per-card buttons on all other cards.
-                  timers.push(window.setTimeout(onComplete, wasFirstSelection ? 460 : 180));
-                  return;
-                }
-                // Still need more copies of this same player: wait for Sorare's multi-select UI to settle before next pick.
-                timers.push(window.setTimeout(pollSelect, wasFirstSelection ? 460 : 220));
-                return;
-              }
-
-              // Card was found in gallery, but its hover/footer control didn't register a pick.
-              missingControlCell = nextCell;
-              clickFailures += 1;
-              if (clickFailures < 3) {
-                timers.push(window.setTimeout(pollSelect, 240));
-              } else {
-                highlightTile(nextCell);
-                nextCell.scrollIntoView({ behavior: "smooth", block: "center" });
-                if (!isScrapSelectionModeActive()) {
-                  startFirstCardUnlockWatcher(nextCell, idx, target.playerName, fromAutoLoop);
-                } else {
-                  statusEl.textContent = `Skipped ${target.playerName} (${pickedCounts[idx]}/${target.count} selectable).`;
-                  currentIndex = idx + 1;
-                  syncUi();
-                  onComplete();
-                }
-              }
-            });
-            return;
-          }
-          if (attempts < 10) {
-            timers.push(window.setTimeout(pollSelect, 260));
-          } else {
-            if (missingControlCell && !isScrapSelectionModeActive()) {
-              highlightTile(missingControlCell);
-              startFirstCardUnlockWatcher(missingControlCell, idx, target.playerName, fromAutoLoop);
-              return;
-            }
-            statusEl.textContent = `Selected ${pickedCounts[idx]}/${target.count} ${target.playerName} (moving on).`;
-            currentIndex = idx + 1;
-            syncUi();
-            onComplete();
-          }
-        } finally {
-          pollInFlight = false;
-        }
-      };
-
-      timers.push(window.setTimeout(pollSelect, 340));
-    }
-
-    function runAllLoop(): void {
-      if (!running || aborted) return;
-      if (currentIndex >= targets.length) {
-        running = false;
-        clearSearchInputSafely();
-        const liveSummary = resolveCurrentTotalEssence();
-        statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
-        syncUi();
-        return;
+        if (!(await pause(440, id))) return;
+        pace.ms += Date.now() - startedAt - idleMs;
+        pace.players += 1;
+        pace.units += targets[idx].count + 1;
       }
-      processSingleTarget(
-        currentIndex,
-        () => {
-          if (running && !aborted) {
-            timers.push(window.setTimeout(runAllLoop, 260));
-          }
-        },
-        true,
-      );
+      clearSearchInputSafely();
+      stopRun(scrapEndText(targets.map((t, i) => ({ picked: picked[i].size, planned: t.count }))));
     }
+
+    const start = (all: boolean): void => {
+      run(all).catch(() => stopRun("The helper ran into a problem and stopped. Press Resume to go on."));
+    };
 
     autoBtn.addEventListener("click", () => {
       if (running) {
-        running = false;
-        aborted = true;
-        stopFirstCardUnlockWatcher();
-        clearTimers();
-        clearSearchInputSafely();
-        statusEl.textContent = `Stopped. Selected ${totalPicked}/${totalCards} cards. Review & click Scrap on Sorare.`;
-        syncUi();
+        stopByPlayer();
         return;
       }
-      stopFirstCardUnlockWatcher();
-      aborted = false;
-      running = true;
-      syncUi();
-      runAllLoop();
+      if (!states.includes("todo")) {
+        states.forEach((state, i) => {
+          if (state === "missing") states[i] = "todo";
+        });
+      }
+      start(true);
     });
 
     nextBtn.addEventListener("click", () => {
-      if (running || currentIndex >= targets.length) return;
-      stopFirstCardUnlockWatcher();
-      aborted = false;
-      nextBtn.disabled = true;
-      autoBtn.disabled = true;
-      processSingleTarget(
-        currentIndex,
-        () => {
-          if (currentIndex >= targets.length) {
-            clearSearchInputSafely();
-            const liveSummary = resolveCurrentTotalEssence();
-            statusEl.textContent = `Review Selected: ${totalPicked}/${totalCards} cards (${liveSummary.estimated ? "~" : ""}${liveSummary.essence.toLocaleString()}E). Review on Sorare and click the bottom-middle Scrap button yourself.`;
-          }
-          syncUi();
-        },
-        false,
-      );
+      if (!running) start(false);
     });
 
     const footer = document.createElement("div");
@@ -7836,9 +7620,6 @@ import type {
       slots?: unknown[];
       autoHighlightFirst?: boolean;
       targets?: ScrapTargetPlayer[];
-      totalCards?: number;
-      totalEssence?: number;
-      hasEstimates?: boolean;
     }) => {
       if (
         msg.type === "SHOW_LINEUP_CHECKLIST" &&
@@ -7876,17 +7657,11 @@ import type {
             Boolean(t) &&
             typeof t.playerName === "string" &&
             typeof t.count === "number" &&
-            t.count >= 1,
+            t.count >= 1 &&
+            Array.isArray(t.cardSlugs),
         );
         if (safeTargets.length > 0) {
-          showScrapHelperHud(
-            safeTargets,
-            typeof msg.totalCards === "number"
-              ? msg.totalCards
-              : safeTargets.reduce((s, t) => s + t.count, 0),
-            typeof msg.totalEssence === "number" ? msg.totalEssence : 0,
-            Boolean(msg.hasEstimates),
-          );
+          showScrapHelperHud(safeTargets);
         }
       } else if (msg.type === "LIVE_CRAFT_ANALYSIS_UPDATED" && msg.payload) {
         if (isLiveCraftPage()) {

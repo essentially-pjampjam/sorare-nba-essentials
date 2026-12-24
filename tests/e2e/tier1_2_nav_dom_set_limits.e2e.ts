@@ -884,6 +884,7 @@ describe("Feature 2: Content Script /nba/series Detection & Highlight Go Support
         const userMsgs = mock.sentMessages
           .map((m) => m.message as { type?: string; username?: string })
           .filter((m) => m?.type === "DETECTED_USERNAME_FROM_CONTENT");
+        expect(userMsgs).toHaveLength(1);
         for (const msg of userMsgs) {
           expect(msg.username).toBe("pjampjam");
           expect(msg.username).not.toBe("series");
