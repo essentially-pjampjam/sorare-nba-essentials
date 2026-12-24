@@ -27,6 +27,7 @@ import {
   loginWithSorareOAuth,
   pullCloudSyncState,
   pushCloudSyncState,
+  refreshSorareOAuthAccessToken,
   saveCloudJwt,
   saveSorareOAuthTokens,
 } from "./cloudSyncClient";
@@ -269,6 +270,76 @@ describe("cloudSyncClient encrypted JWT & OAuth flow", () => {
 
     const tok = await loadSorareOAuthAccessToken("https://sorare-nba-essentials-tags.pps-essentials.workers.dev");
     expect(tok).toBe("still-valid-token");
+  });
+
+  it("keeps the login on a server fault, pauses new tries, and signs out only on a real refusal", async () => {
+    const workerUrl = "https://sorare-nba-essentials-tags.pps-essentials.workers.dev";
+    const signIn = async () => {
+      await saveCloudJwt("cloud-jwt");
+      await saveSorareOAuthTokens({ accessToken: "old", refreshToken: "r", expiresAtMs: Date.now() - 1 });
+    };
+    const answer = (error: string) =>
+      vi.fn(async () => new Response(JSON.stringify({ error }), { status: 401 })) as unknown as typeof fetch;
+    const onRejected = vi.fn();
+
+    await signIn();
+    globalThis.fetch = answer("Sorare token refresh rejected (503).");
+    expect(await loadSorareOAuthAccessToken(workerUrl, onRejected)).toBeNull();
+    expect(await refreshSorareOAuthAccessToken(workerUrl)).toEqual({ status: "temporary" });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(store.has("jamassist_sorare_oauth_v1")).toBe(true);
+    expect(onRejected).not.toHaveBeenCalled();
+
+    await signIn();
+    globalThis.fetch = answer("Sorare token refresh rejected (400).");
+    expect(await loadSorareOAuthAccessToken(workerUrl, onRejected)).toBeNull();
+    expect(store.has("jamassist_sorare_oauth_v1")).toBe(false);
+    expect(onRejected).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let an action wait longer than 5 seconds for a silent server", async () => {
+    await saveCloudJwt("cloud-jwt");
+    await saveSorareOAuthTokens({ accessToken: "old", refreshToken: "r", expiresAtMs: Date.now() - 1 });
+    let finish: (r: Response) => void = () => {};
+    globalThis.fetch = vi.fn(() => new Promise<Response>((resolve) => (finish = resolve))) as unknown as typeof fetch;
+    vi.useFakeTimers();
+    const first = loadSorareOAuthAccessToken("https://w.example");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await first).toBeNull();
+    expect(await loadSorareOAuthAccessToken("https://w.example")).toBeNull();
+    vi.useRealTimers();
+    // The late answer is still used.
+    finish(new Response(JSON.stringify({ sorareAccessToken: "new", sorareExpiresIn: 3600 }), { status: 200 }));
+    await vi.waitFor(async () => expect(await loadSorareOAuthAccessToken("https://w.example")).toBe("new"));
+  });
+
+  it("shortens the lineup history so an upload fits in the server's limit", async () => {
+    await saveCloudJwt("cloud-jwt");
+    let body = "";
+    globalThis.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      body = String(init?.body);
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const tags = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`some-long-player-name-${i}-${"x".repeat(60)}`, "keep" as const]));
+    const history = Array.from({ length: 120 }, (_, i) => ({
+      lineupId: `So5Lineup:${i}-${"0".repeat(30)}`,
+      fixtureSlug: "nba-21-23-nov-2026",
+      leaderboardSlug: "nba-21-23-nov-2026-nba_limited_in_season_champion",
+      leaderboardName: "Limited In Season Champion",
+      rank: i,
+      score: 200,
+      totalEntries: 1000,
+      paidPlaces: 300,
+      cashPlaces: 50,
+      updatedAt: 1_766_000_000_000 - i,
+    }));
+    await pushCloudSyncState("https://w.example", { tags, preferences: {}, savedRosters: [], proProgressHistory: history });
+    const sent = JSON.parse(body) as { tags: object; proProgressHistory: Array<{ rank: number }> };
+    expect(body.length).toBeLessThanOrEqual(65_536);
+    expect(Object.keys(sent.tags)).toHaveLength(500);
+    expect(sent.proProgressHistory.length).toBeGreaterThan(0);
+    expect(sent.proProgressHistory.length).toBeLessThan(120);
+    expect(sent.proProgressHistory[0].rank).toBe(0);
   });
 
   it("SorareClient refreshes OAuth Bearer when GraphQL returns HTTP 200 Unauthorized error", async () => {
