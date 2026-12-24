@@ -1,3 +1,4 @@
+import { CACHE_TTL_MS } from "../shared/constants";
 import type { DailySlateGame, PlayerRecentScores, RecentScoresByTeam } from "../shared/types";
 import { getCached, setCached } from "./cache";
 import { RateLimitedError } from "./rateLimitQueue";
@@ -55,8 +56,8 @@ const cacheKey = (teamSlug: string) => `recent_scores_v2:${teamSlug}`;
  * not known yet cost a Sorare request. A team that could not be loaded is missing from the answer.
  *
  * Sorare already lists a running game, with the score so far: that entry is left out for
- * `runningTeams`, and those teams are not saved. `null` = not known who is playing: the newest game
- * is left out when it could still run, and nothing is saved.
+ * `runningTeams`, and those teams are saved for 10 minutes only. `null` = not known who is playing:
+ * every team is treated like that.
  */
 export async function getRecentScores(
   teamSlugs: string[],
@@ -78,7 +79,9 @@ export async function getRecentScores(
       const players = toTeamScores(await loadTeam(team), maybeRunning ? nowMs - MAYBE_RUNNING_MS : undefined);
       if (players.length === 0) continue;
       out[team] = players;
-      if (!maybeRunning && players.some((p) => p.scores.length > 0)) await setCached(cacheKey(team), players, RECENT_SCORES_TTL_MS);
+      if (players.some((p) => p.scores.length > 0)) {
+        await setCached(cacheKey(team), players, maybeRunning ? CACHE_TTL_MS : RECENT_SCORES_TTL_MS);
+      }
     } catch (err) {
       // Asked to slow down: only answer with teams that are already saved.
       if (err instanceof RateLimitedError) slowDown = true;

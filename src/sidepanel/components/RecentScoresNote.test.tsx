@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InjuryReportEntry, RecentScoresByTeam } from "../../shared/types";
-import { bestScoresText, withoutText } from "./RecentScoresNote";
+import { answered, askedFor, bestScoresText, loadStatus, teamsToAsk, withoutText, type ScoreLoad } from "./RecentScoresNote";
 
 const TEAM = "philadelphia-76ers";
 const byTeam: RecentScoresByTeam = {
@@ -30,5 +30,28 @@ describe("recent score texts", () => {
   it("shows nothing while a team is not loaded", () => {
     expect(withoutText(bona, {}, injuries)).toBeNull();
     expect(bestScoresText({ playerSlug: "bona", teamSlug: null }, byTeam)).toBeNull();
+  });
+});
+
+describe("loading recent scores", () => {
+  const start: ScoreLoad = { byTeam: {}, pending: [], failed: [] };
+
+  it("keeps an answer that arrives after the lineups changed, and asks no team twice", () => {
+    const first = askedFor(start, [TEAM]);
+    expect(teamsToAsk(first, [TEAM, "miami-heat"])).toEqual(["miami-heat"]);
+    const second = answered(askedFor(first, ["miami-heat"]), [TEAM], byTeam);
+    expect(second.byTeam).toEqual(byTeam);
+    expect(second.pending).toEqual(["miami-heat"]);
+    expect(teamsToAsk(second, [TEAM])).toEqual([]);
+  });
+
+  it("reports a failed team only while it is shown and asks for it again", () => {
+    expect(loadStatus(start, [TEAM])).toEqual({ loading: false, incomplete: false });
+    expect(loadStatus(askedFor(start, [TEAM]), [TEAM])).toEqual({ loading: true, incomplete: false });
+    const failed = answered(askedFor(start, [TEAM]), [TEAM], {});
+    expect(loadStatus(failed, [TEAM])).toEqual({ loading: false, incomplete: true });
+    expect(loadStatus(failed, ["miami-heat"])).toEqual({ loading: false, incomplete: false });
+    expect(teamsToAsk(failed, [TEAM])).toEqual([TEAM]);
+    expect(loadStatus(askedFor(failed, [TEAM]), [TEAM])).toEqual({ loading: true, incomplete: false });
   });
 });

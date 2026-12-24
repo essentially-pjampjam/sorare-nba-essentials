@@ -49,13 +49,19 @@ describe("getRecentScores", () => {
     expect(load).toHaveBeenCalledTimes(5);
   });
 
-  it("leaves out the unfinished score of a running game and does not save it", async () => {
-    const load = vi.fn(async () => [raw("a-star", [9.1, 30.7, 44.4])]);
-    const scores = async (running: Set<string> | null) =>
-      (await getRecentScores(["a"], load, running, NOW)).a[0].scores;
-    expect(await scores(new Set(["a"]))).toEqual([30.7, 44.4]);
-    expect(await scores(null)).toEqual([30.7, 44.4]);
-    expect(await scores(none)).toEqual([9.1, 30.7, 44.4]);
+  it("leaves out the unfinished score of a running game and saves the rest for 10 minutes only", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const load = vi.fn(async (team: string) => [raw(`${team}-star`, [9.1, 30.7, 44.4])]);
+    const scores = async (team: string, running: Set<string> | null) =>
+      (await getRecentScores([team], load, running, NOW))[team][0].scores;
+    expect(await scores("a", new Set(["a"]))).toEqual([30.7, 44.4]);
+    expect(await scores("b", null)).toEqual([30.7, 44.4]);
+    vi.setSystemTime(NOW + 9 * 60_000);
+    expect(await scores("a", new Set(["a"]))).toEqual([30.7, 44.4]);
+    expect(load).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 11 * 60_000);
+    expect(await scores("a", none)).toEqual([9.1, 30.7, 44.4]);
     expect(load).toHaveBeenCalledTimes(3);
   });
 
