@@ -18,7 +18,8 @@ const BUTTON_ATTR = "data-jamassist-pack";
 const PANE_ID = "jamassist-pack-pane";
 const GAP = 8;
 const BUTTON_HEIGHT = 28;
-const WIDE_LABEL = 104;
+/** Room for logo and words. Sorare's pack cards (282 px) leave 87 px beside their widest buy button. */
+const WIDE_LABEL = 84;
 const SMALL_LABEL = 40;
 const PANE_WIDTH = 320;
 /** Old answers are asked again: gems change after every pack. The background answers this from its cache. */
@@ -91,23 +92,25 @@ const BUTTON_CSS = `${OVERLAY_BASE_CSS}
   .worth {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    position: relative;
+    gap: 4px;
     height: ${BUTTON_HEIGHT}px;
-    padding: 0 10px 0 6px;
+    max-width: ${WIDE_LABEL}px;
+    padding: 0 7px 0 5px;
     border-radius: 14px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.45);
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
   }
   .worth:hover, .worth[aria-expanded="true"] { border-color: rgba(56, 189, 248, 0.7); color: #ffffff; }
   .worth.best { border-color: rgba(52, 211, 153, 0.6); color: #a7f3d0; }
-  .worth.small { width: ${BUTTON_HEIGHT}px; padding: 0; justify-content: center; position: relative; }
+  .worth.small { width: ${BUTTON_HEIGHT}px; padding: 0; justify-content: center; }
   .worth.small .label { display: none; }
-  .logo { width: 16px; height: 16px; object-fit: contain; display: block; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: #34d399; flex-shrink: 0; }
-  .worth.small .dot { position: absolute; top: 1px; right: 1px; }
+  .logo { width: 14px; height: 14px; object-fit: contain; display: block; flex-shrink: 0; }
+  .dot { position: absolute; top: 4px; left: 15px; width: 7px; height: 7px; border-radius: 50%; background: #34d399; }
+  .worth.small .dot { top: 2px; left: 19px; }
   @media (prefers-reduced-motion: no-preference) {
     .worth { animation: jam-in 160ms ease-out both; transition: border-color 120ms ease-out, color 120ms ease-out; }
   }

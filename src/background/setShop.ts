@@ -9,6 +9,7 @@ import type { SorareClient } from "./sorareClient";
 type Client = Pick<SorareClient, "postGraphQL" | "hasElevatedAuth" | "fetchSetPacks">;
 
 const SHOP_TTL_MS = 10 * 60_000;
+const INCOMPLETE_TTL_MS = 60_000;
 const PLAYER_ODDS_TTL_MS = 12 * 3600_000;
 /** Last odds seen per pack, for when they cannot be loaded (signed out). Shown with their date. */
 const LAST_ODDS_KEY = "set_pack_last_odds_v1";
@@ -60,9 +61,12 @@ async function fetchDetails(client: Client, slugs: string[]): Promise<Map<string
   return out;
 }
 
-/** The football shop sells packs with the same name and price: only a pack Sorare calls NBA is used. */
+/**
+ * The football shop sells packs with the same name and price. Sorare names the competition of most packs;
+ * where it does not, only a slug with "nba" in it counts.
+ */
 export const isNbaPack = (slug: string, details: Pick<PackDetails, "competition"> | undefined) =>
-  details ? details.competition?.slug === "nba" : slug.includes("-nba-");
+  details?.competition ? details.competition.slug === "nba" : slug.includes("-nba-");
 
 type LastOdds = Record<string, { slots: SetPackInfo["slots"]; at: number }>;
 
@@ -114,8 +118,9 @@ async function loadPacks(client: Client, refresh: boolean): Promise<StoredPack[]
         .sort((a, b) => b.pct - a.pct),
     };
   });
-  // Odds that failed for a signed-in manager are tried again next time.
-  if (packs.length > 0 && (!signedIn || packs.every((p) => p.slots.length > 0))) await setCached(key, packs, SHOP_TTL_MS);
+  // Odds that failed for a signed-in manager are tried again soon, but not on every look at the shop.
+  const whole = !signedIn || base.every((p) => p.slots.length > 0);
+  if (packs.length > 0) await setCached(key, packs, whole ? SHOP_TTL_MS : INCOMPLETE_TTL_MS);
   return packs;
 }
 

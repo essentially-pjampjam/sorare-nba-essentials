@@ -28,13 +28,13 @@ let location: { href: string };
 
 const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top });
 /** Card 282 px wide with an 80 px buy pill in its middle; the pane is 320 x 300. */
-function layout(cardWidth = 282): void {
+function layout(cardWidth = 282, pillWidth = 80): void {
   doc.querySelectorAll(".card").forEach((c, i) => {
     c.getBoundingClientRect = () => box(20 + i * 300, 200, cardWidth, 380);
     const pill = c.querySelector(".pill");
     if (!pill) return;
-    pill.getBoundingClientRect = () => box(20 + i * 300 + (cardWidth - 80) / 2, 500, 80, 32);
-    Object.assign(pill, { offsetLeft: (cardWidth - 80) / 2, offsetTop: 300, offsetWidth: 80, offsetHeight: 32 });
+    pill.getBoundingClientRect = () => box(20 + i * 300 + (cardWidth - pillWidth) / 2, 500, pillWidth, 32);
+    Object.assign(pill, { offsetLeft: (cardWidth - pillWidth) / 2, offsetTop: 300, offsetWidth: pillWidth, offsetHeight: 32 });
   });
 }
 
@@ -119,6 +119,13 @@ describe("Shop page pack buttons", () => {
     ready();
     // Pill: left 101, width 80, top 300, height 32.
     expect(hosts()[0].style).toMatchObject({ position: "absolute", left: "189px", top: "302px" });
+  });
+
+  it("shows its words on Sorare's normal cards, also beside the widest buy pill", () => {
+    layout(282, 91);
+    ready();
+    expect(hosts()).toHaveLength(4);
+    expect(hosts().some((h) => buttonOf(h).classList.contains("small"))).toBe(false);
   });
 
   it("keeps only the logo in a narrow card, and nothing where it would not fit", () => {

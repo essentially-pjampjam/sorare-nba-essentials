@@ -105,6 +105,9 @@ describe("Set shop data", () => {
     expect(isNbaPack(FOOTBALL_TWIN, { competition: null })).toBe(false);
     expect(isNbaPack(FOOTBALL_TWIN, undefined)).toBe(false);
     expect(isNbaPack(GOLD.slug, undefined)).toBe(true);
+    // Sorare can leave the competition of an NBA pack empty.
+    expect(isNbaPack("divination-nba-bronze-live-today-2026-12-25", { competition: null })).toBe(true);
+    expect(isNbaPack("divination-nba-gold-pack", { competition: { slug: "premier-league" } })).toBe(false);
   });
 
   it("reads the page title and a used limit from the open Shop page", async () => {
@@ -137,10 +140,19 @@ describe("Set shop data", () => {
     expect(client.asked).toEqual([]);
   });
 
-  it("does not keep a load whose odds failed", async () => {
-    await loadSetShop(fakeClient(true, { brokenOdds: true }), settings);
-    const shop = await loadSetShop(fakeClient(true), settings);
-    expect(shop.packs[1].slots).toHaveLength(4);
+  it("tries failed odds again after a minute, not at every look", async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      const broken = fakeClient(true, { brokenOdds: true });
+      await loadSetShop(broken, settings);
+      broken.asked.length = 0;
+      await loadSetShop(broken, settings);
+      expect(broken.asked).toEqual([]);
+      vi.advanceTimersByTime(61_000);
+      expect((await loadSetShop(fakeClient(true), settings)).packs[1].slots).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reports a failed load instead of throwing", async () => {
