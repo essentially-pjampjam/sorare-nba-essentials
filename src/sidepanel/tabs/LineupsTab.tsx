@@ -924,7 +924,7 @@ export function LineupsTab({
 
   // The comparison table: every contest on its own. It follows the plan's filters, not the Custom Builder's.
   const formatRec = useMemo(() => {
-    if (!gallery) return null;
+    if (!gallery || arenaMode !== "pro" || proSubTab !== "suggested") return null;
     return recommendBestFormat(gallery.cards, {
       rarityFilter: effectiveRarityFilter,
       allowedRarities: resolvedAllowedRarities,
@@ -948,6 +948,7 @@ export function LineupsTab({
     });
   }, [
     ageFilter,
+    arenaMode,
     avgMinutesByName,
     customProjectionsRaw,
     effectiveExcludedCardSlugs,
@@ -955,6 +956,7 @@ export function LineupsTab({
     excludeOut,
     excludeQuestionable,
     gallery,
+    proSubTab,
     projectionSource,
     resolvedAllowedRarities,
     usageBoostPctByTeam,

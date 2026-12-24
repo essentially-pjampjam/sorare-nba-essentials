@@ -148,8 +148,11 @@ export function BargainsTab({
 
   const openList = (next: DealList) => {
     setSortChoice(null);
-    // Credits cannot pay for cards of other managers, which are most of the Value list.
-    if (next === "instant_value") setUseCreditsHelper(false);
+    // Most of the value list is sold by other managers: credits and first-owner quests do not fit there.
+    if (next === "instant_value") {
+      setUseCreditsHelper(false);
+      setFirstOwnerEligibleOnly(false);
+    }
     onScanBargains(next, false);
   };
   /** Credits only work on Sorare's own cards, so every way to turn them on also loads that list. */
@@ -554,7 +557,7 @@ export function BargainsTab({
           { id: "sec-seal-deals", label: "Cards to seal" },
         ]}
       />
-      {/* Mode & Filters */}
+      {/* Which list, and its filters */}
       <div id="sec-deals" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="grid flex-1 grid-cols-3 gap-1">

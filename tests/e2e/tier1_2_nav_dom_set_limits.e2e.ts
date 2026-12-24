@@ -437,6 +437,19 @@ describe("Feature 1: Verified Sorare NBA Route Builders & 404 Fixes", () => {
     expect(validSquad.ok).toBe(true);
     expect(mock.openedTabs[0]?.url).toBe("https://sorare.com/nba/series/squad");
 
+    // The full-tab view is itself the active tab: links open a new tab and never replace it.
+    const before = mock.openedTabs.length;
+    await mock.triggerRuntimeMessage(
+      { type: "OPEN_URL_IN_ACTIVE_TAB", url: routes.buildSetPlayUrl("arcade") },
+      {
+        id: chrome.runtime.id,
+        url: chrome.runtime.getURL("sidepanel.html?view=dashboard"),
+        tab: { id: 1 } as chrome.tabs.Tab,
+      },
+    );
+    expect(mock.openedTabs).toHaveLength(before + 1);
+    expect(mock.openedTabs[0]?.url).toBe("https://sorare.com/nba/series/squad");
+
     const blockedArena = (await mock.triggerRuntimeMessage({
       type: "OPEN_URL_IN_ACTIVE_TAB",
       url: "https://sorare.com/nba/arena",
