@@ -133,6 +133,7 @@ describe("Page overlays", () => {
       });
       inDock(page, ".pill").click();
       expect(inDock(page, ".sub").textContent).toBe("Use the toolbar icon");
+      expect(inDock(page, ".wrap").classList.contains("say")).toBe(true);
       page.mutate();
       await page.wait(330);
       expect(inDock(page, ".sub").textContent).toBe("Use the toolbar icon");
@@ -198,6 +199,17 @@ describe("Page overlays", () => {
       page.mutate();
       page.fireWindow("popstate");
       expect(page.doc.getElementById(DOCK)).toBeNull();
+    });
+  });
+
+  it("does not bring the dailies pill back when Escape is the first thing to notice the update", async () => {
+    await onPage(NBA, { initialStorage: SOME_LEFT }, async (page) => {
+      dailyPill(page).click();
+      page.disconnectExtension();
+      page.fireWindow("keydown", { key: "Escape", isTrusted: true });
+      expect(inDock(page, ".wrap").classList.contains("say")).toBe(true);
+      expect(isHidden(dailyPill(page))).toBe(true);
+      expect(isHidden(inDock(page, ".daily-popover"))).toBe(true);
     });
   });
 

@@ -153,7 +153,6 @@ import type {
   const walletGate = createSettleGate(BALANCE_QUIET_MS);
   let settleTimer: number | null = null;
   let currentDetected: string | null = null;
-  let currentRouteKind: "craft" | "quests" | "lineups" | "collections" | "market" | "general" = "general";
   let badgeSubEl: HTMLElement | null = null;
   let pillEl: HTMLButtonElement | null = null;
   let autoOpenedThisRoute = false;
@@ -722,8 +721,9 @@ import type {
     renderDailyChecklistOverlay();
     renderPlayCallOverlay();
     launcherWrapEl?.classList.remove("has-tool");
-    launcherWrapEl?.classList.add("reload");
+    launcherWrapEl?.classList.add("reload", "say");
     setDockText("Updated. Click to reload");
+    applyLauncherPositionStyles();
     return true;
   }
 
@@ -738,16 +738,21 @@ import type {
   function showDockNotice(text: string): void {
     dockNotice = text;
     dockNoticeUntil = Date.now() + 6000;
-    updateOverlayUI();
-    window.setTimeout(updateOverlayUI, 6100);
+    const refresh = () => {
+      updateOverlayUI();
+      applyLauncherPositionStyles();
+    };
+    refresh();
+    window.setTimeout(refresh, 6100);
   }
 
   function updateOverlayUI(): void {
     if (retireOldScript()) return;
-    currentRouteKind = classifySorareContext();
-    const tool = DOCK_TOOLS[currentRouteKind];
+    const tool = DOCK_TOOLS[classifySorareContext()];
+    const notice = Date.now() < dockNoticeUntil;
     launcherWrapEl?.classList.toggle("has-tool", tool.tab !== undefined);
-    setDockText(Date.now() < dockNoticeUntil ? dockNotice : tool.action);
+    launcherWrapEl?.classList.toggle("say", notice);
+    setDockText(notice ? dockNotice : tool.action);
   }
 
   function openSidePanel(target: { targetTab?: string; targetMode?: string; targetSubTab?: string }): void {
@@ -1530,6 +1535,8 @@ import type {
 
   function renderDailyChecklistOverlay(): void {
     if (!dailyPillBtnEl || !dailyPopoverEl) return;
+    // Retiring draws the final state itself; going on here would bring the pill back.
+    if (!scriptRetired && retireOldScript()) return;
     const tracked =
       autoOpenFlags.trackDailyTasks && !scriptRetired && isNbaSorareUrl(window.location.href);
     const freshEligibleMap =
@@ -1881,13 +1888,15 @@ import type {
         flex-shrink: 0;
         background: rgba(255, 255, 255, 0.14);
       }
-      .wrap.minimized .text,
+      /* "say" = a message the player must see, also in the small dock and on a narrow page. */
+      .wrap.minimized.say .pill { width: auto; padding: 0 10px 0 6px; border-radius: 20px; }
+      .wrap.minimized:not(.say) .text,
       .wrap.minimized .dash,
       .wrap.minimized .sep,
       .wrap.reload .dash,
       .wrap.reload .sep { display: none; }
       @media (max-width: 760px) {
-        .text { display: none; }
+        .wrap:not(.say) .text { display: none; }
         .pill { padding: 0 4px; }
       }
       .daily-pill {
