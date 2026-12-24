@@ -1,9 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DailySlateGame, GalleryCard } from "../shared/types";
-import { getRecentScores, teamsWithRunningGame } from "./recentScores";
+import type { DailySlateGame } from "../shared/types";
+import { RateLimitedError } from "./rateLimitQueue";
+import { getRecentScores, teamsWithRunningGame, toTeamScores, type RawPlayerGames } from "./recentScores";
 
-const rosterCard = (teamSlug: string, playerSlug: string, recentScores?: (number | null)[]) =>
-  ({ teamSlug, playerSlug, recentScores }) as GalleryCard;
+const NOW = Date.parse("2026-12-24T02:00:00Z");
+
+/** Newest game 1 hour ago, then one every 2 days. */
+const raw = (playerSlug: string, scores: (number | null)[]): RawPlayerGames => ({
+  playerSlug,
+  playerName: playerSlug,
+  scores,
+  dates: scores.map((_, i) => new Date(NOW - 3_600_000 - i * 48 * 3_600_000).toISOString()),
+});
 
 const none = new Set<string>();
 
@@ -27,23 +35,52 @@ describe("getRecentScores", () => {
 
   it("asks each team once per half day and retries a team that failed", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.parse("2026-12-24T12:00:00Z"));
-    const load = vi.fn(async (teams: string[]) => ({
-      cards: teams.filter((t) => t !== "down").map((t) => rosterCard(t, `${t}-star`, [30, null])),
-    }));
-    expect(await getRecentScores(["a", "down", "a"], load, none)).toEqual({ "a-star": [30, null] });
-    expect(await getRecentScores(["a", "down", "b"], load, none)).toEqual({ "a-star": [30, null], "b-star": [30, null] });
-    expect(load.mock.calls.map(([teams]) => teams)).toEqual([["a", "down"], ["down", "b"]]);
-    vi.setSystemTime(Date.parse("2026-12-25T01:00:00Z"));
-    await getRecentScores(["a"], load, none);
-    expect(load).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(NOW);
+    const load = vi.fn(async (team: string) => {
+      if (team === "down") throw new Error("no answer");
+      return [raw(`${team}-star`, [30, null])];
+    });
+    const star = (team: string) => [{ playerSlug: `${team}-star`, playerName: `${team}-star`, scores: [30, null], sameTeamThroughout: true }];
+    expect(await getRecentScores(["a", "down", "a"], load, none, NOW)).toEqual({ a: star("a") });
+    expect(await getRecentScores(["a", "down", "b"], load, none, NOW)).toEqual({ a: star("a"), b: star("b") });
+    expect(load.mock.calls.map(([team]) => team)).toEqual(["a", "down", "down", "b"]);
+    vi.setSystemTime(NOW + 13 * 3_600_000);
+    await getRecentScores(["a"], load, none, NOW);
+    expect(load).toHaveBeenCalledTimes(5);
   });
 
   it("leaves out the unfinished score of a running game and does not save it", async () => {
-    const load = vi.fn(async () => ({ cards: [rosterCard("a", "a-star", [9.1, 30.7, 44.4])] }));
-    expect(await getRecentScores(["a"], load, new Set(["a"]))).toEqual({ "a-star": [30.7, 44.4] });
-    expect(await getRecentScores(["a"], load, none)).toEqual({ "a-star": [9.1, 30.7, 44.4] });
-    expect(load).toHaveBeenCalledTimes(2);
+    const load = vi.fn(async () => [raw("a-star", [9.1, 30.7, 44.4])]);
+    const scores = async (running: Set<string> | null) =>
+      (await getRecentScores(["a"], load, running, NOW)).a[0].scores;
+    expect(await scores(new Set(["a"]))).toEqual([30.7, 44.4]);
+    expect(await scores(null)).toEqual([30.7, 44.4]);
+    expect(await scores(none)).toEqual([9.1, 30.7, 44.4]);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops asking when Sorare says to slow down", async () => {
+    const load = vi.fn(async () => {
+      throw new RateLimitedError("wait", 1000);
+    });
+    expect(await getRecentScores(["a", "b"], load, none, NOW)).toEqual({});
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("toTeamScores", () => {
+  it("marks a traded player, whose list holds games of his old team", () => {
+    const traded = raw("jordan-poole", [8.2, 19.6, 17.1]);
+    traded.dates[2] = "2026-12-11T01:00:00Z";
+    const scores = toTeamScores([raw("a", [1, 2, 3]), raw("b", [4, null, 6]), traded]);
+    expect(scores.map((p) => p.sameTeamThroughout)).toEqual([true, true, false]);
+    expect(scores[2].scores).toEqual([8.2, 19.6, 17.1]);
+  });
+
+  it("trusts nobody when no game list belongs to most of the team", () => {
+    const other = raw("b", [4, 5]);
+    other.dates[1] = "2026-12-11T01:00:00Z";
+    expect(toTeamScores([raw("a", [1, 2]), other]).some((p) => p.sameTeamThroughout)).toBe(false);
   });
 });
 

@@ -595,6 +595,18 @@ export interface InjuryReportEntry {
   returnDate?: string;
 }
 
+/** One player's finished games out of his last 15 team games, newest first; null = did not play. */
+export interface PlayerRecentScores {
+  playerSlug: string;
+  playerName: string;
+  scores: (number | null)[];
+  /** On this team in all of these games. Only then the lists of two teammates line up. */
+  sameTeamThroughout: boolean;
+}
+
+/** Per team slug. A team that could not be loaded is missing. */
+export type RecentScoresByTeam = Record<string, PlayerRecentScores[]>;
+
 export interface GalleryCard {
   slug: string;
   rarity: CardRarity;
@@ -663,10 +675,6 @@ export interface GalleryCard {
   l5: number | null;
   /** Did not play in his team's last 5 games (Sorare's L5 is 0 then; `l5` is null here). */
   noRecentGames?: boolean;
-  /**
-   * Scores in the team's last 15 games, newest first; null = did not play. Team roster
-   * cards only. A running game is the first entry, with the score so far. */
-  recentScores?: (number | null)[];
   sorareClassicProjected: number | null;
   sorareDailyProjected: number | null;
   starCost: number;

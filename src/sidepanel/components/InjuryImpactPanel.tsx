@@ -1,21 +1,31 @@
-import { Activity, UserMinus } from "lucide-react";
+import { Activity, ChevronRight, UserMinus } from "lucide-react";
+import { useState } from "react";
 import type { TeamInjuryImpact } from "../../calculators/injuryImpactMath";
 import { NBA_POSITION_LABELS, NBA_TEAM_META } from "../../shared/constants";
+import type { InjuryReportEntry } from "../../shared/types";
+import { bestScoresText, useRecentScores, withoutText } from "./RecentScoresNote";
 
 interface InjuryImpactPanelProps {
   impacts: TeamInjuryImpact[];
+  injuriesByName: Record<string, InjuryReportEntry>;
 }
 
 /**
  * "Who Steps Up": missing players and the healthy teammates most likely to get more minutes,
  * best match first.
  */
-export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
+export function InjuryImpactPanel({ impacts, injuriesByName }: InjuryImpactPanelProps) {
+  const [opened, setOpened] = useState(false);
+  const { byTeam, loading, incomplete } = useRecentScores(opened ? impacts.map((t) => t.teamSlug) : []);
   if (impacts.length === 0) return null;
 
   return (
     <details
       id="sec-injury-impact"
+      onToggle={(e) => {
+        // The rows inside fold too: only the panel itself starts the download.
+        if (e.target === e.currentTarget && e.currentTarget.open) setOpened(true);
+      }}
       className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
     >
       <summary className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-semibold text-slate-100 hover:bg-white/3">
@@ -28,7 +38,8 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
 
       <div className="space-y-2 border-t border-white/6 p-2.5">
         <p className="text-[11px] text-slate-400">
-          Teammates who may play more while someone is missing, most likely first. Not tested against real results yet.
+          Teammates who may play more while someone is missing. The order is an estimate. Median = his middle score.
+          {loading ? " Loading real scores..." : incomplete ? " Real scores of some teams could not be loaded." : ""}
         </p>
 
         {impacts.map((team) => {
@@ -67,12 +78,11 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
               </div>
 
               <div className="space-y-1">
-                {team.beneficiaries.map((b) => (
-                  <div
-                    key={b.card.slug}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-white/[0.025] px-2 py-1 text-[11px]"
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5">
+                {team.beneficiaries.map((b) => {
+                  const without = withoutText(b.card, byTeam, injuriesByName);
+                  const best = bestScoresText(b.card, byTeam);
+                  const row = (
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       {b.card.pictureUrl ? (
                         <img
                           src={b.card.pictureUrl}
@@ -86,7 +96,7 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                           {b.card.positions[0] ? NBA_POSITION_LABELS[b.card.positions[0]] : "F"}
                         </span>
                       )}
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1">
                           <span className="truncate font-semibold text-slate-100">
                             {b.card.playerName}
@@ -97,13 +107,30 @@ export function InjuryImpactPanel({ impacts }: InjuryImpactPanelProps) {
                             </span>
                           )}
                         </div>
-                        <div className="truncate text-[11px] text-slate-400">
-                          {b.reason}
+                        <div className={`text-[11px] tabular-nums ${without ? "text-slate-200" : "text-slate-400"}`}>
+                          {without ?? b.reason}
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                  const boxClass = "rounded-lg border border-white/6 bg-white/[0.025] text-[11px]";
+                  return best ? (
+                    <details key={b.card.slug} className={`group ${boxClass}`}>
+                      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1">
+                        {row}
+                        <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 transition-transform group-open:rotate-90" />
+                      </summary>
+                      <div className="border-t border-white/6 px-2 py-1 tabular-nums text-slate-400">
+                        {without && <div>{b.reason}</div>}
+                        <div>{best}</div>
+                      </div>
+                    </details>
+                  ) : (
+                    <div key={b.card.slug} className={`px-2 py-1 ${boxClass}`}>
+                      {row}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           );

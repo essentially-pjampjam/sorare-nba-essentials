@@ -1,5 +1,6 @@
-import type { DailySlateGame, GalleryCard } from "../shared/types";
+import type { DailySlateGame, PlayerRecentScores, RecentScoresByTeam } from "../shared/types";
 import { getCached, setCached } from "./cache";
+import { RateLimitedError } from "./rateLimitQueue";
 
 /** Scores only change after a game day, so half a day is fresh enough. */
 const RECENT_SCORES_TTL_MS = 12 * 3_600_000;
@@ -19,39 +20,69 @@ export function teamsWithRunningGame(games: DailySlateGame[], nowMs: number): Se
   return new Set(running.flatMap((g) => [g.homeTeamSlug, g.awayTeamSlug]));
 }
 
-export type RecentScoresByPlayer = Record<string, (number | null)[]>;
+/** One player as Sorare lists him: `scores[i]` belongs to the game that started at `dates[i]`. */
+export interface RawPlayerGames {
+  playerSlug: string;
+  playerName: string;
+  scores: (number | null)[];
+  dates: string[];
+}
 
-const cacheKey = (teamSlug: string) => `recent_scores_v1:${teamSlug}`;
+/** A game of the last hours can still be running; the game before it is at least 20 hours older. */
+const MAYBE_RUNNING_MS = 12 * 3_600_000;
 
 /**
- * Last 15 team games per player slug (newest first, null = did not play) for the given NBA teams.
- * Kept per team, so only teams that are not known yet cost a Sorare request. A team that could not
- * be loaded is simply missing from the answer.
+ * Marks who was on this team in all listed games. A traded player's list holds the games of his old
+ * team, so his dates differ from the list that most of the team shares.
+ */
+export function toTeamScores(players: RawPlayerGames[], dropFromMs = Infinity): PlayerRecentScores[] {
+  const listOf = (p: RawPlayerGames) => p.dates.join();
+  const counts = new Map<string, number>();
+  for (const p of players) counts.set(listOf(p), (counts.get(listOf(p)) ?? 0) + 1);
+  const teamList = [...counts].find(([, n]) => n > players.length / 2)?.[0];
+  return players.map((p) => ({
+    playerSlug: p.playerSlug,
+    playerName: p.playerName,
+    scores: p.scores.filter((_, i) => !(Date.parse(p.dates[i]) >= dropFromMs)),
+    sameTeamThroughout: listOf(p) === teamList && p.dates.length === p.scores.length && p.dates.every(Boolean),
+  }));
+}
+
+const cacheKey = (teamSlug: string) => `recent_scores_v2:${teamSlug}`;
+
+/**
+ * Last 15 team games of every player of the given NBA teams. Kept per team, so only teams that are
+ * not known yet cost a Sorare request. A team that could not be loaded is missing from the answer.
  *
  * Sorare already lists a running game, with the score so far: that entry is left out for
- * `runningTeams`, and those teams are not saved. `null` = not known who is playing: nothing is saved.
+ * `runningTeams`, and those teams are not saved. `null` = not known who is playing: the newest game
+ * is left out when it could still run, and nothing is saved.
  */
 export async function getRecentScores(
   teamSlugs: string[],
-  loadRosters: (teamSlugs: string[]) => Promise<{ cards: GalleryCard[] }>,
+  loadTeam: (teamSlug: string) => Promise<RawPlayerGames[]>,
   runningTeams: ReadonlySet<string> | null,
-): Promise<RecentScoresByPlayer> {
-  const wanted = [...new Set(teamSlugs)].slice(0, 30);
-  const known = await Promise.all(wanted.map((t) => getCached<RecentScoresByPlayer>(cacheKey(t), RECENT_SCORES_TTL_MS)));
-  const out: RecentScoresByPlayer = Object.assign({}, ...known.map((k) => k?.value ?? {}));
-  const missing = wanted.filter((_, i) => !known[i]);
-  if (missing.length === 0) return out;
-
-  const byTeam = new Map<string, RecentScoresByPlayer>();
-  for (const c of (await loadRosters(missing)).cards) {
-    if (!c.teamSlug || !c.recentScores) continue;
-    const team = byTeam.get(c.teamSlug) ?? {};
-    team[c.playerSlug] = runningTeams?.has(c.teamSlug) ? c.recentScores.slice(1) : c.recentScores;
-    byTeam.set(c.teamSlug, team);
-  }
-  for (const [team, scores] of byTeam) {
-    if (runningTeams && !runningTeams.has(team)) await setCached(cacheKey(team), scores, RECENT_SCORES_TTL_MS);
-    Object.assign(out, scores);
+  nowMs: number,
+): Promise<RecentScoresByTeam> {
+  const out: RecentScoresByTeam = {};
+  let slowDown = false;
+  for (const team of [...new Set(teamSlugs)].slice(0, 30)) {
+    const known = await getCached<PlayerRecentScores[]>(cacheKey(team), RECENT_SCORES_TTL_MS);
+    if (known) {
+      out[team] = known.value;
+      continue;
+    }
+    if (slowDown) continue;
+    try {
+      const maybeRunning = !runningTeams || runningTeams.has(team);
+      const players = toTeamScores(await loadTeam(team), maybeRunning ? nowMs - MAYBE_RUNNING_MS : undefined);
+      if (players.length === 0) continue;
+      out[team] = players;
+      if (!maybeRunning) await setCached(cacheKey(team), players, RECENT_SCORES_TTL_MS);
+    } catch (err) {
+      // Asked to slow down: only answer with teams that are already saved.
+      if (err instanceof RateLimitedError) slowDown = true;
+    }
   }
   return out;
 }
