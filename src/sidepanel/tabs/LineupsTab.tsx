@@ -273,16 +273,6 @@ function injuryBadge(status: InjuryStatus): {
   }
 }
 
-function dvpTagClass(tag: "EASY" | "NEUTRAL" | "TOUGH"): string {
-  if (tag === "EASY") {
-    return "border-emerald-400/35 bg-emerald-500/15 text-emerald-300";
-  }
-  if (tag === "TOUGH") {
-    return "border-rose-400/35 bg-rose-500/15 text-rose-300";
-  }
-  return "border-white/10 bg-white/5 text-slate-300";
-}
-
 function primaryPosKey(positions: readonly string[]): "G" | "F" | "C" {
   const first = positions[0] ?? "";
   if (first === "basketball_center") return "C";
@@ -748,7 +738,8 @@ export function LineupsTab({
   const injuryImpacts = useMemo(() => {
     if (!gallery) return [];
     return evaluateInjuryBeneficiaries(gallery.cards, gallery.injuriesByName, {
-      rosterCards: dailyPool?.rosterCards,
+      // Set cards too: an injured player only counts when his average is known.
+      rosterCards: [...(dailyPool?.rosterCards ?? []), ...gallery.commonCards],
       gamesPerTeam: gallery.gamesPerTeam,
     });
   }, [dailyPool?.rosterCards, gallery]);
@@ -832,17 +823,16 @@ export function LineupsTab({
     pickedStageTarget !== null && soloStepTargets.includes(pickedStageTarget)
       ? pickedStageTarget
       : (playCalls?.solo?.target ?? soloStepTargets[1] ?? soloStepTargets[0]);
-  const [setSlugFilter, setSetSlugFilter] = useState<string>("all");
+  /** The Set picked by hand; null = the running Set, because cards of an ended Set cannot play. */
+  const [pickedSetSlug, setPickedSetSlug] = useState<string | null>(null);
   const [setSkipGtd, setSetSkipGtd] = useState<boolean>(false);
   const [setNoRepeatCards, setSetNoRepeatCards] = useState<boolean>(true);
   const [setLockedSlugs, setSetLockedSlugs] = useState<string[]>([]);
   const [setExcludedSlugs, setSetExcludedSlugs] = useState<string[]>([]);
 
   const availableSets = useMemo(() => listAvailableSetSlugs(commonPool), [commonPool]);
-  const effectiveSetSlugFilter =
-    setSlugFilter === "all" || availableSets.some((s) => s.slug === setSlugFilter)
-      ? setSlugFilter
-      : "all";
+  const wantedSetSlug = pickedSetSlug ?? playCalls?.activeSetSlug ?? "all";
+  const effectiveSetSlugFilter = availableSets.some((s) => s.slug === wantedSetSlug) ? wantedSetSlug : "all";
 
   const toggleSetLock = (slug: string) => {
     setSetLockedSlugs((prev) =>
@@ -2784,7 +2774,7 @@ export function LineupsTab({
                 <span className="text-slate-400">Set:</span>
                 <button
                   type="button"
-                  onClick={() => setSetSlugFilter("all")}
+                  onClick={() => setPickedSetSlug("all")}
                   aria-pressed={effectiveSetSlugFilter === "all"}
                   className={`cursor-pointer rounded-lg border px-2 py-1 font-semibold ${
                     effectiveSetSlugFilter === "all"
@@ -2798,7 +2788,7 @@ export function LineupsTab({
                   <button
                     key={s.slug}
                     type="button"
-                    onClick={() => setSetSlugFilter(s.slug)}
+                    onClick={() => setPickedSetSlug(s.slug)}
                     aria-pressed={effectiveSetSlugFilter === s.slug}
                     className={`cursor-pointer rounded-lg border px-2 py-1 font-semibold ${
                       effectiveSetSlugFilter === s.slug
@@ -2827,8 +2817,8 @@ export function LineupsTab({
                       ],
                       [
                         "all_days",
-                        "All days (GW)",
-                        "Stretch across all upcoming games in the active Game Week slate",
+                        "This week",
+                        "Uses all games until the current Pro Game Week ends",
                       ],
                     ] as Array<[SetSoloTiming, string, string]>
                   ).map(([id, label, hint]) => (
@@ -2981,7 +2971,7 @@ export function LineupsTab({
               <DailySlateNotice state={slateState} pool={dailyPool} busy={dailyPoolLoading} onRetry={() => void loadDailyPool(true)} />
             )}
             {needsDailySlate && slateState === "no_games" && setBuildMode === "solo" && (
-              <p className="text-[11px] text-slate-400">Choose &quot;All days (GW)&quot; above to plan for the coming games.</p>
+              <p className="text-[11px] text-slate-400">Choose &quot;This week&quot; above to plan for the coming games.</p>
             )}
 
             {/* SOLO MODE TEAM CARDS */}
@@ -2993,7 +2983,7 @@ export function LineupsTab({
               >
                 {setAutoBuilt.soloTeams.length === 0 && (
                   <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
-                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;All days (GW)&quot;, or clearing your must-play and skipped cards.
+                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;This week&quot;, or clearing your must-play and skipped cards.
                   </div>
                 )}
                 {setAutoBuilt.soloTeams.map((team, idx) => {
@@ -5438,18 +5428,6 @@ export function LineupsTab({
                   <div className="mt-0.5 truncate text-[11px] text-slate-400">
                     {tm.matchups.join(" • ")}
                   </div>
-                  {tm.dvpByPos && (
-                    <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
-                      {(["G", "F", "C"] as const).map((pos) => (
-                        <span
-                          key={pos}
-                          className={`rounded border px-1 font-semibold ${dvpTagClass(tm.dvpByPos![pos])}`}
-                        >
-                          vs {pos}: {tm.dvpByPos![pos]}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
                 <span
                   className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold ${
@@ -5460,7 +5438,7 @@ export function LineupsTab({
                         : "border border-white/10 bg-white/5 text-slate-300"
                   }`}
                 >
-                  {tm.difficultyTag}
+                  {tm.difficultyTag === "EASY" ? "Easy" : tm.difficultyTag === "TOUGH" ? "Tough" : "Normal"} opponent{tm.games === 1 ? "" : "s"}
                 </span>
               </div>
             ))}

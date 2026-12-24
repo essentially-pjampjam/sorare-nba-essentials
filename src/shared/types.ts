@@ -1109,6 +1109,8 @@ export interface SetPlayCalls {
   todayGames: number;
   nextLabel: string | null;
   soloTargets: number[] | null;
+  /** The one running Set your cards belong to (only its cards are used here); null when unknown. */
+  activeSetSlug?: string | null;
   /** When the older of the two boards was read from Sorare. */
   readAt: number;
   computedAt: number;
