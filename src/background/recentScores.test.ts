@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GalleryCard } from "../shared/types";
-import { getRecentScores } from "./recentScores";
+import type { DailySlateGame, GalleryCard } from "../shared/types";
+import { getRecentScores, teamsWithRunningGame } from "./recentScores";
 
 const rosterCard = (teamSlug: string, playerSlug: string, recentScores?: (number | null)[]) =>
   ({ teamSlug, playerSlug, recentScores }) as GalleryCard;
@@ -44,5 +44,24 @@ describe("getRecentScores", () => {
     expect(await getRecentScores(["a"], load, new Set(["a"]))).toEqual({ "a-star": [30.7, 44.4] });
     expect(await getRecentScores(["a"], load, none)).toEqual({ "a-star": [9.1, 30.7, 44.4] });
     expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("teamsWithRunningGame", () => {
+  it("goes by the tip-off time when the saved game state is old", () => {
+    const now = Date.parse("2026-12-24T03:00:00Z");
+    const game = (home: string, tipOffIso: string, state: DailySlateGame["state"]) =>
+      ({ homeTeamSlug: home, awayTeamSlug: `${home}-opp`, tipOffIso, state }) as DailySlateGame;
+    const running = teamsWithRunningGame(
+      [
+        game("just-started", "2026-12-24T02:55Z", "pre"),
+        game("just-ended", "2026-12-24T00:30Z", "post"),
+        game("long", "2026-12-23T22:30Z", "in"),
+        game("over", "2026-12-23T20:00Z", "post"),
+        game("later", "2026-12-24T03:30Z", "pre"),
+      ],
+      now,
+    );
+    expect([...running]).toEqual(["just-started", "just-started-opp", "just-ended", "just-ended-opp", "long", "long-opp"]);
   });
 });

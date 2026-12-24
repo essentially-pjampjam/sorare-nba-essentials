@@ -94,7 +94,7 @@ import {
   ScanCancelledError,
 } from "./rateLimitQueue";
 import { getLiveEurToUsdRate, SorareClient } from "./sorareClient";
-import { getRecentScores } from "./recentScores";
+import { getRecentScores, teamsWithRunningGame } from "./recentScores";
 import { getSetPlayCalls, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
@@ -3481,7 +3481,7 @@ async function handleMessage(
       case "GET_RECENT_SCORES": {
         await loadSettings();
         const slate = await fetchDailySlateGames(Date.now());
-        const running = slate && new Set(slate.filter((g) => g.state === "in").flatMap((g) => [g.homeTeamSlug, g.awayTeamSlug]));
+        const running = slate && teamsWithRunningGame(slate, Date.now());
         return {
           ok: true,
           data: await getRecentScores(msg.teamSlugs, (teams) => sorareClient.fetchTeamRosterCards(teams), running),

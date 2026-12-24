@@ -24,7 +24,7 @@ describe("starRatings", () => {
     });
     expect(banchero).toMatchObject({
       liveStars: 1,
-      healthyStars: 4.5,
+      healthyStars: 4,
       isDnpTier: true,
     });
 

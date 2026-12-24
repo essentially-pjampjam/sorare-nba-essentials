@@ -1,8 +1,23 @@
-import type { GalleryCard } from "../shared/types";
+import type { DailySlateGame, GalleryCard } from "../shared/types";
 import { getCached, setCached } from "./cache";
 
 /** Scores only change after a game day, so half a day is fresh enough. */
 const RECENT_SCORES_TTL_MS = 12 * 3_600_000;
+
+/** An NBA game with overtime is over well within this time. */
+const GAME_MAX_MS = 4 * 3_600_000;
+
+/**
+ * Teams whose newest Sorare score may be unfinished. The game list and the rosters can both be 10
+ * minutes old, so a game counts as running for 4 hours after tip-off, whatever its state says.
+ */
+export function teamsWithRunningGame(games: DailySlateGame[], nowMs: number): Set<string> {
+  const running = games.filter((g) => {
+    const sinceTip = nowMs - Date.parse(g.tipOffIso);
+    return g.state === "in" || (sinceTip >= 0 && sinceTip < GAME_MAX_MS);
+  });
+  return new Set(running.flatMap((g) => [g.homeTeamSlug, g.awayTeamSlug]));
+}
 
 export type RecentScoresByPlayer = Record<string, (number | null)[]>;
 

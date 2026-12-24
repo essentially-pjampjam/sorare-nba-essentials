@@ -301,18 +301,19 @@ export function normalizePlayerName(name: string): string {
 }
 
 /**
- * Maps L10 average score to Sorare NBA Star cost (1.0 - 5.0 in 0.5 increments).
+ * Maps L10 average score to Sorare NBA Star cost (1.0 - 5.0 in 0.5 increments), for players whose
+ * live tier is not known. All 216 craft-pool players with a known tier fit these limits (2026-12-24).
  */
 export function computeStarCost(l10: number | null): number {
   const val = l10 ?? 0;
   if (val >= 50) return 5.0;
-  if (val >= 44) return 4.5;
-  if (val >= 38) return 4.0;
-  if (val >= 32) return 3.5;
-  if (val >= 26) return 3.0;
-  if (val >= 21) return 2.5;
-  if (val >= 16) return 2.0;
-  if (val >= 11) return 1.5;
+  if (val >= 45) return 4.5;
+  if (val >= 40) return 4.0;
+  if (val >= 35) return 3.5;
+  if (val >= 30) return 3.0;
+  if (val >= 25) return 2.5;
+  if (val >= 20) return 2.0;
+  if (val >= 15) return 1.5;
   return 1.0;
 }
 
@@ -597,14 +598,14 @@ function buildCardAnalytics(args: {
     riskTags.push(`Low MPG (${avgMinutes.toFixed(0)}m)`);
   }
   if (dvpDeltaPct <= -0.015 && !noGame) {
-    riskTags.push(`DvP ${(dvpDeltaPct * 100).toFixed(1)}%`);
+    riskTags.push(`Tough opponent ${(dvpDeltaPct * 100).toFixed(1)}%`);
   }
   if (gamesInSlate >= 2) upsideTags.push(`${gamesInSlate}G slate`);
   if (context.impliedTeamTotal !== null && context.impliedTeamTotal > LEAGUE_AVG_TEAM_TOTAL + 6) {
     upsideTags.push(`High implied team total (${context.impliedTeamTotal.toFixed(1)})`);
   }
   if (dvpDeltaPct >= 0.015 && !noGame) {
-    upsideTags.push(`DvP +${(dvpDeltaPct * 100).toFixed(1)}%`);
+    upsideTags.push(`Easy opponent +${(dvpDeltaPct * 100).toFixed(1)}%`);
   }
   if (floorEdgeMult >= 1.004 && !noGame) {
     upsideTags.push("Floor Edge");

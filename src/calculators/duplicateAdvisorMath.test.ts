@@ -348,9 +348,9 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
       expect(groups).toHaveLength(1);
       expect(groups[0].depressedTier).toMatchObject({
         liveStars: 1,
-        healthyStars: 4.5,
+        healthyStars: 4,
         liveEssence: 5,
-        healthyEssence: 4500,
+        healthyEssence: 2000,
       });
       expect(groups[0].extras).toBe(0);
       expect(groups[0].held).toBeGreaterThanOrEqual(1);
