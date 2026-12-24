@@ -54,6 +54,7 @@ import {
   type RectBoxLike,
 } from "./sorareDomParser";
 import { dailiesLeftByFilter, type DailyFilter, DOCK_TOOLS, dockLabel, dockLeftOffset } from "./dockView";
+import { lineupEndText, pickerMissText, type PickerMiss } from "./lineupHelperView";
 import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
 import { isPageErrorText, scrapEndText, scrapRowText, type ScrapRowState, scrapTimeLeft } from "./scrapView";
@@ -3564,6 +3565,25 @@ import type {
     return true;
   }
 
+  /**
+   * Opens the field slot with this number. False when the field cannot be read or the slot is taken:
+   * then Sorare's own choice of slot stays.
+   */
+  function openLineupSlot(index: number, slotCount: number): boolean {
+    const fields = Array.from(document.querySelectorAll('[data-field-card="true"]')).filter(isElementVisible);
+    if (fields.length !== slotCount || isFieldSlotFilled(fields[index])) return false;
+    const btn = Array.from(fields[index].querySelectorAll<HTMLElement>('button, [role="button"]')).find(isElementVisible);
+    if (!btn) return false;
+    clickCardTileSafely(btn);
+    return true;
+  }
+
+  function isFieldSlotFilled(field: Element): boolean {
+    if (field.querySelector('button[aria-label^="Remove " i]')) return true;
+    const selBtn = field.querySelector('button[aria-label^="Select " i]');
+    return (selBtn?.getAttribute("aria-label") ?? "").trim().length > "Select ".length;
+  }
+
   function setReactInputValue(input: HTMLInputElement, value: string): void {
     const setter = Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
@@ -3913,10 +3933,8 @@ import type {
     };
   }
 
-  function findCardTile(
-    slot: LineupHighlightSlot,
-    allowEditionFallback = false,
-  ): HTMLElement | null {
+  /** Every card tile in Sorare's open picker, without the slots on the field. */
+  function collectPickerTiles(): HTMLElement[] {
     const drawerRoots = getVisibleDrawerRoots();
     const mainEl = document.querySelector("main");
     // Restrict search to open drawer/modal roots when visible, otherwise inline Set/Pro main picker.
@@ -3952,10 +3970,15 @@ import type {
         tiles.push(tile);
       }
     }
-    if (tiles.length === 0) return null;
+    return tiles;
+  }
 
-    const descriptors = tiles.map((tile, idx) => buildTileDescriptor(tile, idx));
-    const picked = rankLineupCardTileCandidates(
+  function rankPickerTiles(
+    descriptors: CardTileCandidateDescriptor[],
+    slot: LineupHighlightSlot,
+    allowEditionFallback: boolean,
+  ): CardTileCandidateDescriptor | null {
+    return rankLineupCardTileCandidates(
       descriptors,
       {
         cardSlug: slot.cardSlug,
@@ -3968,7 +3991,23 @@ import type {
       },
       { allowSamePlayerFallback: allowEditionFallback },
     );
+  }
+
+  function findCardTile(slot: LineupHighlightSlot): HTMLElement | null {
+    const tiles = collectPickerTiles();
+    const picked = rankPickerTiles(tiles.map((tile, idx) => buildTileDescriptor(tile, idx)), slot, false);
     return picked ? tiles[picked.index] ?? null : null;
+  }
+
+  /** What Sorare's picker shows for a card that could not be picked. Only reads, never clicks. */
+  function readPickerMiss(slot: LineupHighlightSlot): PickerMiss {
+    const listed = collectPickerTiles().map((tile, idx) => ({
+      ...buildTileDescriptor(tile, idx),
+      disabled: false,
+      alreadySelected: false,
+    }));
+    if (rankPickerTiles(listed, slot, false)) return "blocked";
+    return rankPickerTiles(listed, slot, true) ? "other_copy" : "not_listed";
   }
 
   function highlightTile(tile: HTMLElement): void {
@@ -4011,12 +4050,7 @@ import type {
       isElementVisible(el),
     );
     if (fieldSlots.length > 0) {
-      return fieldSlots.filter((el) => {
-        if (el.querySelector('button[aria-label^="Remove " i]')) return true;
-        const selBtn = el.querySelector('button[aria-label^="Select " i]');
-        const aria = (selBtn?.getAttribute("aria-label") ?? "").trim();
-        return aria.length > "Select ".length;
-      }).length;
+      return fieldSlots.filter(isFieldSlotFilled).length;
     }
     return document.querySelectorAll('button[aria-label^="Remove " i]').length;
   }
@@ -4131,6 +4165,9 @@ import type {
       .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: #f8fafc; }
       .sub-meta { font-size: 11px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .row.done .name { text-decoration: line-through; color: #94a3b8; }
+      .row.skipped { border-color: rgba(251, 191, 36, 0.5); background: rgba(245, 158, 11, 0.12); }
+      .skip-tag { display: none; font-size: 11px; font-weight: 700; color: #fde68a; flex-shrink: 0; }
+      .row.skipped .skip-tag { display: inline; }
       .footer {
         margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
         display: flex; flex-direction: column; gap: 6px;
@@ -4144,7 +4181,7 @@ import type {
     const hud = document.createElement("div");
     hud.className = "surface hud";
     hud.setAttribute("role", "region");
-    hud.setAttribute("aria-label", host.id === "jamassist-scrap-hud" ? "Set scrap helper" : "Lineup helper");
+    hud.setAttribute("aria-label", "Lineup helper");
 
     const hdr = document.createElement("div");
     hdr.className = "hdr";
@@ -4232,10 +4269,26 @@ import type {
     const checkboxes: HTMLInputElement[] = [];
     const rows: HTMLDivElement[] = [];
     const findButtons: HTMLButtonElement[] = [];
+    /** Players Sorare did not let us pick. Their slots stay open. */
+    const skipped = new Map<number, PickerMiss>();
+    let slotsMayDiffer = false;
+
+    const nextOpenIndex = (): number => checkboxes.findIndex((cb, i) => !cb.checked && !skipped.has(i));
+
+    function endText(): string {
+      return lineupEndText(
+        resolvedSlots.length,
+        Array.from(skipped, ([i, miss]) => pickerMissText(resolvedSlots[i].playerName, formatSlotEditionBadge(resolvedSlots[i]), miss)),
+        slotsMayDiffer,
+      );
+    }
 
     function syncActiveRow(): void {
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
-      rows.forEach((r, i) => r.classList.toggle("active", i === nextIdx));
+      const nextIdx = nextOpenIndex();
+      rows.forEach((r, i) => {
+        r.classList.toggle("active", i === nextIdx);
+        r.classList.toggle("skipped", skipped.has(i));
+      });
       findButtons.forEach((fb) => {
         fb.disabled = stepBusy || autoFillActive;
       });
@@ -4249,10 +4302,10 @@ import type {
       setActionKind(autoFillBtn, "primary");
       if (nextIdx === -1) {
         fillNextBtn.disabled = true;
-        fillNextBtn.textContent = "All Picked";
-        autoFillBtn.disabled = true;
-        autoFillBtn.textContent = "Done";
-        statusEl.textContent = "All slots filled! Review & Confirm manually on Sorare.";
+        fillNextBtn.textContent = skipped.size > 0 ? "Fill Next" : "All Picked";
+        autoFillBtn.disabled = skipped.size === 0;
+        autoFillBtn.textContent = skipped.size > 0 ? "Try skipped again" : "Done";
+        statusEl.textContent = endText();
       } else if (stepBusy) {
         fillNextBtn.disabled = true;
         autoFillBtn.disabled = false;
@@ -4357,10 +4410,7 @@ import type {
 
         stepBusy = false;
         onDone();
-        const allDone = checkboxes.every((cb) => cb.checked);
-        statusEl.textContent = allDone
-          ? "All slots filled! Review & Confirm manually on Sorare."
-          : `Placed ${playerName} - ready for next slot.`;
+        statusEl.textContent = nextOpenIndex() === -1 ? endText() : `Placed ${playerName} - ready for next slot.`;
       };
       const firstId = window.setTimeout(poll, 140);
       activeTimers.push(firstId);
@@ -4374,7 +4424,7 @@ import type {
       slot: LineupHighlightSlot,
       andClick: boolean,
       onSuccess?: () => void,
-      onFail?: (msg: string) => void,
+      onFail?: (msg: string, miss?: PickerMiss) => void,
     ): void {
       if (stepBusy) {
         if (autoFillActive) pendingAutoResume = true;
@@ -4383,15 +4433,6 @@ import type {
       clearStepTimers();
       const mySeq = runSeq;
       const editionHint = formatSlotEditionBadge(slot);
-      const slotNotFoundMessage = (wasSearched: boolean) => {
-        if (!wasSearched) {
-          return `Open a Sorare slot drawer for ${slot.playerName} first.`;
-        }
-        return editionHint
-          ? `Exact ${slot.playerName} (${editionHint}) card not found in this drawer.`
-          : `Card "${slot.playerName}" not found in this drawer.`;
-      };
-
       const scheduleRetryLoop = () => {
         if (runSeq !== mySeq || !document.body.contains(host)) {
           stepBusy = false;
@@ -4445,7 +4486,7 @@ import type {
               syncActiveRow();
               return;
             }
-            const delayedTile = findCardTile(slot, false);
+            const delayedTile = findCardTile(slot);
             if (delayedTile) {
               highlightTile(delayedTile);
               if (andClick) {
@@ -4482,9 +4523,19 @@ import type {
             activeTimers.push(tId);
           } else {
             stepBusy = false;
-            const failMsg = slotNotFoundMessage(typedInSearch);
-            statusEl.textContent = failMsg;
-            onFail?.(failMsg);
+            if (!typedInSearch || isDrawerLoadingCards()) {
+              // Without a finished search nothing is known about the player.
+              const failMsg = typedInSearch
+                ? "Sorare's card list is still loading. Try again in a moment."
+                : `Open a Sorare slot drawer for ${slot.playerName} first.`;
+              statusEl.textContent = failMsg;
+              onFail?.(failMsg);
+            } else {
+              const miss = readPickerMiss(slot);
+              const failMsg = pickerMissText(slot.playerName, editionHint, miss);
+              statusEl.textContent = failMsg;
+              onFail?.(failMsg, miss);
+            }
             syncActiveRow();
           }
         };
@@ -4528,7 +4579,7 @@ import type {
             runAutoFillStep();
             return;
           }
-          const immediateTile = findCardTile(slot, false);
+          const immediateTile = findCardTile(slot);
           if (immediateTile) {
             highlightTile(immediateTile);
             if (andClick) {
@@ -4564,7 +4615,7 @@ import type {
       scheduleRetryLoop();
     }
 
-    resolvedSlots.forEach((slot) => {
+    resolvedSlots.forEach((slot, idx) => {
       const row = document.createElement("div");
       row.className = "row";
 
@@ -4574,6 +4625,7 @@ import type {
       cb.type = "checkbox";
       cb.addEventListener("change", () => {
         row.classList.toggle("done", cb.checked);
+        skipped.delete(idx);
         syncActiveRow();
       });
 
@@ -4645,41 +4697,78 @@ import type {
         locateSlot(slot, false);
       });
 
-      row.append(label, findBtn);
+      const skipTag = document.createElement("span");
+      skipTag.className = "skip-tag";
+      skipTag.textContent = "Skipped";
+      row.append(label, skipTag, findBtn);
       list.append(row);
       checkboxes.push(cb);
       rows.push(row);
       findButtons.push(findBtn);
     });
 
+    /** Places the next open player, or skips one that Sorare does not offer. */
+    function fillNextSlot(onDone: () => void, onStuck: (msg: string) => void): void {
+      const idx = nextOpenIndex();
+      const slot = resolvedSlots[idx];
+      const place = () =>
+        locateSlot(
+          slot,
+          true,
+          () => {
+            checkboxes[idx].checked = true;
+            rows[idx].classList.add("done");
+            syncActiveRow();
+            onDone();
+          },
+          (msg, miss) => {
+            if (!miss) {
+              onStuck(msg);
+              return;
+            }
+            skipped.set(idx, miss);
+            syncActiveRow();
+            onDone();
+          },
+        );
+      if (skipped.size === 0) {
+        place();
+        return;
+      }
+      // The picker still stands on the slot that was left open: move on to this player's own slot.
+      if (!openLineupSlot(idx, resolvedSlots.length)) {
+        slotsMayDiffer = true;
+        place();
+        return;
+      }
+      stepBusy = true;
+      syncActiveRow();
+      activeTimers.push(
+        window.setTimeout(() => {
+          stepBusy = false;
+          place();
+        }, 400),
+      );
+    }
+
     function runAutoFillStep(): void {
       if (!autoFillActive) return;
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
+      const nextIdx = nextOpenIndex();
       if (nextIdx === -1) {
         autoFillActive = false;
         syncActiveRow();
-        statusEl.textContent = "All slots filled! Review & Confirm manually on Sorare.";
+        // The search still holds a player Sorare does not offer: show the whole list again.
+        const search = skipped.size > 0 ? findDrawerSearchInput() : null;
+        if (search?.value) setReactInputValue(search, "");
         return;
       }
       const slot = resolvedSlots[nextIdx];
-      const cb = checkboxes[nextIdx];
-      const row = rows[nextIdx];
       statusEl.textContent = `Auto-filling ${slot.slotLabel}: ${slot.playerName}...`;
-      locateSlot(
-        slot,
-        true,
+      fillNextSlot(
         () => {
-          cb.checked = true;
-          row.classList.add("done");
-          syncActiveRow();
-          if (autoFillActive) {
-            const nextTimer = window.setTimeout(() => runAutoFillStep(), 280);
-            activeTimers.push(nextTimer);
-          }
+          if (autoFillActive) activeTimers.push(window.setTimeout(runAutoFillStep, 280));
         },
-        (failMsg) => {
-          stopAutoFill(`Paused at ${slot.playerName}: ${failMsg}`);
-        },
+        (failMsg) => stopAutoFill(`Paused at ${slot.playerName}: ${failMsg}`),
       );
     }
 
@@ -4688,8 +4777,11 @@ import type {
         stopAutoFill("Stopped. Review & Confirm manually on Sorare.");
         return;
       }
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
-      if (nextIdx === -1) return;
+      if (nextOpenIndex() === -1) {
+        skipped.clear();
+        slotsMayDiffer = false;
+      }
+      if (nextOpenIndex() === -1) return;
       autoFillActive = true;
       syncActiveRow();
       if (stepBusy) {
@@ -4701,17 +4793,8 @@ import type {
     });
 
     fillNextBtn.addEventListener("click", () => {
-      if (autoFillActive) return;
-      const nextIdx = checkboxes.findIndex((cb) => !cb.checked);
-      if (nextIdx === -1) return;
-      const slot = resolvedSlots[nextIdx];
-      const cb = checkboxes[nextIdx];
-      const row = rows[nextIdx];
-      locateSlot(slot, true, () => {
-        cb.checked = true;
-        row.classList.add("done");
-        syncActiveRow();
-      });
+      if (autoFillActive || nextOpenIndex() === -1) return;
+      fillNextSlot(() => {}, () => {});
     });
 
     syncActiveRow();
