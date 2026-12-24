@@ -9,7 +9,6 @@ import { setLiveGameRules, type GameRules } from "../shared/gameRules";
 import { QUEST_LABEL } from "../shared/seasonData";
 import { createSettleGate } from "../shared/settleGate";
 import {
-  buildLiveCraftHudMetaView,
   CARD_OVERLAY_STYLES_CSS,
   classifySorareContext as classifyContextFromUrl,
   computeTopBarDockPlacement,
@@ -22,7 +21,6 @@ import {
   extractOpenLineupsFromDocument,
   extractPlayerSlugFromHref,
   extractScrapEssenceFromTileText,
-  formatHudPostPickVerdictLine,
   isCardDetailLocation,
   isCraftRoute as isCraftRouteUrl,
   isGlobalSiteSearchInput,
@@ -54,6 +52,8 @@ import {
 } from "./sorareDomParser";
 import { PLAY_CALL_CSS, playCallPage, playCallPill, renderPlayCalls } from "./playCallView";
 import { makeIconButton, OVERLAY_BASE_CSS, setActionKind } from "./overlayStyles";
+import { isCraftControlText, pickFreeSpot, type Box } from "./craftOverlaySpot";
+import { craftClock } from "../calculators/craftClock";
 import {
   buildDailyChecklistItems,
   DAILY_MANUAL_STORAGE_KEY,
@@ -167,16 +167,17 @@ import type {
   let activeHighlightTimer: number | null = null;
   let craftOverlayPayload: LiveCraftOverlayPayload | null = null;
   let craftOverlayCollapsed = false;
-  let craftOverlayFocusedSlot: number | null = null;
   let craftOverlayPos: { left: number; top: number } | null = null;
-  let craftOverlayDockedLeft = false;
+  const CRAFT_OVERLAY_KEY = "jamassist_craft_overlay_v1";
+  let craftOverlayStateLoaded = false;
   let craftOverlayPollInFlight = false;
   let lastCraftPollAt = 0;
   let lastCraftPayloadSig = "";
   let lastCraftOverlayRarity: Rarity | null = null;
   let craftBadgeRafId: number | null = null;
   let craftMoveAnnounceTimer: number | null = null;
-  let craftCountdownTimer: number | null = null;
+  let craftClockTimer: number | null = null;
+  let craftOverlaySpot = 0;
   let craftClickPollTimer: number | null = null;
   let craftHudHostEl: HTMLDivElement | null = null;
   let craftHudShadowRoot: ShadowRoot | null = null;
@@ -184,8 +185,6 @@ import type {
   let craftBadgeShadowRoot: ShadowRoot | null = null;
   let craftOverlayDragging = false;
   let craftRenderDeferredDuringDrag = false;
-  let craftRuledOutOpenPref: boolean | null = null;
-  let craftCluesOpenPref = false;
 
   function isValidUserSlug(raw: string): boolean {
     const candidate = raw.trim().toLowerCase();
@@ -6378,52 +6377,9 @@ import type {
   }
 
   // ---------------------------------------------------------------------------
-  // Live NBA Craft Advisor Overlay HUD & Read-Only Per-Card Badges (v3.1.1-exp5)
+  // Craft helper on the craft page: the current step, and a mark on the card to pick.
   // Strictly read-only: zero automated clicks or mutations of Sorare controls.
   // ---------------------------------------------------------------------------
-
-  const CRAFT_POS_SHORT: Record<string, string> = {
-    basketball_guard: "G",
-    basketball_forward: "F",
-    basketball_center: "C",
-  };
-
-  const CRAFT_DIV_SHORT: Record<string, string> = {
-    ATLANTIC: "ATL",
-    CENTRAL: "CEN",
-    SOUTHEAST: "SE",
-    NORTHWEST: "NW",
-    PACIFIC: "PAC",
-    SOUTHWEST: "SW",
-  };
-
-  const CRAFT_TIER_SHORT: Record<string, string> = {
-    GOAT: "5.0★",
-    STAR_PLUS: "4.5★",
-    STAR: "4.0★",
-    IMPACT_PLUS: "3.5★",
-    IMPACT: "3.0★",
-    ROSTER_PLUS: "2.5★",
-    ROSTER: "2.0★",
-    DNP_PLUS: "1.5★",
-    DNP: "1.0★",
-  };
-
-  const CRAFT_CLUE_SHORT: Record<string, string> = {
-    DIVISION: "Div",
-    POSITION: "Pos",
-    FIFTY_FIFTY: "50/50",
-    BEST_STAR_RANK: "Best ★",
-    RESHUFFLE: "Shuffle",
-  };
-
-  function formatCraftMoney(cents: number | null, currency: "USD" | "EUR"): string {
-    if (cents === null || !Number.isFinite(cents)) return "--";
-    const sym = currency === "EUR" ? "€" : "$";
-    const sign = cents < 0 ? "-" : "";
-    const abs = Math.abs(cents) / 100;
-    return `${sign}${sym}${abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)}`;
-  }
 
   function detectCraftRarityFromUrl(): Rarity {
     const m = window.location.pathname.match(/\/nba\/essence\/(limited|rare|super[_-]rare|unique)\b/i);
@@ -6442,9 +6398,9 @@ import type {
       clearTimeout(craftMoveAnnounceTimer);
       craftMoveAnnounceTimer = null;
     }
-    if (craftCountdownTimer !== null) {
-      clearInterval(craftCountdownTimer);
-      craftCountdownTimer = null;
+    if (craftClockTimer !== null) {
+      clearTimeout(craftClockTimer);
+      craftClockTimer = null;
     }
     craftHudHostEl?.remove();
     craftHudHostEl = null;
@@ -6455,10 +6411,13 @@ import type {
   }
 
   function clampCraftOverlayPositionToViewport(): void {
-    if (!craftHudShadowRoot || !craftOverlayPos) return;
-    const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
+    const panel = craftHudShadowRoot?.querySelector<HTMLElement>(".craft-hud");
     if (!panel) return;
-    const width = panel.offsetWidth || 332;
+    if (!craftOverlayPos) {
+      placeCraftOverlayInFreeSpot(panel);
+      return;
+    }
+    const width = panel.offsetWidth || 264;
     const height = panel.offsetHeight || 220;
     const maxLeft = Math.max(8, window.innerWidth - width - 8);
     const maxTop = Math.max(8, window.innerHeight - Math.min(height, window.innerHeight - 16) - 8);
@@ -6469,6 +6428,64 @@ import type {
     panel.style.left = `${craftOverlayPos.left}px`;
     panel.style.top = `${craftOverlayPos.top}px`;
     panel.style.right = "auto";
+  }
+
+  /** Until you move it yourself, the helper keeps off Sorare's own buttons and cards. */
+  function placeCraftOverlayInFreeSpot(panel: HTMLElement): void {
+    const width = panel.offsetWidth || 264;
+    const height = panel.offsetHeight || 220;
+    const left = computeLeftSidebarOffset();
+    const viewHeight = window.innerHeight || 800;
+    const right = (window.innerWidth || 1280) - width - 16;
+    const spots: Box[] = [
+      { left, top: 72 },
+      { left, top: viewHeight - height - 90 },
+      { left: right, top: (viewHeight - height) / 2 },
+      { left: right, top: 72 },
+    ].map((spot) => ({ left: Math.max(8, Math.round(spot.left)), top: Math.max(8, Math.round(spot.top)), width, height }));
+    const keepFree = Array.from(
+      document.querySelectorAll<HTMLElement>('button, a, input[type="range"], [role="slider"]'),
+    )
+      .filter(
+        (el) =>
+          el.getAttribute("role") === "slider" ||
+          el.getAttribute("type") === "range" ||
+          el.getAttribute("data-revealing-card") === "true" ||
+          isCraftControlText(el.textContent || el.getAttribute("aria-label") || ""),
+      )
+      .concat(launcherWrapEl ?? [])
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0);
+    // It stays where it is while that place is free, so it does not jump around.
+    if (pickFreeSpot([spots[craftOverlaySpot], ...spots], keepFree) !== 0) craftOverlaySpot = pickFreeSpot(spots, keepFree);
+    const spot = spots[craftOverlaySpot];
+    panel.style.left = `${spot.left}px`;
+    panel.style.top = `${spot.top}px`;
+    panel.style.right = "auto";
+  }
+
+  /** Counts down every second without drawing the helper again. */
+  function updateCraftClock(): void {
+    if (craftClockTimer !== null) clearTimeout(craftClockTimer);
+    craftClockTimer = null;
+    const step = craftOverlayPayload?.analysis?.step;
+    if (!step?.clock || !craftHudShadowRoot) return;
+    const clock = craftClock(step.clock.expiresAtMs, Date.now());
+    const late = clock.level === "now";
+    const clockEl = craftHudShadowRoot.querySelector<HTMLElement>(".clock");
+    if (clockEl) {
+      clockEl.textContent = craftOverlayCollapsed ? (clock.short ?? "") : clock.text;
+      clockEl.className = `clock ${clock.level}`;
+    }
+    const headline = craftHudShadowRoot.querySelector<HTMLElement>(".headline");
+    if (headline) {
+      headline.textContent = late ? step.clock.lateTitle : step.title;
+      headline.className = `headline ${late ? "now" : step.tone}`;
+    }
+    const title = craftHudShadowRoot.querySelector<HTMLElement>(".title");
+    if (title && craftOverlayCollapsed) title.textContent = `Craft helper: ${late ? step.clock.lateTitle : step.short}`;
+    if (late) scheduleCraftCardBadgePositionUpdate();
+    if (step.clock.expiresAtMs !== null && clock.level !== "over") craftClockTimer = window.setTimeout(updateCraftClock, 1000);
   }
 
   function pollLiveCraftAnalysis(forceRefreshPool: boolean): void {
@@ -6501,42 +6518,14 @@ import type {
   }
 
   function applyLiveCraftPayload(payload: LiveCraftOverlayPayload): void {
-    const sig = JSON.stringify({
-      pid: payload.snapshot?.activePull?.id ?? null,
-      cur: payload.currency,
-      m: payload.analysis?.mode,
-      r: payload.analysis?.rarity,
-      d: payload.analysis?.drawType,
-      c: payload.analysis?.activeClueLabels,
-      b: payload.analysis?.bestSlotIndex,
-      ps: payload.poolStatus,
-      pc: payload.poolCount,
-      pr: payload.pricedCount,
-      ro: payload.analysis?.ruledOutTeams.length,
-      cb: payload.snapshot?.clueBalances,
-      ec: payload.snapshot?.extraClues,
-      pe: payload.snapshot?.promoEvents ?? payload.snapshot?.promoEvent,
-      ch: payload.snapshot?.chestsByRarity,
-      es: payload.snapshot?.essenceBalance,
-      pp: payload.analysis?.postPick
-        ? `${payload.analysis.postPick.primaryAction ?? ""}:${payload.analysis.postPick.refundVerdict}:${payload.analysis.postPick.refundPct}:${payload.analysis.postPick.refundEssence}:${payload.analysis.postPick.reshuffleVerdict}:${payload.analysis.postPick.snowglobeUpgradeChancePct ?? ""}:${payload.analysis.postPick.snowglobeAlreadyUsed ? 1 : 0}:${payload.analysis.postPick.snowglobePoolCount ?? 0}:${payload.analysis.postPick.pickedPlayerName}:${payload.analysis.postPick.pickedFloorCents ?? ""}`
-        : null,
-      err: payload.error,
-      slots: payload.analysis?.slots.map(
-        (s) =>
-          `${s.index}:${s.status}:${s.division}:${s.position}:${s.countryCode}:${s.gameplayTier}:${s.goatPct}:${s.starPlusPct}:${s.revealedCard?.playerSlug ?? ""}`,
-      ),
-    });
+    const sig = JSON.stringify([
+      payload.analysis?.rarity,
+      payload.analysis?.step,
+      payload.poolStatus,
+      payload.poolCount === 0,
+      payload.error,
+    ]);
     craftOverlayPayload = payload;
-    if (
-      craftOverlayFocusedSlot !== null &&
-      (!payload.analysis ||
-        !payload.analysis.slots.some(
-          (s) => s.index === craftOverlayFocusedSlot && s.status === "selectable",
-        ))
-    ) {
-      craftOverlayFocusedSlot = null;
-    }
     if (sig !== lastCraftPayloadSig || !craftHudHostEl || !craftHudHostEl.isConnected) {
       lastCraftPayloadSig = sig;
       if (craftOverlayDragging) {
@@ -6544,6 +6533,9 @@ import type {
       } else {
         renderLiveCraftOverlay();
       }
+    } else if (!craftOverlayDragging && !craftOverlayPos) {
+      // Sorare can add its buttons a moment after the step changed.
+      clampCraftOverlayPositionToViewport();
     }
     scheduleCraftCardBadgePositionUpdate();
   }
@@ -6557,7 +6549,6 @@ import type {
     }
     const routeRarity = detectCraftRarityFromUrl();
     if (lastCraftOverlayRarity !== null && lastCraftOverlayRarity !== routeRarity) {
-      craftOverlayFocusedSlot = null;
       lastCraftPollAt = 0;
       lastCraftPayloadSig = "";
       craftOverlayPayload = null;
@@ -6580,16 +6571,16 @@ import type {
 
   function renderCraftCardBadges(): void {
     const analysis = craftOverlayPayload?.analysis;
-    if (
-      !document.body ||
-      !analysis ||
-      analysis.mode !== "active_draw" ||
-      analysis.slots.length === 0 ||
-      (!analysis.slotsDifferentiated && !analysis.fiftyFiftyActive && analysis.activeClueLabels.length === 0)
-    ) {
+    const clock = analysis?.step?.clock;
+    const isLate = Boolean(clock) && craftClock(clock?.expiresAtMs ?? null, Date.now()).level === "now";
+    const pickIndex = analysis?.step?.slotIndex ?? (isLate ? analysis?.bestSlotIndex : null) ?? null;
+    const clearBadge = () => {
       craftBadgeHostEl?.remove();
       craftBadgeHostEl = null;
       craftBadgeShadowRoot = null;
+    };
+    if (!document.body || !analysis || pickIndex === null) {
+      clearBadge();
       return;
     }
 
@@ -6599,19 +6590,12 @@ import type {
       const r = btn.getBoundingClientRect();
       return r.width > 24 && r.height > 24;
     });
-    if (buttons.length === 0) {
-      craftBadgeHostEl?.remove();
-      craftBadgeHostEl = null;
-      craftBadgeShadowRoot = null;
-      return;
-    }
-
     const selectableSlots = analysis.slots.filter((s) => s.status === "selectable");
     let mappedSlots: LiveCraftSlotAnalysis[] | null = null;
     if (buttons.length === analysis.slots.length) {
       mappedSlots = analysis.slots;
       // Guard against visual card reordering after 50/50: if Sorare disables the 5 eliminated
-      // buttons and their DOM disabled flags conflict with analysis.slots order, skip badges.
+      // buttons and their DOM disabled flags conflict with analysis.slots order, skip the badge.
       if (analysis.fiftyFiftyActive) {
         const disabledFlags = buttons.map(
           (b) =>
@@ -6619,9 +6603,7 @@ import type {
             b.getAttribute("aria-disabled") === "true",
         );
         const disabledCount = disabledFlags.filter(Boolean).length;
-        const eliminatedCount = analysis.slots.filter(
-          (s) => s.status === "eliminated_5050",
-        ).length;
+        const eliminatedCount = analysis.slots.filter((s) => s.status === "eliminated_5050").length;
         if (disabledCount === eliminatedCount && disabledCount > 0) {
           const orderMatches = analysis.slots.every(
             (s, i) => disabledFlags[i] === (s.status === "eliminated_5050"),
@@ -6632,10 +6614,16 @@ import type {
     } else if (buttons.length === selectableSlots.length) {
       mappedSlots = selectableSlots;
     }
-    if (!mappedSlots) {
-      craftBadgeHostEl?.remove();
-      craftBadgeHostEl = null;
-      craftBadgeShadowRoot = null;
+    const target = buttons[mappedSlots?.findIndex((s) => s.index === pickIndex) ?? -1];
+    const rect = target?.getBoundingClientRect();
+    if (
+      !rect ||
+      rect.bottom < 0 ||
+      rect.top > window.innerHeight ||
+      rect.right < 0 ||
+      rect.left > window.innerWidth
+    ) {
+      clearBadge();
       return;
     }
 
@@ -6647,89 +6635,52 @@ import type {
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent = `${OVERLAY_BASE_CSS}
-        .layer { position: fixed; inset: 0; pointer-events: none; }
         .pill {
           position: fixed;
           transform: translate(-50%, -100%);
           pointer-events: none;
           border-radius: 999px;
-          padding: 2px 7px;
+          padding: 3px 9px;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, sans-serif;
-          font-size: 11px;
+          font-size: 12px;
           font-weight: 700;
-          letter-spacing: 0.01em;
           white-space: nowrap;
-          border: 1px solid rgba(255,255,255,0.2);
-          background: rgba(14, 17, 24, 0.9);
-          color: #e2e8f0;
+          border: 1px solid #7dd3fc;
+          background: #38bdf8;
+          color: #020617;
           box-shadow: 0 4px 12px rgba(0,0,0,0.55);
         }
-        .pill.best {
-          border-color: rgba(251, 191, 36, 0.85);
-          background: linear-gradient(180deg, rgba(245, 158, 11, 0.96), rgba(217, 119, 6, 0.96));
-          color: #0b0d12;
-        }
-        .pill.cut {
-          border-color: rgba(148, 163, 184, 0.25);
-          background: rgba(15, 23, 42, 0.72);
-          color: #94a3b8;
-          font-weight: 600;
-        }
       `;
-      const layer = document.createElement("div");
-      layer.className = "layer";
-      shadow.append(style, layer);
+      const pill = document.createElement("div");
+      pill.className = "pill";
+      pill.textContent = "Pick this card";
+      shadow.append(style, pill);
       document.body.appendChild(host);
       craftBadgeHostEl = host;
       craftBadgeShadowRoot = shadow;
     }
+    const pill = craftBadgeShadowRoot.querySelector<HTMLElement>(".pill");
+    if (!pill) return;
+    pill.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+    pill.style.top = `${Math.max(24, Math.round(rect.top - 4))}px`;
+  }
 
-    const layer = craftBadgeShadowRoot.querySelector<HTMLElement>(".layer");
-    if (!layer) return;
-    layer.replaceChildren();
+  function saveCraftOverlayState(): void {
+    void chrome.storage.local.set({
+      [CRAFT_OVERLAY_KEY]: { collapsed: craftOverlayCollapsed, pos: craftOverlayPos },
+    });
+  }
 
-    buttons.forEach((btn, idx) => {
-      const slot = mappedSlots?.[idx];
-      if (!slot) return;
-      const rect = btn.getBoundingClientRect();
-      if (
-        rect.bottom < 0 ||
-        rect.top > window.innerHeight ||
-        rect.right < 0 ||
-        rect.left > window.innerWidth
-      ) {
-        return;
-      }
-
-      const parts: string[] = [];
-      if (slot.status === "revealed" || slot.status === "picked") {
-        return;
-      }
-      if (slot.status === "eliminated_5050") {
-        parts.push("50/50 Cut");
-      } else {
-        if (slot.isBestSlot && analysis.slotsDifferentiated) parts.push("BEST");
-        if (slot.division) parts.push(CRAFT_DIV_SHORT[slot.division] ?? slot.division);
-        if (slot.position) parts.push(CRAFT_POS_SHORT[slot.position] ?? "");
-        if (slot.goatPct >= 5) {
-          parts.push(`5★ ${slot.goatPct.toFixed(0)}%`);
-        } else {
-          parts.push(`4★+ ${slot.starPlusPct.toFixed(1)}%`);
-        }
-      }
-      if (parts.length === 0) return;
-
-      const pill = document.createElement("div");
-      pill.className =
-        slot.status === "eliminated_5050"
-          ? "pill cut"
-          : slot.isBestSlot && analysis.slotsDifferentiated
-            ? "pill best"
-            : "pill";
-      pill.textContent = parts.filter(Boolean).join(" • ");
-      pill.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
-      pill.style.top = `${Math.max(24, Math.round(rect.top - 4))}px`;
-      layer.appendChild(pill);
+  function loadCraftOverlayState(): void {
+    if (craftOverlayStateLoaded || !isContextValid()) return;
+    craftOverlayStateLoaded = true;
+    chrome.storage.local.get(CRAFT_OVERLAY_KEY, (raw) => {
+      const saved = raw?.[CRAFT_OVERLAY_KEY] as { collapsed?: unknown; pos?: { left?: unknown; top?: unknown } | null } | undefined;
+      if (!saved) return;
+      craftOverlayCollapsed = saved.collapsed === true;
+      const { left, top } = saved.pos ?? {};
+      if (typeof left === "number" && typeof top === "number") craftOverlayPos = { left, top };
+      renderLiveCraftOverlay();
     });
   }
 
@@ -6750,288 +6701,77 @@ import type {
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent = `${OVERLAY_BASE_CSS}
-        *, *::before, *::after { box-sizing: border-box; }
-        button { font-family: inherit; }
         .sr-only {
           position: absolute;
           width: 1px;
           height: 1px;
-          padding: 0;
           margin: -1px;
           overflow: hidden;
           clip: rect(0, 0, 0, 0);
           white-space: nowrap;
-          border: 0;
         }
         .craft-hud {
           position: fixed;
-          top: 68px;
-          right: 14px;
-          width: 324px;
+          width: 264px;
           max-width: calc(100vw - 24px);
           max-height: calc(100vh - 88px);
-          z-index: 2147483647;
           display: flex;
           flex-direction: column;
-          font-size: 11px;
+          font-size: 12px;
+          line-height: 1.4;
           overflow: hidden;
         }
-        .craft-hud.collapsed {
-          width: auto;
-          max-width: 256px;
-          border-radius: 999px;
-        }
+        .craft-hud.collapsed { width: auto; border-radius: 999px; }
         .hdr {
           display: flex;
           align-items: center;
-          justify-content: space-between;
-          gap: 6px;
-          padding: 7px 9px;
+          gap: 4px;
+          padding: 5px 6px;
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(255, 255, 255, 0.025);
         }
-        .craft-hud.collapsed .hdr {
-          border-bottom: none;
-          padding: 7px 11px;
-        }
-        .hdr-left {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          min-width: 0;
-        }
-        .drag-handle {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 26px;
-          height: 26px;
-          border-radius: 6px;
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          background: rgba(255, 255, 255, 0.04);
-          color: #94a3b8;
-          font-size: 11px;
-          cursor: grab;
-          touch-action: none;
-          -webkit-user-select: none;
-          user-select: none;
-          flex-shrink: 0;
-        }
-        .drag-handle:hover, .drag-handle:focus-visible {
-          color: #f8fafc;
-          border-color: rgba(56, 189, 248, 0.55);
-        }
+        .craft-hud.collapsed .hdr { border-bottom: none; gap: 8px; }
+        .craft-hud.collapsed .title { white-space: nowrap; }
+        .title { flex: 1; min-width: 0; font-weight: 600; color: #cbd5e1; }
+        .drag-handle { cursor: grab; touch-action: none; user-select: none; font-size: 12px; }
         .drag-handle.dragging { cursor: grabbing; color: #38bdf8; }
-        .title-wrap { min-width: 0; }
-        .title {
-          font-size: 13px;
-          font-weight: 700;
-          color: #f8fafc;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .sub {
-          font-size: 11px;
-          color: #94a3b8;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .hdr-btns { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
         .body {
           overflow-y: auto;
-          padding: 8px 9px;
+          padding: 10px 12px;
           display: flex;
           flex-direction: column;
           gap: 6px;
         }
-        .pill-row { display: flex; flex-wrap: wrap; gap: 4px; }
-        .chip {
-          display: inline-flex;
-          align-items: center;
-          gap: 3px;
-          border-radius: 6px;
-          padding: 2px 6px;
-          font-size: 11px;
-          font-weight: 600;
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          background: rgba(15, 23, 42, 0.72);
-          color: #cbd5e1;
-        }
-        .chip.amber { border-color: rgba(251, 191, 36, 0.45); background: rgba(245, 158, 11, 0.16); color: #fde68a; }
-        .chip.emerald { border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
-        .chip.sky { border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.15); color: #bae6fd; }
-        .chip.rose { border-color: rgba(251, 113, 133, 0.4); background: rgba(244, 63, 94, 0.14); color: #fecdd3; }
-        .kpi-grid {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 5px;
-        }
-        .kpi {
-          border-radius: 9px;
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(15, 23, 42, 0.65);
-          padding: 5px 7px;
-        }
-        .kpi-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; }
-        .kpi-val { font-size: 12.5px; font-weight: 700; color: #f8fafc; margin-top: 1px; font-variant-numeric: tabular-nums; }
-        .kpi-val.gold { color: #fbbf24; }
-        .kpi-val.green { color: #34d399; }
-        .kpi-val.red { color: #fb7185; }
-        .callout {
-          border-radius: 10px;
-          border: 1px solid rgba(251, 191, 36, 0.45);
-          background: rgba(245, 158, 11, 0.12);
-          padding: 7px 8px;
-          display: flex;
-          flex-direction: column;
-          gap: 3px;
-        }
-        .callout.post {
-          border-color: rgba(52, 211, 153, 0.45);
-          background: rgba(16, 185, 129, 0.12);
-        }
-        .callout.globe {
-          border-color: rgba(167, 139, 250, 0.55);
-          background: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(245, 158, 11, 0.14));
-        }
-        .callout.refund {
-          border-color: rgba(56, 189, 248, 0.5);
-          background: rgba(14, 165, 233, 0.14);
-        }
-        .callout-title { font-size: 11px; font-weight: 700; color: #fde68a; }
-        .callout.post .callout-title { color: #a7f3d0; }
-        .callout.globe .callout-title { color: #ede9fe; }
-        .callout.refund .callout-title { color: #bae6fd; }
-        .callout-sub { font-size: 11px; color: #e2e8f0; line-height: 1.3; }
-        .slot-bar {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 3px;
-        }
-        .slot-btn {
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          background: rgba(15, 23, 42, 0.72);
-          color: #cbd5e1;
-          border-radius: 6px;
+        .stages { display: flex; justify-content: space-between; margin: 0; padding: 0; list-style: none; }
+        .stages li { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #94a3b8; }
+        .stages li::before { content: ""; width: 7px; height: 7px; border-radius: 999px; border: 1px solid #64748b; }
+        .stages li.on { color: #e0f2fe; font-weight: 700; }
+        .stages li.on::before { background: #38bdf8; border-color: #38bdf8; }
+        .headline { font-size: 15px; line-height: 1.3; font-weight: 700; color: #7dd3fc; }
+        .headline.good { color: #6ee7b7; }
+        .headline.attention { color: #fcd34d; }
+        .why { color: #e2e8f0; }
+        .fact { font-weight: 600; color: #f8fafc; font-variant-numeric: tabular-nums; }
+        .headline.now { color: #fda4af; }
+        .clock { font-weight: 600; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .clock.soon { color: #fcd34d; }
+        .clock.now, .clock.over { color: #fda4af; }
+        .more {
+          align-self: flex-start;
           min-height: 24px;
-          padding: 2px 7px;
+          padding: 2px 0;
+          border: 0;
+          background: transparent;
+          color: #94a3b8;
           font-size: 11px;
-          font-weight: 600;
+          text-decoration: underline;
           cursor: pointer;
         }
-        .slot-btn.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.22); color: #e0f2fe; }
-        .slot-btn.best { border-color: rgba(251, 191, 36, 0.7); color: #fde68a; }
-        .slot-btn.cut { opacity: 0.42; cursor: default; text-decoration: line-through; }
-        .sec {
-          border-radius: 10px;
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(15, 23, 42, 0.56);
-          padding: 7px 8px;
-        }
-        .sec-hdr {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 5px;
-          font-size: 11px;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.04em;
-          color: #94a3b8;
-        }
-        .row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 6px;
-          padding: 3.5px 0;
-          border-top: 1px solid rgba(255, 255, 255, 0.05);
-        }
-        .row:first-of-type { border-top: none; padding-top: 0; }
-        .row-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
-        .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
-        .name-col { min-width: 0; flex: 1; }
-        .name {
-          font-size: 11px;
-          font-weight: 600;
-          color: #f8fafc;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .meta {
-          font-size: 11px;
-          color: #94a3b8;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .pct {
-          font-size: 11px;
-          font-weight: 700;
-          color: #fbbf24;
-          font-variant-numeric: tabular-nums;
-          flex-shrink: 0;
-        }
-        .pct.green { color: #34d399; }
-        details.sec summary {
-          cursor: pointer;
-          list-style: none;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          font-size: 11px;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.04em;
-          color: #fda4af;
-        }
-        details.sec.clues summary { color: #7dd3fc; }
-        details.sec[open] summary { margin-bottom: 6px; }
-        .out-grid {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 3px;
-        }
-        .out-tag {
-          border-radius: 5px;
-          padding: 1.5px 5px;
-          font-size: 11px;
-          font-weight: 700;
-          border: 1px solid rgba(244, 63, 94, 0.35);
-          background: rgba(244, 63, 94, 0.12);
-          color: #fecdd3;
-        }
-        .clue-item {
-          padding: 4px 0;
-          border-top: 1px solid rgba(255, 255, 255, 0.05);
-          display: flex;
-          flex-direction: column;
-          gap: 2px;
-        }
-        .clue-item:first-of-type { border-top: none; padding-top: 0; }
-        .clue-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-        .clue-name { font-size: 11px; font-weight: 700; color: #e2e8f0; }
-        .clue-desc { font-size: 11px; color: #94a3b8; line-height: 1.3; }
-        .footer {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 6px;
-          padding: 7px 10px;
-          border-top: 1px solid rgba(255, 255, 255, 0.08);
-          background: rgba(0, 0, 0, 0.25);
-          font-size: 11px;
-          color: #94a3b8;
-        }
-        .footer-btns { display: flex; align-items: center; gap: 5px; }
+        .more:hover { color: #e2e8f0; }
       `;
       const container = document.createElement("div");
       container.className = "surface craft-hud";
       container.setAttribute("role", "region");
-      container.setAttribute("aria-label", "Live craft advisor");
+      container.setAttribute("aria-label", "Craft helper");
       const liveRegion = document.createElement("div");
       liveRegion.className = "sr-only";
       liveRegion.setAttribute("aria-live", "polite");
@@ -7039,6 +6779,7 @@ import type {
       document.body.appendChild(host);
       craftHudHostEl = host;
       craftHudShadowRoot = shadow;
+      loadCraftOverlayState();
     }
 
     // Re-promote above any newly opened Sorare modal dialog (Top Layer) without losing state
@@ -7059,8 +6800,8 @@ import type {
       }
     }
 
-    const panel = craftHudShadowRoot.querySelector<HTMLElement>(".craft-hud");
-    const liveRegion = craftHudShadowRoot.querySelector<HTMLElement>(".sr-only");
+    const panel = craftHudShadowRoot?.querySelector<HTMLElement>(".craft-hud");
+    const liveRegion = craftHudShadowRoot?.querySelector<HTMLElement>(".sr-only");
     if (!panel) return;
 
     const announceMove = (msg: string) => {
@@ -7073,60 +6814,25 @@ import type {
     };
 
     const movePanelTo = (left: number, top: number) => {
-      const width = panel.offsetWidth || 332;
-      const height = panel.offsetHeight || 220;
-      const maxLeft = Math.max(8, window.innerWidth - width - 8);
-      const maxTop = Math.max(8, window.innerHeight - Math.min(height, window.innerHeight - 16) - 8);
-      craftOverlayPos = {
-        left: Math.max(8, Math.min(left, maxLeft)),
-        top: Math.max(8, Math.min(top, maxTop)),
-      };
-      panel.style.left = `${craftOverlayPos.left}px`;
-      panel.style.top = `${craftOverlayPos.top}px`;
-      panel.style.right = "auto";
+      craftOverlayPos = { left, top };
+      clampCraftOverlayPositionToViewport();
     };
 
-    const prevBodyScrollTop = panel.querySelector<HTMLElement>(".body")?.scrollTop ?? 0;
-
     panel.classList.toggle("collapsed", craftOverlayCollapsed);
-    if (craftOverlayPos) {
-      panel.style.left = `${craftOverlayPos.left}px`;
-      panel.style.top = `${craftOverlayPos.top}px`;
-      panel.style.right = "auto";
-    } else if (craftOverlayDockedLeft) {
-      panel.style.left = "16px";
-      panel.style.top = "72px";
-      panel.style.right = "auto";
-    } else {
-      panel.style.left = "auto";
-      panel.style.top = "72px";
-      panel.style.right = "16px";
-    }
-
     panel.replaceChildren();
 
     const payload = craftOverlayPayload;
-    const analysis = payload?.analysis ?? null;
-    const snapshot = payload?.snapshot ?? null;
-    const currency = payload?.currency ?? "USD";
+    const step = payload?.analysis?.step ?? null;
+    const rarityName = (payload?.analysis?.rarity ?? detectCraftRarityFromUrl())
+      .split("_")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
 
-    // Header
+    // Header: move, name, hide
     const hdr = document.createElement("div");
     hdr.className = "hdr";
-
-    const hdrLeft = document.createElement("div");
-    hdrLeft.className = "hdr-left";
-
-    const dragBtn = document.createElement("button");
-    dragBtn.type = "button";
-    dragBtn.className = "drag-handle";
-    dragBtn.textContent = "⋮⋮";
-    dragBtn.title = "Drag to move (or focus and use Arrow keys)";
-    dragBtn.setAttribute(
-      "aria-label",
-      "Drag Live Craft Advisor overlay. Use arrow keys to move.",
-    );
-
+    const dragBtn = makeIconButton("⋮⋮", "Move the craft helper: drag it, or use the arrow keys", () => {});
+    dragBtn.classList.add("drag-handle");
     let dragOffsetX = 0;
     let dragOffsetY = 0;
     let dragMoved = false;
@@ -7141,781 +6847,121 @@ import type {
     });
     dragBtn.addEventListener("pointermove", (ev) => {
       if (!dragBtn.hasPointerCapture(ev.pointerId)) return;
-      if (!dragMoved) {
-        dragMoved = true;
-        dragBtn.classList.add("dragging");
-      }
+      dragMoved = true;
+      dragBtn.classList.add("dragging");
       movePanelTo(ev.clientX - dragOffsetX, ev.clientY - dragOffsetY);
     });
     dragBtn.addEventListener("lostpointercapture", () => {
       dragBtn.classList.remove("dragging");
       craftOverlayDragging = false;
-      if (dragMoved) announceMove("Live Craft Advisor moved.");
+      if (dragMoved) {
+        saveCraftOverlayState();
+        announceMove("Craft helper moved.");
+      }
       if (craftRenderDeferredDuringDrag) {
         craftRenderDeferredDuringDrag = false;
         renderLiveCraftOverlay();
       }
     });
     dragBtn.addEventListener("keydown", (ev) => {
-      const step = 15;
+      const by: Record<string, [number, number, string]> = {
+        ArrowLeft: [-15, 0, "left"],
+        ArrowRight: [15, 0, "right"],
+        ArrowUp: [0, -15, "up"],
+        ArrowDown: [0, 15, "down"],
+      };
+      const move = by[ev.key];
+      if (!move) return;
+      ev.preventDefault();
       const rect = panel.getBoundingClientRect();
-      if (ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        movePanelTo(rect.left - step, rect.top);
-        announceMove("Live Craft Advisor moved left.");
-      } else if (ev.key === "ArrowRight") {
-        ev.preventDefault();
-        movePanelTo(rect.left + step, rect.top);
-        announceMove("Live Craft Advisor moved right.");
-      } else if (ev.key === "ArrowUp") {
-        ev.preventDefault();
-        movePanelTo(rect.left, rect.top - step);
-        announceMove("Live Craft Advisor moved up.");
-      } else if (ev.key === "ArrowDown") {
-        ev.preventDefault();
-        movePanelTo(rect.left, rect.top + step);
-        announceMove("Live Craft Advisor moved down.");
-      }
+      movePanelTo(rect.left + move[0], rect.top + move[1]);
+      saveCraftOverlayState();
+      announceMove(`Craft helper moved ${move[2]}.`);
     });
 
-    const titleWrap = document.createElement("div");
-    titleWrap.className = "title-wrap";
     const title = document.createElement("div");
     title.className = "title";
-    const rarityLabel = (analysis?.rarity ?? detectCraftRarityFromUrl()).replace("_", " ").toUpperCase();
-    title.textContent = craftOverlayCollapsed
-      ? `Live Craft • ${analysis ? `4★+ ${analysis.boardStarPlusPct.toFixed(1)}%` : rarityLabel}`
-      : `Live Craft • ${rarityLabel}`;
-
-    const sub = document.createElement("div");
-    sub.className = "sub";
-    if (!payload || payload.poolStatus === "loading") {
-      sub.textContent = "Loading live NBA crafting pool...";
-    } else if (payload.poolStatus === "error") {
-      sub.textContent = payload.error ?? "Pool load paused (rate limit)";
-    } else if (analysis) {
-      const modeText =
-        analysis.mode === "post_pick"
-          ? "Post-Pick Verdict"
-          : analysis.mode === "active_draw"
-            ? `${analysis.drawName} • ${analysis.selectableSlotCount} left`
-            : `Pre-Craft • ${analysis.totalPoolCount} players`;
-      sub.textContent = modeText;
-    } else {
-      sub.textContent = "Waiting for Sorare craft state...";
-    }
-    titleWrap.append(title);
-    if (!craftOverlayCollapsed) titleWrap.append(sub);
-    hdrLeft.append(dragBtn, titleWrap);
-
-    const hdrBtns = document.createElement("div");
-    hdrBtns.className = "hdr-btns";
-    if (!craftOverlayCollapsed) {
-      const dockBtn = document.createElement("button");
-      dockBtn.type = "button";
-      dockBtn.className = "act";
-      dockBtn.textContent = craftOverlayDockedLeft ? "Move right" : "Move left";
-      dockBtn.title = "Move to the other side of the page";
-      dockBtn.addEventListener("click", () => {
-        craftOverlayPos = null;
-        craftOverlayDockedLeft = !craftOverlayDockedLeft;
-        renderLiveCraftOverlay();
-        announceMove(
-          craftOverlayDockedLeft
-            ? "Live Craft Advisor docked left."
-            : "Live Craft Advisor docked right.",
-        );
-      });
-      hdrBtns.appendChild(dockBtn);
-    }
+    title.textContent = craftOverlayCollapsed && step ? `Craft helper: ${step.short}` : `Craft helper - ${rarityName}`;
 
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
-    toggleBtn.className = "act";
-    toggleBtn.textContent = craftOverlayCollapsed ? "Expand" : "Hide";
+    toggleBtn.className = "act toggle";
+    toggleBtn.textContent = craftOverlayCollapsed ? "Show" : "Hide";
     toggleBtn.setAttribute("aria-expanded", String(!craftOverlayCollapsed));
     toggleBtn.addEventListener("click", () => {
       craftOverlayCollapsed = !craftOverlayCollapsed;
+      saveCraftOverlayState();
       renderLiveCraftOverlay();
+      craftHudShadowRoot?.querySelector<HTMLElement>(".toggle")?.focus();
     });
-    hdrBtns.appendChild(toggleBtn);
-    hdr.append(hdrLeft, hdrBtns);
+    hdr.append(dragBtn, title);
+    const clockEl = document.createElement("div");
+    clockEl.className = "clock";
+    if (step?.clock && craftOverlayCollapsed) hdr.appendChild(clockEl);
+    hdr.appendChild(toggleBtn);
     panel.appendChild(hdr);
 
-    if (craftOverlayCollapsed) {
-      if (craftCountdownTimer !== null) {
-        clearInterval(craftCountdownTimer);
-        craftCountdownTimer = null;
-      }
-      return;
-    }
+    if (!craftOverlayCollapsed) {
+      const body = document.createElement("div");
+      body.className = "body";
+      const line = (cls: string, text: string) => {
+        const el = document.createElement("div");
+        el.className = cls;
+        el.textContent = text;
+        body.appendChild(el);
+      };
+      const button = (cls: string, text: string, onClick: () => void) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = cls;
+        el.textContent = text;
+        el.addEventListener("click", onClick);
+        body.appendChild(el);
+      };
 
-    const body = document.createElement("div");
-    body.className = "body";
-
-    const activeRarity: Rarity = analysis?.rarity ?? detectCraftRarityFromUrl();
-    const nowMs = Date.now();
-    const hudMeta = buildLiveCraftHudMetaView(snapshot, activeRarity, nowMs);
-    const {
-      displayEssenceBalance,
-      activeChestThresholdCount,
-      matchingEvents,
-      otherHighlights,
-      rarityExtraClues,
-      hasLiveTimer,
-      reshuffleEventLabel,
-    } = hudMeta;
-
-    if (hasLiveTimer && craftCountdownTimer === null) {
-      craftCountdownTimer = window.setInterval(() => {
-        if (!craftHudHostEl || craftOverlayCollapsed || craftOverlayDragging) return;
-        renderLiveCraftOverlay();
-      }, 30_000);
-    } else if (!hasLiveTimer && craftCountdownTimer !== null) {
-      clearInterval(craftCountdownTimer);
-      craftCountdownTimer = null;
-    }
-
-    // Active Clues & Live Balances Strip
-    const pillRow = document.createElement("div");
-    pillRow.className = "pill-row";
-    if (displayEssenceBalance !== null && displayEssenceBalance !== undefined) {
-      const essChip = document.createElement("span");
-      essChip.className = "chip emerald";
-      essChip.textContent = `${displayEssenceBalance.toLocaleString()}E`;
-      if (activeChestThresholdCount) {
-        essChip.title = `${activeChestThresholdCount} craft draw config${activeChestThresholdCount === 1 ? "" : "s"} detected`;
-      }
-      pillRow.appendChild(essChip);
-    }
-    if (analysis && analysis.activeClueLabels.length > 0) {
-      for (const lbl of analysis.activeClueLabels) {
-        const c = document.createElement("span");
-        c.className = "chip amber";
-        c.textContent = lbl;
-        pillRow.appendChild(c);
-      }
-    }
-    const rarityClues = (snapshot?.clueBalances ?? []).filter(
-      (b) => b.rarity === activeRarity,
-    );
-    for (const b of rarityClues) {
-      const c = document.createElement("span");
-      c.className = "chip sky";
-      c.textContent = `${CRAFT_CLUE_SHORT[b.clueType] ?? b.clueType} ${b.amount}`;
-      if (b.cap) c.title = `${b.amount}/${b.cap} (${b.currencyKey})`;
-      pillRow.appendChild(c);
-    }
-    for (const ec of rarityExtraClues) {
-      const c = document.createElement("span");
-      c.className = "chip sky";
-      c.textContent =
-        ec.amount !== null
-          ? `${ec.label} ${ec.amount}`
-          : ec.essenceCost !== null
-            ? `${ec.label} (${ec.essenceCost}E)`
-            : ec.label;
-      const tipParts = [
-        ec.amount !== null ? `Balance: ${ec.amount}${ec.cap ? `/${ec.cap}` : ""}` : null,
-        ec.clueCost !== null ? `Cost: ${ec.clueCost} clues` : null,
-        ec.essenceCost !== null ? `${ec.essenceCost}E` : null,
-      ].filter(Boolean);
-      if (tipParts.length > 0) c.title = tipParts.join(" • ");
-      pillRow.appendChild(c);
-    }
-    for (const ev of matchingEvents) {
-      const promo = document.createElement("span");
-      promo.className = "chip amber";
-      promo.textContent = ev.label;
-      if (ev.description) promo.title = ev.description;
-      pillRow.appendChild(promo);
-    }
-    if (pillRow.childElementCount > 0) {
-      body.appendChild(pillRow);
-    }
-
-    if (otherHighlights.length > 0) {
-      const otherRow = document.createElement("div");
-      otherRow.className = "pill-row";
-      for (const h of otherHighlights) {
-        const chip = document.createElement("span");
-        chip.className = `chip${h.eventLabel || h.countdownLabel ? " amber" : ""}`;
-        const parts = [
-          h.label,
-          h.balance !== null ? `${h.balance.toLocaleString()}E` : null,
-          h.eventLabel,
-          h.countdownLabel,
-        ].filter(Boolean);
-        chip.textContent = parts.join(" • ");
-        otherRow.appendChild(chip);
-      }
-      body.appendChild(otherRow);
-    }
-
-    if (analysis) {
-      // Post-pick verdict banner & Snowglobe Decision Matrix
-      if (analysis.mode === "post_pick" && analysis.postPick) {
-        const pp = analysis.postPick;
-        const box = document.createElement("div");
-        box.className =
-          pp.primaryAction === "USE_SNOWGLOBE"
-            ? "callout globe"
-            : pp.primaryAction === "REFUND_ESSENCE"
-              ? "callout refund"
-              : "callout post";
-        const ct = document.createElement("div");
-        ct.className = "callout-title";
-        const actionHeadline =
-          pp.primaryActionLabel ??
-          `Picked: ${pp.pickedPlayerName}${pp.pickedTeamName ? ` (${pp.pickedTeamName})` : ""}`;
-        const pickedMetaParts = [
-          pp.pickedStars ? `${pp.pickedStars}★` : null,
-          pp.pickedL10 !== null ? `L10 ${pp.pickedL10}` : null,
-          pp.pickedFloorCents !== null ? formatCraftMoney(pp.pickedFloorCents, currency) : null,
-        ].filter(Boolean);
-        ct.textContent = `${actionHeadline}${pickedMetaParts.length > 0 ? ` · ${pickedMetaParts.join(" · ")}` : ""}`;
-        const cs = document.createElement("div");
-        cs.className = "callout-sub";
-        cs.textContent = pp.primaryActionReason ?? formatHudPostPickVerdictLine(pp, currency, reshuffleEventLabel);
-        box.append(ct, cs);
-        body.appendChild(box);
-
-        if ((pp.snowglobePoolCount ?? 0) > 0) {
-          const sgKpis = document.createElement("div");
-          sgKpis.className = "kpi-grid";
-          const addSgKpi = (lbl: string, val: string, cls = "") => {
-            const k = document.createElement("div");
-            k.className = "kpi";
-            const l = document.createElement("div");
-            l.className = "kpi-lbl";
-            l.textContent = lbl;
-            const v = document.createElement("div");
-            v.className = `kpi-val${cls ? ` ${cls}` : ""}`;
-            v.textContent = val;
-            k.append(l, v);
-            sgKpis.appendChild(k);
-          };
-          addSgKpi(
-            pp.snowglobeAlreadyUsed ? "Used" : "Upgrade",
-            pp.snowglobeAlreadyUsed
-              ? "Shuffled"
-              : `${(pp.snowglobeUpgradeChancePct ?? 0).toFixed(0)}%`,
-            pp.snowglobeAlreadyUsed
-              ? ""
-              : (pp.snowglobeUpgradeChancePct ?? 0) >= 50
-                ? "green"
-                : "gold",
-          );
-          const avgTxt = [
-            pp.snowglobeAvgStars !== null && pp.snowglobeAvgStars !== undefined
-              ? `${pp.snowglobeAvgStars.toFixed(1)}★`
-              : null,
-            pp.snowglobeAvgL10 !== null && pp.snowglobeAvgL10 !== undefined
-              ? `L${Math.round(pp.snowglobeAvgL10)}`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" ");
-          addSgKpi("Globe Avg", avgTxt || "--");
-          const bestHit = pp.snowglobeBestTarget;
-          addSgKpi(
-            "Best Hit",
-            bestHit
-              ? `${bestHit.playerName.split(" ").slice(-1)[0]} ${(bestHit.hitChancePct).toFixed(0)}%`
-              : "--",
-            "gold",
-          );
-          body.appendChild(sgKpis);
-        }
-
-        // Remaining snowglobe board targets (sorted best -> worst) + picked status
-        const topTargets = pp.snowglobeTopTargets ?? [];
-        if (topTargets.length > 0) {
-          const revSec = document.createElement("div");
-          revSec.className = "sec";
-          const revHdr = document.createElement("div");
-          revHdr.className = "sec-hdr";
-          const rLeft = document.createElement("span");
-          rLeft.textContent = pp.snowglobeAlreadyUsed
-            ? "Missed Board Cards"
-            : `Snowglobe Targets (${pp.snowglobePoolCount ?? topTargets.length})`;
-          const rRight = document.createElement("span");
-          rRight.textContent = `${(pp.snowglobePerCardChancePct ?? 0).toFixed(1)}% each`;
-          revHdr.append(rLeft, rRight);
-          revSec.appendChild(revHdr);
-
-          for (const t of topTargets.slice(0, 5)) {
-            const r = document.createElement("div");
-            r.className = "row";
-            const rl = document.createElement("div");
-            rl.className = "row-left";
-            const dot = document.createElement("span");
-            dot.className = "dot";
-            dot.style.backgroundColor = t.betterThanPicked ? "#34d399" : "#64748b";
-            const nc = document.createElement("div");
-            nc.className = "name-col";
-            const nm = document.createElement("div");
-            nm.className = "name";
-            nm.textContent = `${t.starCost}★ ${t.playerName}`;
-            const mt = document.createElement("div");
-            mt.className = "meta";
-            mt.textContent = [
-              t.teamAbbr ?? "",
-              t.l10 !== null ? `L10 ${t.l10}` : "",
-              t.floorCents !== null ? formatCraftMoney(t.floorCents, currency) : "",
-            ]
-              .filter(Boolean)
-              .join(" • ");
-            nc.append(nm, mt);
-            rl.append(dot, nc);
-            const tag = document.createElement("span");
-            tag.className = `pct${t.betterThanPicked ? " green" : ""}`;
-            tag.textContent = `${t.hitChancePct.toFixed(1)}%`;
-            r.append(rl, tag);
-            revSec.appendChild(r);
+      if (step) {
+        const stages = document.createElement("ol");
+        stages.className = "stages";
+        ["Best star", "Clues", "Pick", "Keep"].forEach((name, i) => {
+          const li = document.createElement("li");
+          li.textContent = name;
+          if (i === step.stage) {
+            li.className = "on";
+            li.setAttribute("aria-current", "step");
           }
-          body.appendChild(revSec);
-        } else {
-          const revealedSlots = analysis.slots
-            .filter((s) => s.revealedCard !== null)
-            .sort((a, b) => {
-              if (a.status === "picked" && b.status !== "picked") return -1;
-              if (b.status === "picked" && a.status !== "picked") return 1;
-              return (b.revealedCard?.averageScore ?? -1) - (a.revealedCard?.averageScore ?? -1);
-            });
-          if (revealedSlots.length > 0) {
-            const revSec = document.createElement("div");
-            revSec.className = "sec";
-            const revHdr = document.createElement("div");
-            revHdr.className = "sec-hdr";
-            const rLeft = document.createElement("span");
-            rLeft.textContent = "Revealed Board";
-            const rRight = document.createElement("span");
-            rRight.textContent = `${revealedSlots.length} cards`;
-            revHdr.append(rLeft, rRight);
-            revSec.appendChild(revHdr);
-
-            for (const s of revealedSlots.slice(0, 5)) {
-              const rc = s.revealedCard;
-              if (!rc) continue;
-              const r = document.createElement("div");
-              r.className = "row";
-              const rl = document.createElement("div");
-              rl.className = "row-left";
-              const nc = document.createElement("div");
-              nc.className = "name-col";
-              const nm = document.createElement("div");
-              nm.className = "name";
-              const tierPrefix = s.gameplayTier ? `${CRAFT_TIER_SHORT[s.gameplayTier] ?? ""} ` : "";
-              nm.textContent = `${tierPrefix}${rc.playerName}${s.status === "picked" ? " (Picked)" : ""}`;
-              const mt = document.createElement("div");
-              mt.className = "meta";
-              mt.textContent = [
-                rc.teamName ?? "",
-                rc.averageScore !== null ? `L10 ${rc.averageScore}` : "",
-              ]
-                .filter(Boolean)
-                .join(" • ");
-              nc.append(nm, mt);
-              rl.appendChild(nc);
-              const tag = document.createElement("span");
-              tag.className = `pct${s.status === "picked" ? " green" : ""}`;
-              tag.textContent = s.status === "picked" ? "PICKED" : `#${s.index + 1}`;
-              r.append(rl, tag);
-              revSec.appendChild(r);
-            }
-            body.appendChild(revSec);
-          }
-        }
-      }
-
-      if (analysis.mode !== "post_pick") {
-        // Focused slot vs Board view
-        const focusedSlot =
-          craftOverlayFocusedSlot !== null
-            ? analysis.slots.find((s) => s.index === craftOverlayFocusedSlot && s.status === "selectable") ?? null
-            : null;
-
-        // Compact 1-line Recommended Action Callout (Best Card or Next Best Clue)
-        const recClue = analysis.clueAdvice.find((c) => !c.used && c.verdict === "RECOMMENDED");
-        if (
-          analysis.mode === "active_draw" &&
-          analysis.slotsDifferentiated &&
-          analysis.bestSlotIndex !== null
-        ) {
-          const bestSlot = analysis.slots.find((s) => s.index === analysis.bestSlotIndex);
-          if (bestSlot) {
-            const box = document.createElement("div");
-            box.className = "callout";
-            const ct = document.createElement("div");
-            ct.className = "callout-title";
-            const tagParts = [
-              `Pick Card #${bestSlot.index + 1}`,
-              bestSlot.divisionLabel ?? bestSlot.division ?? "",
-              bestSlot.position ? CRAFT_POS_SHORT[bestSlot.position] ?? "" : "",
-            ].filter(Boolean);
-            ct.textContent = tagParts.join(" • ");
-            const cs = document.createElement("div");
-            cs.className = "callout-sub";
-            const topHit = bestSlot.topPlayers[0]
-              ? `Top: ${bestSlot.topPlayers[0].playerName} (${bestSlot.topPlayers[0].probabilityPct.toFixed(1)}%)`
-              : "";
-            cs.textContent = `5★ ${bestSlot.goatPct.toFixed(1)}% • 4★+ ${bestSlot.starPlusPct.toFixed(1)}%${topHit ? ` • ${topHit}` : ""}`;
-            box.append(ct, cs);
-            body.appendChild(box);
-          }
-        } else if (recClue) {
-          const box = document.createElement("div");
-          box.className = "callout";
-          const ct = document.createElement("div");
-          ct.className = "callout-title";
-          ct.textContent = `Suggested Clue: ${recClue.label}${recClue.canUseFreeClues ? ` (${recClue.clueBalance}/${recClue.clueCost} free)` : ""}`;
-          const cs = document.createElement("div");
-          cs.className = "callout-sub";
-          cs.textContent = recClue.reason;
-          box.append(ct, cs);
-          body.appendChild(box);
-        }
-
-        // Card Slot Selector Chips (during active draw)
-        if (analysis.mode === "active_draw" && analysis.slots.length > 0) {
-          const slotBar = document.createElement("div");
-          slotBar.className = "slot-bar";
-
-          const allBtn = document.createElement("button");
-          allBtn.type = "button";
-          allBtn.className = `slot-btn${craftOverlayFocusedSlot === null ? " active" : ""}`;
-          allBtn.textContent = "All";
-          allBtn.addEventListener("click", () => {
-            craftOverlayFocusedSlot = null;
-            renderLiveCraftOverlay();
-          });
-          slotBar.appendChild(allBtn);
-
-          for (const s of analysis.slots) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            const isCut = s.status === "eliminated_5050";
-            const isNonSelectable = s.status !== "selectable";
-            const isActive = craftOverlayFocusedSlot === s.index;
-            btn.className = `slot-btn${isActive ? " active" : ""}${s.isBestSlot && analysis.slotsDifferentiated ? " best" : ""}${isNonSelectable ? " cut" : ""}`;
-            btn.disabled = isNonSelectable;
-            const divPart = s.division ? ` ${CRAFT_DIV_SHORT[s.division] ?? ""}` : "";
-            const posPart = s.position ? `/${CRAFT_POS_SHORT[s.position] ?? ""}` : "";
-            btn.textContent = `#${s.index + 1}${divPart}${posPart}`;
-            btn.title = isCut
-              ? "Eliminated by 50/50 Keep Best 5"
-              : isNonSelectable
-                ? `Card #${s.index + 1}: ${s.revealedCard?.playerName ?? "Revealed"}`
-                : `Card #${s.index + 1}: 5★ ${s.goatPct.toFixed(1)}%, 4★+ ${s.starPlusPct.toFixed(1)}%, ${s.ruledOutTeamCount}/30 teams ruled out`;
-            btn.addEventListener("click", () => {
-              craftOverlayFocusedSlot = s.index;
-              renderLiveCraftOverlay();
-            });
-            slotBar.appendChild(btn);
-          }
-          body.appendChild(slotBar);
-        }
-
-        const activeGoatPct = focusedSlot ? focusedSlot.goatPct : analysis.boardGoatPct;
-        const activeStarPlusPct = focusedSlot ? focusedSlot.starPlusPct : analysis.boardStarPlusPct;
-        const activeTeams = focusedSlot ? focusedSlot.topTeams : analysis.topTeams;
-        const activePlayers = focusedSlot ? focusedSlot.topPlayers : analysis.topBestPlayers;
-        const activeRuledOut = focusedSlot ? focusedSlot.ruledOutTeams : analysis.ruledOutTeams;
-
-        // KPI Strip
-        const kpis = document.createElement("div");
-        kpis.className = "kpi-grid";
-        const addKpi = (lbl: string, val: string, valCls = "") => {
-          const k = document.createElement("div");
-          k.className = "kpi";
-          const l = document.createElement("div");
-          l.className = "kpi-lbl";
-          l.textContent = lbl;
-          const v = document.createElement("div");
-          v.className = `kpi-val${valCls ? ` ${valCls}` : ""}`;
-          v.textContent = val;
-          k.append(l, v);
-          kpis.appendChild(k);
-        };
-        addKpi("5★ GOAT", `${activeGoatPct.toFixed(1)}%`, "gold");
-        addKpi("4★+ Star", `${activeStarPlusPct.toFixed(1)}%`, "green");
-        addKpi("Ruled Out", `${activeRuledOut.length}/30`, activeRuledOut.length > 0 ? "red" : "");
-        body.appendChild(kpis);
-
-        // Best Team Odds Section
-        const teamSec = document.createElement("div");
-        teamSec.className = "sec";
-        const teamHdr = document.createElement("div");
-        teamHdr.className = "sec-hdr";
-        const tLeft = document.createElement("span");
-        tLeft.textContent = focusedSlot
-          ? `Card #${focusedSlot.index + 1} Best Team Odds`
-          : "Best Team Odds";
-        const tRight = document.createElement("span");
-        tRight.textContent = `${activeTeams.length} possible`;
-        teamHdr.append(tLeft, tRight);
-        teamSec.appendChild(teamHdr);
-
-        if (activeTeams.length === 0) {
-          const empty = document.createElement("div");
-          empty.className = "meta";
-          empty.textContent =
-            payload?.poolStatus === "loading"
-              ? "Loading live crafting pool..."
-              : "No matching teams in pool.";
-          teamSec.appendChild(empty);
-        } else {
-          for (const t of activeTeams.slice(0, 3)) {
-            const r = document.createElement("div");
-            r.className = "row";
-            const rl = document.createElement("div");
-            rl.className = "row-left";
-            const dot = document.createElement("span");
-            dot.className = "dot";
-            dot.style.backgroundColor = t.color;
-            const nc = document.createElement("div");
-            nc.className = "name-col";
-            const nm = document.createElement("div");
-            nm.className = "name";
-            nm.textContent = `${t.abbr} • ${t.teamName}`;
-            const mt = document.createElement("div");
-            mt.className = "meta";
-            mt.textContent = `${t.eligiblePlayerCount} elig${t.topPlayers.length > 0 ? ` • ${t.topPlayers.join(", ")}` : ""}`;
-            nc.append(nm, mt);
-            rl.append(dot, nc);
-            const pct = document.createElement("span");
-            pct.className = "pct";
-            pct.textContent = `${t.probabilityPct.toFixed(1)}%`;
-            r.append(rl, pct);
-            teamSec.appendChild(r);
-          }
-        }
-        body.appendChild(teamSec);
-
-        // Top Best Players Section
-        const playerSec = document.createElement("div");
-        playerSec.className = "sec";
-        const playerHdr = document.createElement("div");
-        playerHdr.className = "sec-hdr";
-        const pLeft = document.createElement("span");
-        pLeft.textContent = focusedSlot
-          ? `Card #${focusedSlot.index + 1} Top Best Players`
-          : "Top Best Players";
-        const pRight = document.createElement("span");
-        pRight.textContent = "Tier • Odds";
-        playerHdr.append(pLeft, pRight);
-        playerSec.appendChild(playerHdr);
-
-        if (activePlayers.length === 0) {
-          const empty = document.createElement("div");
-          empty.className = "meta";
-          empty.textContent =
-            payload?.poolStatus === "loading"
-              ? "Loading top players..."
-              : "No matching players.";
-          playerSec.appendChild(empty);
-        } else {
-          for (const p of activePlayers.slice(0, 3)) {
-            const r = document.createElement("div");
-            r.className = "row";
-            const rl = document.createElement("div");
-            rl.className = "row-left";
-            const nc = document.createElement("div");
-            nc.className = "name-col";
-            const nm = document.createElement("div");
-            nm.className = "name";
-            nm.textContent = `${CRAFT_TIER_SHORT[p.gameplayTier] ?? `${p.starCost}★`} ${p.playerName}`;
-            const mt = document.createElement("div");
-            mt.className = "meta";
-            const floorPart = p.floorCents !== null ? ` • ${formatCraftMoney(p.floorCents, currency)}` : "";
-            const l10Part = p.averageL10 !== null ? `L10 ${p.averageL10}` : "";
-            const slotHint =
-              !focusedSlot && analysis.slotsDifferentiated && p.bestSlotIndex !== null
-                ? ` • Best #${p.bestSlotIndex + 1}`
-                : "";
-            mt.textContent = [p.teamAbbr ?? "", l10Part].filter(Boolean).join(" • ") + floorPart + slotHint;
-            nc.append(nm, mt);
-            rl.appendChild(nc);
-            const pct = document.createElement("span");
-            pct.className = "pct green";
-            pct.textContent = `${p.probabilityPct.toFixed(2)}%`;
-            r.append(rl, pct);
-            playerSec.appendChild(r);
-          }
-        }
-        body.appendChild(playerSec);
-
-        // Teams Ruled Out (0% - Won't Be For Sure)
-        const outDetails = document.createElement("details");
-        outDetails.className = "sec";
-        const defaultOutOpen = activeRuledOut.length > 0 && activeRuledOut.length < 30;
-        outDetails.open = craftRuledOutOpenPref !== null ? craftRuledOutOpenPref : defaultOutOpen;
-        outDetails.addEventListener("toggle", () => {
-          craftRuledOutOpenPref = outDetails.open;
+          stages.appendChild(li);
         });
-        const outSummary = document.createElement("summary");
-        const osLeft = document.createElement("span");
-        osLeft.textContent = `Ruled out: ${activeRuledOut.length} of 30 teams`;
-        const osRight = document.createElement("span");
-        osRight.textContent = activeRuledOut.length > 0 ? "Show" : "None yet";
-        outSummary.append(osLeft, osRight);
-        outDetails.appendChild(outSummary);
-
-        if (activeRuledOut.length === 0) {
-          const none = document.createElement("div");
-          none.className = "meta";
-          none.textContent = "All 30 teams are still possible. Division, Best Rank and 50/50 clues rule teams out.";
-          outDetails.appendChild(none);
-        } else {
-          const grid = document.createElement("div");
-          grid.className = "out-grid";
-          for (const rt of activeRuledOut) {
-            const tag = document.createElement("span");
-            tag.className = "out-tag";
-            tag.textContent = rt.abbr;
-            tag.title = `${rt.teamName} (${rt.reason})`;
-            grid.appendChild(tag);
-          }
-          outDetails.appendChild(grid);
-        }
-        body.appendChild(outDetails);
+        body.appendChild(stages);
+        line(`headline ${step.tone}`, step.title);
+        line("why", step.why);
+        for (const fact of step.facts) line("fact", fact);
+        if (step.clock) body.appendChild(clockEl);
+      } else if (payload?.poolStatus === "error") {
+        line("headline attention", "The card pool did not load");
+        line("why", payload.error ?? "Sorare did not answer.");
+      } else if (payload?.poolStatus === "ready" && payload.poolCount === 0) {
+        line("headline attention", `Sorare has no ${rarityName} crafting right now`);
+      } else {
+        line("why", "Loading the card pool...");
       }
-
-      // Next Clue Advisor (collapsible)
-      if (analysis.clueAdvice.length > 0) {
-        const clueDetails = document.createElement("details");
-        clueDetails.className = "sec clues";
-        clueDetails.open = craftCluesOpenPref;
-        clueDetails.addEventListener("toggle", () => {
-          craftCluesOpenPref = clueDetails.open;
+      if (payload?.poolStatus === "error") {
+        button("act", "Try again", () => {
+          lastCraftPollAt = 0;
+          pollLiveCraftAnalysis(true);
         });
-        const cSum = document.createElement("summary");
-        const bestRec = analysis.clueAdvice.find((c) => !c.used && c.verdict === "RECOMMENDED");
-        const csLeft = document.createElement("span");
-        csLeft.textContent = bestRec
-          ? `Next Clue: ${bestRec.label}`
-          : "Clue Strategy & Balances";
-        const csRight = document.createElement("span");
-        csRight.textContent = "Details";
-        cSum.append(csLeft, csRight);
-        clueDetails.appendChild(cSum);
-
-        if (analysis.cluePlan && analysis.cluePlan.clues.length > 0) {
-          const plan = document.createElement("div");
-          plan.className = "clue-item clue-desc";
-          plan.textContent = `All your free clues on one craft (${analysis.cluePlan.clues.join(" + ")}): 4★+ chance ${analysis.cluePlan.fourStarPlusNowPct}% to ${analysis.cluePlan.fourStarPlusPlanPct}%.`;
-          clueDetails.appendChild(plan);
-        }
-        for (const ca of analysis.clueAdvice) {
-          const item = document.createElement("div");
-          item.className = "clue-item";
-          const top = document.createElement("div");
-          top.className = "clue-top";
-          const nm = document.createElement("span");
-          nm.className = "clue-name";
-          nm.textContent = ca.label;
-          const badge = document.createElement("span");
-          badge.className = `chip ${
-            ca.used
-              ? ""
-              : ca.verdict === "RECOMMENDED"
-                ? "emerald"
-                : ca.verdict === "CAUTION"
-                  ? "rose"
-                  : "sky"
-          }`;
-          badge.textContent = ca.used
-            ? "Active"
-            : ca.canUseFreeClues
-              ? `${ca.clueBalance}/${ca.clueCost} free`
-              : `${ca.essenceCost}E`;
-          top.append(nm, badge);
-          const desc = document.createElement("div");
-          desc.className = "clue-desc";
-          desc.textContent = ca.reason;
-          item.append(top, desc);
-          clueDetails.appendChild(item);
-        }
-        for (const ec of rarityExtraClues) {
-          const item = document.createElement("div");
-          item.className = "clue-item";
-          const top = document.createElement("div");
-          top.className = "clue-top";
-          const nm = document.createElement("span");
-          nm.className = "clue-name";
-          nm.textContent = `${ec.label} (New)`;
-          const badge = document.createElement("span");
-          const canFree =
-            ec.amount !== null && ec.clueCost !== null && ec.amount >= ec.clueCost;
-          badge.className = `chip ${canFree ? "emerald" : "sky"}`;
-          badge.textContent =
-            ec.amount !== null && ec.clueCost !== null
-              ? `${ec.amount}/${ec.clueCost} clues`
-              : ec.amount !== null
-                ? `${ec.amount}${ec.cap ? `/${ec.cap}` : ""} clues`
-                : ec.essenceCost !== null
-                  ? `${ec.essenceCost}E`
-                  : "Detected";
-          top.append(nm, badge);
-          const desc = document.createElement("div");
-          desc.className = "clue-desc";
-          const descParts = [
-            ec.clueCost !== null ? `${ec.clueCost} clues` : null,
-            ec.essenceCost !== null ? `${ec.essenceCost}E` : null,
-            ec.currencyKey ? `(${ec.currencyKey})` : null,
-          ].filter(Boolean);
-          desc.textContent =
-            descParts.length > 0
-              ? `Auto-detected Sorare crafting clue: ${descParts.join(" or ")}.`
-              : "Auto-detected Sorare crafting clue.";
-          item.append(top, desc);
-          clueDetails.appendChild(item);
-        }
-        body.appendChild(clueDetails);
       }
+
+      button("more", step?.needsPrices ? "Get prices in the panel" : "More in the panel", () => {
+        try {
+          chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", targetTab: "craft" });
+        } catch {
+          // Ignore
+        }
+      });
+      panel.appendChild(body);
     }
-
-    panel.appendChild(body);
-    if (prevBodyScrollTop > 0) {
-      body.scrollTop = prevBodyScrollTop;
-    }
-
-    // Footer
-    const footer = document.createElement("div");
-    footer.className = "footer";
-    const note = document.createElement("span");
-    note.textContent = "Never clicks for you";
-    const fBtns = document.createElement("div");
-    fBtns.className = "footer-btns";
-
-    const syncBtn = document.createElement("button");
-    syncBtn.type = "button";
-    syncBtn.className = "act";
-    syncBtn.textContent = "Sync";
-    syncBtn.addEventListener("click", () => {
-      lastCraftPollAt = 0;
-      pollLiveCraftAnalysis(payload?.poolStatus === "error");
-    });
-
-    const openPanelBtn = document.createElement("button");
-    openPanelBtn.type = "button";
-    openPanelBtn.className = "act";
-    openPanelBtn.textContent = "Full Advisor";
-    openPanelBtn.addEventListener("click", () => {
-      try {
-        chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", targetTab: "craft" });
-      } catch {
-        // Ignore
-      }
-    });
-
-    fBtns.append(syncBtn, openPanelBtn);
-    footer.append(note, fBtns);
-    panel.appendChild(footer);
-    if (craftOverlayPos) {
-      clampCraftOverlayPositionToViewport();
-    }
+    updateCraftClock();
+    clampCraftOverlayPositionToViewport();
   }
 
   // Initial attach when landing directly on a Sorare NBA Craft URL

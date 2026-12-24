@@ -1449,13 +1449,16 @@ async function priceCollectionsBatch(
   return current;
 }
 
+/** v2: prices of this season only; older saved pools hold prices of any season. */
+const craftPoolCacheKey = (rarity: Rarity, currency: Currency): string => `craft_pool_v2:${rarity}:${currency}`;
+
 async function fetchCraftPoolResult(
   rarity: Rarity,
   currency: Currency,
   forceRefresh = false,
   options: { background?: boolean } = {},
 ): Promise<CraftPoolResult> {
-  const cacheKey = `craft_pool_v1:${rarity}:${currency}`;
+  const cacheKey = craftPoolCacheKey(rarity, currency);
   if (!forceRefresh) {
     const cached = await getCached<CraftPoolResult>(cacheKey);
     if (cached) {
@@ -1529,15 +1532,15 @@ async function priceCraftCandidates(
   await loadSettings();
   await assertNoCooldown();
 
-  const cacheKey = `craft_pool_v1:${rarity}:${currency}`;
+  const cacheKey = craftPoolCacheKey(rarity, currency);
   const cached = await getCached<CraftPoolResult>(cacheKey);
   if (!cached) return null;
 
   const existing = cached.value;
-  const targetSet = new Set(playerSlugs);
-  const targets = existing.players
-    .filter((p) => targetSet.has(p.playerSlug))
-    .slice(0, 10);
+  // In the order asked for: the cards on the board come first.
+  const targets = Array.from(new Set(playerSlugs))
+    .flatMap((slug) => existing.players.find((p) => p.playerSlug === slug) ?? [])
+    .slice(0, 30);
 
   if (targets.length === 0) return existing;
 
@@ -1545,7 +1548,7 @@ async function priceCraftCandidates(
     phase: "market",
     completed: 0,
     total: targets.length,
-    message: `Fetching live floor prices for top ${targets.length} craft pulls...`,
+    message: `Getting prices of ${targets.length} players...`,
   });
 
   const floors = await sorareClient.priceCraftPlayers(
@@ -1612,7 +1615,8 @@ async function getCachedCollectionNeedSlugs(
   if (!cached) return needs;
   for (const slots of Object.values(cached.value.missingSlotsByCollection ?? {})) {
     for (const s of slots) {
-      if (s.playerSlug) needs.add(s.playerSlug);
+      // A craft gives a card of this season, so it cannot fill a slot of an older one.
+      if (s.playerSlug && (s.seasonYear === null || s.seasonYear === getActiveNbaSeasonYear())) needs.add(s.playerSlug);
     }
   }
   return needs;
@@ -1632,6 +1636,8 @@ async function pushUpdatedLiveCraftIfCached(
     rarity,
     collectionNeedSlugs: needs,
     craftCostEssence: settings.craftThreshold,
+    currency,
+    pricedSlugs: pool.pricedSlugs,
   });
   const payload: LiveCraftOverlayPayload = {
     snapshot,
@@ -1692,7 +1698,7 @@ async function buildLiveCraftOverlayPayload(args: {
     snapshot?.rarity ??
     settings.selectedRarity;
   const currency = settings.currency;
-  const cacheKey = `craft_pool_v1:${rarity}:${currency}`;
+  const cacheKey = craftPoolCacheKey(rarity, currency);
   const cachedPool = args.forceRefreshPool
     ? null
     : await getCached<CraftPoolResult>(cacheKey);
@@ -1704,6 +1710,8 @@ async function buildLiveCraftOverlayPayload(args: {
       rarity,
       collectionNeedSlugs: needs,
       craftCostEssence: settings.craftThreshold,
+      currency,
+      pricedSlugs: cachedPool.value.pricedSlugs,
     });
     const payload: LiveCraftOverlayPayload = {
       snapshot,

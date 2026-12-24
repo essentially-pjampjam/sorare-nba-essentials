@@ -809,10 +809,11 @@ export interface LiveCraftClueConfig {
   description: string;
 }
 
+/** Labels are the names on Sorare's own buttons, so you find them on the page. */
 export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueConfig> = {
   DIVISION: {
     type: "DIVISION",
-    label: "Division",
+    label: "Reveal division",
     shortLabel: "Div",
     currencySuffix: "DIVISION_CRAFT_CLUE",
     clueCost: 10,
@@ -822,7 +823,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   POSITION: {
     type: "POSITION",
-    label: "Position",
+    label: "Reveal Position",
     shortLabel: "Pos",
     currencySuffix: "POSITION_CRAFT_CLUE",
     clueCost: 10,
@@ -832,7 +833,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   FIFTY_FIFTY: {
     type: "FIFTY_FIFTY",
-    label: "Keep Best 5 (50/50)",
+    label: "Keep best five",
     shortLabel: "50/50",
     currencySuffix: "FIFTY_FIFTY_CRAFT_CLUE",
     clueCost: 5,
@@ -842,7 +843,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   BEST_STAR_RANK: {
     type: "BEST_STAR_RANK",
-    label: "Best Star Rank",
+    label: "Reveal Highest rank",
     shortLabel: "Best ★",
     currencySuffix: "BEST_STAR_RANK_CRAFT_CLUE",
     clueCost: 10,
@@ -852,7 +853,7 @@ export const LIVE_CRAFT_CLUE_CONFIGS: Record<LiveCraftClueType, LiveCraftClueCon
   },
   RESHUFFLE: {
     type: "RESHUFFLE",
-    label: "Event Reshuffle",
+    label: "Snowglobe Shuffle",
     shortLabel: "Shuffle",
     currencySuffix: "SPECIAL_EVENT_CRAFT_CLUE",
     clueCost: 10,
