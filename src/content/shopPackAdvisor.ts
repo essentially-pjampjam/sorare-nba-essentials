@@ -243,9 +243,7 @@ export function createShopPackAdvisor(): ShopPackAdvisor {
       const name = pack.pageTitle ?? pack.title;
       const mark = pack.slug === best ? "now" : pack.slug === saveFor ? "save" : undefined;
       paintPackButton(mounted.button, {
-        label: "?",
         name: mark === "now" ? `Best with the gems you have now: ${name}` : mark === "save" ? `Best if you save up: ${name}` : `Is ${name} worth it?`,
-        round: true,
         mark,
       });
       // In the page itself, so it scrolls with the card and stays under Sorare's own dialogs.

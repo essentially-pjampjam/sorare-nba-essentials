@@ -6,6 +6,7 @@ import {
   dailyPicksState,
   filterPickerTasksForMode,
   formatPickerRuleBadge,
+  missionGames,
   missionNeedsStats,
   parsePickerMission,
   type DailyMission,
@@ -208,6 +209,9 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
     });
   }, [gallery, info, ownership, pool, slateState, strategy]);
 
+  const games = missionGames(info, pool?.window.games ?? []);
+  /** The one game of this mission has tipped off, or is not part of the open day. */
+  const gameClosed = Boolean(info.gameTeamSlugs) && games.length === 0;
   const state = dailyPicksState({ mission: info, ownership, pool, poolLoading, poolFailed, ideaCount: ideas.length });
 
   return (
@@ -267,9 +271,9 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
           Today's picker games have all tipped off ({(pool.window.lockedGames ?? []).map((g) => `${g.awayAbbr}@${g.homeAbbr}`).join(", ") || "picks locked"}), so the picks below are for the next one, which opens at the reset.
         </details>
       )}
-      {pool && pool.window.games.length > 0 && (
+      {pool && games.length > 0 && (
         <div className="mb-1.5 text-[11px] text-slate-400">
-          {`${pool.window.rolledToNext ? "Next" : "Today's"} slate until ${fmtDay(pool.window.endIso)}: ${pool.window.games
+          {`${info.gameTeamSlugs ? "Only players of" : `${pool.window.rolledToNext ? "Next" : "Today's"} slate until ${fmtDay(pool.window.endIso)}:`} ${games
             .map((g) => `${g.awayAbbr}@${g.homeAbbr} ${fmtTime(g.tipOffIso)}`)
             .join(" • ")}`}
           <span className="ml-1 text-slate-400">(updated {fmtTime(new Date(pool.fetchedAt).toISOString())})</span>
@@ -316,7 +320,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
           ))}
         </ChipRow>
       </div>
-      {gallery && state === "ready" && ownership === "owned" && ideas.length < info.picks && (
+      {gallery && state === "ready" && !gameClosed && ownership === "owned" && ideas.length < info.picks && (
         <div className="mb-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-200">
           {ideas.length === 0
             ? `0 owned cards eligible for this ${info.title} slate (auto-marked complete in Dailies when no more picks can be placed).`
@@ -356,6 +360,8 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
             </button>
           )}
         </div>
+      ) : gameClosed ? (
+        <div className="text-xs text-slate-400">The game of this mission has started or is not open today, so there is nothing left to pick.</div>
       ) : ideas.length === 0 ? (
         <div className="text-xs text-slate-400">
           No {strategy === "risk" ? "upside " : ""}picks for this filter

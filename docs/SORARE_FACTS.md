@@ -322,3 +322,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - Sorare's Solo team picker can leave out a player the manager owns: both Set copies of Derrick White were missing although he had a game, was not in a waiting team and was not on ESPN's injury list. Reason not known.
 - Hot Streak: from 2026-12-21 to 2027-01-21 managers who have not cleared level 1 of Limited In-Season Champion this season get a 2x boost there (Sorare blog; accounts from before Dec 21).
 - Sorare's terms (copy on their blog, last update 2023-10-31) forbid overburdening the site and "any robot, spider, or other automated means to access, scrape or scan" it in violation of the terms. The helpers keep a calm pace and never press the final button.
+
+## Missions for one game (seen live 2026-12-25)
+- Five extra Classic pickers, "Christmas Game Picker: <away> @ <home>", 3 picks each: 1+ block (Spurs @ Knicks), 10+ rebounds (Heat @ Celtics), 2+ steals (76ers @ Lakers), 3+ three-pointers (Nuggets @ Warriors), L10 + 5 with at least 20 (Thunder @ Timberwolves). The game stands in the title and in the rule text.
+- Sorare's team slug for the Clippers is `la-clippers`; `los-angeles-clippers` does not exist there.

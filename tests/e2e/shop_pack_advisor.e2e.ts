@@ -152,7 +152,7 @@ describe("Shop page pack buttons", () => {
   it("shows a ? at every pack and marks only the best one", () => {
     ready();
     expect(hosts().map((h) => buttonOf(h).textContent)).toEqual(["?", "?", "?", "?"]);
-    expect(hosts().every((h) => buttonOf(h).classList.contains("round") && !buttonOf(h).querySelector("img"))).toBe(true);
+    expect(hosts().every((h) => !buttonOf(h).querySelector("img"))).toBe(true);
     expect(hosts().filter((h) => buttonOf(h).querySelector(".dot"))).toHaveLength(1);
     expect(buttonFor("Gold").getAttribute("aria-label")).toBe("Best with the gems you have now: Gold");
     expect(buttonFor("Silver").getAttribute("aria-label")).toBe("Is Silver worth it?");

@@ -1,13 +1,11 @@
 import type { PackPaneView } from "../calculators/packChoiceMath";
 import { makeIconButton, OVERLAY_BASE_CSS } from "./overlayStyles";
 
-/** The small button with our logo and the advice pane next to it, for the shop page and for packs before they are opened. */
+/** The round "?" button and the advice pane next to it, for the shop page and for packs before they are opened. */
 
 export const PANE_ID = "jamassist-pack-pane";
 export const GAP = 8;
 export const BUTTON_HEIGHT = 28;
-/** Room for logo and words in a pack card. Sorare's pack cards (282 px) leave 87 px beside their widest buy button. */
-export const WIDE_LABEL = 84;
 export const PANE_WIDTH = 320;
 
 export interface Box {
@@ -49,25 +47,21 @@ export const BUTTON_CSS = `${OVERLAY_BASE_CSS}
   .worth {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     position: relative;
-    gap: 4px;
+    width: ${BUTTON_HEIGHT}px;
     height: ${BUTTON_HEIGHT}px;
-    max-width: ${WIDE_LABEL}px;
-    padding: 0 7px 0 5px;
-    border-radius: 14px;
+    padding: 0;
+    border-radius: 50%;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.45);
-    font-size: 11px;
-    font-weight: 600;
-    white-space: nowrap;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
     cursor: pointer;
   }
   .worth:hover, .worth[aria-expanded="true"] { border-color: rgba(56, 189, 248, 0.7); color: #ffffff; }
-  .worth.round { width: ${BUTTON_HEIGHT}px; padding: 0; justify-content: center; border-radius: 50%; font-size: 15px; font-weight: 700; line-height: 1; }
   .worth.now { border-color: rgba(52, 211, 153, 0.75); color: #a7f3d0; }
   .worth.save { border-color: rgba(251, 191, 36, 0.75); color: #fde68a; }
-  .worth.small { width: ${BUTTON_HEIGHT}px; padding: 0; justify-content: center; }
-  .worth.small .label { display: none; }
-  .logo { width: 14px; height: 14px; object-fit: contain; display: block; flex-shrink: 0; }
   .dot { position: absolute; top: -1px; right: -1px; width: 8px; height: 8px; border-radius: 50%; background: #34d399; }
   .worth.save .dot { background: #fbbf24; }
   @media (prefers-reduced-motion: no-preference) {
@@ -170,13 +164,10 @@ function fillPane(body: HTMLElement, view: PackPaneView, slotsOpen: boolean): vo
 
 
 export interface PackButtonLook {
-  label: string;
+  /** Said on hover and to screen readers. */
   name: string;
-  /** A circle with only the label in it, no logo. */
-  round?: boolean;
   /** "now" = best with the gems you have, "save" = best when you save up. */
   mark?: "now" | "save";
-  small?: boolean;
 }
 
 /** Draws a button only when it changed, so page updates cost nothing. */
@@ -184,19 +175,12 @@ export function paintPackButton(button: HTMLButtonElement, look: PackButtonLook)
   const sig = JSON.stringify(look);
   if (button.getAttribute("data-look") === sig) return;
   button.setAttribute("data-look", sig);
-  button.className = ["surface worth", look.round && "round", look.mark, look.small && "small"].filter(Boolean).join(" ");
+  button.className = look.mark ? `surface worth ${look.mark}` : "surface worth";
   button.title = look.name;
   button.setAttribute("aria-label", look.name);
   button.textContent = "";
-  if (!look.round) {
-    const img = document.createElement("img");
-    img.className = "logo";
-    img.alt = "";
-    img.src = chrome.runtime.getURL("logo.png");
-    button.appendChild(img);
-  }
   if (look.mark) button.appendChild(el("span", "dot"));
-  button.appendChild(el("span", "label", look.label));
+  button.appendChild(el("span", "label", "?"));
 }
 
 export function makePackButton(): HTMLButtonElement {

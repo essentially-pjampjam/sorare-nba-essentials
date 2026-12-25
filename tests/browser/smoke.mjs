@@ -582,7 +582,7 @@ try {
   await run(fake, "[...document.querySelectorAll('.pill')].at(-1).click()");
   const inside = "return document.getElementById('jamassist-owned-pack')?.shadowRoot?.querySelector('button')?.textContent ?? ''";
   for (let i = 0; i < 24 && !(await run(fake, inside)); i += 1) await sleep(500);
-  if (!(await run(fake, inside))) note("pack ready", "What's inside? did not appear");
+  if (!(await run(fake, inside))) note("pack ready", "our ? button did not appear");
   else {
     await inOverlay("jamassist-owned-pack", "root.querySelector('button').click(); await new Promise(r => setTimeout(r, 600))");
     await shot(fake, "84-pack-ready");
