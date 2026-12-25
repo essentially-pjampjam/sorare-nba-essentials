@@ -21,18 +21,20 @@ interface PackDetails {
   maxPurchasePerPack: number | null;
   remainingSupply: number | null;
   competition: { slug: string } | null;
+  /** A group with a start date in the future is shown, but not sold yet. */
+  cardPackGroup?: { startDate: string | null } | null;
   boostedPackOdds: Array<{ probabilityBasisPoint: number; cardPack: { title: string } | null }> | null;
 }
 
 /** Special offers of the NBA shop, straight from Sorare: no open Shop page needed. */
 async function fetchSpecialOffers(client: ShopClient, refresh: boolean): Promise<string[]> {
-  const key = "set_special_offers_v1";
+  const key = "set_special_offers_v2";
   const cached = refresh ? null : await getCached<string[]>(key, SHOP_TTL_MS);
   if (cached) return cached.value;
   const data = await client.postGraphQL<{
     market: { setSections: Array<{ cardPacks?: Array<{ slug: string }> | null }> | null } | null;
   }>(
-    `query SetSpecialOffers { market { setSections(sport: NBA) { __typename ... on SpecialOffers { cardPacks { slug } } } } }`,
+    `query SetSpecialOffers { market { setSections(sport: NBA) { __typename ... on SpecialOffers { cardPacks { slug } } ... on CardPackGroup { cardPacks { slug } } } } }`,
     {},
     key,
   );
@@ -50,7 +52,7 @@ async function fetchDetails(client: ShopClient, slugs: string[]): Promise<Map<st
       `query SetPackDetails { market { ${part
         .map(
           (slug, k) =>
-            `p${k}: cardPack(slug: "${slug}") { slug effectivePrice maxPurchasePerPack remainingSupply competition { slug } boostedPackOdds { probabilityBasisPoint cardPack { title } } }`,
+            `p${k}: cardPack(slug: "${slug}") { slug effectivePrice maxPurchasePerPack remainingSupply competition { slug } cardPackGroup { startDate } boostedPackOdds { probabilityBasisPoint cardPack { title } } }`,
         )
         .join(" ")} } }`,
       {},
@@ -115,7 +117,7 @@ async function loadPacks(client: ShopClient, refresh: boolean): Promise<StoredPa
     ...known.filter((k) => !offers.includes(k.slug)),
   ];
   const signedIn = client.hasElevatedAuth();
-  const key = `set_shop_v2:${signedIn ? "odds" : "open"}:${discovered.map((d) => d.slug).join(",")}`;
+  const key = `set_shop_v3:${signedIn ? "odds" : "open"}:${discovered.map((d) => d.slug).join(",")}`;
   const cached = refresh ? null : await getCached<StoredPack[]>(key, SHOP_TTL_MS);
   if (cached) return cached.value;
 
@@ -128,6 +130,7 @@ async function loadPacks(client: ShopClient, refresh: boolean): Promise<StoredPa
       price: d?.effectivePrice ?? p.price,
       perManager: d?.maxPurchasePerPack ?? null,
       supply: d?.remainingSupply ?? null,
+      startsAt: d?.cardPackGroup?.startDate ?? null,
       boosted: boostedList(d?.boostedPackOdds),
     };
   });

@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.5-exp1",
+    title: "v3.1.5-exp1: Best pack now, or save up",
+    items: [
+      "Every pack in Sorare's Shop has a round ? next to its price, also under Playing Today.",
+      "Green dot: best for the gems you have now. Amber dot: better if you save up, with the gems you still need.",
+    ],
+  },
+  {
     version: "3.1.4",
     title: "v3.1.4: Pack advice, Set collections and a calmer look",
     items: [

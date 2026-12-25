@@ -1,10 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NOW, shopData } from "../../../tests/fixtures/packShop";
 import { applyStorageChange, type SetShopData } from "../../calculators/packChoiceMath";
 import type { SetCollectionsData, SetTeam } from "../../calculators/setCollectionsMath";
 import { PackChoiceCard } from "./PackChoiceCard";
 import { SetCollectionsView } from "./SetCollectionsSection";
+
+// The odds in the test data are from that day; later they would count as old.
+beforeAll(() => void vi.useFakeTimers({ now: NOW }));
+afterAll(() => void vi.useRealTimers());
 
 const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/&#x27;/g, "'").replace(/\|+/g, "|");
 /** Special offers only show while they run, so the test pack must not end. */
@@ -61,6 +65,9 @@ describe("Which pack to open", () => {
     const next = applyStorageChange(live(), { jamassist_settings_v2: { newValue: { commonEssence: 900, walletBalance: { gemsAmount: 10 } } } });
     expect(next).toMatchObject({ gems: 10, essence: 900 });
     expect(pack(next)).toContain("With your 10 gems|1 Silver|");
+    expect(pack(next)).toContain("If you save up: ");
+    expect(pack(next)).toContain("40 gems to go.");
+    expect(pack(live())).not.toContain("If you save up");
     expect(applyStorageChange(next, { other: { newValue: 1 } })).toMatchObject({ gems: 10, essence: 900 });
   });
 });

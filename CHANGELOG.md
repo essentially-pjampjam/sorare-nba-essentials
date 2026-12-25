@@ -2,6 +2,16 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.5-exp1
+
+Changed:
+- **Pack buttons in Sorare's Shop** are now a small round "?" at every pack. A green dot marks the best pack for the gems you have now, an amber dot the one that is better if you save up.
+- **Best now or save up:** with few gems the advice also names the pack that gives more 4★ cards per gem and how many gems are missing. It never tells you to save for a pack that ends within a day.
+- Prepared for packs with a start date: they would not count as buyable and would show when they open. Sorare has not used such a date in the NBA shop yet.
+
+Fixed:
+- The packs under "Playing Today" had no advice button.
+
 ## 3.1.4 (2026-12-24)
 
 Added:

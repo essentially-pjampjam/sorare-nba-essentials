@@ -4,18 +4,20 @@ import {
   gemPriceFromText,
   matchShopPack,
   packPaneView,
+  savingTarget,
   type SetShopData,
   type ShopPack,
 } from "../calculators/packChoiceMath";
-import { BUTTON_CSS, BUTTON_HEIGHT, createPackPane, el, extensionAlive, GAP, makePackButton, paintPackButton, placePane, WIDE_LABEL } from "./packPane";
+import { BUTTON_CSS, BUTTON_HEIGHT, createPackPane, el, extensionAlive, GAP, makePackButton, paintPackButton, placePane } from "./packPane";
 
 /**
- * "Worth it?" next to each buy button of Sorare's NBA Set shop, with a small pane of advice.
+ * A round "?" next to each buy button of Sorare's NBA Set shop, with a small pane of advice.
  * Read only: it never clicks, covers or listens to Sorare's own buttons.
  */
 
 const BUTTON_ATTR = "data-jamassist-pack";
-const SMALL_LABEL = 40;
+/** Space kept between our button and the edge of the card. */
+const EDGE = 4;
 /** Old answers are asked again: gems change after every pack. The background answers this from its cache. */
 const FRESH_MS = 30_000;
 const RETRY_MS = 60_000;
@@ -57,6 +59,19 @@ const titleOf = (card: HTMLElement) => {
   const titles = card.querySelectorAll<HTMLElement>("h3");
   return titles.length === 1 ? (titles[0].textContent ?? "") : null;
 };
+
+/**
+ * Right edge of the whole card. At Playing Today the block around title and price is only as wide as its text
+ * (seen live 2026-12-25), so go up as long as there is no second pack.
+ */
+function cardRight(card: HTMLElement): number {
+  let right = card.getBoundingClientRect().right;
+  let node = card.parentElement;
+  for (let up = 0; node && up < 4 && titleOf(node) !== null; up += 1, node = node.parentElement) {
+    right = Math.max(right, node.getBoundingClientRect().right);
+  }
+  return right;
+}
 
 interface Mounted {
   host: HTMLElement;
@@ -202,7 +217,9 @@ export function createShopPackAdvisor(): ShopPackAdvisor {
 
   function placeButtons(): void {
     if (!data || !active || destroyed) return;
-    const best = bestPick(data, Date.now())?.slug;
+    const now = Date.now();
+    const best = bestPick(data, now)?.slug;
+    const saveFor = savingTarget(data, now)?.pack.slug;
     const wanted: Array<{ buy: BuyButton; pack: ShopPack }> = findBuyButtons().flatMap((buy) => {
       const pack = matchShopPack(data?.packs ?? [], buy.title, buy.price);
       return pack ? [{ buy, pack }] : [];
@@ -216,8 +233,7 @@ export function createShopPackAdvisor(): ShopPackAdvisor {
     for (const { buy, pack } of wanted) {
       if (next.some((m) => m.slug === pack.slug)) continue;
       const pill = buy.pill.getBoundingClientRect();
-      const free = buy.card.getBoundingClientRect().right - pill.right - GAP;
-      if (free < SMALL_LABEL) continue;
+      if (cardRight(buy.card) - pill.right < GAP + BUTTON_HEIGHT + EDGE) continue;
       const mounted = mounts.find((m) => m.card === buy.card && m.slug === pack.slug) ?? mountButton(buy, pack.slug);
       if (mounted.pill !== buy.pill) {
         sizes?.unobserve(mounted.pill);
@@ -225,12 +241,12 @@ export function createShopPackAdvisor(): ShopPackAdvisor {
         mounted.pill = buy.pill;
       }
       const name = pack.pageTitle ?? pack.title;
-      const isBest = pack.slug === best;
+      const mark = pack.slug === best ? "now" : pack.slug === saveFor ? "save" : undefined;
       paintPackButton(mounted.button, {
-        label: isBest ? "Best pick" : "Worth it?",
-        name: isBest ? `Best pick for your gems: ${name}` : `Is ${name} worth it?`,
-        best: isBest,
-        small: free < WIDE_LABEL,
+        label: "?",
+        name: mark === "now" ? `Best with the gems you have now: ${name}` : mark === "save" ? `Best if you save up: ${name}` : `Is ${name} worth it?`,
+        round: true,
+        mark,
       });
       // In the page itself, so it scrolls with the card and stays under Sorare's own dialogs.
       const parent = buy.pill.parentElement;

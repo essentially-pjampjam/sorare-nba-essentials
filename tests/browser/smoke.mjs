@@ -505,27 +505,41 @@ try {
   const TIERS = ["GOAT", "STAR_PLUS", "STAR", "IMPACT_PLUS", "IMPACT", "ROSTER_PLUS", "ROSTER", "DNP_PLUS", "DNP"];
   const odds = (...slots) => ({ at: Date.now(), slots: slots.map((pct) => pct.flatMap((v, i) => (v > 0 ? [{ tier: TIERS[i], basisPoints: Math.round(v * 100) }] : []))) });
   const first = [1.5, 1.5, 7, 7, 14, 24, 45], third = [6, 3, 19, 17, 25, 15, 15], silver = [0, 0, 0.5, 1, 7.5, 18, 45, 10, 18];
-  const solstice = "divination-special-offers-f6153d24-151a-455c-9056-1109c9552bea-december-solstice-b6399b4f-96cf-4fc8-973c-b4a35ec29433";
+  // The special offer and today's packs change every day: take the ones Sorare sells right now.
+  const onSale = async (section) => {
+    const query = `{ market { setSections(sport: NBA) { ... on ${section} { cardPacks { slug title effectivePrice } } } } }`;
+    const res = await fetch("https://api.sorare.com/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query }) });
+    return ((await res.json()).data?.market?.setSections ?? []).flatMap((s) => s.cardPacks ?? []);
+  };
+  const specials = await onSale("SpecialOffers");
+  const today = await onSale("MarketLiveOps");
   const lastOdds = {
-    [solstice]: odds(first, first, third, [16, 6.4, 49.6, 13, 15]),
+    ...Object.fromEntries(specials.map((p) => [p.slug, odds(first, first, third, [16, 6.4, 49.6, 13, 15])])),
+    ...Object.fromEntries(today.map((p) => [p.slug, odds(silver, silver, silver)])),
     "divination-nba-gold-pack": odds(first, first, third, [14, 8, 50, 13, 15]),
     "divination-nba-silver-pack": odds(silver, silver, silver, [3.5, 1.5, 13, 24, 58]),
     "divination-nba-bronze-pack": odds([0, 0, 0, 0, 0, 4.5, 25.5, 10.5, 59.5], [0, 0, 0, 0, 0, 6, 34, 9, 51], [0, 0, 0, 1.2, 6.8, 13.8, 78.2], [0.1, 0.4, 1.5, 2.76, 15.64, 11.94, 67.66]),
   };
   await run(worker, `
     const saved = (await chrome.storage.local.get("jamassist_settings_v2"))["jamassist_settings_v2"] ?? {};
-    await chrome.storage.local.set({ set_pack_last_odds_v1: ${JSON.stringify(lastOdds)}, jamassist_settings_v2: { ...saved, commonEssence: 6000, walletBalance: { ...(saved.walletBalance ?? {}), gemsAmount: 70 } } });
+    await chrome.storage.local.set({ set_pack_last_odds_v1: ${JSON.stringify(lastOdds)}, jamassist_settings_v2: { ...saved, commonEssence: 6000, walletBalance: { ...(saved.walletBalance ?? {}), gemsAmount: 10 } } });
   `);
   const pack = (title, price, width, extra = "") =>
     `<div class="pack" style="width:${width}px"><div><button class="pic"><img alt="${title}" src="data:,"></button></div><div>${extra}<h3>${title}</h3><p>4 cards</p></div><div><div></div><button class="pill">${price}</button></div></div>`;
+  // Playing Today: the block with title and price is only as wide as its text, inside a wide card.
+  const todayPack = (p) =>
+    `<div class="today"><div class="tight"><button class="pic"><img alt="" src="data:,"></button><h3>${p.title}</h3><div class="price"><button class="pill">${p.effectivePrice}</button></div></div></div>`;
   fakePage = `<!doctype html><title>Stand-in shop</title><style>body{margin:0;background:#050505;color:#eee;font:14px sans-serif}
     main{padding:20px 40px}section{display:flex;gap:16px;justify-content:center;margin:24px 0;padding:16px;background:#1c1030;border-radius:12px}
     .pack{height:300px;border:1px solid #444;border-radius:10px;text-align:center;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:12px}
+    .today{flex:0 1 560px;height:260px;border:1px solid #444;border-radius:10px;display:flex;justify-content:center}
+    .tight{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding-bottom:12px}.price{position:relative}
     .pic{width:90px;height:150px;margin-top:12px;background:#7a5a1a;border:0}h3{margin:4px}p{margin:0}
     .pill{height:32px;min-width:76px;border-radius:16px;border:1px solid #64f;background:#2a0f49;color:#fff}
     #layer{position:fixed;inset:0;background:#000c}[role=dialog]{position:absolute;left:50%;top:40px;width:400px;height:800px;margin-left:-200px;background:#6b4bb5;border-radius:16px;text-align:center}
     #open{position:absolute;bottom:20px;left:80px;width:240px;height:40px}</style>
-    <main><section>${pack("December Solstice", "60", 461, "<span>1 left</span>")}</section>
+    <main><section>${today.map(todayPack).join("")}</section>
+    <section>${specials.map((p) => pack(p.title, String(p.effectivePrice), 461, "<span>1 left</span>")).join("")}</section>
     <section>${pack("Gold", "50", 282)}${pack("Silver", "10", 282)}${pack("Bronze", "1000", 282)}</section></main>
     <script>
       const cache = { 'CardPack:{"slug":"divination-nba-bronze-pack"}': { slug: "divination-nba-bronze-pack", title: "Bronze", price: 1000 } };
@@ -542,15 +556,15 @@ try {
   await goFake("/nba/series/market");
   const worth = `[...document.querySelectorAll('*')].flatMap(e => e.shadowRoot ? [...e.shadowRoot.querySelectorAll('.worth')] : [])`;
   const buttonNames = () => run(fake, `return ${worth}.map(b => (b.getAttribute('aria-label') || b.textContent).trim())`);
-  for (let i = 0; i < 170 && (await buttonNames()).length < 3; i += 1) await sleep(500); // 12 requests a minute without a sign-in
+  for (let i = 0; i < 170 && (await buttonNames()).length < 3 + specials.length + today.length; i += 1) await sleep(500); // 12 requests a minute without a sign-in
   const names = await buttonNames();
-  if (names.length < 3) note("shop", `only ${names.length} pack buttons: ${names.join(", ")}`);
+  if (names.length < 3 + specials.length + today.length) note("shop", `only ${names.length} pack buttons: ${names.join(", ")}`);
   const overlap = `const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const pills = [...document.querySelectorAll('.pill')].map(p => p.getBoundingClientRect());`;
   const covers = () => run(fake, `${overlap} return ${worth}.some(b => pills.some(p => hit(b.getBoundingClientRect(), p)))`);
   if (await covers()) note("shop", "a pack button covers a price");
   await shot(fake, "81-shop-buttons");
-  for (const [i, name] of ["special", "gold", "silver", "bronze"].entries()) {
-    if (!(await run(fake, `const b = ${worth}[${i}]; b?.click(); return !!b`))) continue;
+  for (const [name, title] of [["today", today[0]?.title], ["special", specials[0]?.title], ["gold", "Gold"], ["silver", "Silver"], ["bronze", "Bronze"]]) {
+    if (!(await run(fake, `const b = ${worth}.find(b => b.getRootNode().host.closest(".pack, .today")?.querySelector("h3")?.textContent === ${JSON.stringify(title ?? "")}); b?.getRootNode().host.scrollIntoView({ block: "center" }); await new Promise(r => setTimeout(r, 200)); b?.click(); return !!b`))) continue;
     await sleep(500);
     await inOverlay("jamassist-pack-pane", "for (const d of root.querySelectorAll('details')) d.open = true");
     await sleep(200);

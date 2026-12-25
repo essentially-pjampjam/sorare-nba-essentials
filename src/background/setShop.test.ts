@@ -56,6 +56,7 @@ function fakeClient(signedIn: boolean, over: { brokenOdds?: boolean } = {}) {
                 effectivePrice: null,
                 maxPurchasePerPack: slug === SOLSTICE.slug ? 1 : null,
                 remainingSupply: null,
+                cardPackGroup: { startDate: slug === SOLSTICE.slug ? "2030-01-01T00:00:00Z" : null },
                 competition: slug === FOOTBALL_TWIN ? null : { slug: "nba" },
                 boostedPackOdds: slug === SOLSTICE.slug ? [{ probabilityBasisPoint: 50, cardPack: { title: "Full Holo" } }, { probabilityBasisPoint: 500, cardPack: { title: "Slot 5" } }] : [],
               },
@@ -89,6 +90,7 @@ describe("Set shop data", () => {
     expect(shop.packs.map((p) => p.title)).toEqual(["December Solstice", "Gold", "Silver"]);
     expect(shop.packs[0].buysLeft).toBe(1);
     expect(shop.packs[0].boosted.map((b) => b.pct)).toEqual([5, 0.5]);
+    expect(shop.packs.map((p) => p.startsAt)).toEqual(["2030-01-01T00:00:00Z", null, null]);
     expect(shop.packs[1].buysLeft).toBeNull();
     shop.packs[1].missingBySlot?.forEach((p) => expect(p).toBeCloseTo(0.1));
     expect(shop.packs[1].missingBySlot).toHaveLength(4);
