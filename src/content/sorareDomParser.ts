@@ -483,6 +483,8 @@ export function isProOrArenaLineupUrl(url: string): boolean {
     path.includes("/nba/series") ||
     path.includes("/nba/set") ||
     path.includes("/nba/arcade") ||
+    // Daily pickers: their picks and suggested players are no lineup.
+    path.includes("/missions") ||
     path.includes("/nba/lineups/prev") ||
     path.includes("/nba/play/boards")
   ) {
@@ -1665,8 +1667,9 @@ export function extractOpenLineupsFromDocument(
     else if (seasonScope === "classic") compParts.push("Classic");
     if (tier) compParts.push(tier);
 
-    let leaderboardName =
-      compParts.length > 0 ? compParts.join(" ") : "Sorare Pro Lineup";
+    // Without a competition it can be anything that shows players and a button: never guess.
+    if (!sorareRef && compParts.length === 0) continue;
+    let leaderboardName = compParts.join(" ");
     let leaderboardSlug = leaderboardName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")

@@ -2,7 +2,7 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.5-exp2
+## 3.1.5-exp3
 
 Changed:
 - **Pack buttons** are now a small round "?" at every pack, in the Shop and beside a pack you are about to open. A green dot marks the best pack for the gems you have now, an amber dot the one that is better if you save up.
@@ -10,6 +10,8 @@ Changed:
 - Prepared for packs with a start date: they would not count as buyable and would show when they open. Sorare has not used such a date in the NBA shop yet.
 
 Fixed:
+- **Traded players** now count for the team they play for today, not the one printed on their card (Aaron Gordon: Clippers, not Nuggets). This changes games, injuries and matchups in lineups, daily picks and market suggestions. Prices, quests and collections still use the team on the card. Players without a team no longer count as having a game.
+- "2 entered lineups could be better" could name lineups and players you never had. Boxes on a page without a known competition are no longer read as lineups, and saved ones are removed.
 - The packs under "Playing Today" had no advice button.
 - **Daily missions for one game** (for example "Christmas Game Picker: Nuggets @ Warriors") suggested players of all games. They now only show players of the two teams, and say so when that game has started.
 

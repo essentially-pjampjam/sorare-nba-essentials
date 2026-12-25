@@ -326,3 +326,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 ## Missions for one game (seen live 2026-12-25)
 - Five extra Classic pickers, "Christmas Game Picker: <away> @ <home>", 3 picks each: 1+ block (Spurs @ Knicks), 10+ rebounds (Heat @ Celtics), 2+ steals (76ers @ Lakers), 3+ three-pointers (Nuggets @ Warriors), L10 + 5 with at least 20 (Thunder @ Timberwolves). The game stands in the title and in the rule text.
 - Sorare's team slug for the Clippers is `la-clippers`; `los-angeles-clippers` does not exist there.
+
+## A player's team (live without a key, 2026-12-25)
+- `card.anyTeam` is the team printed on the card and stays after a trade. `card.anyPlayer.activeClub` is the team now, `null` without one (Konchar, Green, Tyson, Gibson). Example: Aaron Gordon 2026 Limited: card Nuggets, now `la-clippers`.
+- Cost without a login: `activeClub { slug }` adds 2 per card, leaving out `anyTeam.name` saves 1. 11 Pro cards on the first page still fit under 500.

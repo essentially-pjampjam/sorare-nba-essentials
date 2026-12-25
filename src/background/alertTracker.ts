@@ -127,6 +127,8 @@ interface CachedGalleryLike {
 async function readSnapshot(username: string, currency: "EUR" | "USD"): Promise<TrackerSnapshot | null> {
   const galleryKeys = username
     ? [
+        `jamassist_cache:gallery_v9:${username}`,
+        `gallery_v9:${username}`,
         `jamassist_cache:gallery_v8:${username}`,
         `gallery_v8:${username}`,
         `jamassist_cache:gallery_v7:${username}`,

@@ -666,8 +666,12 @@ export interface GalleryCard {
   seasonGamesPlayed?: number | null;
   /** Expected NBA minutes (ESPN: last 3 games and season average), used for minutes reliability & variance. */
   avgMinutes?: number | null;
+  /** The team the player is on now: his games, injuries and teammates. Null = no team at the moment. */
   teamName: string | null;
   teamSlug: string | null;
+  /** The team printed on the card, which stays after a trade: prices, quests and collections. */
+  cardTeamName?: string | null;
+  cardTeamSlug?: string | null;
   playerSlug: string;
   playerName: string;
   positions: NbaPosition[];
@@ -1159,8 +1163,11 @@ export interface BargainListing {
   assetId: string;
   playerSlug: string;
   playerName: string;
+  /** Team printed on the card. */
   teamName: string | null;
   teamSlug?: string | null;
+  /** The team the player is on now; null = no team, missing = not known. */
+  playerTeamSlug?: string | null;
   pictureUrl?: string | null;
   cardEditionName?: string | null;
   isPrimaryOffer?: boolean;

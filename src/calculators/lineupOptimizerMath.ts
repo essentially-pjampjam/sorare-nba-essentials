@@ -1,4 +1,4 @@
-import { LINEUP_FORMAT_TARGETS } from "../shared/constants";
+import { LINEUP_FORMAT_TARGETS, nbaTeamName } from "../shared/constants";
 import { allowedRaritiesFor, findCompetitionRule, maxPerTeamDefault, starCapFor } from "../shared/gameRules";
 import { withCutoffUncertainty } from "./cutoffForecastMath";
 import { MODEL, peakSpreadFactor, singleGameCv } from "./modelTuning";
@@ -2756,6 +2756,17 @@ export interface BudgetBuildOptions {
   captainBonusPct?: number;
 }
 
+/** Games and injuries follow the player's current team, not the one printed on the card for sale. */
+function bargainTeams(m: BargainListing): Pick<GalleryCard, "teamName" | "teamSlug" | "cardTeamName" | "cardTeamSlug"> {
+  const current = m.playerTeamSlug === undefined ? (m.teamSlug ?? null) : m.playerTeamSlug;
+  return {
+    teamName: current === (m.teamSlug ?? null) ? m.teamName : nbaTeamName(current),
+    teamSlug: current,
+    cardTeamName: m.teamName,
+    cardTeamSlug: m.teamSlug ?? null,
+  };
+}
+
 /** Converts a scanned marketplace listing into a synthetic GalleryCard with full health/age fields. */
 function bargainToSyntheticCard(m: BargainListing): GalleryCard {
   return {
@@ -2767,8 +2778,7 @@ function bargainToSyntheticCard(m: BargainListing): GalleryCard {
     powerMultiplier: m.inSeasonEligible ? 1.05 : 1.0,
     pictureUrl: m.pictureUrl ?? null,
     isFirstOwner: Boolean(m.isFirstOwnerEligible || m.isPrimaryOffer),
-    teamName: m.teamName,
-    teamSlug: m.teamSlug ?? null,
+    ...bargainTeams(m),
     playerSlug: m.playerSlug,
     playerName: m.playerName,
     positions: m.positions,
@@ -4572,8 +4582,7 @@ export function buildEditFocusPoints(args: {
           powerMultiplier: l.inSeasonEligible ? 1.05 : 1.0,
           pictureUrl: l.pictureUrl ?? null,
           isFirstOwner: Boolean(l.isFirstOwnerEligible || l.isPrimaryOffer),
-          teamName: l.teamName,
-          teamSlug: l.teamSlug ?? null,
+          ...bargainTeams(l),
           playerSlug: l.playerSlug,
           playerName: l.playerName,
           positions: l.positions,

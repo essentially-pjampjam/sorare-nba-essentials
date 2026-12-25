@@ -915,6 +915,16 @@ export function canonicalizeNbaTeamSlug(slug: string | null | undefined): string
   return clean;
 }
 
+/** "denver-nuggets" -> "Denver Nuggets". Sorare's own names are the same for all 30 teams (checked 2026-12-25). */
+export function nbaTeamName(slug: string | null | undefined): string | null {
+  const wanted = canonicalizeNbaTeamSlug(slug);
+  if (!wanted) return null;
+  return (
+    NBA_CANONICAL_TEAMS.find((t) => t.slug === wanted)?.name ??
+    wanted.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
+  );
+}
+
 export const SUPPORT_DONATION_INFO = {
   // Public club page (checked 2026-11-20; the old /nba/club/ path is "Page not found").
   sorareTradeUrl: "https://sorare.com/nba/my-club/pjampjam",

@@ -168,7 +168,7 @@ export function buildPortfolioDots(args: {
   const allChecked =
     checked.length > 0 &&
     PRO_RARITIES.every(
-      (r) => checked.includes(r) || !pro.some((c) => c.rarity === r && Boolean(c.teamName)),
+      (r) => checked.includes(r) || !pro.some((c) => c.rarity === r && Boolean(c.cardTeamName ?? c.teamName)),
     );
   const scopes: PortfolioRarityScope[] = allChecked ? [...checked, "all"] : checked;
 
@@ -657,7 +657,7 @@ export function buildHoldings(
         cardSlug: c.slug,
         playerSlug: c.playerSlug,
         playerName: c.playerName,
-        teamSlug: c.teamSlug,
+        teamSlug: c.cardTeamSlug ?? c.teamSlug,
         rarity: c.rarity,
         seasonYear: c.seasonYear,
         acquiredAtMs: known?.acquiredAtMs ?? null,

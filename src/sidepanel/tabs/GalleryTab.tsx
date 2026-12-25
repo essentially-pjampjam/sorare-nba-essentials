@@ -344,7 +344,7 @@ export function GalleryTab({
         if (formFilter === "seal" && poolMode === "pro" && !isSealCandidate(c, vaultContext(c))) return false;
       }
       if (q) {
-        const hay = `${c.playerName} ${c.teamName ?? ""} ${c.cardEditionName ?? ""}`.toLowerCase();
+        const hay = `${c.playerName} ${c.teamName ?? ""} ${c.cardTeamName ?? ""} ${c.cardEditionName ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

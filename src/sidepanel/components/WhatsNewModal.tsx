@@ -20,9 +20,11 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp2",
-    title: "v3.1.5-exp2: Best pack now, or save up",
+    version: "3.1.5-exp3",
+    title: "v3.1.5-exp3: Best pack now, or save up",
     items: [
+      "Traded players now count for their current team in lineups, daily picks and deals.",
+      "No more warnings about entered lineups you never had.",
       "Daily missions for one game, like Nuggets @ Warriors, only suggest players of those two teams.",
       "Every pack in Sorare's Shop has a round ? next to its price, also under Playing Today.",
       "Green dot: best for the gems you have now. Amber dot: better if you save up, with the gems you still need.",

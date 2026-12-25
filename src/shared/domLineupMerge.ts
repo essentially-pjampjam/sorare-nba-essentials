@@ -21,6 +21,20 @@ export function pageLineupAsEntry(l: PageLineup, scannedAt: number): CurrentLine
   };
 }
 
+/** A Game Week lasts at most 4 days; without its name a page reading cannot be older than that. */
+const UNNAMED_MAX_AGE_MS = 4 * 24 * 3600_000;
+
+/**
+ * Saved page readings that can still be a lineup of this manager. Up to 3.1.5-exp2 any box with players could be
+ * saved as "Sorare Pro Lineup", without a Game Week, so it never went away (Maxey and Towns, 2026-12-25).
+ */
+export function keepRealDomLineups(stored: CurrentLineupEntry[], nowMs: number): CurrentLineupEntry[] {
+  return stored.filter((l) => {
+    if (l.leaderboardSlug === "sorare_pro_lineup") return false;
+    return Boolean(l.fixtureSlug) || (typeof l.detectedAt === "number" && nowMs - l.detectedAt < UNNAMED_MAX_AGE_MS);
+  });
+}
+
 function normalizeName(name: string): string {
   return name
     .normalize("NFD")

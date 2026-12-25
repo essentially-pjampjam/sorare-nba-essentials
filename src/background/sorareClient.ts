@@ -23,6 +23,7 @@ import {
   SORARE_GRAPHQL_URL,
   SORARE_NBA_CARD_URL,
   SORARE_NBA_MARKET_URL,
+  nbaTeamName,
 } from "../shared/constants";
 import type { RawPlayerGames } from "./recentScores";
 import type {
@@ -1261,9 +1262,10 @@ export class SorareClient {
         bonus?: number | null;
       } | null;
       ownershipHistory?: Array<{ transferType: string }>;
-      anyTeam: { name: string; slug: string } | null;
+      anyTeam: { slug: string } | null;
       anyPlayer: {
         slug: string;
+        activeClub?: { slug: string } | null;
         displayName: string;
         age?: number | null;
         anyPositions: string[];
@@ -1397,6 +1399,8 @@ export class SorareClient {
 
     const transfers = n.ownershipHistory ?? [];
     const rating = resolveStarRating(n.anyPlayer.gameplayTier, n.anyPlayer.l10, tierStars);
+    // A card keeps its printed team after a trade. Null = the player has no team now.
+    const currentTeam = (n.anyPlayer.activeClub === undefined ? n.anyTeam : n.anyPlayer.activeClub)?.slug ?? null;
     return {
       slug: n.slug,
       rarity: n.rarityTyped,
@@ -1429,8 +1433,10 @@ export class SorareClient {
         transfers.length > 0 ? transfers[transfers.length - 1]?.transferType ?? null : null,
       powerBreakdown: pb,
       openedLineupIds: openedIds.length > 0 ? openedIds : undefined,
-      teamName: n.anyTeam?.name ?? null,
-      teamSlug: n.anyTeam?.slug ?? null,
+      teamName: nbaTeamName(currentTeam),
+      teamSlug: currentTeam,
+      cardTeamName: nbaTeamName(n.anyTeam?.slug),
+      cardTeamSlug: n.anyTeam?.slug ?? null,
       playerSlug: n.anyPlayer.slug,
       playerName: n.anyPlayer.displayName,
       positions,
@@ -1485,9 +1491,10 @@ export class SorareClient {
             cardSet { slug name }
             skinEdition { skin skinName variant variantName bonus }
           }
-          anyTeam { name slug }
+          anyTeam { slug }
           anyPlayer {
             slug
+            activeClub { slug }
             displayName
             age
             anyPositions
@@ -1631,9 +1638,10 @@ export class SorareClient {
               ... on NBACard {
                 cardEditionName${includeSetMeta ? "\n                cardSet { slug name }\n                skinEdition { skin skinName variant variantName bonus }" : ""}
               }
-              anyTeam { name slug }
+              anyTeam { slug }
               anyPlayer {
                 slug
+                activeClub { slug }
                 displayName
                 age
                 anyPositions
@@ -2586,7 +2594,9 @@ export class SorareClient {
     for (const card of cards) {
       if (card.rarity === "common") continue;
       if (card.rarity !== rarity) continue;
-      if (!card.teamName) continue;
+      // The market lists a card under its printed team.
+      const teamName = card.cardTeamName ?? card.teamName;
+      if (!teamName) continue;
       const key = `${card.playerSlug}::${card.rarity}::${card.seasonYear}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -2594,11 +2604,11 @@ export class SorareClient {
       syntheticSlots.push({
         slotId: key,
         collectionSlug: key,
-        collectionName: card.teamName,
+        collectionName: teamName,
         playerSlug: card.playerSlug,
         playerName: card.playerName,
-        teamName: card.teamName,
-        teamSlug: card.teamSlug,
+        teamName,
+        teamSlug: card.cardTeamSlug ?? card.teamSlug,
         rarity,
         seasonYear: card.seasonYear,
         displayedRequirements: null,
@@ -2675,9 +2685,10 @@ export class SorareClient {
           pictureUrl(derivative: "tinified")
           ... on NBACard { cardEditionName }
           ownershipHistory { transferType }
-          anyTeam { name slug }
+          anyTeam { slug }
           anyPlayer {
             slug
+            activeClub { slug }
             displayName
             age
             anyPositions
@@ -2728,9 +2739,10 @@ export class SorareClient {
           pictureUrl(derivative: "tinified")
           ... on NBACard { cardEditionName }
           ownershipHistory { transferType }
-          anyTeam { name slug }
+          anyTeam { slug }
           anyPlayer {
             slug
+            activeClub { slug }
             displayName
             age
             anyPositions
@@ -2768,9 +2780,10 @@ export class SorareClient {
       pictureUrl?: string | null;
       cardEditionName?: string | null;
       ownershipHistory?: Array<{ transferType: string }>;
-      anyTeam: { name: string; slug: string } | null;
+      anyTeam: { slug: string } | null;
       anyPlayer: {
         slug: string;
+        activeClub?: { slug: string } | null;
         displayName: string;
         age?: number | null;
         anyPositions: string[];
@@ -2907,8 +2920,9 @@ export class SorareClient {
         assetId: c.assetId,
         playerSlug: c.anyPlayer.slug,
         playerName: c.anyPlayer.displayName,
-        teamName: c.anyTeam?.name ?? null,
+        teamName: nbaTeamName(c.anyTeam?.slug),
         teamSlug: c.anyTeam?.slug ?? null,
+        ...(c.anyPlayer.activeClub !== undefined ? { playerTeamSlug: c.anyPlayer.activeClub?.slug ?? null } : {}),
         pictureUrl: c.pictureUrl ?? null,
         cardEditionName: c.cardEditionName ?? null,
         isPrimaryOffer,
@@ -2986,7 +3000,7 @@ export class SorareClient {
         const hydResp = await this.postGraphQL<HydrateCardsResp>(
           hydrateBuyQuery,
           { assetIds: chunk },
-          `bargains_hyd_v7:${rarity}:${tag}:${i}:${chunk.length}`,
+          `bargains_hyd_v8:${rarity}:${tag}:${i}:${chunk.length}`,
           signal,
         );
         for (const c of hydResp.anyCards ?? []) {
@@ -3038,7 +3052,7 @@ export class SorareClient {
         const hydResp = await this.postGraphQL<HydrateCardsResp>(
           hydrateAuctionQuery,
           { assetIds: chunk },
-          `bargains_auc_hyd_v7:${rarity}:${tag}:${i}:${chunk.length}`,
+          `bargains_auc_hyd_v8:${rarity}:${tag}:${i}:${chunk.length}`,
           signal,
         );
         for (const c of hydResp.anyCards ?? []) {

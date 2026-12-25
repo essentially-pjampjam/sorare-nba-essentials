@@ -59,6 +59,20 @@ describe("SorareClient gallery scoping & incremental hydration", () => {
     expect(cards[0].starCost).toBe(3);
   });
 
+  it("uses the team a traded player is on now and keeps the team printed on the card", async () => {
+    const node = makeNode("aaron-gordon-2026-limited-1", "limited", "Aaron Gordon");
+    const withClub = (activeClub: { slug: string } | null) => ({ ...node, anyPlayer: { ...node.anyPlayer, activeClub } });
+    const load = async (answer: object) => {
+      globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ data: { anyCards: [answer] } }), { status: 200, headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+      const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, concurrency: 1, minSpacingMs: 0 }));
+      return (await client.fetchCardsBySlugs(["aaron-gordon-2026-limited-1"]))[0];
+    };
+    const printed = { cardTeamName: "Denver Nuggets", cardTeamSlug: "denver-nuggets" };
+    expect(await load(withClub({ slug: "la-clippers" }))).toMatchObject({ teamName: "LA Clippers", teamSlug: "la-clippers", ...printed });
+    expect(await load(withClub(null))).toMatchObject({ teamName: null, teamSlug: null, ...printed });
+    expect(await load(node)).toMatchObject({ teamName: "Denver Nuggets", teamSlug: "denver-nuggets", ...printed });
+  });
+
   it("skips Common pagination in pro scope and omits config/so5 on page 2+", async () => {
     const queries: string[] = [];
     globalThis.fetch = vi.fn(async (_url, init) => {

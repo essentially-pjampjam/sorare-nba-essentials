@@ -43,7 +43,7 @@ import {
   RESERVED_USER_SLUGS,
   SORARE_NBA_CARD_URL,
 } from "../shared/constants";
-import { mergeApiAndDomLineups, upsertDomLineups } from "../shared/domLineupMerge";
+import { keepRealDomLineups, mergeApiAndDomLineups, upsertDomLineups } from "../shared/domLineupMerge";
 import { mergeUserSettingsPatch } from "../shared/settingsMerge";
 import {
   buildProPlayUrl,
@@ -716,7 +716,7 @@ ensureWatchlistAlarm();
 ensureUpdateCheckAlarm();
 void pruneExpiredCache().catch(() => {});
 
-const GALLERY_CACHE_PREFIX = "gallery_v8";
+const GALLERY_CACHE_PREFIX = "gallery_v9";
 const BENCHMARKS_CACHE_PREFIX = "benchmarks_v1";
 const BENCHMARKS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const SCOPED_PRESERVE_MAX_AGE_MS = 60 * 60 * 1000;
@@ -2104,7 +2104,7 @@ async function readStoredDomLineups(): Promise<CurrentLineupEntry[]> {
     const raw = await chrome.storage.local.get(DETECTED_LINEUPS_KEY);
     const list = raw[DETECTED_LINEUPS_KEY];
     if (!Array.isArray(list)) return [];
-    return list as CurrentLineupEntry[];
+    return keepRealDomLineups(list as CurrentLineupEntry[], Date.now());
   } catch {
     return [];
   }
@@ -2985,7 +2985,7 @@ async function fetchBargainsResult(
   cacheOnly = false,
   options: { background?: boolean } = {},
 ): Promise<BargainsResult | null> {
-  const cacheKey = `bargains_v7:${rarity}:${mode}:${currency}`;
+  const cacheKey = `bargains_v8:${rarity}:${mode}:${currency}`;
   if (!forceRefresh) {
     const cached = await getCached<BargainsResult>(cacheKey);
     if (cached) {
