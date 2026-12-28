@@ -175,4 +175,54 @@ describe("Set shop data", () => {
     expect(shop.packs).toEqual([]);
     expect(shop.error).toContain("500");
   });
+
+  it("avoids deprecated CardPackGroup.cardPacks and deduplicates SpecialOffers, WeeklyDeals and FeaturedMarketSection packs", async () => {
+    const queries: string[] = [];
+    let passedFound: Array<{ slug: string }> = [];
+    const client = fakeClient(false);
+    const basePost = client.postGraphQL;
+    client.fetchSetPacks = async (found: Array<{ slug: string }> = []) => {
+      passedFound = found;
+      return [GOLD];
+    };
+    client.postGraphQL = (async (query: string, vars: Record<string, unknown>) => {
+      queries.push(query);
+      if (query.includes("SetSpecialOffers")) {
+        return {
+          market: {
+            setSections: [
+              {
+                __typename: "SpecialOffers",
+                cardPacks: [{ slug: SOLSTICE.slug }],
+              },
+              {
+                __typename: "WeeklyDeals",
+                cardPacks: [{ slug: "divination-special-offers-weekly-deal-nba" }],
+              },
+              {
+                __typename: "FeaturedMarketSection",
+                items: [
+                  { marketItem: { slug: SOLSTICE.slug } },
+                  { marketItem: { slug: "divination-special-offers-featured-nba" } },
+                  { marketItem: {} },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      return basePost(query, vars);
+    }) as typeof basePost;
+
+    await loadSetShop(client, settings, { refresh: true });
+    const specialQuery = queries.find((q) => q.includes("SetSpecialOffers")) ?? "";
+    expect(specialQuery).toBeTruthy();
+    expect(specialQuery).not.toContain("CardPackGroup");
+    expect(specialQuery).not.toContain("onlyForSale");
+    expect(passedFound.map((f) => f.slug)).toEqual([
+      SOLSTICE.slug,
+      "divination-special-offers-weekly-deal-nba",
+      "divination-special-offers-featured-nba",
+    ]);
+  });
 });

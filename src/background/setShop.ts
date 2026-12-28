@@ -28,17 +28,31 @@ interface PackDetails {
 
 /** Special offers of the NBA shop, straight from Sorare: no open Shop page needed. */
 async function fetchSpecialOffers(client: ShopClient, refresh: boolean): Promise<string[]> {
-  const key = "set_special_offers_v2";
+  const key = "set_special_offers_v3";
   const cached = refresh ? null : await getCached<string[]>(key, SHOP_TTL_MS);
   if (cached) return cached.value;
   const data = await client.postGraphQL<{
-    market: { setSections: Array<{ cardPacks?: Array<{ slug: string }> | null }> | null } | null;
+    market: {
+      setSections: Array<{
+        cardPacks?: Array<{ slug: string }> | null;
+        items?: Array<{ marketItem?: { slug?: string | null } | null }> | null;
+      }> | null;
+    } | null;
   }>(
-    `query SetSpecialOffers { market { setSections(sport: NBA) { __typename ... on SpecialOffers { cardPacks { slug } } ... on CardPackGroup { cardPacks { slug } } } } }`,
+    `query SetSpecialOffers { market { setSections(sport: NBA) { __typename ... on SpecialOffers { cardPacks { slug } } ... on WeeklyDeals { cardPacks { slug } } ... on FeaturedMarketSection { items { marketItem { ... on CardPack { slug } } } } } } }`,
     {},
     key,
   );
-  const slugs = (data.market?.setSections ?? []).flatMap((s) => s.cardPacks ?? []).map((p) => p.slug).filter(isSpecialPackSlug);
+  const slugs = Array.from(
+    new Set(
+      (data.market?.setSections ?? [])
+        .flatMap((s) => [
+          ...(s.cardPacks ?? []).map((p) => p.slug),
+          ...(s.items ?? []).map((item) => item.marketItem?.slug ?? null),
+        ])
+        .filter((slug): slug is string => typeof slug === "string" && isSpecialPackSlug(slug)),
+    ),
+  );
   await setCached(key, slugs, SHOP_TTL_MS);
   return slugs;
 }
