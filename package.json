@@ -14,6 +14,7 @@
     "typecheck:e2e": "tsc -p tests/e2e/tsconfig.e2e.json --noEmit",
     "build": "vite build",
     "check": "npm run typecheck && npm test && npm run build",
+    "check:all": "node scripts/check-all.mjs",
     "verify": "node scripts/verify.mjs --full",
     "verify:all": "node scripts/verify.mjs --full && npm run typecheck:e2e && npm run test:e2e",
     "rules:check": "node scripts/rules-check.mjs",
