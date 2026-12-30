@@ -1,7 +1,7 @@
 import type { GalleryCard, InjuryReportEntry, PlayerSeasonStats, DailyPickerPool } from "../shared/types";
 import { canonicalizeNbaTeamSlug, NBA_CANONICAL_TEAMS } from "../shared/constants";
 import { dailySlateState } from "./dailySlateMath";
-import { rankDailyPickerCandidates } from "./commonSetMath";
+import { dailyProjection, rankDailyPickerCandidates, unprojectedAbsence } from "./commonSetMath";
 import { evaluateCardForLineup, injuryFactor, normalCdf, normalizePlayerName, readL5 } from "./lineupOptimizerMath";
 import { singleGameCv } from "./modelTuning";
 import { buildTeamOutStarMap } from "./questOptimizerMath";
@@ -668,6 +668,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
     }
   } else if (info.kind === "fantasy_threshold" || info.kind === "unsupported" || info.unrecognizedTheme) {
     const seen = new Set<string>();
+    const absence = unprojectedAbsence([...args.ownedCards, ...args.extraPlayers], args.injuriesByName);
     const gamesMap = slate ? Object.fromEntries(Array.from(slate).map((t) => [t, 1])) : {};
     for (const card of [...owned, ...args.extraPlayers]) {
       if (seen.has(card.playerSlug) || !inSlate(card)) continue;
@@ -680,7 +681,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
         singleGameScoring: true,
       });
       if (ev.injuryAdjustedBase <= 0) continue;
-      const daily = slate && typeof card.sorareDailyProjected === "number" ? card.sorareDailyProjected : null;
+      const daily = slate ? dailyProjection(card, absence) : null;
       const expected = round1(daily ?? ev.baseProjection);
       if (expected <= 0) continue;
       const target = info.kind === "fantasy_threshold" && info.target ? info.target : 30;

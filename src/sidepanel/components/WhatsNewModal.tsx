@@ -20,9 +20,11 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp6",
-    title: "v3.1.5-exp6: Follow your Solo teams live",
+    version: "3.1.5-exp7",
+    title: "v3.1.5-exp7: Better picks for Pro and Daily",
     items: [
+      "Pro: players who only miss tonight stay in your suggestions for the next Game Week.",
+      "Daily Picker uses Sorare's projection for tonight's exact game.",
       "New: your entered Solo teams with live scores, the chance to pass, the points to hope for from each player, and when to cancel to use the cards again.",
       "Set teams use Sorare's projection for the exact game each player plays next.",
       "The play-or-skip box follows your Game days, counts teams you already entered and leaves out their cards.",

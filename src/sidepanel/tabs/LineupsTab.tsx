@@ -55,7 +55,7 @@ import { EnergyBoostAdvisorCard } from "../components/EnergyBoostAdvisorCard";
 import { FILTER_HINT, FilterChip } from "../components/FilterChip";
 import { GameweekSuggestorPanel } from "../components/GameweekSuggestorPanel";
 import { exportLineupSharePng } from "../utils/lineupShareCard";
-import { evaluateInjuryBeneficiaries } from "../../calculators/injuryImpactMath";
+import { evaluateInjuryBeneficiaries, injuriesForGameWeek } from "../../calculators/injuryImpactMath";
 import { lineupRole, teamsMissingSomeone } from "../../calculators/withWithoutMath";
 import {
   isValidBoostCooldownExpiry,
@@ -513,14 +513,6 @@ export function LineupsTab({
   const openLineups = useMemo(() => editableNow, [gallery, editableKey]);
   const lockedLineupCount = Math.max(0, (gallery?.currentLineups?.length ?? 0) - openLineups.length);
 
-  const teamOutBoostMap = useMemo(() => {
-    if (!gallery) return {};
-    return buildTeamOutStarMap(
-      [...gallery.cards, ...(gallery.commonCards ?? [])],
-      gallery.injuriesByName,
-    );
-  }, [gallery]);
-
   const [proSubTab, setProSubTab] = useState<"suggested" | "overview" | "daily" | "upgrades">(() => {
     try {
       const savedV2 = localStorage.getItem("jamassist_lineups_pro_subtab_v2");
@@ -655,6 +647,31 @@ export function LineupsTab({
     return out;
   }, [dailyPool?.statsByName, gallery]);
 
+  // Pro lineups are for the open Game Week, while the injury report is about tonight.
+  const proInjuries = useMemo(() => {
+    if (!gallery) return {};
+    const week = selectOpenGameWeek(gallery.fixtures, Date.now());
+    return injuriesForGameWeek(
+      gallery.injuriesByName,
+      week ? { startMs: week.cutoffMs, endMs: Date.parse(week.fixture.endDate) } : null,
+      [
+        ...gallery.cards,
+        ...(gallery.commonCards ?? []),
+        ...(dailyPool?.rosterCards ?? []),
+        ...[...(bargains?.listings ?? []), ...allScannedBargains].map((b) => ({ playerName: b.playerName, sorareClassicProjected: b.projected })),
+      ],
+      Date.now(),
+    );
+  }, [allScannedBargains, bargains, dailyPool?.rosterCards, gallery]);
+
+  const teamOutBoostMap = useMemo(() => {
+    if (!gallery) return {};
+    return buildTeamOutStarMap(
+      [...gallery.cards, ...(gallery.commonCards ?? [])],
+      proInjuries,
+    );
+  }, [gallery, proInjuries]);
+
   // Derive teammate-OUT usage boosts once across the entire known roster (Pro + Common + live daily rosters)
   // so every optimizer & replacement advisor shares identical injury-redistribution context.
   const usageBoostPctByTeam = useMemo(() => {
@@ -664,6 +681,16 @@ export function LineupsTab({
       gallery.injuriesByName,
     );
   }, [dailyPool?.rosterCards, gallery]);
+  const proUsageBoost = useMemo(
+    () =>
+      gallery
+        ? computeTeamOutUsageBoostMap(
+            [...gallery.cards, ...(gallery.commonCards ?? []), ...(dailyPool?.rosterCards ?? [])],
+            proInjuries,
+          )
+        : {},
+    [dailyPool?.rosterCards, gallery, proInjuries],
+  );
 
   const [swapPoolMode, setSwapPoolMode] = useState<"bench_only" | "all">("bench_only");
 
@@ -679,11 +706,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -712,7 +739,8 @@ export function LineupsTab({
     resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const mutualCrossLineupSwaps = useMemo(() => {
@@ -726,11 +754,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -754,7 +782,8 @@ export function LineupsTab({
     resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const commonPool = gallery?.commonCards ?? [];
@@ -881,9 +910,10 @@ export function LineupsTab({
   const setGameDaysKey = JSON.stringify(setGameDays);
   // Sorare's projection for exactly the next game of each player; loads after the teams are shown.
   const [gameProjections, setGameProjections] = useState<GameProjections | null>(null);
-  const hasSetCards = commonPool.length > 0;
+  // One request per game, so only where the numbers are shown.
+  const needsGameProjections = arenaMode === "set_common" ? commonPool.length > 0 : Boolean(gallery) && proSubTab === "daily";
   useEffect(() => {
-    if (arenaMode !== "set_common" || !hasSetCards) return;
+    if (!needsGameProjections) return;
     let alive = true;
     getGameProjections()
       .then((p) => alive && setGameProjections(p))
@@ -891,7 +921,7 @@ export function LineupsTab({
     return () => {
       alive = false;
     };
-  }, [arenaMode, hasSetCards, setGameDaysKey, gallery?.fetchedAt]);
+  }, [needsGameProjections, setGameDaysKey, gallery?.fetchedAt]);
   const enteredKey = (playCalls?.enteredCardSlugs ?? []).join(",");
   const needsDailySlate = setBuildMode === "squad" || soloTiming !== "all_days";
   const setAutoBuilt = useMemo(() => {
@@ -994,11 +1024,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       excludedCardSlugs: effectiveExcludedCardSlugs,
@@ -1023,7 +1053,8 @@ export function LineupsTab({
     proSubTab,
     projectionSource,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   // Lineup strategy: max projection, safe floor (p10) or high ceiling (p90), optimized directly in DFS.
@@ -1038,11 +1069,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -1075,7 +1106,8 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const shownLineups = useMemo(
@@ -1104,7 +1136,7 @@ export function LineupsTab({
     return lineupContextsFromCurrentLineups(openLineups, gallery.cards, {
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       benchmarks: gallery.leaderboardBenchmarks,
@@ -1119,8 +1151,8 @@ export function LineupsTab({
     if (raw.length === 0) return raw;
     // Cross-enrich with live gallery injuries so cached scans immediately reflect OUT/DOUBTFUL/GTD
     // while keeping background seasonGamesPlayed/avgMinutes intact.
-    return enrichBargainListingsWithHealth(raw, {}, gallery?.injuriesByName ?? {});
-  }, [allScannedBargains, bargains, gallery?.injuriesByName]);
+    return enrichBargainListingsWithHealth(raw, {}, proInjuries);
+  }, [allScannedBargains, bargains, proInjuries]);
 
   // Focus grade (computed only while its panel is open: it scans market listings).
   const [focusOpen, setFocusOpen] = useState(false);
@@ -1134,11 +1166,11 @@ export function LineupsTab({
         allowedRarities: resolvedAllowedRarities,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         excludeOut,
         excludeQuestionable,
         inSeasonOnly: strictInSeasonOnly,
@@ -1171,7 +1203,8 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const budgetLineups = useMemo(() => {
@@ -1182,11 +1215,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       ageFilter,
       excludeOut,
       budgetCents,
@@ -1210,7 +1243,8 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const portfolioPlan = useMemo(() => {
@@ -1221,11 +1255,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       excludedCardSlugs: effectiveExcludedCardSlugs,
@@ -1251,7 +1285,8 @@ export function LineupsTab({
     proSubTab,
     projectionSource,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const planChoices = useMemo<GameweekPortfolioPlan[]>(() => {
@@ -1294,11 +1329,11 @@ export function LineupsTab({
         allowedRarities: resolvedAllowedRarities,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         excludeSubmittedCards,
       },
     });
@@ -1313,7 +1348,8 @@ export function LineupsTab({
     openLineups,
     projectionSource,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const generatedLineupBoostContexts = useMemo(() => {
@@ -1421,11 +1457,11 @@ export function LineupsTab({
       const resolved = buildSuggestedLineupFromCurrentEntry(entry, gallery.cards, {
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         benchmarks: gallery.leaderboardBenchmarks,
       });
       if (!resolved) continue;
@@ -1473,7 +1509,8 @@ export function LineupsTab({
     openLineups,
     projectionSource,
     seasonRule,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const activeBuyTarget = useMemo(
@@ -1521,11 +1558,11 @@ export function LineupsTab({
         maxPriceCents,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         ageFilter,
         benchmarks: gallery.leaderboardBenchmarks,
         benchmarkSeasonScope: activeBuyTarget.seasonScope,
@@ -1549,7 +1586,8 @@ export function LineupsTab({
     projectionSource,
     effectiveRarityFilter,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const comboSwaps = useMemo(() => {
@@ -1574,11 +1612,11 @@ export function LineupsTab({
         maxPriceCents,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         ageFilter,
         benchmarks: gallery.leaderboardBenchmarks,
         benchmarkSeasonScope: activeBuyTarget.seasonScope,
@@ -1601,7 +1639,8 @@ export function LineupsTab({
     projectionSource,
     effectiveRarityFilter,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const compareCards = useMemo(() => {
@@ -2693,6 +2732,7 @@ export function LineupsTab({
         <AdventCard mode="pro" status={adventStatus} />
         <div id="sec-pro-daily">
           <DailyPlayHub
+            gameProjections={gameProjections}
             gallery={gallery}
             pool={dailyPool}
             poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed}
@@ -3789,7 +3829,7 @@ export function LineupsTab({
             className={setSubTab === "daily" ? "jam-panel-enter space-y-3" : "hidden"}
           >
               <AdventCard mode="set" status={adventStatus} />
-              <div id="sec-set-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed} onRefreshPool={() => void loadDailyPool(true)} missions={["set_daily"]} /></div>
+              <div id="sec-set-daily"><DailyPlayHub gameProjections={gameProjections} gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed} onRefreshPool={() => void loadDailyPool(true)} missions={["set_daily"]} /></div>
 
               {/* Set Quests & Arcade Guide */}
               <details id="sec-set-guide" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
@@ -4884,7 +4924,7 @@ export function LineupsTab({
                     effectiveRarityFilter === "super_rare" && rarityEligibilityMode === "lobby_rules",
                   format: lineup.format,
                   gamesPerTeam: gallery.gamesPerTeam,
-                  injuriesByName: gallery.injuriesByName,
+                  injuriesByName: proInjuries,
                   excludeOut,
                   excludeQuestionable: false,
                   inSeasonOnly: lineup.format !== "champion_16" && seasonRule === "5_in_season",

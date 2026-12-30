@@ -14,10 +14,12 @@ import {
   type PickerMissionSpec,
   type PickStrategy,
 } from "../../calculators/dailyPicksMath";
+import { withGameProjections } from "../../calculators/commonSetMath";
+import { usGameDay } from "../../calculators/vegasMath";
 import { nextDailyResetMs } from "../../calculators/countdownMath";
 import { dailySlateState } from "../../calculators/dailySlateMath";
 import { buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
-import type { DailyPickerPool, GalleryResult, PickerMissionsByMode } from "../../shared/types";
+import type { DailyPickerPool, GalleryResult, GameProjections, PickerMissionsByMode } from "../../shared/types";
 import { applyLineupHighlight, getPickerMissions, scanPickerMissions } from "../api";
 import { DailySlateNotice } from "./DailySlateNotice";
 import { GoButton } from "./GoButton";
@@ -31,6 +33,8 @@ interface DailyPlayHubProps {
   /** Re-fetch today's slate and scan the slate teams' rosters (players you don't own). */
   onRefreshPool?: () => void;
   missions: DailyMission[];
+  /** Sorare's projection for each player's next game; null until loaded. */
+  gameProjections: GameProjections | null;
 }
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -84,7 +88,7 @@ function ChipRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Daily missions guide: best, safe and risk picks from your cards (and not-owned for comparison). */
-export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, onRefreshPool, missions }: DailyPlayHubProps) {
+export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, onRefreshPool, missions, gameProjections }: DailyPlayHubProps) {
   const mode: "pro" | "set" = missions.includes("set_daily") ? "set" : "pro";
   const [detected, setDetected] = useState<PickerMissionsByMode>({});
   const [scanBusy, setScanBusy] = useState(false);
@@ -137,11 +141,19 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
   const [strategy, setStrategy] = useState<PickStrategy>("best");
   const [ownership, setOwnership] = useState<OwnershipFilter>("owned");
 
+  // Rated on the picker's own game day, not on the next Game Week.
+  const players = useMemo(() => {
+    const day = pool?.window.games[0] ? usGameDay(pool.window.games[0].tipOffIso) : null;
+    return {
+      owned: withGameProjections([...(gallery?.cards ?? []), ...(gallery?.commonCards ?? [])], gameProjections, day),
+      others: withGameProjections(pool?.rosterCards ?? [], gameProjections, day),
+    };
+  }, [gallery, gameProjections, pool]);
+
   useEffect(() => {
     if (!gallery || !pool || pool.slateUnavailable || specs.length === 0) return;
     if (typeof chrome === "undefined" || !chrome.storage?.local) return;
     const resetMs = lastResetMs(Date.now());
-    const ownedPool = [...gallery.cards, ...gallery.commonCards];
     const countsByKey: Record<string, number> = {};
     const snapTasks = snapshot && fresh ? filterPickerTasksForMode(snapshot.tasks, mode) : [];
     const hasStats = Object.keys(pool.statsByName ?? {}).length > 0;
@@ -154,8 +166,8 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
         mission: spec,
         strategy: "best",
         ownership: "owned",
-        ownedCards: ownedPool,
-        extraPlayers: pool.rosterCards ?? [],
+        ownedCards: players.owned,
+        extraPlayers: players.others,
         injuriesByName: gallery.injuriesByName,
         slateTeamSlugs: pool.window.teamSlugs ?? [],
         statsByName: pool.statsByName ?? {},
@@ -181,7 +193,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
           : countsByKey;
       void chrome.storage.local.set({ [key]: { resetMs, countsByKey: merged } });
     });
-  }, [fresh, gallery, mode, pool, snapshot, specs]);
+  }, [fresh, gallery, mode, players, pool, snapshot, specs]);
 
   const scan = () => {
     setScanBusy(true);
@@ -200,14 +212,14 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
       mission: info,
       strategy,
       ownership,
-      ownedCards: [...gallery.cards, ...gallery.commonCards],
-      extraPlayers: pool?.rosterCards ?? [],
+      ownedCards: players.owned,
+      extraPlayers: players.others,
       injuriesByName: gallery.injuriesByName,
       slateTeamSlugs: pool?.window.teamSlugs ?? [],
       statsByName: pool?.statsByName ?? {},
       limit: 8,
     });
-  }, [gallery, info, ownership, pool, slateState, strategy]);
+  }, [gallery, info, ownership, players, pool, slateState, strategy]);
 
   const games = missionGames(info, pool?.window.games ?? []);
   /** The one game of this mission has tipped off, or is not part of the open day. */

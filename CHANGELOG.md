@@ -2,13 +2,14 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.5-exp6
+## 3.1.5-exp7
 
 Added:
 - **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. Below 1% it suggests to cancel: on Sorare the cards are free again at once and the life is lost either way.
 
 Changed:
 - **Set teams use Sorare's projection for the exact next game** of each player instead of one for another Game Week. When a star is out but still projected, his teammates count higher.
+- **Daily Picker uses Sorare's projection for tonight's exact game** in the fantasy missions, and counts players higher when a star of their team is out but still projected.
 - **Play or skip follows your Game days.** It also counts the teams you already entered, leaves their cards out of new suggestions, and knows that your best cards are free again two days later.
 - The button on Sorare's Solo page says "Play", "Play 1", "Add 1", "Team set" or "Skip".
 - "This week" is now "All days", like Sorare's team picker: each player counts with his next game.
@@ -17,6 +18,7 @@ Changed:
 - Prepared for packs with a start date: they would not count as buyable and would show when they open. Sorare has not used such a date in the NBA shop yet.
 
 Fixed:
+- **Pro suggestions left out players who are only out tonight.** A player who is expected back during the next Game Week, and whom Sorare projects for it, now counts as questionable or doubtful instead of out.
 - Squad Activity could show "0 / 0 pts, target reached" after a visit to Sorare's Play page.
 - **Set Solo and Squad rated the wrong games:** while one Pro Game Week runs, opponents came from the next one. Every player is now rated on the next game he plays, with that game's opponent, rest day and betting line. The play-or-skip advice uses the same games.
 - While Sorare's projections are for a later Game Week, players who are out tonight count in full for their teammates.

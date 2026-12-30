@@ -617,7 +617,8 @@ try {
   await sleep(6000);
   await run(fake, "[...document.querySelectorAll('.pill')].at(-1).click()");
   const inside = "return document.getElementById('jamassist-owned-pack')?.shadowRoot?.querySelector('button')?.textContent ?? ''";
-  for (let i = 0; i < 24 && !(await run(fake, inside)); i += 1) await sleep(500);
+  // With a key the panel's first load is much bigger, and this request waits behind it (about 38 s on 2026-12-31).
+  for (let i = 0; i < (API_KEY ? 120 : 24) && !(await run(fake, inside)); i += 1) await sleep(500);
   if (!(await run(fake, inside))) note("pack ready", "our ? button did not appear");
   else {
     await inOverlay("jamassist-owned-pack", "root.querySelector('button').click(); await new Promise(r => setTimeout(r, 600))");

@@ -222,6 +222,7 @@ export function rankDailyPickerCandidates(
         (c) => c.teamSlug !== null && allowed.has(c.teamSlug),
       )
     : commonCards;
+  const absence = unprojectedAbsence(pool, injuriesByName);
   const games = allowed
     ? Object.fromEntries(Array.from(allowed).map((t) => [t, 1]))
     : gamesPerTeam;
@@ -240,8 +241,8 @@ export function rankDailyPickerCandidates(
     if (ev.injuryStatus === "OUT" || ev.injuryStatus === "DOUBTFUL" || ev.injuryAdjustedBase <= 0) continue;
 
     const l10 = card.l10 ?? 0;
-    // Points if he plays: Sorare's own next-daily projection when present, else the blend.
-    const daily = allowed && typeof card.sorareDailyProjected === "number" ? card.sorareDailyProjected : null;
+    // Points if he plays: Sorare's projection for this game when present, else the blend.
+    const daily = allowed ? dailyProjection(card, absence) : null;
     const projectedScore = Math.round((daily ?? ev.baseProjection) * 10) / 10;
     if (projectedScore < 12) continue;
 
@@ -311,6 +312,18 @@ export function teamsWithUnknownAbsence(
     if (injuriesByName[normalizePlayerName(c.playerName)]?.status === "OUT") out[c.teamSlug] = true;
   }
   return out;
+}
+
+/** Boost per team for a missing star whom Sorare's projections still count as playing. */
+export function unprojectedAbsence(cards: GalleryCard[], injuriesByName: Record<string, InjuryReportEntry>): Record<string, number> {
+  const boost = computeTeamOutUsageBoostMap(cards, injuriesByName);
+  return Object.fromEntries(Object.keys(teamsWithUnknownAbsence(cards, injuriesByName)).map((t) => [t, boost[t] ?? 0]));
+}
+
+/** Sorare's projection for the game, raised when it does not know yet that a teammate is out. */
+export function dailyProjection(card: GalleryCard, absence: Record<string, number>): number | null {
+  if (typeof card.sorareDailyProjected !== "number") return null;
+  return card.sorareDailyProjected * (1 + (card.teamSlug ? (absence[card.teamSlug] ?? 0) : 0));
 }
 
 export type SetBuildMode = "solo" | "squad";
