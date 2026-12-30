@@ -27,6 +27,8 @@ interface SetCardPool {
   commonCards: GalleryCard[];
   injuriesByName: Record<string, InjuryReportEntry>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
+  /** First US game day Sorare's projections are about. */
+  projectionFromDay?: string | null;
 }
 
 interface ActiveSet {
@@ -143,7 +145,9 @@ export async function getSetPlayCalls(
       injuriesByName: day === today ? injuriesByName : injuriesForLaterDay(injuriesByName, gameDay),
       gamesPerTeam: Object.fromEntries(day.teamSlugs.map((t) => [t, 1])),
       avgMinutesByName,
-      scheduleByTeam: pool.scheduleByTeam,
+      // The saved schedule covers the open Game Week, which can start after these games.
+      scheduleByTeam: context?.nbaFeed.scheduleAt ? context.scheduleByTeam : pool.scheduleByTeam,
+      projectionFromDay: pool.projectionFromDay,
       excludeOut: true,
       disjointAcrossTeams: true,
       todayTeamSlugs: day.teamSlugs,

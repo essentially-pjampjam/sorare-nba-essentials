@@ -242,6 +242,7 @@ export function editionLabel(card: GalleryCard): string {
     if (e.includes("four_suits") || e.includes("four suits") || e.includes("shiny_variant_1")) {
       return "Four Suits";
     }
+    if (e.includes("shiny_variant_2")) return "Solstice";
     return "Special Variant";
   }
   if (r === 3) return "Holo";

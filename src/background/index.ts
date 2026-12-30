@@ -9,7 +9,7 @@ import {
   getLiveFloorCents,
   needsOwnershipCheck,
 } from "../calculators/portfolioMath";
-import { selectOpenGameWeek } from "../calculators/countdownMath";
+import { projectionFromDay, selectOpenGameWeek } from "../calculators/countdownMath";
 import { selectDailySlate } from "../calculators/dailySlateMath";
 import { loadGameData, raritiesToTrack, refreshGameData } from "./gameRulesStore";
 import { combineProHistories, mergeProProgressHistory } from "../calculators/proProgressMath";
@@ -421,6 +421,7 @@ async function removeScrappedCards(setEssence: number | undefined): Promise<void
     commonCards,
     injuriesByName: cached.value.injuriesByName,
     scheduleByTeam: cached.value.scheduleByTeam,
+    projectionFromDay: projectionFromDay(cached.value.fixtures, Date.now()),
   });
 }
 
@@ -2501,6 +2502,7 @@ async function fetchGalleryForLineups(
         commonCards: result.commonCards ?? [],
         injuriesByName: result.injuriesByName,
         scheduleByTeam: result.scheduleByTeam,
+        projectionFromDay: projectionFromDay(result.fixtures, Date.now()),
       });
       await saveAlertSnapshot({
         cards: result.cards,
@@ -3792,9 +3794,10 @@ async function handleMessage(
         // Load settings first: after a service-worker restart the API key is not applied yet.
         await loadSettings();
         const now = Date.now();
-        const [slate, statsByName] = await Promise.all([
+        const [slate, statsByName, dayContext] = await Promise.all([
           fetchDailySlateGames(now, Boolean(msg.refresh)),
           fetchPlayerSeasonStats().catch(() => ({})),
+          fetchExternalNbaContext().catch(() => null),
         ]);
         const slateGames = slate ?? [];
         const { window, laterTeamSlugs } = selectDailySlate(slateGames, now);
@@ -3815,6 +3818,7 @@ async function handleMessage(
           fetchedAt: now,
           laterTeamSlugs,
           slateGames,
+          ...(dayContext?.nbaFeed.scheduleAt ? { dayScheduleByTeam: dayContext.scheduleByTeam } : {}),
           rosterTeamsLoaded: roster.teamsLoaded,
           rosterTeamsRequested: roster.teamsRequested,
           rosterError: roster.error,

@@ -1375,6 +1375,7 @@ export class SorareClient {
       ) {
         return 1.2;
       }
+      if (editionLower.includes("shiny_variant_2") || editionLower.includes("solstice")) return 1.25;
       if (
         editionLower.includes("shiny") &&
         (editionLower.includes("variant") ||

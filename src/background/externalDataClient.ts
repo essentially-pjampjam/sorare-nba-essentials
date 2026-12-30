@@ -2,6 +2,7 @@ import { expectedMinutes, latestMinutesByName, type GameMinutes } from "../calcu
 import { normalizePlayerName } from "../calculators/lineupOptimizerMath";
 import {
   deriveGameOdds,
+  classifyDifficulty,
   isInGameWeekRange,
   playedDayBefore,
   usGameDay,
@@ -66,10 +67,6 @@ interface EspnScoreboardPayload {
       }>;
     }>;
   }>;
-}
-
-function classifyDifficulty(score: number): "EASY" | "NEUTRAL" | "TOUGH" {
-  return score <= 0.46 ? "EASY" : score >= 0.55 ? "TOUGH" : "NEUTRAL";
 }
 
 function parseWinPct(summary: string | undefined): number | null {
@@ -167,9 +164,10 @@ function slateRangeMs(window?: GameWeekWindow | null): [number, number] {
   const startMs = window ? Date.parse(window.startIso) : Number.NaN;
   const endMs = window ? Date.parse(window.endIso) : Number.NaN;
   // ESPN dates are US calendar days, so pad the UTC window by 12h on the left, plus the day before
-  // the Game Week: a team that played then starts the week on a back-to-back.
-  const start = Number.isFinite(startMs) ? startMs - 36 * 3_600_000 : Date.now();
-  const end = Number.isFinite(endMs) ? endMs : start + 3 * 86_400_000;
+  // the first day: a team that played then starts on a back-to-back.
+  const first = Number.isFinite(startMs) ? startMs : Date.now();
+  const start = first - 36 * 3_600_000;
+  const end = Number.isFinite(endMs) ? endMs : first + 3 * 86_400_000;
   return [start, end];
 }
 
@@ -218,7 +216,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
   scheduleByTeam: Record<string, TeamSlateSchedule>;
   nbaFeed: NbaFeedStatus;
 }> {
-  const cacheKey = `espn_nba_context_v9:${gwWindow ? `${gwWindow.startIso}_${gwWindow.endIso}` : "next4d"}`;
+  const cacheKey = `espn_nba_context_v10:${gwWindow ? `${gwWindow.startIso}_${gwWindow.endIso}` : "next4d"}`;
   const cached = await getCached<{
     injuriesByName: Record<string, InjuryReportEntry>;
     gamesPerTeam: Record<string, number>;
@@ -248,6 +246,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
         date: string;
         matchup: string;
         odds: TeamGameOdds | null;
+        oppWinPct: number | null;
       }>;
     }
   > = {};
@@ -282,6 +281,8 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
         }
         // Only games inside the Game Week count (a player may play 2+ in one GW).
         if (!isInGameWeekRange(comp.date ?? ev.date, gwWindow)) continue;
+        // Without a Game Week the list starts with the running game day.
+        if (!gwWindow && gameDay < usGameDay(nowMs)) continue;
         const o = comp.odds?.[0];
         const gameOdds = deriveGameOdds(
           o
@@ -338,6 +339,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
             date: gameDay,
             matchup: matchupLabel,
             odds: sideOdds,
+            oppWinPct: oppWin,
           });
           accByTeam[slug].oppAbbrs.push(oppAbbr);
           if (oppWin !== null) accByTeam[slug].oppWinPcts.push(oppWin);
@@ -376,6 +378,7 @@ export async function fetchExternalNbaContext(gwWindow?: GameWeekWindow | null):
       spread: g.odds?.spread ?? null,
       blowoutRisk: g.odds?.blowoutRisk ?? false,
       isBackToBack: playedDayBefore(g.date, playedDaysByTeam[slug] ?? []),
+      oppWinPct: g.oppWinPct,
     }));
 
     scheduleByTeam[slug] = {

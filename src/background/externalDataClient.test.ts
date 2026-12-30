@@ -122,6 +122,16 @@ describe("ESPN schedule", () => {
     expect(scheduleByTeam["utah-jazz"]).toMatchObject({ games: 1, hasBackToBack: true });
   });
 
+  it("lists the coming days from the running game day, and knows who played the night before", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // After midnight UTC, while the US game day of December 25 is still running.
+    vi.setSystemTime(Date.parse("2026-12-26T00:30:00Z"));
+    const jazz = (await fetchExternalNbaContext()).scheduleByTeam["utah-jazz"];
+    expect(jazz.gameContexts?.[0]).toMatchObject({ date: "2026-12-25", isBackToBack: true });
+    expect(jazz.gameContexts?.some((g) => g.date === "2026-12-24")).toBe(false);
+    vi.useRealTimers();
+  });
+
   it("asks a failed day again and never saves a schedule with a missing day", async () => {
     failing.add("20261227");
     const partial = await fetchExternalNbaContext(window);

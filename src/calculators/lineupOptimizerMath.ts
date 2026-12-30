@@ -12,7 +12,7 @@ import {
   lineupStdDev,
   probabilityAtLeast,
 } from "./entryEvMath";
-import { computePerGamePeakMultiplier, computePeakOrderStatistic } from "./vegasMath";
+import { computePerGamePeakMultiplier, computePeakOrderStatistic, gameDayOf, type GameDayChoice } from "./vegasMath";
 import type {
   BargainListing,
   NbaPosition,
@@ -280,7 +280,9 @@ export interface AutoBuildOptions {
   /** True for single-game modes (Set Solo / Set Squad) where only 1 game counts per card. */
   singleGameScoring?: boolean;
   /** Single-game modes: the US game day played (YYYY-MM-DD), for that game's rest and betting line. */
-  gameDay?: string | null;
+  gameDay?: GameDayChoice;
+  /** First US game day Sorare's Game Week projection is about; earlier games are not in it. */
+  projectionFromDay?: string | null;
   /** Live Instant Buy / auction listings for buy-target notes. */
   marketListings?: BargainListing[];
   targets?: {
@@ -708,7 +710,9 @@ export function evaluateCardForLineup(
     usageBoostPctByTeam?: Record<string, number>;
     singleGameScoring?: boolean;
     /** Single-game scoring: the US game day played (YYYY-MM-DD). Without it no schedule factor is used. */
-    gameDay?: string | null;
+    gameDay?: GameDayChoice;
+    /** First US game day Sorare's Game Week projection is about. */
+    projectionFromDay?: string | null;
   },
 ): EvaluatedLineupCard {
   const normName = normalizePlayerName(card.playerName);
@@ -749,9 +753,13 @@ export function evaluateCardForLineup(
   const custom = customMap.get(normName) ?? null;
 
   const sched = card.teamSlug ? scheduleByTeam?.[card.teamSlug] : undefined;
-  const dayGame = extra?.singleGameScoring
-    ? sched?.gameContexts?.find((g) => Boolean(extra.gameDay) && g.date === extra.gameDay)
-    : undefined;
+  const playedDay = extra?.singleGameScoring ? gameDayOf(card.teamSlug, extra.gameDay) : null;
+  const dayGame = playedDay ? sched?.gameContexts?.find((g) => g.date === playedDay) : undefined;
+  // While one Game Week runs, Sorare already projects the next one: who is out tonight, the
+  // opponent and the rest of tonight's game are not in that number (docs/SORARE_FACTS.md).
+  const projectionMissesGame = Boolean(
+    playedDay && extra?.projectionFromDay && playedDay < extra.projectionFromDay && !(rawDaily !== null && rawDaily > 0),
+  );
   const perGameContexts = extra?.singleGameScoring ? (dayGame ? [dayGame] : []) : (sched?.gameContexts ?? []);
   const context = slateContextAdjustments(
     extra?.singleGameScoring ? dayGame && { ...dayGame, hasBackToBack: dayGame.isBackToBack } : sched,
@@ -778,7 +786,8 @@ export function evaluateCardForLineup(
       })
     : gamesPeakMult;
   // Sorare's projection already knows the matchups, so only the best-game effect is added to it.
-  const sorarePeakProj = sorareProj !== null ? sorareProj * gamesPeakMult : null;
+  const sorarePeakProj =
+    sorareProj !== null ? sorareProj * (projectionMissesGame ? peakMult : gamesPeakMult) : null;
   const avgAdjL10 = l10 !== null ? l10 * peakMult : null;
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
 
@@ -906,7 +915,7 @@ export function evaluateCardForLineup(
       isRotationPlayer
     ) {
       // Sorare's projection already knows who is out: only the L5 / L10 share gets the boost.
-      const sorareShare = blended > 0 && !isExplicitZeroProj ? ((sorarePeakProj ?? 0) * projWeight) / (blended * totalW) : 0;
+      const sorareShare = blended > 0 && !isExplicitZeroProj && !projectionMissesGame ? ((sorarePeakProj ?? 0) * projWeight) / (blended * totalW) : 0;
       usageBoostPct = teamBoost * (1 - sorareShare);
     }
 
@@ -1234,6 +1243,7 @@ export function generateTopLineups(
     usageBoostPctByTeam: effectiveUsageBoostByTeam,
     singleGameScoring: options.singleGameScoring,
     gameDay: options.gameDay,
+    projectionFromDay: options.projectionFromDay,
   };
   const evaluatedPool = cards
     .filter((card) => {

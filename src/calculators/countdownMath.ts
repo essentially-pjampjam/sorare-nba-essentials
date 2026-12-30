@@ -6,6 +6,7 @@ import type {
   Rarity,
   So5FixtureSummary,
 } from "../shared/types";
+import { usGameDay } from "./vegasMath";
 
 /**
  * Daily reset hour (UTC) for Sorare NBA daily content (Set daily packs, Daily Picker, missions).
@@ -34,6 +35,12 @@ export function selectOpenGameWeek(
     if (!best || cutoffMs < best.cutoffMs) best = { fixture: f, cutoffMs };
   }
   return best;
+}
+
+/** First US game day of the open Game Week: Sorare's projections are about it, not about games before it. */
+export function projectionFromDay(fixtures: So5FixtureSummary[], nowMs: number): string | null {
+  const gw = selectOpenGameWeek(fixtures, nowMs);
+  return gw ? usGameDay(gw.cutoffMs) : null;
 }
 
 /** True when Sorare's opened Game Week in this list has locked, so lineups made for it are outdated. */

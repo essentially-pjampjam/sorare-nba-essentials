@@ -20,9 +20,10 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp4",
-    title: "v3.1.5-exp4: Best pack now, or save up",
+    version: "3.1.5-exp5",
+    title: "v3.1.5-exp5: Set teams rated on the right games",
     items: [
+      "Set Solo and Squad now rate each player on his next game: opponent, rest day and who is out. Before, they used the next Pro Game Week.",
       "Stopped using Sorare's deprecated CardPackGroup.cardPacks (onlyForSale) field in the Set Shop query; reads Special Offers, Weekly Deals and Featured packs instead.",
       "Traded players now count for their current team in lineups, daily picks and deals.",
       "No more warnings about entered lineups you never had.",

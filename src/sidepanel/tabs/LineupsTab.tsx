@@ -32,9 +32,9 @@ import { LiveRulesCard, describeRuleChange, importantRuleChanges } from "../comp
 import { benchmarksForRarity } from "../../calculators/cutoffForecastMath";
 import { PartialCardsNote } from "../components/PartialCardsNote";
 import { StatusStrip } from "../components/StatusStrip";
-import { isGameWeekLocked, selectOpenGameWeek } from "../../calculators/countdownMath";
+import { isGameWeekLocked, projectionFromDay, selectOpenGameWeek } from "../../calculators/countdownMath";
 import { editableLineups } from "../../calculators/editableLineups";
-import { dailySlateState, keepKnownSlate, liveDailyPool } from "../../calculators/dailySlateMath";
+import { dailySlateState, keepKnownSlate, liveDailyPool, nextGameDayByTeam } from "../../calculators/dailySlateMath";
 import { DailyPlayHub } from "../components/DailyPlayHub";
 import { DailySlateNotice } from "../components/DailySlateNotice";
 import { probabilityAtLeast } from "../../calculators/entryEvMath";
@@ -858,6 +858,9 @@ export function LineupsTab({
     setSetLockedSlugs((prev) => prev.filter((s) => s !== slug));
   };
 
+  // Set counts one game per player: his next one, which can be before the open Game Week.
+  const setGameDays = useMemo(() => nextGameDayByTeam(dailyPool?.slateGames ?? [], clockMs), [dailyPool?.slateGames, clockMs]);
+  const setGameDaysKey = JSON.stringify(setGameDays);
   const needsDailySlate = setBuildMode === "squad" || soloTiming !== "all_days";
   const setAutoBuilt = useMemo(() => {
     if (!gallery || commonPool.length === 0) return null;
@@ -876,7 +879,9 @@ export function LineupsTab({
           ? Object.fromEntries(dailyPool.window.teamSlugs.map((t) => [t, 1]))
           : gallery.gamesPerTeam,
       allGamesPerTeam: gallery.gamesPerTeam,
-      scheduleByTeam: gallery.scheduleByTeam,
+      scheduleByTeam: dailyPool?.dayScheduleByTeam ?? gallery.scheduleByTeam,
+      gameDay: JSON.parse(setGameDaysKey) as Record<string, string>,
+      projectionFromDay: projectionFromDay(gallery.fixtures, Date.now()),
       avgMinutesByName,
       usageBoostPctByTeam,
       excludeOut,
@@ -892,6 +897,7 @@ export function LineupsTab({
     });
   }, [
     soloStepTargets,
+    setGameDaysKey,
     avgMinutesByName,
     commonPool,
     dailyPool,

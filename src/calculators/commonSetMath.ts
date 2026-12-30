@@ -18,6 +18,7 @@ import {
 } from "./lineupOptimizerMath";
 import { lineupStdDev, probabilityAtLeast } from "./entryEvMath";
 import { singleGameCv } from "./modelTuning";
+import { scheduleForGameDay, type GameDayChoice } from "./vegasMath";
 
 /** Set Solo step targets, checked 2026-12-23. Fallback only: the live board (`SetBoardSnapshot`) comes first, Sorare changes them. */
 export const SET_SOLO_STEP_TARGETS: readonly number[] = [150, 180, 210, 230, 260, 290];
@@ -390,8 +391,10 @@ export function buildSetTeams(
     todayTeamSlugs?: string[];
     /** Teams with a game in the next daily window (tomorrow), for today_tomorrow / all_days. */
     laterTeamSlugs?: string[];
-    /** US game day the teams play (YYYY-MM-DD): turns on that game's rest and betting line. */
-    gameDay?: string | null;
+    /** US game day played (YYYY-MM-DD), one for all or per team: only that game's opponent, rest and betting line count. */
+    gameDay?: GameDayChoice;
+    /** First US game day Sorare's Game Week projection is about. */
+    projectionFromDay?: string | null;
     /** Live Solo step targets; the built-in list without them. */
     stepTargets?: readonly number[];
   },
@@ -438,11 +441,16 @@ export function buildSetTeams(
   const usageBoostPctByTeam =
     options.usageBoostPctByTeam ??
     computeTeamOutUsageBoostMap(filteredPool, options.injuriesByName);
+  const scheduleByTeam =
+    options.gameDay && options.scheduleByTeam
+      ? scheduleForGameDay(options.scheduleByTeam, options.gameDay)
+      : options.scheduleByTeam;
   const evalExtra = {
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam,
     singleGameScoring: true,
     gameDay: options.gameDay,
+    projectionFromDay: options.projectionFromDay,
   };
 
   if (options.mode === "solo") {
@@ -457,7 +465,7 @@ export function buildSetTeams(
           customMap,
           options.injuriesByName,
           activeGames,
-          options.scheduleByTeam,
+          scheduleByTeam,
           evalExtra,
         ),
       )
@@ -492,11 +500,12 @@ export function buildSetTeams(
       customProjectionsRaw: options.customProjectionsRaw,
       injuriesByName: options.injuriesByName,
       gamesPerTeam: activeGames,
-      scheduleByTeam: options.scheduleByTeam,
+      scheduleByTeam,
       avgMinutesByName: options.avgMinutesByName,
       usageBoostPctByTeam,
       singleGameScoring: true,
       gameDay: options.gameDay,
+      projectionFromDay: options.projectionFromDay,
       scoreWeightByTeam: weights,
       excludeOut: options.excludeOut,
       excludeQuestionable: Boolean(options.excludeQuestionable),
@@ -535,11 +544,12 @@ export function buildSetTeams(
     customProjectionsRaw: options.customProjectionsRaw,
     injuriesByName: options.injuriesByName,
     gamesPerTeam: activeGames,
-    scheduleByTeam: options.scheduleByTeam,
+    scheduleByTeam,
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam,
     singleGameScoring: true,
     gameDay: options.gameDay,
+    projectionFromDay: options.projectionFromDay,
     excludeOut: options.excludeOut,
     excludeQuestionable: Boolean(options.excludeQuestionable),
     inSeasonOnly: false,

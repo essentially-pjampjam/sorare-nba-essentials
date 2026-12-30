@@ -896,6 +896,8 @@ export interface DailyPickerPool {
   fetchedAt: number;
   /** Teams playing in the following daily window (after this picker's reset), for Set Solo timing. */
   laterTeamSlugs?: string[];
+  /** Every team's games of the next days (not the Game Week): opponent, rest and betting line per day. */
+  dayScheduleByTeam?: Record<string, TeamSlateSchedule>;
   /** Teams whose roster loaded / were requested (not-owned scan). */
   rosterTeamsLoaded?: number;
   rosterTeamsRequested?: number;
@@ -920,6 +922,8 @@ export interface TeamGameContext {
   spread: number | null;
   blowoutRisk: boolean;
   isBackToBack: boolean;
+  /** Opponent's share of games won, 0..1; null = not known. */
+  oppWinPct?: number | null;
 }
 
 export interface TeamSlateSchedule {

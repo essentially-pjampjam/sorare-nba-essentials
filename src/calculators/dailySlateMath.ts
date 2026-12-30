@@ -1,5 +1,6 @@
 import type { DailyPickerPool, DailyPickerWindow, DailySlateGame } from "../shared/types";
 import { nextDailyResetMs } from "./countdownMath";
+import { usGameDay } from "./vegasMath";
 
 export type { DailyPickerWindow, DailySlateGame };
 
@@ -36,6 +37,18 @@ export function selectDailyPickerWindow(games: DailySlateGame[], nowMs: number):
     .sort((a, b) => Date.parse(a.tipOffIso) - Date.parse(b.tipOffIso));
   const tomorrow = build(nextStart);
   return tomorrow.games.length > 0 ? { ...tomorrow, rolledToNext: true, lockedGames } : { ...today, lockedGames };
+}
+
+/** US game day of each team's next game that has not started. */
+export function nextGameDayByTeam(games: DailySlateGame[], nowMs: number): Record<string, string> {
+  const out: Record<string, string> = {};
+  const open = games
+    .filter((g) => g.state === "pre" && Date.parse(g.tipOffIso) > nowMs)
+    .sort((a, b) => Date.parse(a.tipOffIso) - Date.parse(b.tipOffIso));
+  for (const g of open) {
+    for (const team of [g.homeTeamSlug, g.awayTeamSlug]) out[team] ??= usGameDay(g.tipOffIso);
+  }
+  return out;
 }
 
 const laterTeams = (games: DailySlateGame[], current: DailyPickerWindow): string[] => {

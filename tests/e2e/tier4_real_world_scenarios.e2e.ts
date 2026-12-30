@@ -1172,6 +1172,8 @@ describe("Tier 4 — Real-World End-to-End Scenarios (1–9)", () => {
       }>
     >(espnMod, "fetchExternalNbaContext", "src/background/externalDataClient.ts");
 
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-11-20T18:00:00Z")); // day of the first fixture game
     const ctx = await fetchExternalNbaContext();
     const cle = ctx.scheduleByTeam["cleveland-cavaliers"];
     const mem = ctx.scheduleByTeam["memphis-grizzlies"];
