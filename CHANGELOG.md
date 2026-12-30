@@ -2,9 +2,10 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.5-exp7
+## 3.1.5-exp8
 
 Added:
+- **End of a Set:** in its last week one line in Set > Lineups says when the last games are. The date and the name come from Sorare, so it works for every Set.
 - **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. Below 1% it suggests to cancel: on Sorare the cards are free again at once and the life is lost either way.
 
 Changed:
@@ -18,6 +19,8 @@ Changed:
 - Prepared for packs with a start date: they would not count as buyable and would show when they open. Sorare has not used such a date in the NBA shop yet.
 
 Fixed:
+- **Alerts** no longer ask you to swap a player who only misses tonight and is expected back during the Game Week of your lineup.
+- The pack advice no longer tells you to save gems for a Set that ends within a week.
 - **Pro suggestions left out players who are only out tonight.** A player who is expected back during the next Game Week, and whom Sorare projects for it, now counts as questionable or doubtful instead of out.
 - Squad Activity could show "0 / 0 pts, target reached" after a visit to Sorare's Play page.
 - **Set Solo and Squad rated the wrong games:** while one Pro Game Week runs, opponents came from the next one. Every player is now rated on the next game he plays, with that game's opponent, rest day and betting line. The play-or-skip advice uses the same games.

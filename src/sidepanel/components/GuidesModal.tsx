@@ -520,7 +520,7 @@ export function GuidesModal({ initialTab = "scoring", onClose }: GuidesModalProp
                     <strong className="text-slate-100">Extra copies:</strong> keep 2 of good players and scrap the rest for Essence. A Bronze pack costs 1,000. Keep Shiny (+5% or +15%), Holo (+10% or +20%) and Legendary (+30%) cards.
                   </li>
                   <li>
-                    <strong className="text-slate-100">New Set:</strong> cards and Essence of the Divination Set cannot be used in the next Set.
+                    <strong className="text-slate-100">New Set:</strong> cards and Essence of a Set cannot be used in the next one. The panel tells you when the last week starts.
                   </li>
                 </ol>
               </div>

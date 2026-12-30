@@ -3,6 +3,7 @@ import { allMissing, openTeams } from "../calculators/setCollectionsMath";
 import type { SetPackInfo, UserSettings } from "../shared/types";
 import { getCached, setCached } from "./cache";
 import { loadSetCollections } from "./setCollections";
+import { type ActiveSetsResponse, fetchActiveSets } from "./setPlayCalls";
 import { type DiscoveredPack, getDiscoveredPacks, getSavedShopStatus, isSpecialPackSlug, syncPacksFromOpenTabs } from "./shopScanner";
 import type { SorareClient } from "./sorareClient";
 
@@ -260,6 +261,7 @@ export async function loadSetShop(
   }
   const page = await readPageState(options.tabId);
   const missing = await missingFinder(client, settings.username, options.full === true);
+  const sets = await fetchActiveSets((query, key) => client.postGraphQL<ActiveSetsResponse>(query, {}, key));
   const withPage = await Promise.all(
     packs.map(async (p): Promise<ShopPack> => {
       const seen = page.get(p.slug);
@@ -279,6 +281,7 @@ export async function loadSetShop(
     gems: settings.walletBalance?.gemsAmount ?? null,
     essence: typeof settings.commonEssence === "number" ? settings.commonEssence : null,
     missingCount: missing.count,
+    setEndMs: sets.length === 1 ? sets[0].endMs : null,
     signedIn: client.hasElevatedAuth(),
   };
 }

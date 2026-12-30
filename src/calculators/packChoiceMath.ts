@@ -23,6 +23,8 @@ export interface SetShopData extends SetPackAdvisorData {
   essence: number | null;
   /** Players still missing in the Set collections; null when not known. */
   missingCount: number | null;
+  /** Last game of the running Set; its packs are worth little after that. */
+  setEndMs?: number | null;
   /** Signed in with Sorare or an API key: only then Sorare gives the odds per card. */
   signedIn: boolean;
 }
@@ -186,6 +188,8 @@ export function bestPick(data: SetShopData, nowMs: number): ShopPack | null {
 
 /** Nobody saves up for a pack that is gone tomorrow. */
 const SAVE_MIN_MS = 24 * 3600_000;
+/** In the last week of a Set its cards have few games left, so saving up for them makes no sense. */
+const SAVE_BEFORE_SET_END_MS = 7 * SAVE_MIN_MS;
 /** Waiting has to bring at least this much more per gem (0.05 = 5%). */
 const SAVE_MIN_GAIN = 0.05;
 
@@ -201,6 +205,7 @@ export interface SavingTarget {
 export function savingTarget(data: SetShopData, nowMs: number): SavingTarget | null {
   const { gems } = data;
   if (gems === null) return null;
+  if (typeof data.setEndMs === "number" && data.setEndMs - nowMs < SAVE_BEFORE_SET_END_MS) return null;
   const rated = data.packs.flatMap((pack) => {
     const n = pack.currency === "COMMON_GEM" && stillOffered(pack, nowMs) ? packNumbers(pack) : null;
     return n && n.avg4 > 0 ? [{ pack, rate: n.avg4 / pack.price }] : [];

@@ -92,7 +92,7 @@ const timeOrNull = (iso: string | null | undefined): number | null => {
 };
 
 /** Running Sets from Sorare's public list (kept 6 hours). Empty when Sorare does not answer. */
-async function fetchActiveSets(ask: (query: string, key: string) => Promise<ActiveSetsResponse>): Promise<ActiveSet[]> {
+export async function fetchActiveSets(ask: (query: string, key: string) => Promise<ActiveSetsResponse>): Promise<ActiveSet[]> {
   const cached = await getCached<ActiveSet[]>(ACTIVE_SETS_KEY, ACTIVE_SETS_TTL_MS);
   if (cached) return cached.value;
   try {

@@ -32,7 +32,7 @@ import { LiveRulesCard, describeRuleChange, importantRuleChanges } from "../comp
 import { benchmarksForRarity } from "../../calculators/cutoffForecastMath";
 import { PartialCardsNote } from "../components/PartialCardsNote";
 import { StatusStrip } from "../components/StatusStrip";
-import { isGameWeekLocked, projectionFromDay, selectOpenGameWeek } from "../../calculators/countdownMath";
+import { isGameWeekLocked, projectionFromDay, selectOpenGameWeek, setEndNotice } from "../../calculators/countdownMath";
 import { editableLineups } from "../../calculators/editableLineups";
 import { dailySlateState, keepKnownSlate, liveDailyPool, nextGameDayByTeam } from "../../calculators/dailySlateMath";
 import { DailyPlayHub } from "../components/DailyPlayHub";
@@ -2772,6 +2772,9 @@ export function LineupsTab({
 
           {/* Configurable N Teams Auto-Builder for Solo / Squad (16★ Common Set Rules) */}
           <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-set-400/20 bg-card p-3">
+            {setEndNotice(playCalls?.activeSetSlug, setEndMs, clockMs) && (
+              <p className="px-1 text-xs text-amber-200">{setEndNotice(playCalls?.activeSetSlug, setEndMs, clockMs)}</p>
+            )}
             <PlayCallNote calls={playCalls} mode={setBuildMode} />
             {/* Mode Switcher + Go */}
             <div className="flex flex-wrap items-center justify-between gap-2">

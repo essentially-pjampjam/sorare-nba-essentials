@@ -20,9 +20,10 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp7",
-    title: "v3.1.5-exp7: Better picks for Pro and Daily",
+    version: "3.1.5-exp8",
+    title: "v3.1.5-exp8: Better picks for Pro and Daily",
     items: [
+      "In the last week of a Set, one line tells you when it ends. Alerts no longer ask you to swap a player who is only out tonight.",
       "Pro: players who only miss tonight stay in your suggestions for the next Game Week.",
       "Daily Picker uses Sorare's projection for tonight's exact game.",
       "New: your entered Solo teams with live scores, the chance to pass, the points to hope for from each player, and when to cancel to use the cards again.",

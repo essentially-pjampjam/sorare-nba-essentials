@@ -192,6 +192,11 @@ describe("saving up for a better pack", () => {
     expect(target({ endDate: at(3 * day) })).toBe("Strong");
   });
 
+  it("does not ask to save up in the last week of the Set", () => {
+    expect(savingTarget(shop({ setEndMs: NOW + 8 * day }), NOW)?.pack.title).toBe("Gold");
+    expect(savingTarget(shop({ setEndMs: NOW + 6 * day }), NOW)).toBeNull();
+  });
+
   it("does not count an announced pack as buyable, but can name it to save for", () => {
     const soon = { ...GOLD, slug: "soon", title: "Next Offer", price: 40, special: true, startsAt: at(2 * day) };
     const packs = [soon, GOLD, SILVER_PACK];

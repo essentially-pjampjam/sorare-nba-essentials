@@ -64,6 +64,7 @@ function fakeClient(signedIn: boolean, over: { brokenOdds?: boolean } = {}) {
           ),
         };
       }
+      if (name === "ActiveSets") return { cardSets: { nodes: [{ slug: "divination", lastGameDate: "2027-01-07T03:00:00Z" }] } };
       if (name === "ActiveSet") return { cardSets: { nodes: [{ slug: "divination", name: "Divination", endDate: null }] } };
       if (name === "SetCollections") {
         const node = { slug: TEAM, name: "LAC", anyTeam: { name: "LA Clippers" }, userCardCollection: { fulfilledSlotsCount: 20, slotsCount: 56, ownedPlayersCount: 17, totalPlayersCount: 18 } };
@@ -136,7 +137,7 @@ describe("Set shop data", () => {
     expect(shop.signedIn).toBe(false);
     expect(shop.packs.every((p) => p.slots.length === 0 && p.oddsAt === null && p.missingBySlot === null)).toBe(true);
     expect(shop.packs[0].boosted).toHaveLength(2);
-    expect(client.asked).toEqual(["SetSpecialOffers", "fetchSetPacks", "SetPackDetails"]);
+    expect(client.asked).toEqual(["SetSpecialOffers", "fetchSetPacks", "SetPackDetails", "ActiveSets"]);
   });
 
   it("uses the last loaded odds with their date after signing out", async () => {

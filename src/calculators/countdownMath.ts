@@ -37,6 +37,18 @@ export function selectOpenGameWeek(
   return best;
 }
 
+const SET_END_NOTICE_MS = 8 * 86_400_000;
+
+/** One line for the last week of a Set, from Sorare's own date; null before it, after it, or without a date. */
+export function setEndNotice(slug: string | null | undefined, endMs: number | null | undefined, nowMs: number): string | null {
+  if (!slug || !endMs || endMs <= nowMs || endMs - nowMs > SET_END_NOTICE_MS) return null;
+  const name = slug[0].toUpperCase() + slug.slice(1).replace(/-/g, " ");
+  const hours = Math.floor((endMs - nowMs) / 3_600_000);
+  const days = Math.floor(hours / 24);
+  const left = days >= 1 ? `${days} ${days === 1 ? "day" : "days"}` : hours >= 1 ? `${hours} h` : "less than an hour";
+  return `The ${name} Set ends soon: last games in ${left}. Its cards and Essence do not carry over, so spend your Essence before then.`;
+}
+
 /** First US game day of the open Game Week: Sorare's projections are about it, not about games before it. */
 export function projectionFromDay(fixtures: So5FixtureSummary[], nowMs: number): string | null {
   const gw = selectOpenGameWeek(fixtures, nowMs);

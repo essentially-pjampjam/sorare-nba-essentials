@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../shared/constants";
-import type { BargainListing, GalleryCard, InjuryReportEntry, UserSettings } from "../shared/types";
+import type { BargainListing, CurrentLineupEntry, GalleryCard, InjuryReportEntry, UserSettings } from "../shared/types";
 import {
   buildTrackerConfig,
   DEFAULT_ALERT_PREFERENCES,
@@ -67,6 +67,20 @@ describe("alert tracker", () => {
 
   const load = (cards: GalleryCard[]) =>
     saveAlertSnapshot({ cards, currentLineups: [], fixtures: [], currency: "EUR" });
+
+  it("does not ask to swap a player who is back during the Game Week of the lineup", async () => {
+    const week = { slug: "nba-gw", displayName: "GW", aasmState: "opened", cutOffDate: "2026-12-21T22:00:00Z", endDate: "2026-12-25T05:00:00Z" };
+    const lineup = { id: "l1", leaderboardSlug: "nba-gw-nba_limited_contender", cardSlugs: ["ann-one", "bob-two"], playerNames: ["Ann One", "Bob Two"] } as unknown as CurrentLineupEntry;
+    const cards = [card("Ann One"), card("Bob Two"), card("Cid Three")].map((c) => ({ ...c, sorareClassicProjected: c.playerName === "Bob Two" ? 0 : 30 }));
+    await saveAlertSnapshot({ cards, currentLineups: [lineup], fixtures: [week], currency: "EUR" });
+    await runAlertTracker(settings, report(["Cid Three"]));
+    const out = Object.fromEntries(
+      Object.entries(report(["Ann One", "Bob Two", "Cid Three"])).map(([k, e]) => [k, { ...e, returnDate: "2026-12-22" }]),
+    );
+    const text = Object.fromEntries((await runAlertTracker(settings, out)).map((e) => [e.playerName, e.message]));
+    expect(text["Ann One"]).toContain("a return is expected during that Game Week");
+    expect(text["Bob Two"]).toContain("consider a swap");
+  });
 
   it("sends nothing for players who were already injured when alerts start", async () => {
     await load(NAMES.map((n) => card(n)));
