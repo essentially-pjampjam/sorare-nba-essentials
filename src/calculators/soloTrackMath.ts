@@ -114,7 +114,7 @@ export function trackedPlayers(
     const game = entry.gameId ? games[entry.gameId] : undefined;
     const line = game?.players[entry.playerSlug];
     const card = cards.find((c) => c.slug === entry.cardSlug) ?? null;
-    const state = line?.didNotPlay ? "done" : (game?.state ?? "pre");
+    const state = game?.state ?? "pre";
     const day = game ? usGameDay(game.tipOffIso) : "";
     const rated = card
       ? rate({ ...card, ...(line ? { sorareDailyProjected: line.projected, sorareClassicProjected: line.projected } : {}) }, day)

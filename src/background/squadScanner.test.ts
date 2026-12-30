@@ -59,9 +59,28 @@ describe("Set page readers", () => {
     page(stub);
     const seenElsewhere = readSoloBoardFromPage()!;
     expect(seenElsewhere.teams).toEqual([]);
-    expect(mergeSetBoards(full, seenElsewhere).teams).toEqual(full.teams);
+    expect(mergeSetBoards(full, seenElsewhere)!.teams).toEqual(full.teams);
+    const moved = structuredClone(full);
+    moved.teams![0].cards[0].gameId = "Game:25491d47-af06-49a1-96d3-78b736a1de40";
+    expect(mergeSetBoards(full, moved)!.teams![0].cards[0].gameId).toBe(GAME);
+    page(PAGE); // a page that lists no lineups
+    expect(mergeSetBoards(full, readSoloBoardFromPage()!)!.teams).toEqual(full.teams);
     page({ ...stub, 'TaskLineup:{"id":"L1"}': { id: "L1", aasmState: "FAILED" } });
-    expect(mergeSetBoards(full, readSoloBoardFromPage()!).teams).toEqual([]);
+    expect(mergeSetBoards(full, readSoloBoardFromPage()!)!.teams).toEqual([]);
+
+    // The step's own page opened directly: no board, only this step (seen live 2026-12-31).
+    const direct: Record<string, unknown> = { ...entered };
+    delete direct['CareerBoard:{"id":"b"}'];
+    delete direct["CareerStep:1"];
+    page(direct);
+    const only = readSoloBoardFromPage()!;
+    expect(only).toMatchObject({ onlyStep: true, teams: full.teams });
+    const before = { ...full, teams: [], teamIds: [] };
+    const merged = mergeSetBoards(before, only)!;
+    expect(merged.teams).toEqual(full.teams);
+    expect(merged.soloSteps.map((s) => [s.level, s.state, s.pendingLineups])).toEqual([[1, "CLAIMED", 4], [2, "LINEUP_SET", 1]]);
+    expect(merged).not.toHaveProperty("onlyStep");
+    expect(mergeSetBoards(null, only)).toBeNull();
   });
 
   it("answers null without Set data", () => {

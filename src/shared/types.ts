@@ -1116,6 +1116,8 @@ export interface SoloLive {
 
 /** Set Solo board read from an open sorare.com Set page. */
 export interface SetBoardSnapshot {
+  /** Read on a step's own page, which knows only that step. */
+  onlyStep?: true;
   soloSteps: SetBoardStep[];
   /** Unsettled team ids of all steps; missing on readings before 3.1.5-exp6. */
   teamIds?: string[];
