@@ -283,6 +283,8 @@ export interface AutoBuildOptions {
   gameDay?: GameDayChoice;
   /** First US game day Sorare's Game Week projection is about; earlier games are not in it. */
   projectionFromDay?: string | null;
+  /** Teams whose missing star Sorare still projects: its numbers do not know he is out. */
+  absenceNotProjected?: Record<string, true>;
   /** Live Instant Buy / auction listings for buy-target notes. */
   marketListings?: BargainListing[];
   targets?: {
@@ -713,6 +715,7 @@ export function evaluateCardForLineup(
     gameDay?: GameDayChoice;
     /** First US game day Sorare's Game Week projection is about. */
     projectionFromDay?: string | null;
+    absenceNotProjected?: Record<string, true>;
   },
 ): EvaluatedLineupCard {
   const normName = normalizePlayerName(card.playerName);
@@ -914,8 +917,9 @@ export function evaluateCardForLineup(
       injuryStatus !== "DOUBTFUL" &&
       isRotationPlayer
     ) {
+      const absenceUnknown = Boolean(card.teamSlug && extra?.absenceNotProjected?.[card.teamSlug]);
       // Sorare's projection already knows who is out: only the L5 / L10 share gets the boost.
-      const sorareShare = blended > 0 && !isExplicitZeroProj && !projectionMissesGame ? ((sorarePeakProj ?? 0) * projWeight) / (blended * totalW) : 0;
+      const sorareShare = blended > 0 && !isExplicitZeroProj && !projectionMissesGame && !absenceUnknown ? ((sorarePeakProj ?? 0) * projWeight) / (blended * totalW) : 0;
       usageBoostPct = teamBoost * (1 - sorareShare);
     }
 
@@ -1244,6 +1248,7 @@ export function generateTopLineups(
     singleGameScoring: options.singleGameScoring,
     gameDay: options.gameDay,
     projectionFromDay: options.projectionFromDay,
+    absenceNotProjected: options.absenceNotProjected,
   };
   const evaluatedPool = cards
     .filter((card) => {

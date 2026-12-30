@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readSoloBoardFromPage, readSquadFromPage } from "./squadScanner";
+import { mergeSetBoards, readSoloBoardFromPage, readSquadFromPage } from "./squadScanner";
 
 /** Shape of Sorare's page data on /nba/series/play and /nba/series/squad, read 2026-12-23. */
 const PAGE: Record<string, Record<string, unknown>> = {
@@ -28,6 +28,40 @@ describe("Set page readers", () => {
   it("reads the captain's call and the game day it belongs to", () => {
     page(PAGE);
     expect(readSquadFromPage()).toMatchObject({ captainSlug: "lazy-goat", playsCurrentMatchday: false, nextMatchdayAt: "2026-12-24T07:00:00Z" });
+  });
+
+  it("ignores the stages of the Play page, which have no target", () => {
+    page({ ...PAGE, "SquadStep:1": { state: "LINEUP_SET" } });
+    expect(readSquadFromPage()).toMatchObject({ steps: [] });
+  });
+
+  it("reads the cards of an entered Solo team, and keeps them on pages that only name the team", () => {
+    const GAME = "Game:8ae005c4-b19d-4222-b193-3ed1d56ae25a";
+    const lineup = 'ThresholdPickerTaskLineup:{"id":"L1"}';
+    const entered = {
+      ...PAGE,
+      "CareerStep:2": { ...PAGE["CareerStep:2"], state: "LINEUP_SET", pendingLineupsCount: 1, remainingLineupsCount: 3, myLineups: [{ __ref: 'TaskLineup:{"id":"L1"}' }] },
+      'TaskLineup:{"id":"L1"}': { id: "L1", aasmState: "READY" },
+      [lineup]: { id: "L1", aasmState: "READY", taskAppearances: [{ __ref: "A:1" }] },
+      "A:1": {
+        anyCard: { __ref: 'NBACard:{"slug":"tyrese-maxey-20001104-2026-common-30bedc95"}' },
+        upcomingGame: { __ref: `GameOfBasketball:{"id":"${GAME}"}` },
+        powerBreakdownOrPowerPointsBreakdown: { xpBasisPoints: 0, specialEditionCardsBasisPoints: 2500 },
+      },
+    };
+    page(entered);
+    const full = readSoloBoardFromPage()!;
+    expect(full.teams).toEqual([
+      { id: "L1", cards: [{ cardSlug: "tyrese-maxey-20001104-2026-common-30bedc95", playerSlug: "tyrese-maxey-20001104", gameId: GAME, bonus: 1.25 }] },
+    ]);
+    const stub: Record<string, unknown> = { ...entered };
+    delete stub[lineup];
+    page(stub);
+    const seenElsewhere = readSoloBoardFromPage()!;
+    expect(seenElsewhere.teams).toEqual([]);
+    expect(mergeSetBoards(full, seenElsewhere).teams).toEqual(full.teams);
+    page({ ...stub, 'TaskLineup:{"id":"L1"}': { id: "L1", aasmState: "FAILED" } });
+    expect(mergeSetBoards(full, readSoloBoardFromPage()!).teams).toEqual([]);
   });
 
   it("answers null without Set data", () => {

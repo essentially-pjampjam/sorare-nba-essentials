@@ -1,5 +1,6 @@
 import type {
   GalleryCard,
+  GameProjections,
   InjuryReportEntry,
   InjuryStatus,
   ProjectionSource,
@@ -11,6 +12,7 @@ import {
   generateTopLineups,
   injuryFactor,
   normalCdf,
+  normalizePlayerName,
   parseCustomProjections,
   type EvaluatedLineupCard,
   type LineupBuildStrategy,
@@ -18,7 +20,7 @@ import {
 } from "./lineupOptimizerMath";
 import { lineupStdDev, probabilityAtLeast } from "./entryEvMath";
 import { singleGameCv } from "./modelTuning";
-import { scheduleForGameDay, type GameDayChoice } from "./vegasMath";
+import { gameDayOf, scheduleForGameDay, type GameDayChoice } from "./vegasMath";
 
 /** Set Solo step targets, checked 2026-12-23. Fallback only: the live board (`SetBoardSnapshot`) comes first, Sorare changes them. */
 export const SET_SOLO_STEP_TARGETS: readonly number[] = [150, 180, 210, 230, 260, 290];
@@ -285,6 +287,32 @@ export function rankDailyPickerCandidates(
     .slice(0, Math.max(1, limit));
 }
 
+/**
+ * Puts Sorare's projection for the game that is played on each card. The usual number on a card is
+ * for a whole other Game Week (docs/SORARE_FACTS.md).
+ */
+export function withGameProjections(cards: GalleryCard[], projections: GameProjections | null, gameDay: GameDayChoice): GalleryCard[] {
+  if (!projections) return cards;
+  return cards.map((c) => {
+    const p = projections[c.playerSlug];
+    if (!p || p.day !== gameDayOf(c.teamSlug, gameDay)) return c;
+    return { ...c, sorareDailyProjected: p.points, ...(p.points > 0 ? {} : { sorareClassicProjected: 0 }) };
+  });
+}
+
+/** Teams with a star who is out but still has a projection for the game: his teammates' numbers are too low. */
+export function teamsWithUnknownAbsence(
+  cards: GalleryCard[],
+  injuriesByName: Record<string, InjuryReportEntry>,
+): Record<string, true> {
+  const out: Record<string, true> = {};
+  for (const c of cards) {
+    if (!c.teamSlug || !(Number(c.sorareDailyProjected) > 0) || (c.starCost < 3 && (c.l10 ?? 0) < 30)) continue;
+    if (injuriesByName[normalizePlayerName(c.playerName)]?.status === "OUT") out[c.teamSlug] = true;
+  }
+  return out;
+}
+
 export type SetBuildMode = "solo" | "squad";
 
 export interface SetAutoBuildResult {
@@ -445,12 +473,14 @@ export function buildSetTeams(
     options.gameDay && options.scheduleByTeam
       ? scheduleForGameDay(options.scheduleByTeam, options.gameDay)
       : options.scheduleByTeam;
+  const absenceNotProjected = teamsWithUnknownAbsence(filteredPool, options.injuriesByName);
   const evalExtra = {
     avgMinutesByName: options.avgMinutesByName,
     usageBoostPctByTeam,
     singleGameScoring: true,
     gameDay: options.gameDay,
     projectionFromDay: options.projectionFromDay,
+    absenceNotProjected,
   };
 
   if (options.mode === "solo") {
@@ -506,6 +536,7 @@ export function buildSetTeams(
       singleGameScoring: true,
       gameDay: options.gameDay,
       projectionFromDay: options.projectionFromDay,
+      absenceNotProjected,
       scoreWeightByTeam: weights,
       excludeOut: options.excludeOut,
       excludeQuestionable: Boolean(options.excludeQuestionable),
@@ -550,6 +581,7 @@ export function buildSetTeams(
     singleGameScoring: true,
     gameDay: options.gameDay,
     projectionFromDay: options.projectionFromDay,
+    absenceNotProjected,
     excludeOut: options.excludeOut,
     excludeQuestionable: Boolean(options.excludeQuestionable),
     inSeasonOnly: false,

@@ -115,7 +115,8 @@ import { loadSetShop } from "./setShop";
 import { type ExchangeRates, getLiveEurToUsdRate, setExchangeRates, SorareClient } from "./sorareClient";
 import { confirmScrap, createGalleryLive, expectScrap, notScrapped, rememberScrapped, withoutScrapped } from "./galleryLive";
 import { getRecentScores, teamsWithRunningGame } from "./recentScores";
-import { getSetPlayCalls, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
+import { getGameProjections } from "./gameScores";
+import { getSetPlayCalls, getSoloLive, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
@@ -3778,8 +3779,18 @@ async function handleMessage(
             settings.projectionSource,
             (query, key) => sorareClient.postGraphQL<ActiveSetsResponse>(query, {}, key),
             fromSetPage ? sender?.tab?.id : undefined,
+            fromSetPage ? undefined : msg.timing,
+            () => getGameProjections(sorareClient, Date.now(), !sorareClient.hasElevatedAuth()),
           ),
         };
+      }
+      case "GET_GAME_PROJECTIONS": {
+        await loadSettings();
+        return { ok: true, data: await getGameProjections(sorareClient, Date.now()) };
+      }
+      case "GET_SOLO_LIVE": {
+        await loadSettings();
+        return { ok: true, data: await getSoloLive(sorareClient) };
       }
       case "GET_RECENT_SCORES": {
         await loadSettings();

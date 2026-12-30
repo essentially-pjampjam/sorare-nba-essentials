@@ -1087,9 +1087,40 @@ export interface SetBoardStep {
   remainingLineups: number;
 }
 
+/** A Solo team entered on Sorare and not settled yet. */
+export interface EnteredSoloTeam {
+  id: string;
+  cards: Array<{ cardSlug: string; playerSlug: string; gameId: string | null; /** Card bonus, 1.25 = +25%. */ bonus: number }>;
+}
+
+/** One game with Sorare's score and projection per player slug (without card bonus). */
+export interface SetGameScores {
+  gameId: string;
+  tipOffIso: string;
+  state: "pre" | "live" | "done";
+  players: Record<string, { score: number; projected: number; didNotPlay?: boolean }>;
+}
+
+/** Sorare's projection for each player's next game, by player slug. `day` = US game day. */
+export type GameProjections = Record<string, { points: number; day: string }>;
+
+/** Entered Solo teams of the step being played, with the scores of their games. */
+export interface SoloLive {
+  target: number;
+  level: number;
+  livesFree: number;
+  teams: EnteredSoloTeam[];
+  games: Record<string, SetGameScores>;
+  readAt: number;
+}
+
 /** Set Solo board read from an open sorare.com Set page. */
 export interface SetBoardSnapshot {
   soloSteps: SetBoardStep[];
+  /** Unsettled team ids of all steps; missing on readings before 3.1.5-exp6. */
+  teamIds?: string[];
+  /** Their cards. Only the page of a step has them, so other pages keep the last reading. */
+  teams?: EnteredSoloTeam[];
   setEndDate: string | null;
   scannedAt: number;
 }
@@ -1103,6 +1134,10 @@ export interface SetPlayCalls {
   soloTargets: number[] | null;
   /** The one running Set your cards belong to (only its cards are used here); null when unknown. */
   activeSetSlug?: string | null;
+  /** Cards in entered Solo teams: Sorare does not offer them for another team. */
+  enteredCardSlugs?: string[];
+  /** Last game of the Set that counts. */
+  setEndMs?: number | null;
   /** When the older of the two boards was read from Sorare. */
   readAt: number;
   computedAt: number;
@@ -1504,7 +1539,9 @@ export type BackgroundRequest =
   | { type: "GET_OWNED_PACK"; slug: string; full?: boolean }
   | { type: "GET_SET_COLLECTIONS"; username: string; refresh?: boolean; missing?: "cached" | "nearest" | "all" }
   | { type: "GET_SQUAD_SNAPSHOT" }
-  | { type: "GET_SET_PLAY_CALLS" }
+  | { type: "GET_SET_PLAY_CALLS"; /** Game days picked in the panel; the page button uses the last pick. */ timing?: string }
+  | { type: "GET_GAME_PROJECTIONS" }
+  | { type: "GET_SOLO_LIVE" }
   | { type: "CLEAR_WATCHLIST_ALERTS" }
   | { type: "DETECTED_USERNAME_FROM_CONTENT"; username: string; sourceUrl: string }
   | {

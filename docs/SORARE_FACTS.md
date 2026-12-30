@@ -184,7 +184,10 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 ## Set Solo steps (live, 2026-11-19)
 - `CareerStep { target maxLineupsCount }`: targets 150, 180, 210, 230, 260, 290 on 2026-12-23 (240 and 270 in November: read them live); `maxLineupsCount` 4.
 - Each step lineup has 5 `AppearanceRule`s (5 cards).
-- One Solo team can mix game days (owner's screenshot 2026-12-30: two players on Dec 30, three on Dec 31, US dates). How many days ahead is possible is not known.
+- One Solo team can mix game days. Sorare's Solo picker gives every card exactly one game, the player's next one: 287 cards read on 2026-12-30 had games from Dec 31 to Jan 4 (local dates).
+- A card in a waiting Solo team is missing from the picker; other copies of the same player are offered (Maxey, Mobley and Ware, 2026-12-30).
+- Cancelling a running lineup: "Your life will still be consumed", "Your cards will become instantly available again" (Sorare NBA blog, Court Report 05/02/26). The schema has `deleteTaskLineup(cancelIfLocked)` and `freeCancel` for interrupted games. Not seen done live.
+- Only the page of a step (`/nba/series/<step id>/lineups`) holds a team's cards (`ThresholdPickerTaskLineup.taskAppearances`: `anyCard`, `upcomingGame`, `powerBreakdownOrPowerPointsBreakdown.specialEditionCardsBasisPoints`). `aasmState` READY = not settled. The Play page holds `SquadStep` with only a `state` (`LINEUP_SET` seen), no target.
 
 ## ESPN scoreboard and no-key limits (checked 2026-11-20)
 - `site.api.espn.com/.../scoreboard?dates=YYYYMMDD-YYYYMMDD` now returns 0 events; single `dates=YYYYMMDD` still works (US calendar day). The extension fetches each day and merges.
@@ -298,7 +301,8 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - Complexity without a key, 18 players: both score lists with dates and names fit in 500; added to the roster query 526, with game id 598, with the team per game 1,318 (all refused).
 - L5 is 0 when a player missed the last 5 team games. An L5 far from L10 is often one or two games (Jaylen Brown: L10 33, L5 10.6).
 - `cardSets(active: true, sport: NBA)` gives the running Set. Divination: `endDate` 2027-01-07T15:00Z, `lastGameDate` 2027-01-07T03:00Z.
-- `nextClassicFixtureProjectedScore` describes the next (open) Game Week, not the running one (strong evidence, 2026-12-30, week of Dec 29 running, Jan 1-4 open): Embiid 36.4, LeBron James 37.7, Curry 42.1 and Kyshawn George 34.4 were out that night but had normal projections, while players out for weeks had 0. Sorare does not say it in the schema. `nextDailyFixtureProjectedScore` was null for all 9 players asked, `playerGameScore(gameId)` is null before the game.
+- `nextClassicFixtureProjectedScore` describes the next (open) Game Week, not the running one (strong evidence, 2026-12-30, week of Dec 29 running, Jan 1-4 open): Embiid 36.4, LeBron James 37.7, Curry 42.1 and Kyshawn George 34.4 were out that night but had normal projections, while players out for weeks had 0. Sorare does not say it in the schema. `nextDailyFixtureProjectedScore` was null for all 9 players asked.
+- **Projection per game** (public, no key, 2026-12-30): `anyGame(id: "Game:<uuid>") { statusTyped playerGameScores { score projectedScore scoreStatus anyPlayer { slug } } }`, the same number as in Sorare's Solo picker (Booker 40.95 against 43.65 in the classic field, Maxey 35.46 against 39.07). About 35 players per game, one game per request ("Duplicated root field"), published at least 4 days ahead. It still projected Embiid (32.8) and LeBron James (33.3), who were ruled out that night: the injury report stays necessary. Game ids: `so5Fixture(slug) { anyGames { id date } }`.
 - L5 weight when L5 is more than 40% away from L10 (90 of 1,855 finished player games of 30 teams, L5 and L10 parts only): average miss 5.98 with 20% L5, 6.11 with the usual 55%. By case: L5 higher 6.30 against 6.61, L5 lower with 1-2 games 4.40 against 4.82, L5 lower with 3+ games 6.29 against 5.97 (worse). Small sample.
 - **Star rating by L10** (checked 2026-12-24, 216 Limited craft-pool players, tier and L10 from the public API): under 15 = 1★, 15 = 1.5★, 20 = 2★, 25 = 2.5★, 30 = 3★, 35 = 3.5★, 40 = 4★, 45 = 4.5★, 50 = 5★. All 216 fit. The older limits the extension used until 3.1.4-exp2 (11 / 16 / 21 / 26 / 32 / 38 / 44 / 50) fit only 119. Nobody in the sample had 40, 45 or 50 exactly. Injured stars can be rated lower for a while.
 - Craft prices (checked live 2026-12-24, keyless): `searchCards` takes the filters `season` = 2026 and `sale.type` = SingleSaleOffer together, `pageSize` 20 is accepted, 50 costs 651 of 500 complexity. Offers in LAMPORT, WEI and GBP have no `usdCents` or `eurCents`.
@@ -314,6 +318,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `market { cardPack(slug) }` for several packs: one unknown name gives only `PackConfig(slug=...) not found` (code `NOT_FOUND`) and no data for the other packs.
 
 - **`CardSet.endDate`, `startDate` and `active` must not be selected** (Sorare's warning mail, 2026-12-24): they carry an outdated argument `sport` with a default value, so Sorare counts it as used even when it is not sent. Use `lastGameDate`. `active` as an argument of `cardSets` is fine.
+- `CardPackGroup.cardPacks` has the outdated argument `onlyForSale` with a default value, so selecting the field alone brings the same warning mail (seen 2026-12-29). Only the test builds 3.1.5-exp1 to exp3 selected it. `src/shared/deprecatedFields.test.ts` guards both cases.
 - `TokenOfferSide` has only `amounts`, `anyCards` and `id`; the old `nfts` and `TokenCardMetadata` are gone. All other requests of 3.1.4 match the schema of that day and use nothing deprecated.
 
 ## Set Squad, account button and team picker (seen live, 2026-12-24)

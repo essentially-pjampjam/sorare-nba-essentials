@@ -7,7 +7,9 @@ import type {
   AdventCalendarStatus,
   BargainMode,
   DailyPickerPool,
+  GameProjections,
   SetPlayCalls,
+  SoloLive,
   SquadSnapshot,
   PickerMissionsByMode,
   ProProgressRecord,
@@ -549,8 +551,16 @@ export function getSquadSnapshot(): Promise<SquadSnapshot | null> {
 }
 
 /** Play-or-skip advice for Set Solo and Squad; null until the Set cards were loaded once. */
-export function getSetPlayCalls(): Promise<SetPlayCalls | null> {
-  return sendBackground<SetPlayCalls | null>({ type: "GET_SET_PLAY_CALLS" });
+export function getSetPlayCalls(timing: string): Promise<SetPlayCalls | null> {
+  return sendBackground<SetPlayCalls | null>({ type: "GET_SET_PLAY_CALLS", timing });
+}
+
+export function getGameProjections(): Promise<GameProjections> {
+  return sendBackground<GameProjections>({ type: "GET_GAME_PROJECTIONS" });
+}
+
+export function getSoloLive(): Promise<SoloLive | null> {
+  return sendBackground<SoloLive | null>({ type: "GET_SOLO_LIVE" });
 }
 
 /** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */

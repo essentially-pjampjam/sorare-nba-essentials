@@ -99,8 +99,10 @@ export function SquadActivityCard({ mySlug }: { mySlug: string | null }) {
               No team yet ({summary.missing.length}): {summary.missing.map((m) => `${m.nickname}${m.isMe ? " (you)" : ""}`).join(", ")}
               <span className="text-slate-400"> • a strong team from them could replace a counting one</span>
             </div>
-          ) : (
+          ) : cur && summary.members.length > 0 ? (
             <div className="mb-1 text-[11px] text-emerald-300">Every member has a team in the live stage.</div>
+          ) : (
+            <div className="mb-1 text-[11px] text-slate-400">Open your Squad page on Sorare and press Scan squad.</div>
           )}
           <ul className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
             {summary.members.map((m) => (

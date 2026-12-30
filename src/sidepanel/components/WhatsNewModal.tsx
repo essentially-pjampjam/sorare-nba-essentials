@@ -20,9 +20,13 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp5",
-    title: "v3.1.5-exp5: Set teams rated on the right games",
+    version: "3.1.5-exp6",
+    title: "v3.1.5-exp6: Follow your Solo teams live",
     items: [
+      "New: your entered Solo teams with live scores, the chance to pass, the points to hope for from each player, and when to cancel to use the cards again.",
+      "Set teams use Sorare's projection for the exact game each player plays next.",
+      "The play-or-skip box follows your Game days, counts teams you already entered and leaves out their cards.",
+      "The button on Sorare says Play, Play 1, Add 1, Team set or Skip.",
       "Set Solo and Squad now rate each player on his next game: opponent, rest day and who is out. Before, they used the next Pro Game Week.",
       "Stopped using Sorare's deprecated CardPackGroup.cardPacks (onlyForSale) field in the Set Shop query; reads Special Offers, Weekly Deals and Featured packs instead.",
       "Traded players now count for their current team in lineups, daily picks and deals.",

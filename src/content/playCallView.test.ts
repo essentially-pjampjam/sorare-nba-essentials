@@ -27,7 +27,11 @@ describe("playCallView", () => {
   });
 
   it("labels the pill by mode and advice", () => {
-    expect(playCallPill(call({ tone: "sit_out" }), "squad")).toEqual({ text: "Squad: Skip today", tone: "hold" });
-    expect(playCallPill(call({ tone: "split" }), "solo")).toEqual({ text: "Solo: Play some", tone: "go" });
+    expect(playCallPill(call({ tone: "sit_out" }), "squad")).toEqual({ text: "Squad: Skip", tone: "hold" });
+    expect(playCallPill(call({ tone: "split", enterToday: 1 }), "solo")).toEqual({ text: "Solo: Play 1", tone: "go" });
+    expect(playCallPill(call({ tone: "play", enterToday: 4 }), "solo").text).toBe("Solo: Play");
+    expect(playCallPill(call({ tone: "split", enterToday: 1, entered: 1 }), "solo").text).toBe("Solo: Add 1");
+    expect(playCallPill(call({ tone: "wait", enterToday: 0 }), "solo")).toEqual({ text: "Solo: Skip", tone: "hold" });
+    expect(playCallPill(call({ tone: "set", enterToday: 0, entered: 1 }), "solo")).toEqual({ text: "Solo: Team set", tone: "go" });
   });
 });

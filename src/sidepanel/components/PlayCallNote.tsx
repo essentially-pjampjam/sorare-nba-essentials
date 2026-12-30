@@ -6,13 +6,13 @@ import { getSetPlayCalls } from "../api";
 const REFRESH_MS = 5 * 60_000;
 
 /** Play-or-skip advice, refreshed while the Set builder is open. `refreshKey` reloads it at once. */
-export function useSetPlayCalls(active: boolean, refreshKey: unknown): SetPlayCalls | null {
+export function useSetPlayCalls(active: boolean, refreshKey: unknown, timing: string): SetPlayCalls | null {
   const [calls, setCalls] = useState<SetPlayCalls | null>(null);
   useEffect(() => {
     if (!active) return;
     let alive = true;
     const load = () => {
-      getSetPlayCalls()
+      getSetPlayCalls(timing)
         .then((c) => alive && setCalls(c))
         .catch(() => {});
     };
@@ -22,7 +22,7 @@ export function useSetPlayCalls(active: boolean, refreshKey: unknown): SetPlayCa
       alive = false;
       clearInterval(timer);
     };
-  }, [active, refreshKey]);
+  }, [active, refreshKey, timing]);
   return calls;
 }
 
@@ -36,7 +36,7 @@ export function PlayCallNote({ calls, mode }: { calls: SetPlayCalls | null; mode
       </p>
     );
   }
-  const go = call.tone === "play" || call.tone === "split";
+  const go = call.tone === "play" || call.tone === "split" || call.tone === "set";
   const hold = call.tone === "wait" || call.tone === "sit_out";
   const Icon = call.tone === "locked" ? Lock : hold ? Hourglass : CalendarCheck;
   return (

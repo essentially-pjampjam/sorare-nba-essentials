@@ -44,3 +44,7 @@ logo-concepts/
 
 # Browser test screenshots
 .browser-test/
+
+# Local keys for tests. Never commit.
+.env
+.env.*

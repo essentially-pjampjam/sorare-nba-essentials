@@ -65,6 +65,15 @@ export const MODEL = {
     /** Most the next day's squad total may differ from the usual one. */
     maxDayEffect: 0.05,
   },
+  /** Live tracker of entered Solo teams (estimates). */
+  soloTracker: {
+    /** Usual length of an NBA game on the wall clock. */
+    gameMinutes: 140,
+    minShareLeft: 0.04,
+    /** Below this chance (%) the cards are worth more in another team. */
+    cancelBelowPct: 1,
+    longShotBelowPct: 5,
+  },
   /** Reward odds (%) from which a suggested lineup is called strong / solid. */
   confidence: { strong: 45, solidInSeason: 25, solidClassic: 15 },
 } as const;

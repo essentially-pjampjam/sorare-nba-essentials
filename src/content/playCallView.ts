@@ -2,11 +2,12 @@ import type { PlayCall, PlayCallTone } from "../calculators/playOrSkipMath";
 import type { SetPlayCalls } from "../shared/types";
 
 const PILL_LABEL: Record<PlayCallTone, string> = {
-  play: "Play today",
-  split: "Play some",
-  wait: "Better wait",
+  play: "Play",
+  split: "Play",
+  wait: "Skip",
+  set: "Team set",
   ask: "Captain?",
-  sit_out: "Skip today",
+  sit_out: "Skip",
   locked: "Running",
 };
 
@@ -14,6 +15,7 @@ const PILL_LABEL: Record<PlayCallTone, string> = {
 const TONE_CLASS: Record<PlayCallTone, string> = {
   play: "go",
   split: "go",
+  set: "go",
   ask: "",
   wait: "hold",
   sit_out: "hold",
@@ -41,7 +43,12 @@ export function playCallPage(pathname: string): "solo" | "squad" | null {
 }
 
 export function playCallPill(call: PlayCall, page: "solo" | "squad"): { text: string; tone: string } {
-  return { text: `${page === "squad" ? "Squad" : "Solo"}: ${PILL_LABEL[call.tone]}`, tone: TONE_CLASS[call.tone] };
+  // "Play" alone means every life; a number says how many teams.
+  const label =
+    page === "solo" && call.enterToday && (call.tone === "split" || (call.tone === "play" && call.entered))
+      ? `${call.entered ? "Add" : "Play"} ${call.enterToday}`
+      : PILL_LABEL[call.tone];
+  return { text: `${page === "squad" ? "Squad" : "Solo"}: ${label}`, tone: TONE_CLASS[call.tone] };
 }
 
 function box(mode: string, call: PlayCall): HTMLElement {

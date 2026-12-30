@@ -2,11 +2,12 @@
 // Runs the BUILT extension (dist/) in your installed Chrome with a throwaway profile and clicks through all of it.
 // Finds what unit tests cannot: real service worker errors, crashes, cut-off text, unnamed buttons.
 //   npm run build && npm run test:browser [-- --user=<public manager>] [--width=420] [--show] [--overlay] [--daily]
+// --solo stops after the tracker of entered Solo teams.
 // --daily stops after the daily pickers and moves the clock forward (use it with --show).
 // The overlays on Sorare's pages run on a stand-in page (--overlay runs only that part, about 30 seconds).
 // Your own Chrome profile is never touched, and there is no login: it reads one public manager. Screenshots go to .browser-test/.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,12 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const arg = (name, fallback) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] ?? fallback;
 const USER = arg("user", "sorare");
+/** Optional Sorare API key for faster loading: SORARE_API_KEY=... in .env.local (never committed, never printed). */
+const ENV_FILE = join(ROOT, ".env.local");
+const API_KEY =
+  process.env.SORARE_API_KEY?.trim() ||
+  (existsSync(ENV_FILE) ? /^SORARE_API_KEY=[ "']*([^\s"']+)/m.exec(readFileSync(ENV_FILE, "utf8"))?.[1] : undefined) ||
+  "";
 const WIDTH = Number(arg("width", "420"));
 const OUT = join(ROOT, WIDTH === 420 ? ".browser-test" : `.browser-test/width-${WIDTH}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -207,6 +214,13 @@ try {
     await sleep(150);
   }
   console.log(`Loaded ${await run(worker, "return chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version")} (${id})`);
+  if (API_KEY) {
+    // Only in this throwaway profile, which is deleted at the end.
+    await run(worker, `await chrome.storage.local.set({ jamassist_api_key_v1: ${JSON.stringify(API_KEY)} })`).catch(() => {
+      throw new Error("The API key could not be stored in the test profile.");
+    });
+    console.log("Using the API key from this PC.");
+  }
 
   const panel = await openPage(`chrome-extension://${id}/sidepanel.html`, "panel", WIDTH, 900);
   for (let i = 0; i < 40; i += 1) {
@@ -319,6 +333,28 @@ try {
     }
     throw DONE;
   }
+
+  // An entered Solo team with a finished, a running and a coming game: the tracker must rate it.
+  await run(worker, `
+    const now = Date.now(), at = (h) => new Date(now + h * 36e5).toISOString();
+    const id = (i) => "Game:00000000-0000-0000-0000-00000000000" + i;
+    const step = (level, target, state, pendingLineups, remainingLineups) => ({ level, target, state, maxLineups: 4, pendingLineups, lockedLineups: 0, remainingLineups });
+    const names = ["test-finished-20000101", "test-running-20000102", "test-coming-20000103", "test-second-20000104", "test-third-20000105"];
+    const team = { id: "T1", cards: names.map((playerSlug, i) => ({ cardSlug: playerSlug + "-2026-common-x", playerSlug, gameId: id(Math.min(i, 2)), bonus: 1.1 })) };
+    await chrome.storage.local.set({ set_board_snapshot_v1: { soloSteps: [step(1, 150, "CLAIMED", 0, 0), step(2, 180, "LINEUP_SET", 1, 3)], teamIds: ["T1"], teams: [team], setEndDate: null, scannedAt: now } });
+    const states = [["done", -5, 45, 40], ["live", -1, 20, 40], ["pre", 5, 0, 35]];
+    for (const [i, [state, h, score, projected]] of states.entries()) {
+      const players = Object.fromEntries(names.filter((_, k) => Math.min(k, 2) === i).map((s) => [s, { score, projected }]));
+      await chrome.storage.local.set({ ["jamassist_cache:sorare_game_scores_v1:" + id(i)]: { value: { gameId: id(i), tipOffIso: at(h), state, players, readAt: now + 6e5 }, storedAt: now, expiresAt: now + 36e5 } });
+    }`);
+  await click("document.querySelector('button[data-rarity=set]')");
+  await click("[...document.querySelectorAll('main [role=tab]')].filter(e => e.checkVisibility()).find(e => e.textContent.trim() === 'Solo & Squad')");
+  await sleep(1500);
+  const tracker = await run(panel, "const e = document.querySelector('[aria-label=\"Your Solo teams\"]'); e?.scrollIntoView({ block: 'center' }); return e?.innerText ?? ''");
+  if (!/Team 1: 72 \/ 180/.test(tracker) || !/Keep it/.test(tracker)) note("solo tracker", `not as expected: ${tracker.replace(/\s+/g, " ")}`);
+  await check("solo tracker");
+  await shot(panel, "01e-solo-tracker");
+  if (process.argv.includes("--solo")) throw DONE;
 
   let n = 2;
   // --set looks at the Set tabs only.
