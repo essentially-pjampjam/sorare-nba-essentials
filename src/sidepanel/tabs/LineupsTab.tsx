@@ -2850,7 +2850,7 @@ export function LineupsTab({
                       [
                         "all_days",
                         "This week",
-                        "Uses all games until the current Pro Game Week ends",
+                        "Also players who play later, until the open Pro Game Week ends. Each player counts with his next game",
                       ],
                     ] as Array<[SetSoloTiming, string, string]>
                   ).map(([id, label, hint]) => (

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RateLimitQueue } from "./rateLimitQueue";
+import { editionLabel } from "../calculators/duplicateAdvisorMath";
 import { SorareClient } from "./sorareClient";
 
 const ORIGINAL_FETCH = globalThis.fetch;
@@ -71,6 +72,15 @@ describe("SorareClient gallery scoping & incremental hydration", () => {
     expect(await load(withClub({ slug: "la-clippers" }))).toMatchObject({ teamName: "LA Clippers", teamSlug: "la-clippers", ...printed });
     expect(await load(withClub(null))).toMatchObject({ teamName: null, teamSlug: null, ...printed });
     expect(await load(node)).toMatchObject({ teamName: "Denver Nuggets", teamSlug: "denver-nuggets", ...printed });
+  });
+
+  it("knows the +25% of a Solstice card without a login and does not call it Legendary", async () => {
+    const node = { ...makeNode("tyrese-maxey-2026-common-1", "common", "Tyrese Maxey"), power: "1.000", cardEditionName: "divination_shiny_variant_2" };
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ data: { anyCards: [node] } }), { status: 200, headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+    const client = new SorareClient(new RateLimitQueue({ maxPerMinute: 120, concurrency: 1, minSpacingMs: 0 }));
+    const [card] = await client.fetchCardsBySlugs(["tyrese-maxey-2026-common-1"]);
+    expect(card.powerMultiplier).toBe(1.25);
+    expect(editionLabel(card)).toBe("Solstice");
   });
 
   it("skips Common pagination in pro scope and omits config/so5 on page 2+", async () => {
