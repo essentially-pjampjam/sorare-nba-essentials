@@ -1,9 +1,10 @@
 {
-  // essentials.pjampjam.com: the tool as a website. No address is set until the owner approves going live.
+  // essentials.pjampjam.com: the tool as a website. Online since 31 December 2026, with the owner's yes.
   "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
   "name": "essentials-web",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-30",
+  "routes": [{ "pattern": "essentials.pjampjam.com", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
   // Logs show errors only: no names, addresses or questions of visitors are written to them.
