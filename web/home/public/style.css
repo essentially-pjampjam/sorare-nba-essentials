@@ -6,13 +6,15 @@
 }
 :root { color-scheme: dark; --page: #2a2a2c; --size: clamp(6.4rem, 11.5vmin, 8.5rem); }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html { background: var(--page); }
+html { background: var(--page); touch-action: pinch-zoom; -webkit-tap-highlight-color: transparent; }
 body {
   position: relative;
   height: 100vh;
   height: 100svh;
   min-height: 300px;
   overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
   color: #fff;
   font: 500 0.9375rem/1.3 Inter, system-ui, "Segoe UI", Roboto, sans-serif;
   /* Without the script: the same pattern, standing still. */

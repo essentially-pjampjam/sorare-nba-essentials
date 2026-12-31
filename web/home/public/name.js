@@ -77,8 +77,11 @@
 
   let W = 0, H = 0, u = 16, reach = 200;
   let letters = [];
-  let raf = 0, last = 0, pointerAt = -1e9, time = 0;
+  let raf = 0, last = 0, time = 0;
   const want = { x: 0.62, y: 0.42 }, now = { x: 0.62, y: 0.42, vx: 0, vy: 0 };
+  // The pointer's bulge: here (mouse in the window, finger on the screen), side (1 up, -1 down: a click turns
+  // it over), and up, which follows them like a spring.
+  const push = { here: false, side: 1, up: 0, speed: 0 };
   if (query.has('x')) { want.x = now.x = +query.get('x'); want.y = now.y = +query.get('y'); }
 
   const things = [...document.querySelectorAll('[data-around]')].map((el, i) => {
@@ -119,7 +122,7 @@
     vignette.addColorStop(0, 'rgb(8 8 12 / 0)');
     vignette.addColorStop(0.6, `rgb(8 8 12 / ${dark * 0.5})`);
     vignette.addColorStop(1, `rgb(8 8 12 / ${dark})`);
-    paint = { back, ink, vignette, hot: c[5], cold: rgb(raw[5], 0), at: performance.now() };
+    paint = { back, ink, vignette, hot: c[5], cold: rgb(raw[5], 0), shade: c[0], clear: rgb(raw[0], 0), at: performance.now() };
     page.style.setProperty('--page', c[0]);
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', c[0]);
   }
@@ -178,7 +181,87 @@
         for (const l of look.letters) letters.push({ l, x: base + (k * period + l.at) * u, y: row.y });
       }
     }
+    fillWater();
     mix();
+  }
+
+  /*
+   * Water under the letters: a grid of heights that follows the wave equation. Waves add up, pass through each
+   * other, and come back from the things and from the edges of the window.
+   */
+  const water = { cell: 14, w: 0, h: 0, high: null, speed: null, open: null, gx: null, gy: null, drops: [], next: 0.6, left: 0, most: 0 };
+  function fillWater() {
+    const c = water.cell = Math.max(9, u * 0.85), w = water.w = Math.ceil(W / c) + 3, h = water.h = Math.ceil(H / c) + 3;
+    for (const k of ['high', 'speed', 'open', 'gx', 'gy']) water[k] = new Float32Array(w * h);
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const px = (x - 1) * c, py = (y - 1) * c;
+        const dry = things.some((t) => Math.hypot(Math.max(0, Math.abs(px - t.x) - t.half), py - t.y) < t.R * 0.9);
+        water.open[y * w + x] = dry ? 0 : 1;
+      }
+    }
+    water.drops.length = 0;
+  }
+  const drop = (x, y, force) => { if (water.drops.length < 12) water.drops.push({ x, y, force, age: 0 }); };
+
+  function flow(dt) {
+    const { cell, w, h, high, speed, open, gx, gy, drops } = water;
+    if (!push.here) {
+      // Nobody is touching it: rain, now and then two drops close together so that their rings meet.
+      water.next -= dt;
+      if (water.next <= 0) {
+        const x = W * (0.08 + 0.84 * Math.random()), y = H * (0.12 + 0.76 * Math.random());
+        drop(x, y, 0.6 + 0.4 * Math.random());
+        water.next = Math.random() < 0.35 ? 0.25 : 1.1 + 1.5 * Math.random();
+      }
+    }
+    const tick = 1 / 120, pace = (21 * u * tick) / cell, pull = pace * pace, beat = 1.65;
+    for (water.left = Math.min(0.05, water.left + dt); water.left >= tick; water.left -= tick) {
+      for (const d of drops) {
+        // A drop bobs up and down twice and sends out a ring each time.
+        d.age += tick;
+        const force = d.force * 0.02 * Math.sin(2 * PI * beat * d.age) * Math.max(0, 1 - (d.age * beat) / 2.5);
+        const cx = d.x / cell + 1, cy = d.y / cell + 1, size = (2.4 * u) / cell, far = Math.ceil(size * 2.2);
+        for (let y = Math.max(1, Math.floor(cy - far)); y <= Math.min(h - 2, cy + far); y++) {
+          for (let x = Math.max(1, Math.floor(cx - far)); x <= Math.min(w - 2, cx + far); x++) {
+            if (open[y * w + x]) speed[y * w + x] -= force * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * size * size));
+          }
+        }
+      }
+      for (let i = drops.length - 1; i >= 0; i--) if (drops[i].age * beat > 2.5) drops.splice(i, 1);
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+          if (!open[i]) continue;
+          // A closed neighbour counts as equally high, so the wave comes back from it.
+          const v = high[i];
+          const sum = (open[i - 1] ? high[i - 1] : v) + (open[i + 1] ? high[i + 1] : v) + (open[i - w] ? high[i - w] : v) + (open[i + w] ? high[i + w] : v);
+          speed[i] = (speed[i] + pull * (sum - 4 * v)) * 0.9935;
+        }
+      }
+      for (let i = 0; i < high.length; i++) high[i] = (high[i] + speed[i]) * 0.9995;
+    }
+    // Many drops must not raise or sink the whole pool.
+    let level = 0, wet = 0;
+    for (let i = 0; i < high.length; i++) if (open[i]) { level += high[i]; wet++; }
+    level /= wet || 1;
+    let most = 0;
+    for (let i = 0; i < high.length; i++) if (open[i]) high[i] -= level;
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+        const v = high[i];
+        gx[i] = ((open[i + 1] ? high[i + 1] : v) - (open[i - 1] ? high[i - 1] : v)) / 2;
+        gy[i] = ((open[i + w] ? high[i + w] : v) - (open[i - w] ? high[i - w] : v)) / 2;
+        const a = Math.abs(v);
+        if (a > most) most = a;
+      }
+    }
+    water.most = most;
+  }
+  /** The value of one of the grids between its points. */
+  function at(grid, x, y) {
+    const { w, h, cell } = water, fx = Math.max(1, Math.min(w - 2.01, x / cell + 1)), fy = Math.max(1, Math.min(h - 2.01, y / cell + 1));
+    const ix = fx | 0, iy = fy | 0, kx = fx - ix, ky = fy - iy, i = iy * w + ix;
+    return (grid[i] * (1 - kx) + grid[i + 1] * kx) * (1 - ky) + (grid[i + w] * (1 - kx) + grid[i + w + 1] * kx) * ky;
   }
 
   const out = [0, 0, 0, 1]; // x, y, how much the mass is squeezed here, how far it is from the things
@@ -199,8 +282,14 @@
     // The pointer: a bulge, a drag along its way, and a slow wave through the whole mass.
     const ax = x - now.x * W, ay = y - now.y * H, a2 = (ax * ax + ay * ay) / (2 * reach * reach), near = a2 > 9 ? 0 : Math.exp(-a2);
     const wave = still() ? 0 : u * look.wave;
-    let mx = (look.bulge * ax + now.vx) * near + wave * Math.sin(y / (7 * u) + time * 0.8);
-    let my = (look.bulge * ay + now.vy) * near + wave * Math.sin(x / (9 * u) + time * 0.65);
+    const lens = push.up > 0 ? look.bulge * push.up : 0.5 * push.up;
+    let mx = (lens * ax + now.vx) * near + wave * Math.sin(y / (7 * u) + time * 0.8);
+    let my = (lens * ay + now.vy) * near + wave * Math.sin(x / (9 * u) + time * 0.65);
+    if (water.most > 0.004) {
+      // Letters slide off the slopes of the waves, never so far that they fold over.
+      const sx = at(water.gx, x, y) * 7, sy = at(water.gy, x, y) * 7, slide = (1.35 * u) / (1 + Math.hypot(sx, sy));
+      mx -= sx * slide; my -= sy * slide;
+    }
     mx *= hold; my *= hold;
     let tight = 0;
     for (let i = 0; i < n; i++) {
@@ -282,7 +371,7 @@
         let alpha = 0;
         if (v > 0.04 && dx * dx + dy * dy < 1) {
           const qx = left + x / z;
-          let cut = 0.66 - 0.6 * Math.exp(-(dx * dx + dy * dy) * 7);
+          let cut = 0.66 - 0.6 * Math.min(1, push.up) * Math.exp(-(dx * dx + dy * dy) * 7);
           for (const t of close) {
             const tx = Math.max(0, Math.abs(qx - t.x) - t.half), far = Math.sqrt(tx * tx + (py - t.y) ** 2) - t.R;
             if (far < 3 * u) cut += 0.7 * (1 - far / (3 * u));
@@ -307,7 +396,9 @@
       const cx = out[0], cy = out[1], tight = out[2], free = out[3];
       if (cx < -edge || cx > W + edge || cy < -edge || cy > H + edge) continue;
       const d2 = ((cx - now.x * W) ** 2 + (cy - now.y * H) ** 2) / (reach * reach);
-      const near = d2 > 9 ? 0 : look.melt ? Math.exp(-(d2 ** 1.4)) * free : Math.exp(-d2);
+      const close = d2 > 9 ? 0 : look.melt ? Math.exp(-(d2 ** 1.4)) * free : Math.exp(-d2);
+      const near = close * Math.max(0, push.up), deep = close * Math.max(0, -push.up);
+      const crest = water.most > 0.004 ? Math.max(-1, Math.min(1, at(water.high, cx, cy) * 1.9)) * free : 0;
       const path = new Path2D(), rough = look.rings ? new Path2D() : null; // rough: fewer points, for wide lines
       for (const points of l.lines) {
         for (let i = 0; i < points.length; i++) {
@@ -317,17 +408,20 @@
         }
       }
       if (look.rings) { shapes.push({ path, rough, near }); continue; }
-      ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight);
+      ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.5 * crest);
+      ctx.globalAlpha = crest < 0 ? 1 + 0.4 * crest : 1;
       ctx.stroke(path);
       if (look.melt && d2 < 9) shapes.push({ path, width: ctx.lineWidth });
     }
+    ctx.globalAlpha = 1;
     if (look.rings) rings(shapes);
-    if (look.melt) melt(shapes);
+    if (look.melt && push.up > 0.05) melt(shapes);
     // Colour only what is drawn, then lay the page under it and the vignette over it.
     fill('source-atop', paint.ink);
     const x = now.x * W, y = now.y * H, glow = ctx.createRadialGradient(x, y, 0, x, y, reach * 1.7);
-    glow.addColorStop(0, paint.hot); glow.addColorStop(1, paint.cold);
-    ctx.globalAlpha = 0.85;
+    // Up is lit, down lies in the shade.
+    if (push.up > 0) { glow.addColorStop(0, paint.hot); glow.addColorStop(1, paint.cold); } else { glow.addColorStop(0, paint.shade); glow.addColorStop(1, paint.clear); }
+    ctx.globalAlpha = Math.min(1, Math.abs(push.up)) * (push.up > 0 ? 0.85 : 0.6);
     fill('source-atop', glow);
     ctx.globalAlpha = 1;
     fill('destination-over', paint.back);
@@ -338,31 +432,54 @@
     raf = 0;
     const dt = Math.min(0.033, last ? (t - last) / 1000 : 0.016);
     last = t; time += dt;
-    const idle = t - pointerAt > 3500;
-    if (idle) { // nobody is steering
-      want.x = 0.5 + 0.36 * Math.sin(time * 0.35); want.y = 0.5 + 0.3 * Math.sin(time * 0.27 + 1);
-    }
-    const k = 1 - Math.exp(-dt * (idle ? 1.4 : 6));
+    push.speed += ((push.here ? push.side : 0) - push.up) * 130 * dt - push.speed * 13 * dt;
+    push.up += push.speed * dt;
+    flow(dt);
+    const k = 1 - Math.exp(-dt * 7);
     const sx = (want.x - now.x) * k, sy = (want.y - now.y) * k;
     now.x += sx; now.y += sy;
     // The mass is dragged along with a moving pointer and flows back.
     const speed = Math.hypot(sx * W, sy * H) / dt, most = 2.6 * u, pull = (most * speed) / (speed + 900) / (speed || 1);
-    const follow = 1 - Math.exp(-dt * 5);
-    now.vx += ((sx * W * pull) / dt - now.vx) * follow; now.vy += ((sy * H * pull) / dt - now.vy) * follow;
+    const flowing = 1 - Math.exp(-dt * 5);
+    now.vx += ((sx * W * pull) / dt - now.vx) * flowing; now.vy += ((sy * H * pull) / dt - now.vy) * flowing;
     for (const o of things) o.grow += ((o.over ? 0.1 : 0) - o.grow) * (1 - Math.exp(-dt * 7));
     draw();
     wake();
   }
   function wake() { if (!raf && !document.hidden && !still()) raf = requestAnimationFrame(step); }
 
-  addEventListener('pointermove', (e) => { want.x = e.clientX / W; want.y = e.clientY / H; pointerAt = performance.now(); }, { passive: true });
+  const follow = (e) => {
+    want.x = e.clientX / W; want.y = e.clientY / H;
+    if (push.here) return;
+    push.here = true;
+    if (Math.abs(push.up) < 0.15) { now.x = want.x; now.y = want.y; now.vx = now.vy = 0; } // it rises where the pointer comes in
+  };
+  /** The mouse has left the window or the finger the screen: the bulge falls back and sends out the first ring. */
+  const leave = () => {
+    if (!push.here) return;
+    push.here = false;
+    drop(Math.max(0, Math.min(W, now.x * W)), Math.max(0, Math.min(H, now.y * H)), push.side);
+    water.next = 0.9;
+  };
+  addEventListener('pointermove', follow, { passive: true });
+  addEventListener('pointerdown', follow, { passive: true });
+  for (const name of ['pointerup', 'pointercancel']) addEventListener(name, (e) => { if (e.pointerType !== 'mouse') leave(); });
+  page.addEventListener('pointerleave', leave);
+  addEventListener('blur', leave);
+  // A click next to the links turns the bulge over.
+  addEventListener('click', (e) => {
+    if (still() || e.target.closest?.('a')) return;
+    push.side = -push.side;
+    drop(e.clientX, e.clientY, 0.7 * push.side);
+  });
   addEventListener('resize', () => { layout(); draw(); });
   document.addEventListener('visibilitychange', () => { last = 0; wake(); });
-  calm.addEventListener('change', () => { draw(); wake(); });
+  calm.addEventListener('change', () => { if (still()) { push.up = 1; fillWater(); water.most = 0; } draw(); wake(); });
 
   addEventListener('hashchange', () => { choose(); layout(); draw(); });
 
   page.classList.add('live');
+  if (still()) push.up = push.here = 1;
   choose();
   layout();
   draw();
