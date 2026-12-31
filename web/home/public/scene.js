@@ -292,10 +292,10 @@ const scene = (() => {
         ctx.beginPath();
       } else if (drawn(event.dot)) {
         const z = r / 4.6;
-        ctx.scale(z, z); ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = 2.6; ctx.strokeStyle = ctx.fillStyle;
+        ctx.scale(z, z); ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = drawn(event.dot).length > 4 ? 1.9 : 2.6; // many lines: finer, or they run together
+        ctx.strokeStyle = ctx.fillStyle;
         for (const d of drawn(event.dot)) ctx.stroke(d);
-      } else if (/^\w*$/.test(event.dot ?? '')) ctx.arc(0, 0, r * 1.2, 0, TAU); // a shape that does not exist: a coloured dot
-      else { ctx.font = `${r * 3.4}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(event.dot, 0, r * 0.2); }
+      } else ctx.arc(0, 0, r * 1.2, 0, TAU); // a shape that does not exist: a coloured dot
       ctx.fill();
       ctx.restore();
     }

@@ -21,7 +21,7 @@ for (const e of EVENTS) {
   const all = [e.when, e.show?.on].flat().filter(Boolean).map((w) => (typeof w === 'string' ? { on: w } : w));
   for (const w of all) try { days.read(w.on); } catch (error) { bad(error.message); }
   for (const o of [e, ...all]) for (const c of [...(o.only ?? []), ...(o.not ?? [])]) if (!/^[A-Z]{2}$/.test(c)) bad(`country "${c}"`);
-  if (!e.dot || (/^\w+$/.test(e.dot) && !shapes.includes(e.dot) && !FIGURES[e.dot])) bad(`dot "${e.dot}" does not exist; there are ${[...new Set(shapes)].join(', ')}, or an emoji`);
+  if (!shapes.includes(e.dot) && !FIGURES[e.dot]) bad(`dot "${e.dot}" does not exist; there are ${[...new Set(shapes)].join(', ')}, or a name from figures.js`);
   if (e.figure && !FIGURES[e.figure]) bad(`figure "${e.figure}" does not exist; there are ${Object.keys(FIGURES).join(', ')}`);
   if (e.hat && !page.includes(`data-id="${e.hat}"`)) bad(`hat: no project "${e.hat}" in index.html`);
   if (!e.colours?.length) bad('needs colours');

@@ -12,8 +12,8 @@
  *            { on: '05-10', only: ['MX'] }                    a day for some countries only
  * only, not   countries (two letters) that get it, or that do not.
  * dot      what some dots of the j turn into: spark, heart, tulip, clover, powder, egg, crescent, leaf, daisy,
- *          marigold, eyes, flame, bulb, lantern, flag (stripes; up: true for standing ones), any name from
- *          figures.js, or any emoji: '🏀'.
+ *          marigold, eyes, flame, bulb, lantern, flag (stripes; up: true for standing ones), or any name
+ *          from figures.js. No emoji: they look foreign here, and are slow to draw.
  * figure   a drawing that some letters flow into now and then: the names are in figures.js.
  * pen      the colours of the lines of the drawing, one after another. Without it: `colours`.
  * colours  the colours of those dots.
@@ -30,7 +30,7 @@
  *            rockets  hours with fireworks after it (12), stay: hours until the text goes away (24, not more)
  *
  * A party for one evening, the same moment for everybody:
- *   { id: 'launch', dot: '🏀', colours: ['#ff9a3c'], fire: ['#ff9a3c', '#6db7ff'], show: { on: '2027-10-20', at: '18:00 UTC', text: '2027', rockets: 3 } },
+ *   { id: 'launch', dot: 'basketball', colours: ['#ff9a3c'], fire: ['#ff9a3c', '#6db7ff'], show: { on: '2027-10-20', at: '18:00 UTC', text: '2027', rockets: 3 } },
  */
 const EVENTS = (() => {
   const xmas = { dot: 'bulb', colours: ['#ff5a52', '#ffd257', '#5fd38a', '#6db7ff'] };
@@ -86,12 +86,12 @@ const EVENTS = (() => {
     { id: 'hanukkah', figure: 'menorah', pen: ['#bcd9ff', '#bcd9ff', '#bcd9ff', '#bcd9ff', '#bcd9ff', '#ffd98a', '#ffd98a', '#ffd98a'], when: 'hebrew kislev-25 for 8 days', dot: 'flame', colours: ['#bcd9ff'], tint: '#8cb9ff' },
     // Small days, only when nothing bigger is on.
     { id: 'pi', figure: 'pi', when: '03-14', dot: 'pi', colours: ['#8fd0ff', '#ffd98a'] },
-    { id: 'fools', figure: 'smile', when: '04-01', dot: '🙃', colours: ['#ffd95a'] },
+    { id: 'fools', figure: 'smile', when: '04-01', dot: 'smile', colours: ['#ffd95a'] },
     { id: 'music', figure: 'note', when: '06-21', dot: 'note', colours: ['#c79bff', '#7fe3ff'] },
     { id: 'moonday', figure: 'rocket', when: '07-20', dot: 'spark', colours: ['#e6ecff', '#ff9d6b'] },
     { id: 'cats', figure: 'cat', when: '08-08', dot: 'cat', colours: ['#ffc58a', '#ffe9d0'] },
     { id: 'coffee', figure: 'cup', when: '10-01', dot: 'cup', colours: ['#e0b088', '#fff0dc'] },
-    { id: 'basketball', figure: 'basketball', when: '12-21', dot: '🏀', colours: ['#ff9a4a', '#ffc98f'] },
+    { id: 'basketball', figure: 'basketball', when: '12-21', dot: 'basketball', colours: ['#ff9a4a', '#ffc98f'] },
     { id: 'christmas-time', figure: 'tree', pen: TREE, when: '12-18 for 13 days', ...xmas },
   ];
 })();
