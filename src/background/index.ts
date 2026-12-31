@@ -1,3 +1,4 @@
+import { IS_WEB } from "../shared/platform";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { doesListingMatchWatchRule } from "../calculators/alertTrackerMath";
 import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
@@ -317,7 +318,8 @@ const queue = new RateLimitQueue({
   maxPerMinute: MAX_REQUESTS_PER_MINUTE,
   concurrency: 1,
   minSpacingMs: MIN_REQUEST_SPACING_MS,
-  maxRetries: 0,
+  // The website shares one allowance between visitors, so waiting for a turn is normal there.
+  maxRetries: IS_WEB ? 10 : 0,
   onWait: (waitMs, reason) => {
     const sec = Math.max(1, Math.ceil(waitMs / 1000));
     broadcastProgress({
@@ -327,7 +329,9 @@ const queue = new RateLimitQueue({
       total: lastProgress?.total ?? 0,
       message:
         reason === "cooldown"
-          ? `Sorare cooldown (${sec}s) - protecting your session...`
+          ? IS_WEB
+            ? `Waiting for a free turn (${sec}s), it goes on by itself...`
+            : `Sorare cooldown (${sec}s) - protecting your session...`
           : `Pacing requests (${sec}s) to stay under Sorare limits...`,
     });
   },

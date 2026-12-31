@@ -1,3 +1,4 @@
+import { IS_WEB } from "../shared/platform";
 import { isUpdateAvailable, shouldCheckForUpdate } from "../calculators/updateCheckerMath";
 import { GITHUB_RELEASES_API_URL, GITHUB_RELEASES_PAGE_URL } from "../shared/constants";
 import type { UpdateCheckState } from "../shared/types";
@@ -50,6 +51,10 @@ export async function checkForExtensionUpdate(
   force = false,
 ): Promise<UpdateCheckState> {
   const currentVersion = getInstalledVersion();
+  if (IS_WEB) {
+    // The website is always the newest version.
+    return { currentVersion, latestVersion: null, releaseUrl: null, releaseName: null, publishedAt: null, updateAvailable: false, dismissedVersion: null, checkedAtMs: null };
+  }
   const cached = await readCache();
   const nowMs = Date.now();
 

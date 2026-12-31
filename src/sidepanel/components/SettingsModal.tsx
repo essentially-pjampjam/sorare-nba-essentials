@@ -47,6 +47,7 @@ import {
   startCloudAuth,
   verifyCloudAuth,
 } from "../api";
+import { IS_WEB } from "../../shared/platform";
 import { AlertSettingsSection, ToggleRow } from "./AlertSettingsSection";
 import { StarRatingBadge } from "./StarRatingBadge";
 
@@ -57,8 +58,11 @@ const SETTINGS_TABS = [
   { id: "lineups", label: "Lineups", Icon: Trophy },
   { id: "alerts", label: "Alerts", Icon: Bell },
   { id: "sorare", label: "On Sorare", Icon: Globe },
-  { id: "account", label: "Account", Icon: KeyRound },
+  { id: "account", label: IS_WEB ? "Data" : "Account", Icon: KeyRound },
 ] as const;
+
+/** Alerts need the background of the extension, and the website changes nothing on sorare.com. */
+const VISIBLE_TABS = IS_WEB ? SETTINGS_TABS.filter((t) => t.id !== "sorare" && t.id !== "alerts") : SETTINGS_TABS;
 
 const STAR_MODE_OPTIONS: Array<{ id: StarDisplayMode; label: string }> = [
   { id: "vertical", label: "Stacked stars" },
@@ -393,7 +397,7 @@ export function SettingsModal({
             aria-label="Settings sections"
             className="grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-inset p-1 text-[11px]"
           >
-            {SETTINGS_TABS.map(({ id, label, Icon }) => {
+            {VISIBLE_TABS.map(({ id, label, Icon }) => {
               const isActive = activeTab === id;
               return (
                 <button
@@ -694,6 +698,8 @@ export function SettingsModal({
             hidden={activeTab !== "account"}
             className="space-y-3"
           >
+            {!IS_WEB && (
+              <>
             <div className={BOX}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
@@ -1010,6 +1016,8 @@ export function SettingsModal({
                 </div>
               )}
             </div>
+              </>
+            )}
 
             <div className={BOX}>
               <div className="text-xs font-semibold text-slate-100">Backup file</div>
@@ -1102,13 +1110,15 @@ export function SettingsModal({
                   Clear temporary data
                 </button>
               </div>
-              <div>
-                <p className="mb-1.5 text-slate-400">Panel stuck? A restart helps. Your data stays.</p>
-                <button type="button" onClick={onReloadExtension} className={GREY_BUTTON}>
-                  <RefreshCw className="h-3 w-3" />
-                  Restart extension
-                </button>
-              </div>
+              {!IS_WEB && (
+                <div>
+                  <p className="mb-1.5 text-slate-400">Panel stuck? A restart helps. Your data stays.</p>
+                  <button type="button" onClick={onReloadExtension} className={GREY_BUTTON}>
+                    <RefreshCw className="h-3 w-3" />
+                    Restart extension
+                  </button>
+                </div>
+              )}
               {dataStatus && (
                 <div role="status" className={dataStatus.ok ? "text-emerald-300" : "text-rose-300"}>
                   {dataStatus.text}
@@ -1118,8 +1128,9 @@ export function SettingsModal({
 
             <div className="space-y-1.5 px-1 pb-1 text-[11px] leading-relaxed text-slate-400">
               <p>
-                Your data stays on this device. If you sign in to sync, your tags, settings, saved lineups and Game
-                Week history are also stored on the sync server. Your API key is never uploaded. No tracking.
+                {IS_WEB
+                  ? "Your settings, tags and saved lineups stay in this browser. The website asks Sorare for the public cards of the username you type. No tracking."
+                  : "Your data stays on this device. If you sign in to sync, your tags, settings, saved lineups and Game Week history are also stored on the sync server. Your API key is never uploaded. No tracking."}
               </p>
               <p>
                 Use at your own risk. Prices and predictions are estimates, not financial advice. Made by pjampjam,

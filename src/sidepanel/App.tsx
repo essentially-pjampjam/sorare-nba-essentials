@@ -43,6 +43,7 @@ import {
   SIGN_IN_SPEEDUP,
 } from "../shared/constants";
 import { setLiveGameRules } from "../shared/gameRules";
+import { IS_WEB } from "../shared/platform";
 import type {
   BargainListing,
   BargainMode,
@@ -360,6 +361,7 @@ export function App() {
   });
 
   const isDashboardMode = useMemo(() => {
+    if (IS_WEB) return true;
     try {
       return new URLSearchParams(window.location.search).get("view") === "dashboard";
     } catch {
@@ -1720,7 +1722,7 @@ export function App() {
                       <Cloud className="h-3 w-3 shrink-0 text-emerald-300" />
                       <span className="hidden min-[380px]:inline">Synced</span>
                     </button>
-                  ) : (
+                  ) : IS_WEB ? null : (
                     <button
                       type="button"
                       disabled={isHeaderOAuthBusy}
@@ -1790,7 +1792,7 @@ export function App() {
               )}
             </div>
 
-            <button
+            {!IS_WEB && <button
               type="button"
               onClick={() => {
                 setSettingsInitialTab("account");
@@ -1822,7 +1824,7 @@ export function App() {
                 className="h-3.5 w-3.5"
                 fill={settings.sorareApiKey || settings.cloudSyncUsername ? "currentColor" : "none"}
               />
-            </button>
+            </button>}
 
             <button
               type="button"
@@ -2408,7 +2410,7 @@ export function App() {
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  {isThrottled && !settings.sorareApiKey && !settings.cloudSyncUsername && (
+                  {!IS_WEB && isThrottled && !settings.sorareApiKey && !settings.cloudSyncUsername && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2607,7 +2609,7 @@ export function App() {
               craftThreshold={settings.craftThreshold}
               liveCraft={liveCraft}
               isLiveCraftSyncing={isLiveCraftSyncing}
-              onSyncLiveCraft={() => {
+              onSyncLiveCraft={IS_WEB ? undefined : () => {
                 setIsLiveCraftSyncing(true);
                 void (async () => {
                   try {
@@ -2820,7 +2822,8 @@ export function App() {
         </ChunkErrorBoundary>
 
         {/* Speed tip, below the lineups so it never pushes them down */}
-        {!isActiveTabInitialLoading &&
+        {!IS_WEB &&
+          !isActiveTabInitialLoading &&
           // First things first: the prompt only makes sense once there is something to speed up.
           settings.username &&
           activeTab === "lineups" &&

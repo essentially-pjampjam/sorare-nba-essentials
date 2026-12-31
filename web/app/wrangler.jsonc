@@ -1,0 +1,21 @@
+{
+  // essentials.pjampjam.com: the tool as a website. No address is set until the owner approves going live.
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "essentials-web",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Logs show errors only: no names, addresses or questions of visitors are written to them.
+  "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } },
+  "assets": {
+    "directory": "../../dist-web",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/api/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "durable_objects": { "bindings": [{ "name": "PACE", "class_name": "SorarePace" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SorarePace"] }],
+  "ratelimits": [{ "name": "VISITOR_LIMIT", "namespace_id": "3101", "simple": { "limit": 40, "period": 60 } }]
+}

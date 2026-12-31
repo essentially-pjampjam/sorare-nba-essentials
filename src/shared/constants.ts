@@ -1,3 +1,4 @@
+import { IS_WEB } from "./platform";
 import {
   buildSetPlayUrl,
   SORARE_NBA_CARD_URL,
@@ -18,7 +19,8 @@ import type {
   UserSettings,
 } from "./types";
 
-export const SORARE_GRAPHQL_URL = "https://api.sorare.com/graphql";
+/** The website asks its own server (web/app/worker): Sorare does not answer other websites. */
+export const SORARE_GRAPHQL_URL = IS_WEB ? "/api/sorare" : "https://api.sorare.com/graphql";
 export const GITHUB_REPO_SLUG = "essentially-pjampjam/sorare-nba-essentials";
 export const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/latest`;
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases`;

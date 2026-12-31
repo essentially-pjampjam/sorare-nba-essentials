@@ -54,3 +54,8 @@ logo-concepts/
 *.pem
 *.p12
 *.key
+
+# Website build
+dist-web/
+.wrangler/
+web/app/worker/worker-configuration.d.ts

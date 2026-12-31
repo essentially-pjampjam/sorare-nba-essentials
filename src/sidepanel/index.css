@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Named folders, so the website build (web/app) finds the same classes. */
+@import "tailwindcss" source("../");
+@source "../../sidepanel.html";
 
 /* Set (Common) identity: pure light gray, usable as text-set-300, bg-set-500/20, border-set-400/50 ... */
 @theme {

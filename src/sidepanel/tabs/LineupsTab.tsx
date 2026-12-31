@@ -125,6 +125,8 @@ import {
   RARITY_META,
 } from "../../shared/constants";
 import { buildArenaLineupsUrl, buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
+import { IS_WEB } from "../../shared/platform";
+import { ExtensionOnlyNote } from "../components/ExtensionOnlyNote";
 import type {
   AdventCalendarStatus,
   BargainListing,
@@ -1823,12 +1825,16 @@ export function LineupsTab({
           hidden={proSubTab !== "overview"}
           className={proSubTab === "overview" ? "jam-panel-enter space-y-3" : "hidden"}
         >
-          <div id="sec-progress">
-            <ProProgressCard gallery={gallery} />
-          </div>
+          {IS_WEB ? (
+            <ExtensionOnlyNote>Your entered lineups, XP and Essence are private on Sorare.</ExtensionOnlyNote>
+          ) : (
+            <div id="sec-progress">
+              <ProProgressCard gallery={gallery} />
+            </div>
+          )}
 
           {/* Quick XP Reserve Strip so Reserve Balance & Cooldowns are never buried */}
-          {gallery && (
+          {gallery && !IS_WEB && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-card px-3 py-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2">
                 <Zap className="h-3.5 w-3.5 text-amber-400" />
@@ -1946,7 +1952,7 @@ export function LineupsTab({
           )}
 
       {/* Current Submitted/Open Lineups & Upgrade Swaps */}
-      {gallery && (
+      {gallery && !IS_WEB && (
         <details id="sec-swaps"
           open={currentLineupComparisons.length > 0}
           className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
@@ -2764,9 +2770,13 @@ export function LineupsTab({
             hidden={setSubTab !== "solo_squad"}
             className={setSubTab === "solo_squad" ? "jam-panel-enter space-y-3" : "hidden"}
           >
-            <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
+            {IS_WEB ? (
+              <ExtensionOnlyNote>Your running Squad and Solo teams are private on Sorare.</ExtensionOnlyNote>
+            ) : (
+              <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
+            )}
 
-          {setBuildMode === "solo" && gallery && (
+          {!IS_WEB && setBuildMode === "solo" && gallery && (
             <SoloTracker cards={gallery.commonCards ?? []} rate={rateEnteredCard} refreshKey={gallery.fetchedAt} swaps={playCalls?.soloSwaps} />
           )}
 
