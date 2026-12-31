@@ -8,6 +8,11 @@
   -webkit-backdrop-filter: none;
 }
 
+/* Buttons that act on an open Sorare page, which a website cannot reach. */
+[data-extension-only] {
+  display: none !important;
+}
+
 .text-\[11px\] {
   font-size: 0.8125rem;
 }
@@ -38,6 +43,15 @@
   select,
   textarea {
     font-size: 1rem !important;
+  }
+
+  /* While the name is typed, the field gets the whole row. */
+  header:has(input[aria-label="Sorare username or slug"]) :is([aria-label="Refresh"], [aria-label="Open Guides & Strategy Hub"]) {
+    display: none;
+  }
+
+  [aria-label="Refresh"] > span {
+    display: none !important;
   }
 
   .jam-dashboard-mode {

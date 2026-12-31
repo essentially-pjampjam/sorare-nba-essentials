@@ -1921,7 +1921,7 @@ export function LineupsTab({
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <button
+                      <button data-extension-only
                         type="button"
                         onClick={() =>
                           void applyLineupHighlight(
@@ -2539,7 +2539,7 @@ export function LineupsTab({
                   ))}
                   {newRuleChanges.length > 3 && <div>and {newRuleChanges.length - 3} more (XP &amp; Buys, Competition rules)</div>}
                 </div>
-                <button
+                <button data-extension-only
                   type="button"
                   onClick={() => setRulesSeenAt(Date.now())}
                   className="shrink-0 rounded-lg border border-amber-300/40 px-2 py-1 font-semibold hover:bg-amber-400/15"
@@ -3086,7 +3086,7 @@ export function LineupsTab({
                         <div className="truncate text-[11px] text-slate-400">{preset.playerNames.join(", ")}</div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <button
+                        <button data-extension-only
                           type="button"
                           onClick={() =>
                             void applyLineupHighlight(
@@ -3259,7 +3259,7 @@ export function LineupsTab({
                               </>
                             )}
                           </button>
-                          <button
+                          <button data-extension-only
                             type="button"
                             onClick={() =>
                               void applyLineupHighlight(
@@ -3616,7 +3616,7 @@ export function LineupsTab({
                               </>
                             )}
                           </button>
-                          <button
+                          <button data-extension-only
                             type="button"
                             onClick={() =>
                               void applyLineupHighlight(
@@ -4481,7 +4481,7 @@ export function LineupsTab({
                       <span>Save</span>
                     </button>
                   )}
-                  <button
+                  <button data-extension-only
                     type="button"
                     onClick={() =>
                       void applyLineupHighlight(

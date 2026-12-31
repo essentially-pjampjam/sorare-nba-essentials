@@ -2247,7 +2247,10 @@ async function fetchGalleryForLineups(
   const staleFloorSnapshot = await getCached<GalleryResult>(cacheKey).catch(() => null);
   if (!forceRefresh) {
     const cached = staleFloorSnapshot;
-    if (cached) {
+    // The website loads Pro and Set cards apart: a group that was never loaded is not in the saved copy.
+    const lacksPool =
+      !cacheOnly && requestedScope !== "all" && cached?.value.poolFetchedAt?.[requestedScope] === 0;
+    if (cached && !lacksPool) {
       void syncOverlayLookup(cached.value.cards, cached.value.commonCards ?? [], cached.value.username);
       const [domLineups, , pageLineups] = await Promise.all([
         readStoredDomLineups(),
@@ -2280,7 +2283,9 @@ async function fetchGalleryForLineups(
   const snapPoolAt = snapVal ? (snapVal.poolFetchedAt ?? { pro: snapVal.fetchedAt, set: snapVal.fetchedAt }) : null;
   const snapAgeMs = snapPoolAt ? Date.now() - snapPoolAt[requestedScope === "pro" ? "set" : "pro"] : Infinity;
   let effectiveScope: GalleryFetchScope = requestedScope;
-  if (
+  if (IS_WEB) {
+    // One allowance for all visitors: load only the cards on screen.
+  } else if (
     requestedScope === "pro" &&
     (!snapVal || (snapVal.commonCards ?? []).length === 0 || snapAgeMs > SCOPED_PRESERVE_MAX_AGE_MS)
   ) {
@@ -2489,8 +2494,8 @@ async function fetchGalleryForLineups(
       fxEurToUsd: getLiveEurToUsdRate(),
       fetchedAt,
       poolFetchedAt: {
-        pro: effectiveScope === "set" && snapPoolAt ? snapPoolAt.pro : fetchedAt,
-        set: effectiveScope === "pro" && snapPoolAt ? snapPoolAt.set : fetchedAt,
+        pro: effectiveScope === "set" ? (snapPoolAt?.pro ?? 0) : fetchedAt,
+        set: effectiveScope === "pro" ? (snapPoolAt?.set ?? 0) : fetchedAt,
       },
       fromCache: false,
     };

@@ -1,0 +1,10 @@
+{
+  // pjampjam.com: static files only. No address is set until the owner approves going live.
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "pjampjam-home",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "assets": { "directory": "./public", "not_found_handling": "404-page" }
+}

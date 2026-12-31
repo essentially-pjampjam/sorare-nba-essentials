@@ -461,6 +461,8 @@ export function App() {
     [],
   );
 
+  const shownPool = useRef<"pro" | "set">("pro");
+  shownPool.current = playMode === "set" ? "set" : "pro";
   const loadGallery = useCallback(
     async (
       username: string,
@@ -481,7 +483,7 @@ export function App() {
           clean,
           forceRefresh,
           cacheOnly,
-          scope,
+          IS_WEB && scope === "all" ? shownPool.current : scope,
           automatic,
         );
         if (res) {
@@ -1627,6 +1629,15 @@ export function App() {
     };
   }, [galleryResult?.pageLineups?.lineups]);
 
+  // The website loads Pro and Set cards apart, each when it is first shown.
+  const cardPool = playMode === "set" ? "set" : "pro";
+  const isPoolMissing = IS_WEB && galleryResult?.poolFetchedAt?.[cardPool] === 0;
+  const poolUsername = settings.username;
+  useEffect(() => {
+    if (!isPoolMissing || !poolUsername || (activeTab !== "lineups" && activeTab !== "gallery")) return;
+    void loadGallery(poolUsername, false, false, cardPool);
+  }, [activeTab, cardPool, isPoolMissing, loadGallery, poolUsername]);
+
   const isActiveTabInitialLoading =
     !initialized ||
     (activeTab === "collections" &&
@@ -1634,9 +1645,9 @@ export function App() {
       isLoading &&
       (isCollectionsInitialScan || !hasCollectionsData)) ||
     (activeTab === "craft" && isCraftLoading && !hasCraftData) ||
-    (activeTab === "lineups" && isGalleryLoading && !hasLineupsOrGalleryData) ||
+    (activeTab === "lineups" && isGalleryLoading && (!hasLineupsOrGalleryData || isPoolMissing)) ||
     (activeTab === "bargains" && isBargainsLoading && !hasBargainsData) ||
-    (activeTab === "gallery" && isGalleryLoading && !hasLineupsOrGalleryData);
+    (activeTab === "gallery" && isGalleryLoading && (!hasLineupsOrGalleryData || isPoolMissing));
 
   const loadingStageMeta = useMemo(() => {
     if (!initialized) {
@@ -2060,7 +2071,7 @@ export function App() {
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[11px]">
+            <div data-extension-only={essenceKnown ? undefined : true} className="flex items-center gap-2 text-[11px]">
               <EssenceTubeBar
                 rarity={barRarity}
                 pct={barPct}
@@ -2144,7 +2155,7 @@ export function App() {
                       {essenceKnown ? `${essenceGap.toLocaleString()} Essence to craft` : "Essence not read yet"}
                     </span>
                   )}
-                  <button
+                  <button data-extension-only
                     type="button"
                     onClick={() => navigateTab("lineups", "pro", "upgrades")}
                     className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[11px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
@@ -2957,8 +2968,8 @@ export function App() {
           {versionBadgeLabel}
         </button>
         Use at own risk • Estimates only (not financial advice) • Unofficial
-        companion by pjampjam (not affiliated with Sorare or NBA) • Your data stays
-        on this device unless you sign in to sync • MIT License
+        companion by pjampjam (not affiliated with Sorare or NBA) • Your data stays{" "}
+        {IS_WEB ? "in this browser" : "on this device unless you sign in to sync"} • MIT License
       </footer>
       </div>
     </div>

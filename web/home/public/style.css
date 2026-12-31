@@ -1,0 +1,175 @@
+:root {
+  --red: #c8002b;
+  --paper: #fff8f2;
+  --size: clamp(6.5rem, 17vmin, 11rem);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--red);
+  color: var(--paper);
+  font: 500 1rem/1.4 system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  overflow: hidden;
+}
+
+main {
+  display: grid;
+  place-items: center;
+  /* The name sits a little low, so there is sky for the bubbles. */
+  padding: calc(var(--size) + 2rem) clamp(1rem, 5vw, 5rem) 1rem;
+}
+
+h1 {
+  margin: 0;
+  width: min(100%, 90rem);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+h1 svg {
+  display: block;
+  width: 100%;
+  fill: currentColor;
+  overflow: visible;
+}
+
+/* The place the first dot left. */
+.empty {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 5;
+  stroke-dasharray: 14 18;
+  opacity: 0.4;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#projects {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+  margin: 0;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem 0;
+  list-style: none;
+}
+
+.bubble {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  width: var(--size);
+  height: var(--size);
+  padding: 0.75rem;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--red);
+  text-align: center;
+  text-decoration: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.bubble b {
+  font-size: calc(var(--size) * 0.25);
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.bubble span {
+  margin-top: 0.35em;
+  max-width: 9ch;
+  font-size: max(0.75rem, calc(var(--size) * 0.085));
+  line-height: 1.2;
+}
+
+/* With bubbles.js running, every bubble floats freely. */
+.floating #projects {
+  display: block;
+  padding: 0;
+}
+
+.floating .bubble {
+  position: absolute;
+  top: 0;
+  left: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.floating .bubble.held {
+  cursor: grabbing;
+}
+
+.bubble:hover {
+  background: #fff;
+}
+
+:focus-visible {
+  outline: 3px solid var(--paper);
+  outline-offset: 4px;
+}
+
+/* Barely there until you look for them. */
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem 1.25rem;
+  padding: 0.75rem 1rem max(1rem, env(safe-area-inset-bottom));
+  font-size: 0.875rem;
+}
+
+footer a {
+  padding: 0.5rem 0.25rem;
+  color: #ff9fae;
+  text-decoration: none;
+}
+
+footer a:hover,
+footer a:focus-visible {
+  color: var(--paper);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+/* The name says the same thing twice, so on a tall screen it stacks. */
+@media (max-aspect-ratio: 4 / 5) {
+  h1 {
+    width: min(100%, 60dvh);
+    grid-template-columns: 1fr;
+  }
+
+  :root {
+    --size: clamp(6.5rem, 30vw, 11rem);
+  }
+}
+
+/* A phone on its side has no room above the name. */
+@media (max-height: 26rem) {
+  :root {
+    --size: 6rem;
+  }
+
+  main {
+    padding-top: 3rem;
+  }
+}

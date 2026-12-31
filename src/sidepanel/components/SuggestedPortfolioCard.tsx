@@ -235,7 +235,7 @@ export function SuggestedPortfolioCard({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button
+            <button data-extension-only
               type="button"
               onClick={() => onApplyEntry(entry)}
               title={
@@ -434,7 +434,7 @@ export function SuggestedPortfolioCard({
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             {copied ? "Copied" : "Copy"}
           </button>
-          <button
+          <button data-extension-only
             type="button"
             onClick={() => onApplyEntry(entry)}
             title={

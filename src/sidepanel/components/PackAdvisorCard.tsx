@@ -43,7 +43,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
           <span className="text-xs font-semibold text-slate-100">Which pack to open</span>
         </div>
         <div className="flex items-center gap-1">
-          <button
+          <button data-extension-only
             type="button"
             disabled={busy}
             onClick={scanShop}

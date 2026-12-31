@@ -263,7 +263,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
             {snapshot ? "Pickers are from yesterday" : "Using default pickers"}: open Sorare's missions (Go) to sync today's, it updates on its own.
           </span>
         )}
-        <button
+        <button data-extension-only
           type="button"
           disabled={scanBusy}
           onClick={scan}
@@ -417,7 +417,7 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <span className="font-bold text-emerald-300">{idea.hitPct}%</span>
-                <button
+                <button data-extension-only
                   type="button"
                   disabled={!idea.owned}
                   onClick={() =>

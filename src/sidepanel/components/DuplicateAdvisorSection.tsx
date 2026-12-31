@@ -254,7 +254,7 @@ export function DuplicateAdvisorSection({
                     {scrapHasEstimates ? " (estimate)" : ""}
                   </span>
                 </div>
-                <button
+                <button data-extension-only
                   type="button"
                   disabled={helperBusy}
                   onClick={() => void handleLaunchScrapHelper()}

@@ -1,3 +1,4 @@
+import { IS_WEB } from "../shared/platform";
 import {
   BUILTIN_GAME_RULES,
   boardKindFromSlug,
@@ -310,7 +311,7 @@ export class SorareClient {
       headers,
       // Keep extension calls isolated from the user's sorare.com browser session cookies
       credentials: "omit",
-      signal: combineWithTimeout(signal, 20_000),
+      signal: combineWithTimeout(signal, IS_WEB ? 30_000 : 20_000),
       body: JSON.stringify({ query, variables }),
     });
   }
