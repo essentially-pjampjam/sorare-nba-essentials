@@ -1092,7 +1092,7 @@ export interface SetBoardStep {
 /** A Solo team entered on Sorare and not settled yet. */
 export interface EnteredSoloTeam {
   id: string;
-  cards: Array<{ cardSlug: string; playerSlug: string; gameId: string | null; /** Card bonus, 1.25 = +25%. */ bonus: number }>;
+  cards: Array<{ cardSlug: string; playerSlug: string; gameId: string | null; /** Card bonus, 1.25 = +25%. Null = not on the page. */ bonus: number | null }>;
 }
 
 /** One game with Sorare's score and projection per player slug (without card bonus). */

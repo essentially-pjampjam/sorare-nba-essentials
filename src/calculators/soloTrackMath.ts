@@ -6,6 +6,9 @@ import { usGameDay } from "./vegasMath";
 
 export interface TrackedPlayer {
   playerSlug: string;
+  cardSlug: string;
+  /** 1.25 = +25%, already in `expected` and `score`. */
+  bonus: number;
   name: string;
   /** Expected points for the whole game, card bonus included. */
   expected: number;
@@ -155,15 +158,19 @@ export function trackedPlayers(
     const line = game?.players[entry.playerSlug];
     const card = cards.find((c) => c.slug === entry.cardSlug) ?? null;
     const state = game?.state ?? "pre";
+    // Readings before 3.1.5-exp14 say "no bonus" for a card whose game had started, so the card's own bonus counts too.
+    const bonus = Math.max(entry.bonus ?? 1, card?.powerMultiplier ?? 1);
     const day = game ? usGameDay(game.tipOffIso) : "";
     const rated = card
       ? rate({ ...card, ...(line ? { sorareDailyProjected: line.projected, sorareClassicProjected: line.projected } : {}) }, day)
-      : { points: (line?.projected ?? 0) * entry.bonus, out: false };
+      : { points: (line?.projected ?? 0) * bonus, out: false };
     return {
       playerSlug: entry.playerSlug,
+      cardSlug: entry.cardSlug,
+      bonus,
       name: card?.playerName ?? nameFromSlug(entry.playerSlug),
       expected: rated.points,
-      score: state === "pre" ? 0 : Math.round((line?.score ?? 0) * entry.bonus * 10) / 10,
+      score: state === "pre" ? 0 : Math.round((line?.score ?? 0) * bonus * 10) / 10,
       state,
       tipOffMs: game ? Date.parse(game.tipOffIso) : null,
       ...(rated.out ? { out: true } : {}),

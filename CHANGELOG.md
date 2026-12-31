@@ -2,6 +2,11 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.5-exp14
+
+- Solo tracker: the card bonus was missing as soon as a game had started, because Sorare then sends it as points instead of a percentage. The score, the chance and the points to hope for are right now.
+- Solo tracker: shows the cards with their bonus instead of names only.
+
 ## 3.1.5-exp13
 
 - Solo tracker: "you can still change it" now goes away at the exact minute the first game is due. Before, it could stay up to 5 minutes.

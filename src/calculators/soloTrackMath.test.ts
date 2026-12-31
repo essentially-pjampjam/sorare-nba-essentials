@@ -5,7 +5,7 @@ import { shareLeft, soloAdviceText, trackedPlayers, trackSoloTeam, type TrackedP
 
 const NOW = Date.parse("2026-12-31T20:00:00Z");
 const player = (over: Partial<TrackedPlayer>): TrackedPlayer => ({
-  playerSlug: "p", name: "Some Player", expected: 40, score: 0, state: "pre", tipOffMs: NOW + 3_600_000, ...over,
+  playerSlug: "p", cardSlug: "c", bonus: 1, name: "Some Player", expected: 40, score: 0, state: "pre", tipOffMs: NOW + 3_600_000, ...over,
 });
 const done = (score: number) => player({ state: "done", score });
 
@@ -88,6 +88,13 @@ describe("entered Solo teams", () => {
     const game = { gameId: "g", tipOffIso: "2026-12-31T02:00:00Z", state: "done" as const, players: { "tyrese-maxey-20001104": { score: 40, projected: 35 } } };
     const team = { id: "t", cards: [{ cardSlug: "c", playerSlug: "tyrese-maxey-20001104", gameId: "g", bonus: 1.25 }] };
     expect(trackedPlayers(team, { g: game }, [], () => ({ points: 0, out: false }))[0]).toMatchObject({ name: "Tyrese Maxey", score: 50, expected: 43.75, state: "done" });
+    // The page did not say the bonus: the card in the gallery does. Real numbers of 2026-12-31: 56 +25% = 70.
+    const live = { ...game, players: { "tyrese-maxey-20001104": { score: 56, projected: 35 } } };
+    const card = { slug: "c", playerName: "Tyrese Maxey", powerMultiplier: 1.25 } as unknown as GalleryCard;
+    for (const bonus of [null, 1]) {
+      const unknown = { id: "t", cards: [{ ...team.cards[0], bonus }] };
+      expect(trackedPlayers(unknown, { g: live }, [card], () => ({ points: 44, out: false }))[0]).toMatchObject({ score: 70, bonus: 1.25 });
+    }
   });
 });
 

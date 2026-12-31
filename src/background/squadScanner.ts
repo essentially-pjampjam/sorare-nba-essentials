@@ -135,8 +135,16 @@ export function readSoloBoardFromPage(): SetBoardSnapshot | null {
         if (!cardSlug || !playerSlug) return [];
         const game = refsIn(a).find((r) => /^GameOf/.test(r));
         const breakdown = (a.powerBreakdownOrPowerPointsBreakdown ?? {}) as Entity;
-        const points = Object.entries(breakdown).reduce((t, [k, v]) => (k.endsWith("BasisPoints") ? t + num(v) : t), 0);
-        return [{ cardSlug, playerSlug, gameId: /Game:[0-9a-f-]{36}/.exec(game ?? "")?.[0] ?? null, bonus: 1 + points / 10_000 }];
+        const total = (suffix: string) => Object.entries(breakdown).reduce((t, [k, v]) => (k.endsWith(suffix) ? t + num(v) : t), 0);
+        // Sorare switches the bonus from a percentage to points when the game starts (seen live 2026-12-31).
+        const plain = num(a['score({"withBonus":false})']);
+        const bonus =
+          breakdown.__typename === "PowerPointsBreakdown"
+            ? plain > 0
+              ? Math.round((1 + total("Points") / plain) * 100) / 100
+              : null
+            : 1 + total("BasisPoints") / 10_000;
+        return [{ cardSlug, playerSlug, gameId: /Game:[0-9a-f-]{36}/.exec(game ?? "")?.[0] ?? null, bonus }];
       }),
     }))
     .filter((t, i, all) => t.cards.length > 0 && all.findIndex((x) => x.id === t.id) === i);
@@ -173,7 +181,10 @@ export function mergeSetBoards(previous: SetBoardSnapshot | null, read: SetBoard
     const before = old.find((t) => t.id === id);
     if (!now) return before ? [before] : [];
     // The first game read stays: after it Sorare may name the player's following game.
-    const cards = now.cards.map((c) => ({ ...c, gameId: before?.cards.find((b) => b.cardSlug === c.cardSlug)?.gameId ?? c.gameId }));
+    const cards = now.cards.map((c) => {
+      const known = before?.cards.find((b) => b.cardSlug === c.cardSlug);
+      return { ...c, gameId: known?.gameId ?? c.gameId, bonus: c.bonus ?? known?.bonus ?? null };
+    });
     return [{ ...now, cards }];
   });
   return { ...next, teams };

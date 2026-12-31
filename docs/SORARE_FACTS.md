@@ -189,6 +189,8 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - Cancelling a running lineup: "Your life will still be consumed", "Your cards will become instantly available again" (Sorare NBA blog, Court Report 05/02/26). The schema has `deleteTaskLineup(cancelIfLocked)` and `freeCancel` for interrupted games. Not seen done live.
 - Only the page of a step (`/nba/series/<step id>/lineups`) holds a team's cards (`ThresholdPickerTaskLineup.taskAppearances`: `anyCard`, `upcomingGame`, `powerBreakdownOrPowerPointsBreakdown.specialEditionCardsBasisPoints`). `aasmState` READY = not settled. Opened directly, that page has no `CareerBoard`, only its own `CareerStep`. The Play page holds `SquadStep` with only a `state` (`LINEUP_SET` seen), no target.
 
+- `powerBreakdownOrPowerPointsBreakdown` changes its type when the game starts: `PowerBreakdown` (`...BasisPoints`, 2500 = +25%) before, `PowerPointsBreakdown` (`...Points`, 14 for 56 points +25%) from then on. `score({"withBonus":false})` is the plain score, `score` counts the bonus. Sorare cuts decimals on screen (57.87 shows as 57). LIVE-VERIFIED 2026-12-31.
+
 ## Lock time and game status (LIVE-VERIFIED 2026-12-31)
 - Set teams lock at the scheduled game time. `statusTyped` stays `scheduled` until the real tip-off: Suns v 76ers was due 02:00Z and still `scheduled` at 02:09:54Z while the team was "In progress" with 0 points. Always compare `date` with the clock.
 
