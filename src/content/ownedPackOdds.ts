@@ -15,7 +15,7 @@ import {
 } from "./packPane";
 
 /**
- * "What's inside?" beside a pack that is ready to open (Daily Pack, Bronze+, rewards, a pack just bought).
+ * A round "?" beside a pack that is ready to open (Daily Pack, Bronze+, rewards, a pack just bought).
  * Read only: it sits outside Sorare's pack window, never clicks there, and is gone as soon as opening starts.
  */
 
@@ -23,8 +23,6 @@ const HOST_ID = "jamassist-owned-pack";
 const EDGE = 12;
 /** Space between Sorare's pack window and our button. */
 const SIDE = 16;
-/** Widths of the button with words and with the logo only. */
-const WORDS = 124;
 /** While a pack waits, the page is looked at once a second: fading in changes no element. */
 const TICK_MS = 1000;
 /** Sorare can load the pack some seconds after the window opens. */
@@ -74,11 +72,11 @@ export function findReadyPack(): ReadyPack | null {
 }
 
 /** Where the button goes: right of the pack window, or null when only the dock has room. */
-export function placeOwnedButton(dialog: Box, view: Size): { left: number; top: number; small: boolean } | null {
+export function placeOwnedButton(dialog: Box, view: Size): { left: number; top: number } | null {
   const room = view.width - dialog.right - SIDE - EDGE;
   if (room < BUTTON_HEIGHT) return null;
   const top = Math.max(EDGE, Math.min(dialog.top + (dialog.bottom - dialog.top) * 0.3, view.height - EDGE - BUTTON_HEIGHT));
-  return { left: dialog.right + SIDE, top, small: room < WORDS };
+  return { left: dialog.right + SIDE, top };
 }
 
 /** Beside the pack window when it fits; else over its top part, never over Sorare's Open button. */
@@ -283,7 +281,7 @@ export function createOwnedPackOdds(hooks: Hooks): OwnedPackOdds {
         host.id = HOST_ID;
         const shadow = host.attachShadow({ mode: "open" });
         const style = document.createElement("style");
-        style.textContent = `${BUTTON_CSS} .worth { position: fixed; max-width: ${WORDS}px; }`;
+        style.textContent = `${BUTTON_CSS} .worth { position: fixed; }`;
         const button = makePackButton();
         button.addEventListener("click", () => toggle(() => mounted?.button ?? null));
         shadow.appendChild(style);
@@ -292,7 +290,7 @@ export function createOwnedPackOdds(hooks: Hooks): OwnedPackOdds {
         raiseHost(host);
         mounted = { host, button };
       }
-      paintPackButton(mounted.button, { label: "What's inside?", name: `What can be in ${session.data?.pack.title ?? "this pack"}?`, small: at.small });
+      paintPackButton(mounted.button, { name: `What can be in ${session.data?.pack.title ?? "this pack"}?` });
       mounted.button.style.left = `${Math.round(at.left)}px`;
       mounted.button.style.top = `${Math.round(at.top)}px`;
     } else {

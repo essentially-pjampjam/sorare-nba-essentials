@@ -184,7 +184,15 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 ## Set Solo steps (live, 2026-11-19)
 - `CareerStep { target maxLineupsCount }`: targets 150, 180, 210, 230, 260, 290 on 2026-12-23 (240 and 270 in November: read them live); `maxLineupsCount` 4.
 - Each step lineup has 5 `AppearanceRule`s (5 cards).
-- Inferred, to confirm: Set lineups use the daily slate (the Set page shows a day picker beside each day's games).
+- One Solo team can mix game days. Sorare's Solo picker gives every card exactly one game, the player's next one: 287 cards read on 2026-12-30 had games from Dec 31 to Jan 4 (local dates).
+- A card in a waiting Solo team is missing from the picker; other copies of the same player are offered (Maxey, Mobley and Ware, 2026-12-30).
+- Cancelling a running lineup: "Your life will still be consumed", "Your cards will become instantly available again" (Sorare NBA blog, Court Report 05/02/26). The schema has `deleteTaskLineup(cancelIfLocked)` and `freeCancel` for interrupted games. Not seen done live.
+- Only the page of a step (`/nba/series/<step id>/lineups`) holds a team's cards (`ThresholdPickerTaskLineup.taskAppearances`: `anyCard`, `upcomingGame`, `powerBreakdownOrPowerPointsBreakdown.specialEditionCardsBasisPoints`). `aasmState` READY = not settled. Opened directly, that page has no `CareerBoard`, only its own `CareerStep`. The Play page holds `SquadStep` with only a `state` (`LINEUP_SET` seen), no target.
+
+- `powerBreakdownOrPowerPointsBreakdown` changes its type when the game starts: `PowerBreakdown` (`...BasisPoints`, 2500 = +25%) before, `PowerPointsBreakdown` (`...Points`, 14 for 56 points +25%) from then on. `score({"withBonus":false})` is the plain score, `score` counts the bonus. Sorare cuts decimals on screen (57.87 shows as 57). LIVE-VERIFIED 2026-12-31.
+
+## Lock time and game status (LIVE-VERIFIED 2026-12-31)
+- Set teams lock at the scheduled game time. `statusTyped` stays `scheduled` until the real tip-off: Suns v 76ers was due 02:00Z and still `scheduled` at 02:09:54Z while the team was "In progress" with 0 points. Always compare `date` with the clock.
 
 ## ESPN scoreboard and no-key limits (checked 2026-11-20)
 - `site.api.espn.com/.../scoreboard?dates=YYYYMMDD-YYYYMMDD` now returns 0 events; single `dates=YYYYMMDD` still works (US calendar day). The extension fetches each day and merges.
@@ -266,7 +274,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 ## Set board, Squad call and crafting rules (live, 2026-12-23)
 - `Squad.playsCurrentMatchday` = the captain's call to play the running game day (schema text: "Only visible to the squad members"). `SquadBoard.nextMatchdayAt` tells which game day it belongs to. A game day runs 07:00 to 07:00 UTC.
 - `SquadLeaderboardEntry.points` are ranking points (1st 10, 2nd 9, ... per game day), not lineup scores. They do not affect the squad's streak.
-- `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` editable teams, `lockedLineupsCount` started teams, `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
+- `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` teams not settled yet, `lockedLineupsCount` those of them that started (live 2026-12-31: 2 teams, 1 started = pending 2, locked 1, remaining 2; do not add them up), `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
 - Lives belong to the level, not to a day (Sorare's Set post, 2026-01-20: "In Set, Game Weeks are gone", 4 attempts per level, lineups "all at once, or one after the other"; lives refill on completing a level, all lost = back to level 1). So unused lives stay for a later game day. Not seen across a real night yet.
 - The captain's call is a request: Sorare's texts are "Your captain (name) requests you to Play / Skip today" (read in the page code 2026-12-24). UNCONFIRMED: whether a stage with fewer than 3 teams (`minimumLineupsToStartStep`) simply waits.
 - The Collection Bonus is removed for the Divination Set (Sorare blog, 2026-10-30). Edition bonuses stay.
@@ -279,6 +287,8 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `market.cardPack(slug)`: `effectivePrice`, `maxPurchasePerPack`, `remainingSupply`, `competition { slug }` and `boostedPackOdds { probabilityBasisPoint cardPack { title } }` are cheap (4 packs per request fit under complexity 500). One unknown slug fails the whole request: `PackConfig(slug=...) not found`.
 - **Same name, other sport:** `divination-december-solstice` is a football pack with the same title and price as the NBA "December Solstice". NBA shop packs have `competition.slug` = `nba`; the football one has `null`, and so has the free `nba-divination-daily-free-pack`.
 - `market.setSections(sport: NBA) { ... on SpecialOffers { cardPacks { slug } } }` lists the special offers without a login. More fields per pack go over 500.
+- **Upcoming offers (checked 2026-12-25):** Sorare does not list future special offers. `setSections`, `cardPackGroup(slug)` and `FeaturedMarketSection.items` only return packs on sale now, and tomorrow's Live Today pack is `NOT_FOUND`. `CardPackGroup.startDate` ("coming soon until this date") exists and Sorare's shop code draws its own countdown from it, but it was null for Special Offers, Playing Today and NBA Packs: never seen filled.
+- Playing Today cards in the page (2026-12-25): the block with title and price is only as wide as its text (149 / 159 px) inside a 640 px card.
 - December Solstice: 60 gems, quality PLATINUM (no regular pack has that quality), 1 per manager. Special versions: 5% Christmas Games Solstice (+25%), 1% Full Shiny, 0.5% Full Holo.
 - `slotGameplayTierOdds(slotIndex)` costs 1,002 per card, with or without `playerOdds { probabilityBasisPoint player { slug } }`: a key or sign-in is needed. Not read live by this code yet; the shape comes from the schema.
 - `user.cardCollections(sport: NBA, rarities: [common], cardSetSlug: "divination", first: 8)`: 30 teams. `ownedPlayersCount` / `totalPlayersCount` = players, `fulfilledSlotsCount` / `slotsCount` = card versions.
@@ -296,7 +306,10 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - Complexity without a key, 18 players: both score lists with dates and names fit in 500; added to the roster query 526, with game id 598, with the team per game 1,318 (all refused).
 - L5 is 0 when a player missed the last 5 team games. An L5 far from L10 is often one or two games (Jaylen Brown: L10 33, L5 10.6).
 - `cardSets(active: true, sport: NBA)` gives the running Set. Divination: `endDate` 2027-01-07T15:00Z, `lastGameDate` 2027-01-07T03:00Z.
-- UNCONFIRMED: which game `nextClassicFixtureProjectedScore` describes while one Game Week runs and the next one is open. It looks like the next Game Week.
+- `nextClassicFixtureProjectedScore` describes the next (open) Game Week, not the running one (2026-12-30, week of Dec 29 running, Jan 1-4 open): it differs from the projection of the player's next game (see below). Players who were out that night also had normal numbers, which alone proves nothing: Embiid 36.4, LeBron James 37.7, Curry 42.1 and Kyshawn George 34.4 were out that night but had normal projections, while players out for weeks had 0. Sorare does not say it in the schema. `nextDailyFixtureProjectedScore` was null for all 9 players asked.
+- **One page can hold several sports** (live 2026-12-31): after Football > NBA in the same tab the page data has both. `CurrentUser` names them: `setBoard({"mode":"CAREER","sport":"NBA"})`, `setBoard({"mode":"SQUAD","sport":"NBA"})`, `squad({"sport":"NBA"})`; `CardSet` ids end with `:nba` / `:football`. Football targets: 260, 300, 360, 400, 440, 480.
+- **The classic projection is the best single game of the open Game Week** (2026-12-31): for 297 of 297 players it was the highest of the per-game projections in that week (121 with one game, 176 with two; the two games differ by 3% in the median). Of the players ESPN lists as out, all 52 who are out longer had 0, and 15 who are expected back by the end of the week had a normal number.
+- **Projection per game** (public, no key, 2026-12-30): `anyGame(id: "Game:<uuid>") { statusTyped playerGameScores { score projectedScore scoreStatus anyPlayer { slug } } }`, the same number as in Sorare's Solo picker (Booker 40.95 against 43.65 in the classic field, Maxey 35.46 against 39.07). About 35 players per game, one game per request ("Duplicated root field"), published at least 4 days ahead. It still projected Embiid (32.8) and LeBron James (33.3), who were ruled out that night: the injury report stays necessary. Game ids: `so5Fixture(slug) { anyGames { id date } }`.
 - L5 weight when L5 is more than 40% away from L10 (90 of 1,855 finished player games of 30 teams, L5 and L10 parts only): average miss 5.98 with 20% L5, 6.11 with the usual 55%. By case: L5 higher 6.30 against 6.61, L5 lower with 1-2 games 4.40 against 4.82, L5 lower with 3+ games 6.29 against 5.97 (worse). Small sample.
 - **Star rating by L10** (checked 2026-12-24, 216 Limited craft-pool players, tier and L10 from the public API): under 15 = 1★, 15 = 1.5★, 20 = 2★, 25 = 2.5★, 30 = 3★, 35 = 3.5★, 40 = 4★, 45 = 4.5★, 50 = 5★. All 216 fit. The older limits the extension used until 3.1.4-exp2 (11 / 16 / 21 / 26 / 32 / 38 / 44 / 50) fit only 119. Nobody in the sample had 40, 45 or 50 exactly. Injured stars can be rated lower for a while.
 - Craft prices (checked live 2026-12-24, keyless): `searchCards` takes the filters `season` = 2026 and `sale.type` = SingleSaleOffer together, `pageSize` 20 is accepted, 50 costs 651 of 500 complexity. Offers in LAMPORT, WEI and GBP have no `usdCents` or `eurCents`.
@@ -312,6 +325,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - `market { cardPack(slug) }` for several packs: one unknown name gives only `PackConfig(slug=...) not found` (code `NOT_FOUND`) and no data for the other packs.
 
 - **`CardSet.endDate`, `startDate` and `active` must not be selected** (Sorare's warning mail, 2026-12-24): they carry an outdated argument `sport` with a default value, so Sorare counts it as used even when it is not sent. Use `lastGameDate`. `active` as an argument of `cardSets` is fine.
+- `CardPackGroup.cardPacks` has the outdated argument `onlyForSale` with a default value, so selecting the field alone brings the same warning mail (seen 2026-12-29). Only the test builds 3.1.5-exp1 to exp3 selected it. `src/shared/deprecatedFields.test.ts` guards both cases.
 - `TokenOfferSide` has only `amounts`, `anyCards` and `id`; the old `nfts` and `TokenCardMetadata` are gone. All other requests of 3.1.4 match the schema of that day and use nothing deprecated.
 
 ## Set Squad, account button and team picker (seen live, 2026-12-24)
@@ -320,3 +334,13 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - Sorare's Solo team picker can leave out a player the manager owns: both Set copies of Derrick White were missing although he had a game, was not in a waiting team and was not on ESPN's injury list. Reason not known.
 - Hot Streak: from 2026-12-21 to 2027-01-21 managers who have not cleared level 1 of Limited In-Season Champion this season get a 2x boost there (Sorare blog; accounts from before Dec 21).
 - Sorare's terms (copy on their blog, last update 2023-10-31) forbid overburdening the site and "any robot, spider, or other automated means to access, scrape or scan" it in violation of the terms. The helpers keep a calm pace and never press the final button.
+
+## Missions for one game (seen live 2026-12-25)
+- Five extra Classic pickers, "Christmas Game Picker: <away> @ <home>", 3 picks each: 1+ block (Spurs @ Knicks), 10+ rebounds (Heat @ Celtics), 2+ steals (76ers @ Lakers), 3+ three-pointers (Nuggets @ Warriors), L10 + 5 with at least 20 (Thunder @ Timberwolves). The game stands in the title and in the rule text.
+- Sorare's team slug for the Clippers is `la-clippers`; `los-angeles-clippers` does not exist there.
+
+- Set edition Solstice (`divination_shiny_variant_2`): +25% (`skinEdition.bonus` 1.25, 2026-12-30). `power` is 1.000 on every Set card without a login.
+
+## A player's team (live without a key, 2026-12-25)
+- `card.anyTeam` is the team printed on the card and stays after a trade. `card.anyPlayer.activeClub` is the team now, `null` without one (Konchar, Green, Tyson, Gibson). Example: Aaron Gordon 2026 Limited: card Nuggets, now `la-clippers`.
+- Cost without a login: `activeClub { slug }` adds 2 per card, leaving out `anyTeam.name` saves 1. 11 Pro cards on the first page still fit under 500.

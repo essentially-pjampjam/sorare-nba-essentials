@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pjampjam looks</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { display: grid; grid-template-rows: auto 1fr; height: 100dvh; background: #111; color: #eee; font: 500 14px/1.3 Inter, system-ui, sans-serif; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; padding: .6rem 1rem; }
+  fieldset { display: flex; flex-wrap: wrap; gap: .25rem; border: 0; padding: 0; }
+  label.pick { padding: .45rem .75rem; border-radius: 9px; background: #222; cursor: pointer; }
+  label.pick:has(:checked) { background: #eee; color: #111; }
+  label.pick:focus-within { outline: 2px solid #8af; }
+  .pick input { position: absolute; opacity: 0; }
+  .hour { display: flex; gap: .6rem; align-items: center; }
+  .hour:has(:disabled) { opacity: .35; }
+  select { padding: .35rem; border-radius: 7px; background: #222; color: #eee; border: 0; font: inherit; }
+  output { min-width: 3em; font-variant-numeric: tabular-nums; }
+  iframe { width: 100%; height: 100%; border: 0; }
+</style>
+<form>
+  <fieldset id="look" aria-label="Look"></fieldset>
+  <fieldset id="sky" aria-label="Colour"></fieldset>
+  <label>Weather <select name="weather"><option>clear<option>cloud<option>fog<option>rain<option>thunder<option>snow</select></label>
+  <label>Day <select name="day"><option>auto<option>none</select></label>
+  <span id="shows"></span>
+  <label class="hour">Time <input type="range" name="hour" min="0" max="23.75" step=".25"><output></output></label>
+</form>
+<iframe title="Homepage"></iframe>
+<script src="/days.js"></script>
+<script src="/events.js"></script>
+<script>
+  const form = document.forms[0], frame = document.querySelector('iframe'), out = document.querySelector('output');
+  const fill = (name, all) => { document.getElementById(name).innerHTML = Object.entries(all).map(([v, t], i) => `<label class="pick"><input type="radio" name="${name}" value="${v}" ${i ? '' : 'checked'}>${t}</label>`).join(''); };
+  fill('look', { tight: 'Slime, close', slime: 'Slime', blob: 'Blob', stack: 'Stacked', pp: 'pp', rings: 'Rings' });
+  fill('sky', { clock: 'Time of day', vapor: 'Vaporwave', gray: 'Gray' });
+  const d = new Date();
+  // Every event of events.js, and for each show a link that starts 15 seconds before it.
+  for (const { id } of EVENTS) form.day.add(new Option(id));
+  for (const e of EVENTS) {
+    const at = days.starts(e, Date.now(), Date.now() + 400 * 864e5, e.only?.[0])[0];
+    if (!at) continue;
+    const a = document.createElement('a'), t = new Date(at - 15000 - new Date(at).getTimezoneOffset() * 60000);
+    a.href = `/?at=${t.toISOString().slice(0, 19)}&weather=clear&day=${e.id}`; a.target = '_blank'; a.textContent = `Show: ${e.id}`; a.style.cssText = 'color:#ffd76a;margin-right:1em';
+    document.getElementById('shows').append(a);
+  }
+  form.hour.value = d.getHours() + d.getMinutes() / 60;
+  for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (form[k]) form[k].value = v;
+  const show = () => {
+    const h = +form.hour.value;
+    out.value = `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+    form.hour.disabled = form.sky.value !== 'clock';
+    const hash = `#look=${form.look.value}&sky=${form.sky.value}&hour=${h}&weather=${form.weather.value}&day=${form.day.value}`;
+    history.replaceState(null, '', hash);
+    if (frame.src) frame.contentWindow.location.hash = hash; else frame.src = `/${hash}`;
+  };
+  form.oninput = show; form.onsubmit = (e) => e.preventDefault();
+  show();
+</script>
+</html>

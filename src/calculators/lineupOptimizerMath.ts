@@ -1,4 +1,4 @@
-import { LINEUP_FORMAT_TARGETS } from "../shared/constants";
+import { LINEUP_FORMAT_TARGETS, nbaTeamName } from "../shared/constants";
 import { allowedRaritiesFor, findCompetitionRule, maxPerTeamDefault, starCapFor } from "../shared/gameRules";
 import { withCutoffUncertainty } from "./cutoffForecastMath";
 import { MODEL, peakSpreadFactor, singleGameCv } from "./modelTuning";
@@ -12,7 +12,7 @@ import {
   lineupStdDev,
   probabilityAtLeast,
 } from "./entryEvMath";
-import { computePerGamePeakMultiplier, computePeakOrderStatistic } from "./vegasMath";
+import { computePerGamePeakMultiplier, computePeakOrderStatistic, gameDayOf, type GameDayChoice } from "./vegasMath";
 import type {
   BargainListing,
   NbaPosition,
@@ -280,7 +280,11 @@ export interface AutoBuildOptions {
   /** True for single-game modes (Set Solo / Set Squad) where only 1 game counts per card. */
   singleGameScoring?: boolean;
   /** Single-game modes: the US game day played (YYYY-MM-DD), for that game's rest and betting line. */
-  gameDay?: string | null;
+  gameDay?: GameDayChoice;
+  /** First US game day Sorare's Game Week projection is about; earlier games are not in it. */
+  projectionFromDay?: string | null;
+  /** Teams whose missing star Sorare still projects: its numbers do not know he is out. */
+  absenceNotProjected?: Record<string, true>;
   /** Live Instant Buy / auction listings for buy-target notes. */
   marketListings?: BargainListing[];
   targets?: {
@@ -708,7 +712,10 @@ export function evaluateCardForLineup(
     usageBoostPctByTeam?: Record<string, number>;
     singleGameScoring?: boolean;
     /** Single-game scoring: the US game day played (YYYY-MM-DD). Without it no schedule factor is used. */
-    gameDay?: string | null;
+    gameDay?: GameDayChoice;
+    /** First US game day Sorare's Game Week projection is about. */
+    projectionFromDay?: string | null;
+    absenceNotProjected?: Record<string, true>;
   },
 ): EvaluatedLineupCard {
   const normName = normalizePlayerName(card.playerName);
@@ -749,9 +756,13 @@ export function evaluateCardForLineup(
   const custom = customMap.get(normName) ?? null;
 
   const sched = card.teamSlug ? scheduleByTeam?.[card.teamSlug] : undefined;
-  const dayGame = extra?.singleGameScoring
-    ? sched?.gameContexts?.find((g) => Boolean(extra.gameDay) && g.date === extra.gameDay)
-    : undefined;
+  const playedDay = extra?.singleGameScoring ? gameDayOf(card.teamSlug, extra.gameDay) : null;
+  const dayGame = playedDay ? sched?.gameContexts?.find((g) => g.date === playedDay) : undefined;
+  // While one Game Week runs, Sorare already projects the next one: who is out tonight, the
+  // opponent and the rest of tonight's game are not in that number (docs/SORARE_FACTS.md).
+  const projectionMissesGame = Boolean(
+    playedDay && extra?.projectionFromDay && playedDay < extra.projectionFromDay && !(rawDaily !== null && rawDaily > 0),
+  );
   const perGameContexts = extra?.singleGameScoring ? (dayGame ? [dayGame] : []) : (sched?.gameContexts ?? []);
   const context = slateContextAdjustments(
     extra?.singleGameScoring ? dayGame && { ...dayGame, hasBackToBack: dayGame.isBackToBack } : sched,
@@ -778,7 +789,8 @@ export function evaluateCardForLineup(
       })
     : gamesPeakMult;
   // Sorare's projection already knows the matchups, so only the best-game effect is added to it.
-  const sorarePeakProj = sorareProj !== null ? sorareProj * gamesPeakMult : null;
+  const sorarePeakProj =
+    sorareProj !== null ? sorareProj * (projectionMissesGame ? peakMult : gamesPeakMult) : null;
   const avgAdjL10 = l10 !== null ? l10 * peakMult : null;
   const avgAdjL5 = l5 !== null ? l5 * peakMult : null;
 
@@ -905,8 +917,9 @@ export function evaluateCardForLineup(
       injuryStatus !== "DOUBTFUL" &&
       isRotationPlayer
     ) {
+      const absenceUnknown = Boolean(card.teamSlug && extra?.absenceNotProjected?.[card.teamSlug]);
       // Sorare's projection already knows who is out: only the L5 / L10 share gets the boost.
-      const sorareShare = blended > 0 && !isExplicitZeroProj ? ((sorarePeakProj ?? 0) * projWeight) / (blended * totalW) : 0;
+      const sorareShare = blended > 0 && !isExplicitZeroProj && !projectionMissesGame && !absenceUnknown ? ((sorarePeakProj ?? 0) * projWeight) / (blended * totalW) : 0;
       usageBoostPct = teamBoost * (1 - sorareShare);
     }
 
@@ -1234,6 +1247,8 @@ export function generateTopLineups(
     usageBoostPctByTeam: effectiveUsageBoostByTeam,
     singleGameScoring: options.singleGameScoring,
     gameDay: options.gameDay,
+    projectionFromDay: options.projectionFromDay,
+    absenceNotProjected: options.absenceNotProjected,
   };
   const evaluatedPool = cards
     .filter((card) => {
@@ -2756,6 +2771,17 @@ export interface BudgetBuildOptions {
   captainBonusPct?: number;
 }
 
+/** Games and injuries follow the player's current team, not the one printed on the card for sale. */
+function bargainTeams(m: BargainListing): Pick<GalleryCard, "teamName" | "teamSlug" | "cardTeamName" | "cardTeamSlug"> {
+  const current = m.playerTeamSlug === undefined ? (m.teamSlug ?? null) : m.playerTeamSlug;
+  return {
+    teamName: current === (m.teamSlug ?? null) ? m.teamName : nbaTeamName(current),
+    teamSlug: current,
+    cardTeamName: m.teamName,
+    cardTeamSlug: m.teamSlug ?? null,
+  };
+}
+
 /** Converts a scanned marketplace listing into a synthetic GalleryCard with full health/age fields. */
 function bargainToSyntheticCard(m: BargainListing): GalleryCard {
   return {
@@ -2767,8 +2793,7 @@ function bargainToSyntheticCard(m: BargainListing): GalleryCard {
     powerMultiplier: m.inSeasonEligible ? 1.05 : 1.0,
     pictureUrl: m.pictureUrl ?? null,
     isFirstOwner: Boolean(m.isFirstOwnerEligible || m.isPrimaryOffer),
-    teamName: m.teamName,
-    teamSlug: m.teamSlug ?? null,
+    ...bargainTeams(m),
     playerSlug: m.playerSlug,
     playerName: m.playerName,
     positions: m.positions,
@@ -4572,8 +4597,7 @@ export function buildEditFocusPoints(args: {
           powerMultiplier: l.inSeasonEligible ? 1.05 : 1.0,
           pictureUrl: l.pictureUrl ?? null,
           isFirstOwner: Boolean(l.isFirstOwnerEligible || l.isPrimaryOffer),
-          teamName: l.teamName,
-          teamSlug: l.teamSlug ?? null,
+          ...bargainTeams(l),
           playerSlug: l.playerSlug,
           playerName: l.playerName,
           positions: l.positions,

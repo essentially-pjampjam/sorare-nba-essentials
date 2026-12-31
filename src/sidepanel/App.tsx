@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   LogIn,
+  LogOut,
   Maximize2,
   MoreHorizontal,
   Pencil,
@@ -43,6 +44,9 @@ import {
   SIGN_IN_SPEEDUP,
 } from "../shared/constants";
 import { setLiveGameRules } from "../shared/gameRules";
+import { IS_WEB } from "../shared/platform";
+import { takeSignInResult, webSignOut, webUser } from "../shared/webSession";
+import { WebSignIn } from "./components/WebSignIn";
 import type {
   BargainListing,
   BargainMode,
@@ -360,6 +364,7 @@ export function App() {
   });
 
   const isDashboardMode = useMemo(() => {
+    if (IS_WEB) return true;
     try {
       return new URLSearchParams(window.location.search).get("view") === "dashboard";
     } catch {
@@ -459,6 +464,8 @@ export function App() {
     [],
   );
 
+  const shownPool = useRef<"pro" | "set">("pro");
+  shownPool.current = playMode === "set" ? "set" : "pro";
   const loadGallery = useCallback(
     async (
       username: string,
@@ -479,7 +486,7 @@ export function App() {
           clean,
           forceRefresh,
           cacheOnly,
-          scope,
+          IS_WEB && scope === "all" ? shownPool.current : scope,
           automatic,
         );
         if (res) {
@@ -875,6 +882,10 @@ export function App() {
           chrome.storage.local.get(["jamassist_pending_tab", "jamassist_pending_nav"]),
         ]);
         setSettings(loaded);
+        const signIn = IS_WEB ? takeSignInResult() : null;
+        if (signIn && !signIn.ok) setError(signIn.error);
+        // Just signed in: show that manager, with all cards.
+        const signedInAs = signIn?.ok ? webUser()?.slug : undefined;
         const safeDetected =
           detected && !RESERVED_USER_SLUGS.has(detected.toLowerCase())
             ? detected
@@ -906,7 +917,8 @@ export function App() {
             void chrome.storage.local.remove(["jamassist_pending_tab", "jamassist_pending_nav"]);
           }
         }
-        const initialUser = loaded.username || safeDetected || "";
+        const initialUser = signedInAs ?? (loaded.username || safeDetected || "");
+        if (signedInAs && signedInAs !== loaded.username) setSettings(await saveSettings({ username: signedInAs }));
         setUsernameDraft(initialUser);
 
         // Cache-only on startup so opening Side Panel never blasts Sorare with automatic API calls.
@@ -933,6 +945,7 @@ export function App() {
         ]);
         setInitialized(true);
         void syncAccountStateFromTabs().catch(() => {});
+        if (signedInAs) void loadGallery(signedInAs, true);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
         setInitialized(true);
@@ -1625,6 +1638,15 @@ export function App() {
     };
   }, [galleryResult?.pageLineups?.lineups]);
 
+  // The website loads Pro and Set cards apart, each when it is first shown.
+  const cardPool = playMode === "set" ? "set" : "pro";
+  const isPoolMissing = IS_WEB && galleryResult?.poolFetchedAt?.[cardPool] === 0;
+  const poolUsername = settings.username;
+  useEffect(() => {
+    if (!isPoolMissing || !poolUsername || (activeTab !== "lineups" && activeTab !== "gallery")) return;
+    void loadGallery(poolUsername, false, false, cardPool);
+  }, [activeTab, cardPool, isPoolMissing, loadGallery, poolUsername]);
+
   const isActiveTabInitialLoading =
     !initialized ||
     (activeTab === "collections" &&
@@ -1632,9 +1654,9 @@ export function App() {
       isLoading &&
       (isCollectionsInitialScan || !hasCollectionsData)) ||
     (activeTab === "craft" && isCraftLoading && !hasCraftData) ||
-    (activeTab === "lineups" && isGalleryLoading && !hasLineupsOrGalleryData) ||
+    (activeTab === "lineups" && isGalleryLoading && (!hasLineupsOrGalleryData || isPoolMissing)) ||
     (activeTab === "bargains" && isBargainsLoading && !hasBargainsData) ||
-    (activeTab === "gallery" && isGalleryLoading && !hasLineupsOrGalleryData);
+    (activeTab === "gallery" && isGalleryLoading && (!hasLineupsOrGalleryData || isPoolMissing));
 
   const loadingStageMeta = useMemo(() => {
     if (!initialized) {
@@ -1720,7 +1742,7 @@ export function App() {
                       <Cloud className="h-3 w-3 shrink-0 text-emerald-300" />
                       <span className="hidden min-[380px]:inline">Synced</span>
                     </button>
-                  ) : (
+                  ) : IS_WEB ? null : (
                     <button
                       type="button"
                       disabled={isHeaderOAuthBusy}
@@ -1788,9 +1810,10 @@ export function App() {
                   </button>
                 </form>
               )}
+              {IS_WEB && <WebSignIn />}
             </div>
 
-            <button
+            {!IS_WEB && <button
               type="button"
               onClick={() => {
                 setSettingsInitialTab("account");
@@ -1822,7 +1845,7 @@ export function App() {
                 className="h-3.5 w-3.5"
                 fill={settings.sorareApiKey || settings.cloudSyncUsername ? "currentColor" : "none"}
               />
-            </button>
+            </button>}
 
             <button
               type="button"
@@ -1878,7 +1901,7 @@ export function App() {
                     <button type="button" onClick={() => void handleToggleCurrency()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Wallet className="h-3.5 w-3.5 text-slate-400" /> Currency <span className="ml-auto font-semibold">{settings.currency}</span>
                     </button>
-                    {(settings.username || usernameDraft).trim() && (
+                    {!IS_WEB && (settings.username || usernameDraft).trim() && (
                       <button
                         type="button"
                         disabled={anyLoading}
@@ -1902,6 +1925,11 @@ export function App() {
                     <button type="button" onClick={() => setShowSettings(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Settings className="h-3.5 w-3.5 text-slate-400" /> Settings &amp; themes
                     </button>
+                    {IS_WEB && webUser() && (
+                      <button type="button" onClick={() => void webSignOut()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
+                        <LogOut className="h-3.5 w-3.5 text-slate-400" /> Sign out <span className="ml-auto truncate text-slate-400">{webUser()?.nickname}</span>
+                      </button>
+                    )}
                     <div className="my-1 border-t border-white/8" />
                     <button
                       type="button"
@@ -2058,7 +2086,7 @@ export function App() {
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[11px]">
+            <div data-extension-only={essenceKnown ? undefined : true} className="flex items-center gap-2 text-[11px]">
               <EssenceTubeBar
                 rarity={barRarity}
                 pct={barPct}
@@ -2142,7 +2170,7 @@ export function App() {
                       {essenceKnown ? `${essenceGap.toLocaleString()} Essence to craft` : "Essence not read yet"}
                     </span>
                   )}
-                  <button
+                  <button data-extension-only
                     type="button"
                     onClick={() => navigateTab("lineups", "pro", "upgrades")}
                     className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 text-[11px] font-semibold tabular-nums text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
@@ -2187,13 +2215,10 @@ export function App() {
               role="tablist"
               aria-label="Workspace views"
               onKeyDown={(e) => {
-                const order: ActiveTab[] = [
-                  "lineups",
-                  "collections",
-                  "craft",
-                  "bargains",
-                  "gallery",
-                ];
+                const order: ActiveTab[] =
+                  playMode === "set"
+                    ? ["lineups", "collections", "gallery"]
+                    : ["lineups", "collections", "craft", "bargains", "gallery"];
                 const idx = order.indexOf(activeTab);
                 if (e.key === "ArrowRight") {
                   e.preventDefault();
@@ -2243,8 +2268,8 @@ export function App() {
                 aria-selected={activeTab === "craft"}
                 tabIndex={activeTab === "craft" ? 0 : -1}
                 onClick={() => navigateTab("craft")}
-                data-pro-only={playMode === "set" ? "true" : undefined}
-                title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
+                disabled={playMode === "set"}
+                title={playMode === "set" ? "Only for Pro cards (Limited and up)" : undefined}
                 className="jam-nav-tab"
               >
                 <Sparkles className="hidden h-3 w-3 min-[480px]:block" />
@@ -2258,8 +2283,8 @@ export function App() {
                 aria-selected={activeTab === "bargains"}
                 tabIndex={activeTab === "bargains" ? 0 : -1}
                 onClick={() => navigateTab("bargains")}
-                data-pro-only={playMode === "set" ? "true" : undefined}
-                title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
+                disabled={playMode === "set"}
+                title={playMode === "set" ? "Only for Pro cards (Limited and up)" : undefined}
                 className="jam-nav-tab"
               >
                 <TrendingDown className="hidden h-3 w-3 min-[480px]:block" />
@@ -2411,7 +2436,7 @@ export function App() {
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  {isThrottled && !settings.sorareApiKey && !settings.cloudSyncUsername && (
+                  {!IS_WEB && isThrottled && !settings.sorareApiKey && !settings.cloudSyncUsername && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2610,7 +2635,7 @@ export function App() {
               craftThreshold={settings.craftThreshold}
               liveCraft={liveCraft}
               isLiveCraftSyncing={isLiveCraftSyncing}
-              onSyncLiveCraft={() => {
+              onSyncLiveCraft={IS_WEB ? undefined : () => {
                 setIsLiveCraftSyncing(true);
                 void (async () => {
                   try {
@@ -2823,7 +2848,8 @@ export function App() {
         </ChunkErrorBoundary>
 
         {/* Speed tip, below the lineups so it never pushes them down */}
-        {!isActiveTabInitialLoading &&
+        {!IS_WEB &&
+          !isActiveTabInitialLoading &&
           // First things first: the prompt only makes sense once there is something to speed up.
           settings.username &&
           activeTab === "lineups" &&
@@ -2957,8 +2983,9 @@ export function App() {
           {versionBadgeLabel}
         </button>
         Use at own risk • Estimates only (not financial advice) • Unofficial
-        companion by pjampjam (not affiliated with Sorare or NBA) • Your data stays
-        on this device unless you sign in to sync • MIT License
+        companion by pjampjam (not affiliated with Sorare or NBA) • Your data stays{" "}
+        {IS_WEB ? "in this browser" : "on this device unless you sign in to sync"} • MIT License
+        {IS_WEB && <> • <a href="/privacy" className="underline underline-offset-2 hover:text-slate-200">Privacy</a></>}
       </footer>
       </div>
     </div>

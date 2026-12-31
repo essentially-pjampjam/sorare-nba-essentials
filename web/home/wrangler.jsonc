@@ -1,0 +1,12 @@
+{
+  // pjampjam.com: static files, and /sky for the weather. Online since 31 December 2026, with the owner's yes.
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "pjampjam-home",
+  "main": "./worker.js",
+  "compatibility_date": "2026-12-30",
+  "routes": [{ "pattern": "pjampjam.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/sky"], "not_found_handling": "404-page" }
+}

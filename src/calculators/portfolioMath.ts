@@ -1,3 +1,4 @@
+import { escapeCsvCell } from "../shared/csv";
 import type {
   AccountDealRecord,
   CardOwnershipRecord,
@@ -168,7 +169,7 @@ export function buildPortfolioDots(args: {
   const allChecked =
     checked.length > 0 &&
     PRO_RARITIES.every(
-      (r) => checked.includes(r) || !pro.some((c) => c.rarity === r && Boolean(c.teamName)),
+      (r) => checked.includes(r) || !pro.some((c) => c.rarity === r && Boolean(c.cardTeamName ?? c.teamName)),
     );
   const scopes: PortfolioRarityScope[] = allChecked ? [...checked, "all"] : checked;
 
@@ -657,7 +658,7 @@ export function buildHoldings(
         cardSlug: c.slug,
         playerSlug: c.playerSlug,
         playerName: c.playerName,
-        teamSlug: c.teamSlug,
+        teamSlug: c.cardTeamSlug ?? c.teamSlug,
         rarity: c.rarity,
         seasonYear: c.seasonYear,
         acquiredAtMs: known?.acquiredAtMs ?? null,
@@ -817,14 +818,6 @@ export function computePortfolioPnl(
       .reverse(),
     allHighlights,
   };
-}
-
-function escapeCsvCell(val: string | number | null | undefined): string {
-  const s = val === null || val === undefined ? "" : String(val);
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
 }
 
 export interface ChartPointSegment<T extends { timestampMs: number }> {

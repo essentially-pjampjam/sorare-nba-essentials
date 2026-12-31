@@ -96,6 +96,11 @@ describe("cloudSyncClient encrypted JWT & OAuth flow", () => {
     expect(await loadCloudJwt()).toBeNull();
   });
 
+  it("never sends a Sorare login to another server", async () => {
+    await expect(loginWithSorareOAuth("https://evil.example.workers.dev")).rejects.toThrow(/built-in server/);
+    expect(await refreshSorareOAuthAccessToken("https://evil.example.workers.dev")).toEqual({ status: "rejected" });
+  });
+
   it("completes loginWithSorareOAuth then pullCloudSyncState and pushCloudSyncState with encrypted JWT", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -303,14 +308,14 @@ describe("cloudSyncClient encrypted JWT & OAuth flow", () => {
     let finish: (r: Response) => void = () => {};
     globalThis.fetch = vi.fn(() => new Promise<Response>((resolve) => (finish = resolve))) as unknown as typeof fetch;
     vi.useFakeTimers();
-    const first = loadSorareOAuthAccessToken("https://w.example");
+    const first = loadSorareOAuthAccessToken("https://sorare-nba-essentials-tags.pps-essentials.workers.dev");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await first).toBeNull();
-    expect(await loadSorareOAuthAccessToken("https://w.example")).toBeNull();
+    expect(await loadSorareOAuthAccessToken("https://sorare-nba-essentials-tags.pps-essentials.workers.dev")).toBeNull();
     vi.useRealTimers();
     // The late answer is still used.
     finish(new Response(JSON.stringify({ sorareAccessToken: "new", sorareExpiresIn: 3600 }), { status: 200 }));
-    await vi.waitFor(async () => expect(await loadSorareOAuthAccessToken("https://w.example")).toBe("new"));
+    await vi.waitFor(async () => expect(await loadSorareOAuthAccessToken("https://sorare-nba-essentials-tags.pps-essentials.workers.dev")).toBe("new"));
   });
 
   it("shortens the lineup history so an upload fits in the server's limit", async () => {

@@ -1,0 +1,91 @@
+@font-face {
+  font-family: Inter;
+  src: url(/inter.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root { color-scheme: dark; --page: #2a2a2c; --size: clamp(6.4rem, 11.5vmin, 8.5rem); }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--page); touch-action: pinch-zoom; -webkit-tap-highlight-color: transparent; }
+body {
+  position: relative;
+  height: 100vh;
+  height: 100svh;
+  min-height: 300px;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  color: #fff;
+  font: 500 0.9375rem/1.3 Inter, system-ui, "Segoe UI", Roboto, sans-serif;
+  /* Without the script: the same pattern, standing still. */
+  background: radial-gradient(farthest-corner at 50% 46%, rgb(12 12 13 / 0) 28%, rgb(12 12 13 / .92)), url(/pattern.svg) center / 402px auto var(--page);
+}
+.live body { background: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+html:not(.live) canvas { display: none; }
+.say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.projects {
+  position: absolute;
+  inset: 11vh 1.5rem auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.5rem clamp(1.5rem, 7vw, 7rem);
+  list-style: none;
+}
+.bubble {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.3rem;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+}
+.bubble b { font-size: calc(var(--size) * .27); font-weight: 700; line-height: 1; letter-spacing: -.02em; }
+.bubble span { max-width: 7em; font-size: max(.8125rem, calc(var(--size) * .125)); line-height: 1.25; text-align: center; color: #c9c9cc; }
+
+/* A party hat, put on askew, on the day a project gets a year older. */
+.hat { position: absolute; top: calc(var(--size) * -.115); left: 50%; width: calc(var(--size) * .3); margin-left: calc(var(--size) * .1); rotate: 16deg; }
+
+footer {
+  position: absolute;
+  bottom: max(8.5vh, 2.5rem);
+  left: 50%;
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  transform: translateX(-50%);
+}
+footer a { display: grid; place-content: center; min-height: 2.75rem; padding: 0 1rem; }
+
+/* No shapes: the letters around them leave the space. */
+.bubble,
+footer a { color: #fff; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.bubble { border-radius: 50%; }
+footer a { border-radius: 2rem; color: #e4e4e6; }
+html:not(.live) :is(.bubble, footer) { background: var(--page); outline: 1rem solid var(--page); }
+html:not(.live) footer { border-radius: 2rem; }
+:is(.bubble b, footer a) { text-decoration: underline transparent 2px; text-underline-offset: .3em; transition: text-decoration-color .2s; }
+:is(.bubble:hover b, footer a:hover) { color: #fff; text-decoration-color: currentColor; }
+a:focus-visible { outline: 3px solid #fff !important; outline-offset: 3px; }
+
+@media (max-width: 30rem) { footer a { padding: 0 .8rem; } }
+@media (max-height: 30rem) {
+  :root { --size: 6.2rem; }
+  .projects { top: 1.25rem; }
+  footer { bottom: 1.25rem; }
+}
+
+/* The click area is the whole opening in the pattern. */
+.bubble, footer a { position: relative; }
+.bubble::after, footer a::after { content: ""; position: absolute; inset: calc(-1 * var(--field, 0px)); border-radius: inherit; }
+footer a::after { inset-inline: 0; border-radius: 0; }
+footer a:first-of-type::after { left: calc(-1 * var(--field, 0px)); border-radius: 4rem 0 0 4rem; }
+footer a:last-of-type::after { right: calc(-1 * var(--field, 0px)); border-radius: 0 4rem 4rem 0; }
+
+/* 404 */
+.gone { height: 100%; display: grid; place-content: center; }
+.gone p { padding: 1rem 1.5rem; border-radius: 2rem; background: var(--page); }
+.gone a { color: #fff; }

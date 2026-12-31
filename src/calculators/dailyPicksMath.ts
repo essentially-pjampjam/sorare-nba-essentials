@@ -1,6 +1,7 @@
 import type { GalleryCard, InjuryReportEntry, PlayerSeasonStats, DailyPickerPool } from "../shared/types";
+import { canonicalizeNbaTeamSlug, NBA_CANONICAL_TEAMS } from "../shared/constants";
 import { dailySlateState } from "./dailySlateMath";
-import { rankDailyPickerCandidates } from "./commonSetMath";
+import { dailyProjection, rankDailyPickerCandidates, unprojectedAbsence } from "./commonSetMath";
 import { evaluateCardForLineup, injuryFactor, normalCdf, normalizePlayerName, readL5 } from "./lineupOptimizerMath";
 import { singleGameCv } from "./modelTuning";
 import { buildTeamOutStarMap } from "./questOptimizerMath";
@@ -53,6 +54,8 @@ export interface PickerMissionSpec {
   maxStars?: number | null;
   /** Custom L10 overperformance margin (default 7 for standard Daily Picker). */
   overperformBy?: number | null;
+  /** Teams of the games named in the mission ("in Nuggets @ Warriors"): only their players can be picked. */
+  gameTeamSlugs?: string[];
   /** True when a DECISIVE picker's rule didn't match a known stat and fell back to score ranking. */
   unrecognizedTheme?: boolean;
   source: "preset" | "detected";
@@ -262,6 +265,26 @@ export function filterPickerTasksForMode<T extends RawPickerTask>(tasks: T[], mo
   return out;
 }
 
+const TEAM_BY_NICKNAME = new Map(NBA_CANONICAL_TEAMS.map((t) => [t.name.toLowerCase().split(" ").at(-1) ?? "", t.slug]));
+const NICKNAMES = Array.from(TEAM_BY_NICKNAME.keys()).join("|");
+/** Two team names around "@", "at" or "vs". One name alone is not enough: "Heat Check" is no game. */
+const GAME_RE = new RegExp(`\\b(${NICKNAMES})\\s*(?:@|at\\b|vs?\\b\\.?)\\s*(?:[a-z.]+\\s+){0,2}?(${NICKNAMES})\\b`, "g");
+
+/** Team slugs of every game named in a mission; empty when it is open to all of today's games. */
+export function missionGameTeams(text: string): string[] {
+  const slugs = Array.from(text.toLowerCase().matchAll(GAME_RE)).flatMap((m) => [TEAM_BY_NICKNAME.get(m[1]), TEAM_BY_NICKNAME.get(m[2])]);
+  return Array.from(new Set(slugs.filter((s): s is string => s !== undefined)));
+}
+
+/** The Clippers have two spellings: "la-clippers" at Sorare, "los-angeles-clippers" in our own team list. */
+const isTeamOf = (teams: string[], slug: string) => teams.some((t) => canonicalizeNbaTeamSlug(t) === canonicalizeNbaTeamSlug(slug));
+
+/** The games whose players fit a mission. */
+export function missionGames<T extends { homeTeamSlug: string; awayTeamSlug: string }>(mission: PickerMissionSpec, games: T[]): T[] {
+  const only = mission.gameTeamSlugs;
+  return only ? games.filter((g) => isTeamOf(only, g.homeTeamSlug) && isTeamOf(only, g.awayTeamSlug)) : games;
+}
+
 /** Turns a live Sorare picker task into a mission spec (rule, reward, stat target, star cap). */
 export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rarity"]): PickerMissionSpec {
   const desc = raw.description.replace(/^classic:\s*/i, "").trim();
@@ -325,6 +348,7 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
       : null;
 
   const starMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:★|stars?)\s*(?:or less|or below|max)/) ?? text.match(/rated\s+(\d+(?:\.\d+)?)/);
+  const gameTeamSlugs = missionGameTeams(`${raw.title} . ${desc}`);
   const maxStars = starMatch ? Number(starMatch[1]) : parseNamedTierMaxStars(text);
   const rewards = Array.from(desc.matchAll(/win (?:a total of )?([^.]+)/gi)).map((m) => m[1].trim());
   const rule = desc
@@ -345,6 +369,7 @@ export function parsePickerMission(raw: RawPickerTask, rarity: GalleryCard["rari
     stat,
     target,
     maxStars,
+    ...(gameTeamSlugs.length > 0 ? { gameTeamSlugs } : {}),
     ...(overperformBy !== null ? { overperformBy } : {}),
     ...(unrecognizedTheme ? { unrecognizedTheme: true } : {}),
     source: "detected",
@@ -584,7 +609,11 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
   const info = resolveMission(args.mission);
   const limit = args.limit ?? 8;
   const owned = args.ownedCards.filter((c) => c.rarity === info.rarity && !c.sealed);
-  const slate = args.slateTeamSlugs.length > 0 ? new Set(args.slateTeamSlugs) : null;
+  const only = info.gameTeamSlugs;
+  const slateTeams = only ? args.slateTeamSlugs.filter((t) => isTeamOf(only, t)) : args.slateTeamSlugs;
+  // The mission's own game has started or is on another day.
+  if (only && slateTeams.length === 0) return [];
+  const slate = slateTeams.length > 0 ? new Set(slateTeams) : null;
   const inSlate = (c: GalleryCard) => !slate || (c.teamSlug !== null && slate.has(c.teamSlug));
   const usageByTeam = buildTeamOutStarMap([...args.ownedCards, ...args.extraPlayers], args.injuriesByName);
 
@@ -639,6 +668,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
     }
   } else if (info.kind === "fantasy_threshold" || info.kind === "unsupported" || info.unrecognizedTheme) {
     const seen = new Set<string>();
+    const absence = unprojectedAbsence([...args.ownedCards, ...args.extraPlayers], args.injuriesByName);
     const gamesMap = slate ? Object.fromEntries(Array.from(slate).map((t) => [t, 1])) : {};
     for (const card of [...owned, ...args.extraPlayers]) {
       if (seen.has(card.playerSlug) || !inSlate(card)) continue;
@@ -651,7 +681,7 @@ export function buildDailyPickIdeas(args: DailyPickArgs): DailyPickIdea[] {
         singleGameScoring: true,
       });
       if (ev.injuryAdjustedBase <= 0) continue;
-      const daily = slate && typeof card.sorareDailyProjected === "number" ? card.sorareDailyProjected : null;
+      const daily = slate ? dailyProjection(card, absence) : null;
       const expected = round1(daily ?? ev.baseProjection);
       if (expected <= 0) continue;
       const target = info.kind === "fantasy_threshold" && info.target ? info.target : 30;

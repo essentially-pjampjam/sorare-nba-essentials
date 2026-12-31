@@ -122,7 +122,7 @@ export function StatusStrip({
       </span>
       <InjuryChip gallery={gallery} />
       </div>
-      <button
+      <button data-extension-only
         type="button"
         disabled={!onToggleReminder}
         aria-label="Cutoff reminder"

@@ -142,7 +142,7 @@ export async function clearAllCache(): Promise<void> {
 
 /**
  * Selectively removes cached entries matching the given predicate (tested against
- * the unprefixed cache key, e.g. "scan_v5:pjampjam:..." or "gallery_v8:pjampjam").
+ * the unprefixed cache key, e.g. "scan_v5:pjampjam:..." or "gallery_v9:pjampjam").
  */
 export async function invalidateCacheMatching(
   predicate: (cacheKey: string) => boolean,

@@ -376,6 +376,35 @@ describe("Cloudflare Worker profile verification & tag sync", () => {
     expect(answers).toEqual({ 400: 401, 401: 401, 403: 502, 500: 502, 503: 502, 200: 502 });
   });
 
+  describe("limits and bodies", () => {
+    const challenge = (env: Env, ip: string, body: string) =>
+      worker.fetch(
+        new Request("https://worker.example/api/auth/challenge", { method: "POST", headers: { "CF-Connecting-IP": ip }, body }),
+        env,
+      );
+
+    it("limits by address and deletes old counters", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const env = makeEnv();
+        const body = JSON.stringify({ username: "someone" });
+        const codes = [];
+        for (let i = 0; i < 11; i += 1) codes.push((await challenge(env, "1.1.1.1", body)).status);
+        expect(codes).toEqual([...Array(10).fill(200), 429]);
+        vi.setSystemTime(Date.now() + 11 * 60_000);
+        expect((await challenge(env, "2.2.2.2", body)).status).toBe(200);
+        expect((env.DB as unknown as { count: (t: string) => number }).count("rate_limits")).toBe(1);
+        expect((await challenge(env, "1.1.1.1", body)).status).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("answers a clean 400 for a body that is no object", async () => {
+      for (const body of ["null", "[]", "3", "{"]) expect((await challenge(makeEnv(), "1.1.1.1", body)).status).toBe(400);
+    });
+  });
+
   describe("username changes and account deletion", () => {
     async function signIn(env: Env, id: string, slug: string) {
       vi.stubGlobal(

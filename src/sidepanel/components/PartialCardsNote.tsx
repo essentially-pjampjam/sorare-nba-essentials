@@ -1,3 +1,4 @@
+import { IS_WEB } from "../../shared/platform";
 import type { GalleryResult } from "../../shared/types";
 
 /** Says so when not every owned card is in the list. */
@@ -8,7 +9,7 @@ export function PartialCardsNote({ gallery, pool }: { gallery: GalleryResult; po
   return (
     <p className="text-[11px] text-amber-200">
       Only {loaded.toLocaleString("en-US")} of your {total.toLocaleString("en-US")} {pool === "pro" ? "Pro" : "Set"} cards
-      are loaded. Sign in and press Refresh to load all.
+      are loaded. {IS_WEB ? "Sign in at the top to load all." : "Sign in and press Refresh to load all."}
     </p>
   );
 }

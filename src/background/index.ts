@@ -1,3 +1,5 @@
+import { IS_WEB } from "../shared/platform";
+import { forgetWebUser, webIsFast, webUser } from "../shared/webSession";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { doesListingMatchWatchRule } from "../calculators/alertTrackerMath";
 import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
@@ -9,7 +11,7 @@ import {
   getLiveFloorCents,
   needsOwnershipCheck,
 } from "../calculators/portfolioMath";
-import { selectOpenGameWeek } from "../calculators/countdownMath";
+import { projectionFromDay, selectOpenGameWeek } from "../calculators/countdownMath";
 import { selectDailySlate } from "../calculators/dailySlateMath";
 import { loadGameData, raritiesToTrack, refreshGameData } from "./gameRulesStore";
 import { combineProHistories, mergeProProgressHistory } from "../calculators/proProgressMath";
@@ -43,7 +45,7 @@ import {
   RESERVED_USER_SLUGS,
   SORARE_NBA_CARD_URL,
 } from "../shared/constants";
-import { mergeApiAndDomLineups, upsertDomLineups } from "../shared/domLineupMerge";
+import { keepRealDomLineups, mergeApiAndDomLineups, upsertDomLineups } from "../shared/domLineupMerge";
 import { mergeUserSettingsPatch } from "../shared/settingsMerge";
 import {
   buildProPlayUrl,
@@ -115,7 +117,8 @@ import { loadSetShop } from "./setShop";
 import { type ExchangeRates, getLiveEurToUsdRate, setExchangeRates, SorareClient } from "./sorareClient";
 import { confirmScrap, createGalleryLive, expectScrap, notScrapped, rememberScrapped, withoutScrapped } from "./galleryLive";
 import { getRecentScores, teamsWithRunningGame } from "./recentScores";
-import { getSetPlayCalls, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
+import { getGameProjections } from "./gameScores";
+import { getSetPlayCalls, getSoloLive, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
   loadWrappedLedger,
@@ -316,7 +319,8 @@ const queue = new RateLimitQueue({
   maxPerMinute: MAX_REQUESTS_PER_MINUTE,
   concurrency: 1,
   minSpacingMs: MIN_REQUEST_SPACING_MS,
-  maxRetries: 0,
+  // The website shares one allowance between visitors, so waiting for a turn is normal there.
+  maxRetries: IS_WEB ? 10 : 0,
   onWait: (waitMs, reason) => {
     const sec = Math.max(1, Math.ceil(waitMs / 1000));
     broadcastProgress({
@@ -326,7 +330,9 @@ const queue = new RateLimitQueue({
       total: lastProgress?.total ?? 0,
       message:
         reason === "cooldown"
-          ? `Sorare cooldown (${sec}s) - protecting your session...`
+          ? IS_WEB
+            ? `Waiting for a free turn (${sec}s), it goes on by itself...`
+            : `Sorare cooldown (${sec}s) - protecting your session...`
           : `Pacing requests (${sec}s) to stay under Sorare limits...`,
     });
   },
@@ -421,6 +427,7 @@ async function removeScrappedCards(setEssence: number | undefined): Promise<void
     commonCards,
     injuriesByName: cached.value.injuriesByName,
     scheduleByTeam: cached.value.scheduleByTeam,
+    projectionFromDay: projectionFromDay(cached.value.fixtures, Date.now()),
   });
 }
 
@@ -642,14 +649,19 @@ watchAccountStatePages(async () => {
 
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
-  if (tier === "api_key") {
+  if (IS_WEB && webIsFast()) {
+    // The website server has an API key and shares it out: it says when to wait.
+    queue.setLimits(110, 60, 4);
+  } else if (tier === "api_key") {
     // Pipeline up to 3 in-flight queries in Fast Mode while strictly enforcing 60/min & 150ms spacing.
     queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 3);
   } else if (tier === "oauth") {
     // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 45/min.
     queue.setLimits(OAUTH_MODE_REQUESTS_PER_MINUTE, OAUTH_MODE_SPACING_MS, 2);
   } else {
-    queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
+    // The website server keeps the shared limit and says when to wait, so a visitor may use all of it.
+    if (IS_WEB) queue.setLimits(16, 200, 2);
+    else queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
   }
 }
 
@@ -657,6 +669,18 @@ function applyQueueLimitsFromClient(): void {
 let lastOAuthRefresh: OAuthRefreshResult["status"] = "ok";
 
 async function syncOAuthBearerToClient(settings: UserSettings): Promise<void> {
+  if (IS_WEB) {
+    // Only a mark that there is a login: the server holds the real one and renews it.
+    sorareClient.setOAuthToken(webUser() ? "session" : null, {
+      onInvalidated: () => {
+        forgetWebUser();
+        applyQueueLimitsFromClient();
+        broadcastMessage({ type: "OAUTH_SESSION_EXPIRED" });
+      },
+    });
+    applyQueueLimitsFromClient();
+    return;
+  }
   if (!settings.cloudSyncUsername) {
     sorareClient.setOAuthToken(null);
     applyQueueLimitsFromClient();
@@ -690,6 +714,8 @@ function applyNetworkMode(settings: UserSettings): void {
 }
 
 function ensureWatchlistAlarm(): void {
+  // On the website a check runs when you ask for it: all visitors share one allowance.
+  if (IS_WEB) return;
   void ensureAlarm(WATCHLIST_ALARM_NAME, 10);
 }
 
@@ -716,7 +742,7 @@ ensureWatchlistAlarm();
 ensureUpdateCheckAlarm();
 void pruneExpiredCache().catch(() => {});
 
-const GALLERY_CACHE_PREFIX = "gallery_v8";
+const GALLERY_CACHE_PREFIX = "gallery_v9";
 const BENCHMARKS_CACHE_PREFIX = "benchmarks_v1";
 const BENCHMARKS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const SCOPED_PRESERVE_MAX_AGE_MS = 60 * 60 * 1000;
@@ -1212,6 +1238,8 @@ async function saveSettingsNow(
 }
 
 async function assertNoCooldown(): Promise<void> {
+  // The website shares its requests, so waiting for a turn is normal there. The queue waits by itself.
+  if (IS_WEB) return;
   const raw = await chrome.storage.local.get(COOLDOWN_KEY);
   const storedUntil = (raw[COOLDOWN_KEY] as number | undefined) ?? 0;
   const until = Math.max(storedUntil, Date.now() + queue.getCooldownRemainingMs());
@@ -2104,7 +2132,7 @@ async function readStoredDomLineups(): Promise<CurrentLineupEntry[]> {
     const raw = await chrome.storage.local.get(DETECTED_LINEUPS_KEY);
     const list = raw[DETECTED_LINEUPS_KEY];
     if (!Array.isArray(list)) return [];
-    return list as CurrentLineupEntry[];
+    return keepRealDomLineups(list as CurrentLineupEntry[], Date.now());
   } catch {
     return [];
   }
@@ -2241,7 +2269,10 @@ async function fetchGalleryForLineups(
   const staleFloorSnapshot = await getCached<GalleryResult>(cacheKey).catch(() => null);
   if (!forceRefresh) {
     const cached = staleFloorSnapshot;
-    if (cached) {
+    // The website loads Pro and Set cards apart: a group that was never loaded is not in the saved copy.
+    const lacksPool =
+      !cacheOnly && requestedScope !== "all" && cached?.value.poolFetchedAt?.[requestedScope] === 0;
+    if (cached && !lacksPool) {
       void syncOverlayLookup(cached.value.cards, cached.value.commonCards ?? [], cached.value.username);
       const [domLineups, , pageLineups] = await Promise.all([
         readStoredDomLineups(),
@@ -2274,7 +2305,9 @@ async function fetchGalleryForLineups(
   const snapPoolAt = snapVal ? (snapVal.poolFetchedAt ?? { pro: snapVal.fetchedAt, set: snapVal.fetchedAt }) : null;
   const snapAgeMs = snapPoolAt ? Date.now() - snapPoolAt[requestedScope === "pro" ? "set" : "pro"] : Infinity;
   let effectiveScope: GalleryFetchScope = requestedScope;
-  if (
+  if (IS_WEB) {
+    // One allowance for all visitors: load only the cards on screen.
+  } else if (
     requestedScope === "pro" &&
     (!snapVal || (snapVal.commonCards ?? []).length === 0 || snapAgeMs > SCOPED_PRESERVE_MAX_AGE_MS)
   ) {
@@ -2483,8 +2516,8 @@ async function fetchGalleryForLineups(
       fxEurToUsd: getLiveEurToUsdRate(),
       fetchedAt,
       poolFetchedAt: {
-        pro: effectiveScope === "set" && snapPoolAt ? snapPoolAt.pro : fetchedAt,
-        set: effectiveScope === "pro" && snapPoolAt ? snapPoolAt.set : fetchedAt,
+        pro: effectiveScope === "set" ? (snapPoolAt?.pro ?? 0) : fetchedAt,
+        set: effectiveScope === "pro" ? (snapPoolAt?.set ?? 0) : fetchedAt,
       },
       fromCache: false,
     };
@@ -2501,6 +2534,7 @@ async function fetchGalleryForLineups(
         commonCards: result.commonCards ?? [],
         injuriesByName: result.injuriesByName,
         scheduleByTeam: result.scheduleByTeam,
+        projectionFromDay: projectionFromDay(result.fixtures, Date.now()),
       });
       await saveAlertSnapshot({
         cards: result.cards,
@@ -2985,7 +3019,7 @@ async function fetchBargainsResult(
   cacheOnly = false,
   options: { background?: boolean } = {},
 ): Promise<BargainsResult | null> {
-  const cacheKey = `bargains_v7:${rarity}:${mode}:${currency}`;
+  const cacheKey = `bargains_v8:${rarity}:${mode}:${currency}`;
   if (!forceRefresh) {
     const cached = await getCached<BargainsResult>(cacheKey);
     if (cached) {
@@ -3776,8 +3810,18 @@ async function handleMessage(
             settings.projectionSource,
             (query, key) => sorareClient.postGraphQL<ActiveSetsResponse>(query, {}, key),
             fromSetPage ? sender?.tab?.id : undefined,
+            fromSetPage ? undefined : msg.timing,
+            () => getGameProjections(sorareClient, Date.now(), !sorareClient.hasElevatedAuth()),
           ),
         };
+      }
+      case "GET_GAME_PROJECTIONS": {
+        await loadSettings();
+        return { ok: true, data: await getGameProjections(sorareClient, Date.now()) };
+      }
+      case "GET_SOLO_LIVE": {
+        await loadSettings();
+        return { ok: true, data: await getSoloLive(sorareClient) };
       }
       case "GET_RECENT_SCORES": {
         await loadSettings();
@@ -3792,9 +3836,10 @@ async function handleMessage(
         // Load settings first: after a service-worker restart the API key is not applied yet.
         await loadSettings();
         const now = Date.now();
-        const [slate, statsByName] = await Promise.all([
+        const [slate, statsByName, dayContext] = await Promise.all([
           fetchDailySlateGames(now, Boolean(msg.refresh)),
           fetchPlayerSeasonStats().catch(() => ({})),
+          fetchExternalNbaContext().catch(() => null),
         ]);
         const slateGames = slate ?? [];
         const { window, laterTeamSlugs } = selectDailySlate(slateGames, now);
@@ -3815,6 +3860,7 @@ async function handleMessage(
           fetchedAt: now,
           laterTeamSlugs,
           slateGames,
+          ...(dayContext?.nbaFeed.scheduleAt ? { dayScheduleByTeam: dayContext.scheduleByTeam } : {}),
           rosterTeamsLoaded: roster.teamsLoaded,
           rosterTeamsRequested: roster.teamsRequested,
           rosterError: roster.error,

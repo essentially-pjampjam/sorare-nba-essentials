@@ -1285,10 +1285,11 @@ export function buildWrappedSummary(params: {
   const teamCounts = new Map<string, number>();
   const seasonTeamCounts = new Map<string, number>();
   for (const c of galleryCards) {
-    if (!c.teamSlug) continue;
-    teamCounts.set(c.teamSlug, (teamCounts.get(c.teamSlug) ?? 0) + 1);
+    const team = c.cardTeamSlug ?? c.teamSlug;
+    if (!team) continue;
+    teamCounts.set(team, (teamCounts.get(team) ?? 0) + 1);
     if (c.seasonYear >= seasonYear) {
-      seasonTeamCounts.set(c.teamSlug, (seasonTeamCounts.get(c.teamSlug) ?? 0) + 1);
+      seasonTeamCounts.set(team, (seasonTeamCounts.get(team) ?? 0) + 1);
     }
   }
   const topTeamEntry = [...teamCounts.entries()].sort((a, b) => b[1] - a[1])[0] ?? null;

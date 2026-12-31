@@ -5,6 +5,7 @@ import type {
 } from "../shared/types";
 import { normalizePlayerName } from "./lineupOptimizerMath";
 import { MODEL } from "./modelTuning";
+import { usGameDay } from "./vegasMath";
 
 export type PositionMatchKind = "EXACT" | "ADJACENT" | "TEAM";
 
@@ -87,6 +88,25 @@ export function injuriesForLaterDay(
         : [name, entry],
     ),
   );
+}
+
+/**
+ * The injury list for a Game Week that has not started. ESPN's "out" is about the next game, which
+ * can be before that week. A player expected back by its end counts as doubtful or questionable
+ * when Sorare projects him for it (checked 2026-12-31: 0 for all 52 players who are out longer).
+ */
+export function injuriesForGameWeek(
+  injuriesByName: Record<string, InjuryReportEntry>,
+  week: { startMs: number; endMs: number } | null,
+  players: Array<Pick<GalleryCard, "playerName" | "sorareClassicProjected">>,
+  nowMs: number,
+): Record<string, InjuryReportEntry> {
+  if (!week || week.startMs <= nowMs) return injuriesByName;
+  const back = injuriesForLaterDay(injuriesByName, usGameDay(week.endMs));
+  const projected = new Set(
+    players.filter((p) => (p.sorareClassicProjected ?? 0) > 0).map((p) => normalizePlayerName(p.playerName)),
+  );
+  return Object.fromEntries(Object.entries(injuriesByName).map(([name, entry]) => [name, projected.has(name) ? back[name] : entry]));
 }
 
 /**

@@ -2,11 +2,12 @@
 // Runs the BUILT extension (dist/) in your installed Chrome with a throwaway profile and clicks through all of it.
 // Finds what unit tests cannot: real service worker errors, crashes, cut-off text, unnamed buttons.
 //   npm run build && npm run test:browser [-- --user=<public manager>] [--width=420] [--show] [--overlay] [--daily]
+// --solo stops after the tracker of entered Solo teams.
 // --daily stops after the daily pickers and moves the clock forward (use it with --show).
 // The overlays on Sorare's pages run on a stand-in page (--overlay runs only that part, about 30 seconds).
 // Your own Chrome profile is never touched, and there is no login: it reads one public manager. Screenshots go to .browser-test/.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,12 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const arg = (name, fallback) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] ?? fallback;
 const USER = arg("user", "sorare");
+/** Optional Sorare API key for faster loading: SORARE_API_KEY=... in .env.local (never committed, never printed). */
+const ENV_FILE = join(ROOT, ".env.local");
+const API_KEY =
+  process.env.SORARE_API_KEY?.trim() ||
+  (existsSync(ENV_FILE) ? /^SORARE_API_KEY=[ "']*([^\s"']+)/m.exec(readFileSync(ENV_FILE, "utf8"))?.[1] : undefined) ||
+  "";
 const WIDTH = Number(arg("width", "420"));
 const OUT = join(ROOT, WIDTH === 420 ? ".browser-test" : `.browser-test/width-${WIDTH}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -207,6 +214,13 @@ try {
     await sleep(150);
   }
   console.log(`Loaded ${await run(worker, "return chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version")} (${id})`);
+  if (API_KEY) {
+    // Only in this throwaway profile, which is deleted at the end.
+    await run(worker, `await chrome.storage.local.set({ jamassist_api_key_v1: ${JSON.stringify(API_KEY)} })`).catch(() => {
+      throw new Error("The API key could not be stored in the test profile.");
+    });
+    console.log("Using the API key from this PC.");
+  }
 
   const panel = await openPage(`chrome-extension://${id}/sidepanel.html`, "panel", WIDTH, 900);
   for (let i = 0; i < 40; i += 1) {
@@ -319,6 +333,28 @@ try {
     }
     throw DONE;
   }
+
+  // An entered Solo team with a finished, a running and a coming game: the tracker must rate it.
+  await run(worker, `
+    const now = Date.now(), at = (h) => new Date(now + h * 36e5).toISOString();
+    const id = (i) => "Game:00000000-0000-0000-0000-00000000000" + i;
+    const step = (level, target, state, pendingLineups, remainingLineups) => ({ level, target, state, maxLineups: 4, pendingLineups, lockedLineups: 0, remainingLineups });
+    const names = ["test-finished-20000101", "test-running-20000102", "test-coming-20000103", "test-second-20000104", "test-third-20000105"];
+    const team = { id: "T1", cards: names.map((playerSlug, i) => ({ cardSlug: playerSlug + "-2026-common-x", playerSlug, gameId: id(Math.min(i, 2)), bonus: 1.1 })) };
+    await chrome.storage.local.set({ set_board_snapshot_v2: { soloSteps: [step(1, 150, "CLAIMED", 0, 0), step(2, 180, "LINEUP_SET", 1, 3)], teamIds: ["T1"], teams: [team], setEndDate: null, scannedAt: now } });
+    const states = [["done", -5, 45, 40], ["live", -1, 20, 40], ["pre", 5, 0, 35]];
+    for (const [i, [state, h, score, projected]] of states.entries()) {
+      const players = Object.fromEntries(names.filter((_, k) => Math.min(k, 2) === i).map((s) => [s, { score, projected }]));
+      await chrome.storage.local.set({ ["jamassist_cache:sorare_game_scores_v1:" + id(i)]: { value: { gameId: id(i), tipOffIso: at(h), state, players, readAt: now + 6e5 }, storedAt: now, expiresAt: now + 36e5 } });
+    }`);
+  await click("document.querySelector('button[data-rarity=set]')");
+  await click("[...document.querySelectorAll('main [role=tab]')].filter(e => e.checkVisibility()).find(e => e.textContent.trim() === 'Solo & Squad')");
+  await sleep(1500);
+  const tracker = await run(panel, "const e = document.querySelector('[aria-label=\"Your Solo teams\"]'); e?.scrollIntoView({ block: 'center' }); return e?.innerText ?? ''");
+  if (!/Team 1: 71 \/ 180/.test(tracker) || !/Keep it/.test(tracker)) note("solo tracker", `not as expected: ${tracker.replace(/\s+/g, " ")}`);
+  await check("solo tracker");
+  await shot(panel, "01e-solo-tracker");
+  if (process.argv.includes("--solo")) throw DONE;
 
   let n = 2;
   // --set looks at the Set tabs only.
@@ -482,10 +518,19 @@ try {
   const plainPage = fakePage;
   const squadStep = (target, state, totalScore, totalLineups) => ({ state, target, totalLineups, minimumLineupsToStartStep: 3, totalScore, squadLeaderboardLineups: [] });
   const apollo = {
+    // A manager who also plays Football: that board comes first and must be ignored.
+    "CareerBoard:0": { steps: [{ __ref: "CareerStep:0" }] },
+    "CareerStep:0": { state: "PLAYABLE", target: 260, maxLineupsCount: 4, pendingLineupsCount: 2, remainingLineupsCount: 2 },
+    "CurrentUser:1": {
+      'setBoard({"mode":"CAREER","sport":"FOOTBALL"})': { __ref: "CareerBoard:0" },
+      'setBoard({"mode":"CAREER","sport":"NBA"})': { __ref: "CareerBoard:1" },
+      'setBoard({"mode":"SQUAD","sport":"NBA"})': { __ref: "SquadBoard:1" },
+      'squad({"sport":"NBA"})': { __ref: "Squad:1" },
+    },
     "CareerBoard:1": { steps: [1, 2, 3].map((i) => ({ __ref: `CareerStep:${i}` })) },
     ...Object.fromEntries([150, 180, 210].map((target, i) => [`CareerStep:${i + 1}`, { state: ["CLAIMED", "PLAYABLE", "LOCKED"][i], target, maxLineupsCount: 4, pendingLineupsCount: 0, lockedLineupsCount: 0, remainingLineupsCount: 4 }])),
     "Squad:1": { name: "Test Squad", membersCount: 10, playsCurrentMatchday: true },
-    "SquadBoard:1": { nextMatchdayAt: reset.toISOString() },
+    "SquadBoard:1": { steps: [1, 2, 3].map((i) => ({ __ref: `SquadStep:${i}` })), nextMatchdayAt: reset.toISOString() },
     "SquadStep:1": squadStep(450, "CLAIMED", 620, 8),
     "SquadStep:2": squadStep(580, "PLAYABLE", 0, 4),
   };
@@ -505,27 +550,41 @@ try {
   const TIERS = ["GOAT", "STAR_PLUS", "STAR", "IMPACT_PLUS", "IMPACT", "ROSTER_PLUS", "ROSTER", "DNP_PLUS", "DNP"];
   const odds = (...slots) => ({ at: Date.now(), slots: slots.map((pct) => pct.flatMap((v, i) => (v > 0 ? [{ tier: TIERS[i], basisPoints: Math.round(v * 100) }] : []))) });
   const first = [1.5, 1.5, 7, 7, 14, 24, 45], third = [6, 3, 19, 17, 25, 15, 15], silver = [0, 0, 0.5, 1, 7.5, 18, 45, 10, 18];
-  const solstice = "divination-special-offers-f6153d24-151a-455c-9056-1109c9552bea-december-solstice-b6399b4f-96cf-4fc8-973c-b4a35ec29433";
+  // The special offer and today's packs change every day: take the ones Sorare sells right now.
+  const onSale = async (section) => {
+    const query = `{ market { setSections(sport: NBA) { ... on ${section} { cardPacks { slug title effectivePrice } } } } }`;
+    const res = await fetch("https://api.sorare.com/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query }) });
+    return ((await res.json()).data?.market?.setSections ?? []).flatMap((s) => s.cardPacks ?? []);
+  };
+  const specials = await onSale("SpecialOffers");
+  const today = await onSale("MarketLiveOps");
   const lastOdds = {
-    [solstice]: odds(first, first, third, [16, 6.4, 49.6, 13, 15]),
+    ...Object.fromEntries(specials.map((p) => [p.slug, odds(first, first, third, [16, 6.4, 49.6, 13, 15])])),
+    ...Object.fromEntries(today.map((p) => [p.slug, odds(silver, silver, silver)])),
     "divination-nba-gold-pack": odds(first, first, third, [14, 8, 50, 13, 15]),
     "divination-nba-silver-pack": odds(silver, silver, silver, [3.5, 1.5, 13, 24, 58]),
     "divination-nba-bronze-pack": odds([0, 0, 0, 0, 0, 4.5, 25.5, 10.5, 59.5], [0, 0, 0, 0, 0, 6, 34, 9, 51], [0, 0, 0, 1.2, 6.8, 13.8, 78.2], [0.1, 0.4, 1.5, 2.76, 15.64, 11.94, 67.66]),
   };
   await run(worker, `
     const saved = (await chrome.storage.local.get("jamassist_settings_v2"))["jamassist_settings_v2"] ?? {};
-    await chrome.storage.local.set({ set_pack_last_odds_v1: ${JSON.stringify(lastOdds)}, jamassist_settings_v2: { ...saved, commonEssence: 6000, walletBalance: { ...(saved.walletBalance ?? {}), gemsAmount: 70 } } });
+    await chrome.storage.local.set({ set_pack_last_odds_v1: ${JSON.stringify(lastOdds)}, jamassist_settings_v2: { ...saved, commonEssence: 6000, walletBalance: { ...(saved.walletBalance ?? {}), gemsAmount: 10 } } });
   `);
   const pack = (title, price, width, extra = "") =>
     `<div class="pack" style="width:${width}px"><div><button class="pic"><img alt="${title}" src="data:,"></button></div><div>${extra}<h3>${title}</h3><p>4 cards</p></div><div><div></div><button class="pill">${price}</button></div></div>`;
+  // Playing Today: the block with title and price is only as wide as its text, inside a wide card.
+  const todayPack = (p) =>
+    `<div class="today"><div class="tight"><button class="pic"><img alt="" src="data:,"></button><h3>${p.title}</h3><div class="price"><button class="pill">${p.effectivePrice}</button></div></div></div>`;
   fakePage = `<!doctype html><title>Stand-in shop</title><style>body{margin:0;background:#050505;color:#eee;font:14px sans-serif}
     main{padding:20px 40px}section{display:flex;gap:16px;justify-content:center;margin:24px 0;padding:16px;background:#1c1030;border-radius:12px}
     .pack{height:300px;border:1px solid #444;border-radius:10px;text-align:center;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:12px}
+    .today{flex:0 1 560px;height:260px;border:1px solid #444;border-radius:10px;display:flex;justify-content:center}
+    .tight{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding-bottom:12px}.price{position:relative}
     .pic{width:90px;height:150px;margin-top:12px;background:#7a5a1a;border:0}h3{margin:4px}p{margin:0}
     .pill{height:32px;min-width:76px;border-radius:16px;border:1px solid #64f;background:#2a0f49;color:#fff}
     #layer{position:fixed;inset:0;background:#000c}[role=dialog]{position:absolute;left:50%;top:40px;width:400px;height:800px;margin-left:-200px;background:#6b4bb5;border-radius:16px;text-align:center}
     #open{position:absolute;bottom:20px;left:80px;width:240px;height:40px}</style>
-    <main><section>${pack("December Solstice", "60", 461, "<span>1 left</span>")}</section>
+    <main><section>${today.map(todayPack).join("")}</section>
+    <section>${specials.map((p) => pack(p.title, String(p.effectivePrice), 461, "<span>1 left</span>")).join("")}</section>
     <section>${pack("Gold", "50", 282)}${pack("Silver", "10", 282)}${pack("Bronze", "1000", 282)}</section></main>
     <script>
       const cache = { 'CardPack:{"slug":"divination-nba-bronze-pack"}': { slug: "divination-nba-bronze-pack", title: "Bronze", price: 1000 } };
@@ -542,15 +601,15 @@ try {
   await goFake("/nba/series/market");
   const worth = `[...document.querySelectorAll('*')].flatMap(e => e.shadowRoot ? [...e.shadowRoot.querySelectorAll('.worth')] : [])`;
   const buttonNames = () => run(fake, `return ${worth}.map(b => (b.getAttribute('aria-label') || b.textContent).trim())`);
-  for (let i = 0; i < 170 && (await buttonNames()).length < 3; i += 1) await sleep(500); // 12 requests a minute without a sign-in
+  for (let i = 0; i < 170 && (await buttonNames()).length < 3 + specials.length + today.length; i += 1) await sleep(500); // 12 requests a minute without a sign-in
   const names = await buttonNames();
-  if (names.length < 3) note("shop", `only ${names.length} pack buttons: ${names.join(", ")}`);
+  if (names.length < 3 + specials.length + today.length) note("shop", `only ${names.length} pack buttons: ${names.join(", ")}`);
   const overlap = `const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const pills = [...document.querySelectorAll('.pill')].map(p => p.getBoundingClientRect());`;
   const covers = () => run(fake, `${overlap} return ${worth}.some(b => pills.some(p => hit(b.getBoundingClientRect(), p)))`);
   if (await covers()) note("shop", "a pack button covers a price");
   await shot(fake, "81-shop-buttons");
-  for (const [i, name] of ["special", "gold", "silver", "bronze"].entries()) {
-    if (!(await run(fake, `const b = ${worth}[${i}]; b?.click(); return !!b`))) continue;
+  for (const [name, title] of [["today", today[0]?.title], ["special", specials[0]?.title], ["gold", "Gold"], ["silver", "Silver"], ["bronze", "Bronze"]]) {
+    if (!(await run(fake, `const b = ${worth}.find(b => b.getRootNode().host.closest(".pack, .today")?.querySelector("h3")?.textContent === ${JSON.stringify(title ?? "")}); b?.getRootNode().host.scrollIntoView({ block: "center" }); await new Promise(r => setTimeout(r, 200)); b?.click(); return !!b`))) continue;
     await sleep(500);
     await inOverlay("jamassist-pack-pane", "for (const d of root.querySelectorAll('details')) d.open = true");
     await sleep(200);
@@ -567,8 +626,9 @@ try {
   await sleep(6000);
   await run(fake, "[...document.querySelectorAll('.pill')].at(-1).click()");
   const inside = "return document.getElementById('jamassist-owned-pack')?.shadowRoot?.querySelector('button')?.textContent ?? ''";
-  for (let i = 0; i < 24 && !(await run(fake, inside)); i += 1) await sleep(500);
-  if (!(await run(fake, inside))) note("pack ready", "What's inside? did not appear");
+  // With a key the panel's first load is much bigger, and this request waits behind it (about 38 s on 2026-12-31).
+  for (let i = 0; i < (API_KEY ? 120 : 24) && !(await run(fake, inside)); i += 1) await sleep(500);
+  if (!(await run(fake, inside))) note("pack ready", "our ? button did not appear");
   else {
     await inOverlay("jamassist-owned-pack", "root.querySelector('button').click(); await new Promise(r => setTimeout(r, 600))");
     await shot(fake, "84-pack-ready");

@@ -3,6 +3,8 @@ import { BRONZE_PACK, GOLD, NOW, shopData, shopPack, SILVER_PACK, SOLSTICE } fro
 import {
   bestPick,
   bestUse,
+  savingTarget,
+  savingText,
   closestRegularPack,
   gemPriceFromText,
   matchShopPack,
@@ -96,7 +98,7 @@ describe("what the pane says", () => {
     expect(bestPick(data, NOW)?.slug).toBe(GOLD.slug);
     const v = view(GOLD);
     expect(v.bestPick).toBe(true);
-    expect(v.verdict).toBe("Best pick for your 70 gems: 1 Gold + 2 Silver");
+    expect(v.verdict).toBe("Best with the 70 gems you have now: 1 Gold + 2 Silver");
     expect(v.numbers.map((n) => n.value)).toEqual(["84%", "22%", "2.3"]);
   });
 
@@ -157,8 +159,56 @@ describe("what the pane says", () => {
 
   it("handles a used limit, too few gems and unread gems", () => {
     expect(view({ ...SOLSTICE, buysLeft: 0 }).verdict).toBe("You already bought this one");
-    expect(view(GOLD, { gems: 5 }).verdict).toBe("You need 45 gems more");
+    expect(view(GOLD, { gems: 5 }).verdict).toBe("Best if you save up: you need 45 gems more");
     expect(view(GOLD, { gems: null }).verdict).toContain("not read yet");
+  });
+});
+
+describe("saving up for a better pack", () => {
+  const day = 24 * 3600_000;
+  const at = (ms: number) => new Date(NOW + ms).toISOString();
+  const shop = (over = {}) => shopData({ gems: 10, ...over });
+
+  it("names Gold while only Silver is affordable, and stops once Gold is", () => {
+    expect(bestPick(shop(), NOW)?.title).toBe("Silver");
+    expect(savingTarget(shop(), NOW)).toMatchObject({ pack: { title: "Gold" }, need: 40 });
+    expect(savingText(shop(), NOW)).toBe("Gold (50 gems) gives 23% more 4★ cards per gem. 40 gems to go.");
+    expect(savingTarget(shop({ gems: 50 }), NOW)).toBeNull();
+    expect(savingTarget(shop({ gems: null }), NOW)).toBeNull();
+  });
+
+  it("works without any affordable pack", () => {
+    expect(savingText(shop({ gems: 5 }), NOW)).toBe("Gold (50 gems) gives the most 4★ cards per gem. 45 gems to go.");
+  });
+
+  it("never waits for a pack that is no better, sold out, without odds or gone within a day", () => {
+    const strong = { ...GOLD, slug: "strong", title: "Strong", price: 40 };
+    const target = (over: Partial<ShopPack>) => savingTarget(shop({ packs: [SILVER_PACK, { ...strong, ...over }] }), NOW)?.pack.title;
+    expect(target({})).toBe("Strong");
+    expect(target({ price: 62 })).toBeUndefined();
+    expect(target({ buysLeft: 0 })).toBeUndefined();
+    expect(target({ slots: [] })).toBeUndefined();
+    expect(target({ endDate: at(day / 2) })).toBeUndefined();
+    expect(target({ endDate: at(3 * day) })).toBe("Strong");
+  });
+
+  it("does not ask to save up in the last week of the Set", () => {
+    expect(savingTarget(shop({ setEndMs: NOW + 8 * day }), NOW)?.pack.title).toBe("Gold");
+    expect(savingTarget(shop({ setEndMs: NOW + 6 * day }), NOW)).toBeNull();
+  });
+
+  it("does not count an announced pack as buyable, but can name it to save for", () => {
+    const soon = { ...GOLD, slug: "soon", title: "Next Offer", price: 40, special: true, startsAt: at(2 * day) };
+    const packs = [soon, GOLD, SILVER_PACK];
+    expect(bestPick(shop({ gems: 40, packs: [soon, SILVER_PACK] }), NOW)?.title).toBe("Silver");
+    expect(savingText(shop({ packs }), NOW)).toContain("Next Offer (40 gems, opens in 2d)");
+    expect(packPaneView(soon, shop({ packs, gems: 100 }), NOW).verdict).toBe("Not for sale yet, opens in 2d");
+    expect(bestPick(shop({ gems: 40, packs: [{ ...soon, startsAt: at(-day) }, SILVER_PACK] }), NOW)?.title).toBe("Next Offer");
+  });
+
+  it("says when a pack ends that is out of reach", () => {
+    const ending = { ...SOLSTICE, price: 80, boosted: [], endDate: at(12 * 3600_000) };
+    expect(packPaneView(ending, shop({ packs: [ending, SILVER_PACK] }), NOW).verdict).toBe("You need 70 gems more and it ends in 12h");
   });
 });
 

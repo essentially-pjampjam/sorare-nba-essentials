@@ -1,5 +1,5 @@
 import React from "react";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type {
   CardRarity,
   CraftClueFilter,
@@ -211,6 +211,7 @@ type EvaluateVaultFn = (card: GalleryCardWithM2) => {
 let activeMockHandle: ChromeMockHandle | null = null;
 
 afterEach(() => {
+  vi.useRealTimers();
   if (activeMockHandle) {
     activeMockHandle.restore();
     activeMockHandle = null;
@@ -725,6 +726,8 @@ describe("Feature 10: Research-Backed Projection, Variance, Correlation & Vegas/
         }>
       >(extMod, "fetchExternalNbaContext", EXTERNAL_DATA_MODULE);
 
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.parse("2026-11-20T18:00:00Z")); // day of the first fixture game
       const ctx = await fetchCtx();
       const cle = ctx.scheduleByTeam["cleveland-cavaliers"];
       const mem = ctx.scheduleByTeam["memphis-grizzlies"];
@@ -1046,6 +1049,8 @@ describe("Feature 10: Research-Backed Projection, Variance, Correlation & Vegas/
         }>
       >(extMod, "fetchExternalNbaContext", EXTERNAL_DATA_MODULE);
 
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.parse("2026-11-20T18:00:00Z")); // day of the first fixture game
       const ctx = await fetchCtx();
       for (const slug of [
         "dallas-mavericks",
@@ -1166,6 +1171,8 @@ describe("Feature 10: Research-Backed Projection, Variance, Correlation & Vegas/
           scheduleByTeam: Record<string, ScheduleWithVegas>;
         }>
       >(extMod, "fetchExternalNbaContext", EXTERNAL_DATA_MODULE);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.parse("2026-11-20T18:00:00Z")); // day of the first fixture game
       const ctx = await fetchCtx();
 
       expect(ctx.scheduleByTeam["cleveland-cavaliers"].blowoutRisk).toBe(true);

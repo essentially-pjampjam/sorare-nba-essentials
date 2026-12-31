@@ -2,6 +2,50 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.5 (2026-12-31)
+
+Added:
+- **Website:** the tool also runs in the browser, without a download, at essentials.pjampjam.com/nba. It has lineups, daily picks, collections, craft, deals and gallery. Sign in with Sorare to load all your cards. What needs an open Sorare page (buttons on Sorare, gem and Essence balances, your running Solo and Squad teams, alerts) is only in the extension.
+- **End of a Set:** in its last week one line in Set > Lineups says when the last games are. The date and the name come from Sorare, so it works for every Set.
+- **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. While a team runs it compares it with the best new team its cards could make now, and tells you to swap only when that is worth more than saving the life for a later day, with the time of the next game.
+
+Changed:
+- Pro lineup suggestions leave out Arena until you switch on "Use Arena". Your choice is kept.
+- Settings: tidier layout.
+- Daily Picker explains its picks in plain words.
+- **Set Gallery:** the scrap helper is on top. Players to scrap, on hold and to keep are separate folds, each player opens with a click, and the settings are folded away.
+- **Craft and Deals** are clearly switched off in Set. They no longer jump to Pro.
+- **Set teams use Sorare's projection for the exact next game** of each player instead of one for another Game Week. When a star is out but still projected, his teammates count higher.
+- **Daily Picker uses Sorare's projection for tonight's exact game** in the fantasy missions, and counts players higher when a star of their team is out but still projected.
+- **Play or skip follows your Game days.** It also counts the teams you already entered, leaves their cards out of new suggestions, and knows that your best cards are free again two days later.
+- The button on Sorare's Solo page says "Play", "Play 1", "Add 1", "Team set" or "Skip".
+- "This week" is now "All days", like Sorare's team picker: each player counts with his next game.
+- **Pack buttons** are now a small round "?" at every pack, in the Shop and beside a pack you are about to open. A green dot marks the best pack for the gems you have now, an amber dot the one that is better if you save up.
+- **Best now or save up:** with few gems the advice also names the pack that gives more 4★ cards per gem and how many gems are missing. It never tells you to save for a pack that ends within a day.
+- Prepared for packs with a start date: they would not count as buyable and would show when they open. Sorare has not used such a date in the NBA shop yet.
+
+Fixed:
+- A started Solo team was counted twice ("3 teams are in" with 2).
+- **Wrong Solo step for managers who also play Football:** after switching from Football to NBA in the same tab, the advice could use the Football board ("Step 1, add 2 teams" on NBA step 5). Solo, Squad and the end of the Set now only use what Sorare marks as NBA.
+- The panel updates as soon as a Sorare Set page shows something new, and the button on Sorare says "checking" while a page is being read.
+- **Flickering lights on Sorare's pages:** our boxes no longer blur what is behind them, which made Chrome redraw Sorare's light effects.
+- **Security:** a Sorare login is only ever sent to the built-in sign-in server, and CSV exports cannot start a spreadsheet formula.
+- **Gallery opened slowly in Set** with many cards, so the first click seemed to do nothing. It now builds 60 cards at a time (1,066 cards: 45 ms instead of 660 ms).
+- **Alerts** no longer ask you to swap a player who only misses tonight and is expected back during the Game Week of your lineup.
+- The pack advice no longer tells you to save gems for a Set that ends within a week.
+- **Pro suggestions left out players who are only out tonight.** A player who is expected back during the next Game Week, and whom Sorare projects for it, now counts as questionable or doubtful instead of out.
+- Squad Activity could show "0 / 0 pts, target reached" after a visit to Sorare's Play page.
+- **Set Solo and Squad rated the wrong games:** while one Pro Game Week runs, opponents came from the next one. Every player is now rated on the next game he plays, with that game's opponent, rest day and betting line. The play-or-skip advice uses the same games.
+- While Sorare's projections are for a later Game Week, players who are out tonight count in full for their teammates.
+- A team that played yesterday is now seen as on a back-to-back in the Set tabs.
+- Without a login, Solstice cards counted as +15% instead of +25%.
+- **Deprecated Sorare API field (`CardPackGroup.cardPacks.onlyForSale`):** removed `... on CardPackGroup { cardPacks { slug } }` from the Set Shop query (`SetSpecialOffers` now reads `SpecialOffers`, `WeeklyDeals`, and `FeaturedMarketSection`), stopping Sorare's deprecation warnings while keeping special-offer pack detection working.
+- **Traded players** now count for the team they play for today, not the one printed on their card (Aaron Gordon: Clippers, not Nuggets). This changes games, injuries and matchups in lineups, daily picks and market suggestions. Prices, quests and collections still use the team on the card. Players without a team no longer count as having a game.
+- "2 entered lineups could be better" could name lineups and players you never had. Boxes on a page without a known competition are no longer read as lineups, and saved ones are removed.
+- The packs under "Playing Today" had no advice button.
+- **Daily missions for one game** (for example "Christmas Game Picker: Nuggets @ Warriors") suggested players of all games. They now only show players of the two teams, and say so when that game has started.
+- Solo tracker: the card bonus counts during and after a game, and a team counts as started at the exact minute Sorare locks it. Before that it shows until when you can change it.
+
 ## 3.1.4 (2026-12-24)
 
 Added:

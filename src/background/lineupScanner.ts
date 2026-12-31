@@ -57,9 +57,9 @@ export function readLineupsFromPage(): PageReadResult {
       const pName = str(player?.displayName) || str(card?.name);
       if (!cSlug && !pName) continue;
       const team =
+        deref(player?.activeClub) ??
         deref(card?.anyTeam) ??
         deref(card?.team) ??
-        deref(player?.activeClub) ??
         deref(player?.anyTeam) ??
         deref(a.anyTeam);
       const tSlug = str(team?.slug);

@@ -1,4 +1,13 @@
-import { buildSetTeams, extractSetSlugFromCard, SET_SOLO_MAX_TEAMS, SET_SOLO_STEP_TARGETS } from "../calculators/commonSetMath";
+import {
+  buildSetTeams,
+  extractSetSlugFromCard,
+  normalizeSetSoloTiming,
+  SET_SOLO_MAX_TEAMS,
+  SET_SOLO_STEP_TARGETS,
+  withGameProjections,
+  type SetSoloTiming,
+} from "../calculators/commonSetMath";
+import { nextGameDayByTeam } from "../calculators/dailySlateMath";
 import { injuriesForLaterDay } from "../calculators/injuryImpactMath";
 import { injuryFactor, type SuggestedLineup } from "../calculators/lineupOptimizerMath";
 import {
@@ -11,22 +20,62 @@ import {
   readToday,
   selectPlayDays,
   simulateSoloDay,
+  soloSwap,
   type PlayDay,
+  type SoloSwap,
   type SoloTeam,
 } from "../calculators/playOrSkipMath";
 import { usGameDay } from "../calculators/vegasMath";
-import type { GalleryCard, InjuryReportEntry, ProjectionSource, SetPlayCalls, TeamSlateSchedule } from "../shared/types";
+import type { GalleryCard, GameProjections, SetBoardSnapshot, SetBoardStep, SoloLive, InjuryReportEntry, ProjectionSource, SetPlayCalls, TeamSlateSchedule } from "../shared/types";
 import { fetchDailySlateGames, fetchExternalNbaContext, fetchPlayerSeasonStats } from "./externalDataClient";
 import { getCached, setCached } from "./cache";
+import { getGameScores, type GameScoreClient } from "./gameScores";
 import { readSetBoards } from "./squadScanner";
 
 const SET_POOL_KEY = "set_card_pool_v1";
+const TIMING_KEY = "set_solo_timing_v1";
+
+/** The Game days picked in the panel. Saved, because the button on Sorare's page must say the same. */
+async function soloTiming(picked: string | undefined): Promise<SetSoloTiming> {
+  if (picked) {
+    await chrome.storage.local.set({ [TIMING_KEY]: picked });
+    return normalizeSetSoloTiming(picked);
+  }
+  const saved = (await chrome.storage.local.get(TIMING_KEY))[TIMING_KEY] as string | undefined;
+  return normalizeSetSoloTiming(saved ?? "all_days");
+}
+
+/** Sorare counts a started team in both numbers (live 2026-12-31: 2 teams, 1 started = pending 2, locked 1). */
+const enteredTeams = (step: SetBoardStep): number => Math.max(step.pendingLineups, step.lockedLineups);
+
+/** Entered teams of the step being played with the scores of their games. Null without any. */
+export async function getSoloLive(client: GameScoreClient): Promise<SoloLive | null> {
+  const { board } = await readSetBoards();
+  const step = currentSoloStep(board);
+  // An old reading belongs to a step that is long settled.
+  if (!board || !step || enteredTeams(step) === 0 || Date.now() - board.scannedAt > 5 * 86_400_000) return null;
+  const teams = board.teams ?? [];
+  const ids = [...new Set(teams.flatMap((t) => t.cards.map((c) => c.gameId)))].filter((id): id is string => id !== null);
+  const games = await Promise.all(ids.map((id) => getGameScores(client, id, Date.now()).catch(() => null)));
+  return {
+    target: step.target,
+    level: step.level,
+    livesFree: step.remainingLineups,
+    teams,
+    games: Object.fromEntries(games.flatMap((g) => (g ? [[g.gameId, g] as const] : []))),
+    readAt: board.scannedAt,
+  };
+}
+
+const enteredCards = (board: SetBoardSnapshot | null): string[] => (board?.teams ?? []).flatMap((t) => t.cards.map((c) => c.cardSlug));
 
 interface SetCardPool {
   username: string;
   commonCards: GalleryCard[];
   injuriesByName: Record<string, InjuryReportEntry>;
   scheduleByTeam?: Record<string, TeamSlateSchedule>;
+  /** First US game day Sorare's projections are about. */
+  projectionFromDay?: string | null;
 }
 
 interface ActiveSet {
@@ -48,7 +97,7 @@ const timeOrNull = (iso: string | null | undefined): number | null => {
 };
 
 /** Running Sets from Sorare's public list (kept 6 hours). Empty when Sorare does not answer. */
-async function fetchActiveSets(ask: (query: string, key: string) => Promise<ActiveSetsResponse>): Promise<ActiveSet[]> {
+export async function fetchActiveSets(ask: (query: string, key: string) => Promise<ActiveSetsResponse>): Promise<ActiveSet[]> {
   const cached = await getCached<ActiveSet[]>(ACTIVE_SETS_KEY, ACTIVE_SETS_TTL_MS);
   if (cached) return cached.value;
   try {
@@ -96,18 +145,22 @@ export async function getSetPlayCalls(
   projectionSource: ProjectionSource,
   askSorare: (query: string, key: string) => Promise<ActiveSetsResponse>,
   tabId?: number,
+  pickedTiming?: string,
+  readProjections: () => Promise<GameProjections> = async () => ({}),
 ): Promise<SetPlayCalls | null> {
   const nowMs = Date.now();
   const raw = await chrome.storage.local.get(SET_POOL_KEY);
   const pool = raw[SET_POOL_KEY] as SetCardPool | undefined;
   if (!pool || pool.commonCards.length === 0 || pool.username !== username.trim().toLowerCase()) return null;
 
-  const [boards, games, stats, context, activeSets] = await Promise.all([
+  const [boards, games, stats, context, activeSets, projections, timing] = await Promise.all([
     readSetBoards(tabId),
     fetchDailySlateGames(nowMs),
     fetchPlayerSeasonStats().catch(() => ({}) as Awaited<ReturnType<typeof fetchPlayerSeasonStats>>),
     fetchExternalNbaContext().catch(() => null),
     fetchActiveSets(askSorare),
+    readProjections().catch(() => ({})),
+    soloTiming(pickedTiming),
   ]);
   if (!games) return null;
   // Yesterday's step, lives or stage say nothing about today.
@@ -132,10 +185,39 @@ export async function getSetPlayCalls(
   const playable = activeSetSlug
     ? pool.commonCards.filter((c) => (extractSetSlugFromCard(c) ?? activeSetSlug) === activeSetSlug)
     : pool.commonCards;
+  const inSet = setEndMs === null ? games : games.filter((g) => Date.parse(g.tipOffIso) <= setEndMs);
+  const nextDays = nextGameDayByTeam(inSet, nowMs);
+  const entered = enteredCards(boards.board);
+  /** Teams from every game day picked in the panel: each player counts with his next game. */
+  const mixedTeams = (leaveOut: string[]) => {
+    const allowed =
+      timing === "today_tomorrow" ? [...(today?.teamSlugs ?? []), ...(usableNext?.teamSlugs ?? [])] : Object.keys(nextDays);
+    if (allowed.length === 0) return [];
+    const games = Object.fromEntries(allowed.map((t) => [t, 1]));
+    return buildSetTeams(withGameProjections(playable, projections, nextDays), {
+      mode: "solo",
+      teamCount: SET_SOLO_MAX_TEAMS,
+      projectionSource,
+      customProjectionsRaw: "",
+      injuriesByName,
+      gamesPerTeam: games,
+      allGamesPerTeam: games,
+      avgMinutesByName,
+      scheduleByTeam: context?.nbaFeed.scheduleAt ? context.scheduleByTeam : pool.scheduleByTeam,
+      projectionFromDay: pool.projectionFromDay,
+      excludeOut: true,
+      disjointAcrossTeams: true,
+      excludedCardSlugs: leaveOut,
+      soloTiming: timing,
+      todayTeamSlugs: today?.teamSlugs ?? [],
+      laterTeamSlugs: usableNext?.teamSlugs ?? [],
+      gameDay: nextDays,
+    }).soloTeams;
+  };
   const teamsOn = (day: PlayDay | null, mode: "solo" | "squad") => {
     if (!day) return [];
     const gameDay = usGameDay(day.firstTipMs);
-    const res = buildSetTeams(playable, {
+    const res = buildSetTeams(withGameProjections(playable, projections, gameDay), {
       mode,
       teamCount: mode === "solo" ? SET_SOLO_MAX_TEAMS : 1,
       projectionSource,
@@ -143,9 +225,12 @@ export async function getSetPlayCalls(
       injuriesByName: day === today ? injuriesByName : injuriesForLaterDay(injuriesByName, gameDay),
       gamesPerTeam: Object.fromEntries(day.teamSlugs.map((t) => [t, 1])),
       avgMinutesByName,
-      scheduleByTeam: pool.scheduleByTeam,
+      // The saved schedule covers the open Game Week, which can start after these games.
+      scheduleByTeam: context?.nbaFeed.scheduleAt ? context.scheduleByTeam : pool.scheduleByTeam,
+      projectionFromDay: pool.projectionFromDay,
       excludeOut: true,
       disjointAcrossTeams: true,
+      excludedCardSlugs: mode === "solo" ? entered : [],
       todayTeamSlugs: day.teamSlugs,
       gameDay,
     });
@@ -156,6 +241,34 @@ export async function getSetPlayCalls(
   const step = currentSoloStep(board);
   const chances = (day: PlayDay | null, target: number) =>
     simulateSoloDay(teamsOn(day, "solo").map((t) => toSoloTeam(t.lineup)), target);
+  const mixed = timing !== "today_only";
+  const stepsAfter = step ? board!.soloSteps.filter((s) => s.level > step.level).length : 0;
+  const daysAfterNext = laterPlayDays(usableNext, setEndMs, stepsAfter);
+  const soloArgs = () => {
+    if (!mixed) return { today: chances(today, step!.target), next: chances(usableNext, step!.target), laterDays: daysAfterNext };
+    const of = (leaveOut: string[]) => simulateSoloDay(mixedTeams(leaveOut).map((t) => toSoloTeam(t.lineup)), step!.target);
+    const now = of(entered);
+    // A team plays about every second day, so two days later nearly every card has a new game and the
+    // cards of the entered teams are free again: that try counts as good as one with all cards today.
+    const spansLeft = Math.floor((usableNext ? daysAfterNext : 0) / 2);
+    const later = spansLeft === 0 ? { each: [], any: [] } : entered.length > 0 ? of([]) : now;
+    return { today: now, next: later, laterDays: Math.max(0, spansLeft - 1) };
+  };
+  const soloSwaps = (): Record<string, SoloSwap> => {
+    // Before the first game a team can be changed for free.
+    if (!step || step.lockedLineups === 0 || step.remainingLineups === 0) return {};
+    const of = (leaveOut: string[]) => simulateSoloDay(mixedTeams(leaveOut).map((t) => toSoloTeam(t.lineup)), step.target);
+    const other = of(entered);
+    const usual = of([]);
+    return Object.fromEntries(
+      (boards.board?.teams ?? []).map((team) => {
+        const freed = of(entered.filter((slug) => !team.cards.some((c) => c.cardSlug === slug)));
+        // A team plays about every second day (see soloArgs).
+        const laterTries = Math.floor((usableNext ? daysAfterNext : 0) / 2);
+        return [team.id, soloSwap({ livesLeft: step.remainingLineups, level: step.level, other, freed, usual, laterTries })];
+      }),
+    );
+  };
   // Targets of a Set that is over must not stay in the lineup builder.
   const savedBoard = boards.board && !(boardEndMs !== null && boardEndMs < nowMs) ? boards.board : null;
   return {
@@ -163,11 +276,10 @@ export async function getSetPlayCalls(
       ? evaluateSoloPlay({
           target: step.target,
           level: step.level,
-          livesLeft: step.pendingLineups + step.remainingLineups,
-          teamsLocked: step.lockedLineups,
-          today: chances(today, step.target),
-          next: chances(usableNext, step.target),
-          laterDays: laterPlayDays(usableNext, setEndMs, board!.soloSteps.filter((s) => s.level > step.level).length),
+          livesLeft: step.remainingLineups,
+          entered: enteredTeams(step),
+          mixedDays: mixed,
+          ...soloArgs(),
           nextLabel,
           gamesToday: today?.games ?? 0,
         })
@@ -188,6 +300,9 @@ export async function getSetPlayCalls(
     nextLabel,
     soloTargets: savedBoard ? savedBoard.soloSteps.map((s) => s.target) : [...SET_SOLO_STEP_TARGETS],
     activeSetSlug,
+    enteredCardSlugs: entered,
+    soloSwaps: soloSwaps(),
+    setEndMs,
     computedAt: nowMs,
   };
 }

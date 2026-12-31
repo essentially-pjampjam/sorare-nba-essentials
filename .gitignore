@@ -44,3 +44,18 @@ logo-concepts/
 
 # Browser test screenshots
 .browser-test/
+
+# Local keys for tests. Never commit.
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+*.pem
+*.p12
+*.key
+
+# Website build
+dist-web/
+.wrangler/
+web/app/worker/worker-configuration.d.ts

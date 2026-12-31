@@ -177,7 +177,8 @@ export function editionRank(card: GalleryCard): number {
     skin === "MYTHIC" ||
     e.includes("legendary") ||
     e.includes("mythic") ||
-    (useNumericSetTiers && pwr >= 1.25)
+    // Shiny Solstice also gives +25%: a known Shiny or Holo card is never Legendary.
+    (useNumericSetTiers && pwr >= 1.25 && !/SHINY|HOLO/.test(skin) && !/shiny|holo/.test(e))
   ) {
     return 6;
   }
@@ -236,6 +237,7 @@ export function editionLabel(card: GalleryCard): string {
     if (e.includes("eclipse")) return "Eclipse +20%";
     if (e.includes("action_shot") || e.includes("holo_variant_2")) return "Action Shot";
     if (e.includes("holo_variant_1")) return "Eclipse";
+    if (e.includes("shiny_variant_2")) return "Solstice";
     return "Special +20%";
   }
   if (r === 4) {

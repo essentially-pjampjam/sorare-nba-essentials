@@ -5,10 +5,12 @@
 <h1 align="center">pjampjam's Sorare NBA Essentials</h1>
 
 <p align="center">
-  <strong>v3.1.4</strong> - Unofficial Chrome Side Panel &amp; Dashboard for Sorare NBA
+  <strong>v3.1.5</strong> - Unofficial Chrome Side Panel &amp; Dashboard for Sorare NBA
 </p>
 
 <p align="center">
+  <a href="https://essentials.pjampjam.com/nba/"><strong>Use it in the browser</strong></a>
+  &nbsp;|&nbsp;
   <a href="https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest"><strong>Download latest release</strong></a>
   &nbsp;|&nbsp;
   <a href="https://github.com/essentially-pjampjam/sorare-nba-essentials/issues/new">Send Feedback / Report Bug</a>
@@ -24,9 +26,13 @@
 
 Hey - welcome! I originally put this Chrome extension together for myself because too many basic convenience tools in fantasy sports are locked behind subscriptions and paywalls. Eventually it got useful enough that I figured I might as well clean it up and share it publicly in case anyone else finds parts of it handy.
 
+## No install: the website
+
+Open [essentials.pjampjam.com/nba](https://essentials.pjampjam.com/nba/) and sign in with Sorare. It has most of the tool. The extension adds what needs an open Sorare page: buttons and advice on Sorare itself, your gem and Essence balance, your running Solo and Squad teams, and alerts.
+
 ## Install in 1 Minute (no coding)
 
-1. Download `pjampjams-sorare-nba-essentials-v3.1.4.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
+1. Download `pjampjams-sorare-nba-essentials-v3.1.5.zip` from the [latest release](https://github.com/essentially-pjampjam/sorare-nba-essentials/releases/latest) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
 3. Click **Load unpacked** and pick the unzipped folder.
 4. Open `sorare.com/nba`, click the extension icon, type your Sorare username and press **Scan**.

@@ -1,0 +1,88 @@
+/* The website layer on top of the panel's own styling. The panel is made for a narrow strip beside
+   Sorare; here it has a whole screen, or a thumb. */
+
+/* The bottom bar on phones is fixed to the screen, which a blurred parent would prevent. */
+.glass-chrome,
+.glass-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Buttons that act on an open Sorare page, which a website cannot reach. */
+[data-extension-only] {
+  display: none !important;
+}
+
+.text-\[11px\] {
+  font-size: 0.8125rem;
+}
+
+.text-xs {
+  font-size: 0.875rem;
+}
+
+.jam-dashboard-mode {
+  max-width: 1200px;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+
+@media (pointer: coarse) {
+  .glass-chrome button,
+  .jam-subtab,
+  main button:not([class*="h-3"]):not([class*="h-4"]) {
+    min-height: 2.5rem;
+  }
+  .glass-chrome button.w-7 {
+    width: 2.5rem;
+  }
+}
+
+@media (max-width: 40rem) {
+  /* 16px keeps iPhones from zooming in when a field is tapped. */
+  input,
+  select,
+  textarea {
+    font-size: 1rem !important;
+  }
+
+  /* While the name is typed, the field gets the whole row. */
+  header:has(input[aria-label="Sorare username or slug"]) :is([aria-label="Refresh"], [aria-label="Open Guides & Strategy Hub"]) {
+    display: none;
+  }
+
+  [aria-label="Refresh"] > span {
+    display: none !important;
+  }
+
+  .jam-dashboard-mode {
+    padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
+  }
+
+  [role="tablist"][aria-label="Workspace views"] {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 40;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 0;
+    padding: 0.25rem 0.25rem calc(0.25rem + env(safe-area-inset-bottom));
+    background: var(--jam-chrome-bot);
+    border-top: 1px solid rgb(255 255 255 / 0.14);
+  }
+
+  .jam-nav-tab {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.2rem;
+    min-height: 3.25rem;
+    padding: 0.25rem 0;
+    font-size: 0.75rem;
+  }
+
+  .jam-nav-tab > svg {
+    display: block;
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}

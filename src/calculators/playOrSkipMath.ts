@@ -66,7 +66,7 @@ export function gameDayStarted(games: DailySlateGame[], nowMs: number): boolean 
   });
 }
 
-export type PlayCallTone = "play" | "split" | "wait" | "ask" | "sit_out" | "locked";
+export type PlayCallTone = "play" | "split" | "wait" | "set" | "ask" | "sit_out" | "locked";
 
 export interface PlayCall {
   tone: PlayCallTone;
@@ -80,6 +80,8 @@ export interface PlayCall {
   perTeam?: number;
   /** Solo: teams to enter today; the other lives are kept. */
   enterToday?: number;
+  /** Solo: teams already entered for this step. */
+  entered?: number;
 }
 
 /** Never 0 or 100: a night of basketball is not that certain. */
@@ -169,6 +171,39 @@ function laterChances(usual: (teamsIn: number) => number, days: number, livesLef
   return chance;
 }
 
+/** What a new team made of a running team's cards is worth. */
+export interface SoloSwap {
+  /** Below this chance (percent) of the running team, cancelling it for a new team pays. 0 = never. */
+  belowPct: number;
+  /** Chance of the best new team, percent. */
+  freshPct: number;
+}
+
+/**
+ * When to give up a running Solo team. Cancelling costs its life, exactly like missing the target, and
+ * frees its cards at once. The new team uses one of the other lives, which could also be saved for a
+ * later day. So it only pays when the new team is worth more than that.
+ */
+export function soloSwap(args: {
+  livesLeft: number;
+  level: number;
+  /** Teams possible now without the running team's cards, and with them. */
+  other: SoloDayChances;
+  freed: SoloDayChances;
+  /** A usual later try with all cards, and how many of those are left. */
+  usual: SoloDayChances;
+  laterTries: number;
+}): SoloSwap {
+  const freshPct = (args.freed.each[0] ?? 0) * 100;
+  if (args.livesLeft <= 0 || freshPct === 0) return { belowPct: 0, freshPct };
+  // On step 1 lives are free: losing them all only starts step 1 again.
+  const livesLeft = args.level === 1 ? Math.max(args.livesLeft, args.freed.each.length) : args.livesLeft;
+  const later = laterChances((k) => anyOfBest(args.usual, k), args.laterTries, livesLeft);
+  const keep = bestSplit((k) => anyOfBest(args.other, k), later, livesLeft);
+  const swap = bestSplit((k) => anyOfBest(args.freed, k), later, livesLeft);
+  return { belowPct: Math.max(0, keep >= 1 ? 0 : 1 - (1 - swap) / (1 - keep)) * 100, freshPct };
+}
+
 /**
  * How many Solo teams to enter today. A step gives 4 lives, a missed team costs one, and losing all
  * of them goes back to step 1, so a weak extra team today can cost a stronger try on the next game day.
@@ -176,9 +211,12 @@ function laterChances(usual: (teamsIn: number) => number, days: number, livesLef
 export function evaluateSoloPlay(args: {
   target: number;
   level: number | null;
+  /** Lives without a team. */
   livesLeft: number;
-  /** Teams that already have a started game. */
-  teamsLocked?: number;
+  /** Teams already entered for this step, waiting or playing. Their cards are not in `today` / `next`. */
+  entered?: number;
+  /** The teams mix game days ("Today + tomorrow", "All days"), so "today" stands for that whole span. */
+  mixedDays?: boolean;
   today: SoloDayChances;
   next: SoloDayChances;
   /** Game days left after the next one (see `laterPlayDays`). */
@@ -192,31 +230,37 @@ export function evaluateSoloPlay(args: {
   const next = args.next.each.slice(0, livesLeft);
   const todayAny = (k: number) => anyOfBest(args.today, k);
   const nextAny = (k: number) => anyOfBest(args.next, k);
+  const entered = Math.max(0, args.entered ?? 0);
+  const more = entered > 0 ? "more " : "";
   const base = {
     target: args.target,
     level: args.level,
+    entered,
     todayPct: today.length > 0 ? pct(todayAny(today.length)) : null,
     nextPct: next.length > 0 ? pct(nextAny(next.length)) : null,
   };
-  if (livesLeft === 0 || (args.teamsLocked ?? 0) > 0) {
-    return { ...base, tone: "locked", title: "Teams are playing", reasons: ["Your teams for this step are locked in. Wait for the scores."] };
+  if (livesLeft === 0) {
+    return { ...base, tone: "locked", title: "No lives free", reasons: ["Every life of this step has a team. Wait for the scores."] };
   }
+  const isIn = `${teams(entered)} ${entered === 1 ? "is" : "are"} in`;
   if (today.length === 0) {
     return {
       ...base,
-      tone: "wait",
-      title: args.nextLabel ? `Nothing to enter today, next: ${args.nextLabel}` : "Nothing to enter today",
+      tone: entered > 0 ? "set" : "wait",
+      enterToday: 0,
+      title: entered > 0 ? `${isIn}, no other full team` : args.nextLabel ? `Nothing to enter today, next: ${args.nextLabel}` : "Nothing to enter today",
       reasons: [noTeamReason(args.gamesToday)],
     };
   }
 
-  const strength = `${pct(todayAny(today.length))}% that one of ${teams(today.length)} scores ${args.target}+ today.`;
+  const strength = `${pct(todayAny(today.length))}% that one of ${teams(today.length)} scores ${args.target}+${args.mixedDays ? "" : " today"}.`;
+  const enterAll = entered > 0 ? `Add ${today.length} more ${today.length === 1 ? "team" : "teams"}` : `Play: enter ${teams(today.length)}`;
   if (args.level === 1) {
     return {
       ...base,
       tone: "play",
       enterToday: today.length,
-      title: `Play: enter ${teams(today.length)}`,
+      title: enterAll,
       reasons: [strength, "This is step 1: if all miss, you only start step 1 again."],
     };
   }
@@ -225,8 +269,8 @@ export function evaluateSoloPlay(args: {
       ...base,
       tone: "play",
       enterToday: today.length,
-      title: `Play: enter ${teams(today.length)}`,
-      reasons: [strength, "No later game day is known yet to compare with."],
+      title: enterAll,
+      reasons: [strength, args.mixedDays ? "The Set ends soon, so use your lives now." : "No later game day is known yet to compare with."],
     };
   }
 
@@ -245,7 +289,24 @@ export function evaluateSoloPlay(args: {
   // A team that adds no chance today (often the same players again) only costs a life.
   while (enter > 0 && todayAny(enter) - todayAny(enter - 1) < MODEL.playOrSkip.tieMargin) enter -= 1;
   const nextLabel = args.nextLabel ?? "the next game day";
-  const nextLine = `${nextLabel}: ${pct(next[0])}% for your best team (today ${pct(today[0])}%).`;
+  const best = `Your best ${entered > 0 ? "other " : ""}team`;
+  const nextLine = args.mixedDays
+    ? `${best} has ${pct(today[0])}%${today.length > 1 ? `, the next one ${pct(today[1])}%` : ""}.`
+    : `${nextLabel}: ${pct(next[0])}% for your best team (today ${pct(today[0])}%).`;
+  if (enter === 0 && entered > 0) {
+    return {
+      ...base,
+      tone: "set",
+      enterToday: 0,
+      title: `${isIn}, keep ${lives(livesLeft)}`,
+      reasons: [nextLine, args.mixedDays
+          ? `Your best cards are in ${entered === 1 ? "it" : "them"}. Wait until they are free again, that is worth more than a weaker team now.`
+          : `Another team today adds too little. Use the ${livesLeft === 1 ? "life" : "lives"} on ${nextLabel}.`],
+    };
+  }
+  if (enter === 0 && args.mixedDays) {
+    return { ...base, tone: "wait", enterToday: 0, title: "Skip these games", reasons: [nextLine, `Too little for ${args.target} points. Keep all ${lives(livesLeft)}.`] };
+  }
   if (enter === 0) {
     return { ...base, tone: "wait", enterToday: 0, title: `Skip today, play ${nextLabel}`, reasons: [nextLine, `Keep all ${lives(livesLeft)} for then.`] };
   }
@@ -256,19 +317,23 @@ export function evaluateSoloPlay(args: {
       ...base,
       tone: "split",
       enterToday: enter,
-      title: `Enter ${teams(enter)}, keep ${lives(livesLeft - enter)}`,
+      title: `${entered > 0 ? "Add" : "Enter"} ${enter} ${more}team${enter === 1 ? "" : "s"}, keep ${lives(livesLeft - enter)}`,
       reasons: [
         nextLine,
         sharesPlayers
           ? "Enter teams with different players: the others mostly share players, so they hardly add a chance."
-          : `Your team ${enter + 1} today has only ${pct(today[enter])}%. That life is worth more on ${laterDays > 0 ? "a later game day" : nextLabel}.`,
-        laterDays > 0
+          : args.mixedDays
+            ? "Keep the other lives for later games: a fresh best team beats a second one now."
+            : `Your team ${enter + 1} today has only ${pct(today[enter])}%. That life is worth more on ${laterDays > 0 ? "a later game day" : nextLabel}.`,
+        entered > 0
+          ? `About ${pct(planChance)}% extra chance from your other lives.`
+          : args.mixedDays || laterDays > 0
           ? `About ${pct(planChance)}% to pass this step if you spread your lives over the next game days.`
           : `${pct(planChance)}% to pass over both days.`,
       ],
     };
   }
-  return { ...base, tone: "play", enterToday: enter, title: `Play: enter ${teams(enter)}`, reasons: [strength, nextLine] };
+  return { ...base, tone: "play", enterToday: enter, title: enterAll, reasons: [strength, nextLine] };
 }
 
 function seededRandom(seed: number): () => number {

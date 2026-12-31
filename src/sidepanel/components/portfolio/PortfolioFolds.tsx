@@ -14,6 +14,7 @@ import type {
   Currency,
   GalleryCard,
 } from "../../../shared/types";
+import { IS_WEB } from "../../../shared/platform";
 import { formatMoney } from "../../utils/format";
 import {
   countCards,
@@ -147,6 +148,8 @@ export function WalletFold({
   cashFlow: AccountCashFlowSummary | null;
   currency: Currency;
 }) {
+  // Needs a Sorare sign-in, which the website does not have.
+  if (IS_WEB) return null;
   return (
     <Fold title="Wallet">
       {cashFlow ? (

@@ -5,6 +5,8 @@ import { slotChanceAtLeast, tierStars } from "./packAdvisorMath";
 export interface ShopPack extends SetPackInfo {
   /** Title as the open Sorare page shows it (Sorare translates it), when it was read there. */
   pageTitle: string | null;
+  /** Sorare already shows this pack but sells it only from this date on. */
+  startsAt?: string | null;
   /** How many this manager can still buy; null = no limit. */
   buysLeft: number | null;
   /** Special versions this pack can turn into, most likely first. */
@@ -21,6 +23,8 @@ export interface SetShopData extends SetPackAdvisorData {
   essence: number | null;
   /** Players still missing in the Set collections; null when not known. */
   missingCount: number | null;
+  /** Last game of the running Set; its packs are worth little after that. */
+  setEndMs?: number | null;
   /** Signed in with Sorare or an API key: only then Sorare gives the odds per card. */
   signedIn: boolean;
 }
@@ -103,10 +107,13 @@ function planTotals(items: PackPlan["items"]): PackNumbers {
   };
 }
 
-export function canBuy(pack: ShopPack, nowMs: number): boolean {
-  const end = pack.endDate ? Date.parse(pack.endDate) : Number.NaN;
-  return pack.price > 0 && pack.buysLeft !== 0 && !(end <= nowMs);
-}
+/** Announced by Sorare, but not for sale yet. */
+export const isComing = (pack: ShopPack, nowMs: number): boolean => Boolean(pack.startsAt) && Date.parse(pack.startsAt ?? "") > nowMs;
+
+const stillOffered = (pack: ShopPack, nowMs: number) =>
+  pack.price > 0 && pack.buysLeft !== 0 && !(Date.parse(pack.endDate ?? "") <= nowMs);
+
+export const canBuy = (pack: ShopPack, nowMs: number): boolean => stillOffered(pack, nowMs) && !isComing(pack, nowMs);
 
 /** What one pack adds to a goal. Both parts simply add up over several packs. */
 function goalPoints(pack: ShopPack, goal: PackGoal): [number, number] | null {
@@ -179,6 +186,63 @@ export function bestPick(data: SetShopData, nowMs: number): ShopPack | null {
   return data.gems === null ? null : (bestUse(data.packs, "COMMON_GEM", data.gems, "lineups", nowMs)?.items[0]?.pack ?? null);
 }
 
+/** Nobody saves up for a pack that is gone tomorrow. */
+const SAVE_MIN_MS = 24 * 3600_000;
+/** In the last week of a Set its cards have few games left, so saving up for them makes no sense. */
+const SAVE_BEFORE_SET_END_MS = 7 * SAVE_MIN_MS;
+/** Waiting has to bring at least this much more per gem (0.05 = 5%). */
+const SAVE_MIN_GAIN = 0.05;
+
+export interface SavingTarget {
+  pack: ShopPack;
+  /** Gems still missing. */
+  need: number;
+  /** How many more 4 star cards per gem than the best pack affordable now (0.23 = 23%); null when none is affordable. */
+  gain: number | null;
+}
+
+/** A pack that costs more gems than there are now, but gives more 4 star cards per gem than anything affordable. */
+export function savingTarget(data: SetShopData, nowMs: number): SavingTarget | null {
+  const { gems } = data;
+  if (gems === null) return null;
+  if (typeof data.setEndMs === "number" && data.setEndMs - nowMs < SAVE_BEFORE_SET_END_MS) return null;
+  const rated = data.packs.flatMap((pack) => {
+    const n = pack.currency === "COMMON_GEM" && stillOffered(pack, nowMs) ? packNumbers(pack) : null;
+    return n && n.avg4 > 0 ? [{ pack, rate: n.avg4 / pack.price }] : [];
+  });
+  const now = Math.max(0, ...rated.filter((r) => r.pack.price <= gems && canBuy(r.pack, nowMs)).map((r) => r.rate));
+  const top = rated
+    .filter((r) => r.pack.price > gems && !(Date.parse(r.pack.endDate ?? "") - nowMs < SAVE_MIN_MS))
+    .sort((a, b) => b.rate - a.rate || a.pack.price - b.pack.price)[0];
+  if (!top || top.rate < now * (1 + SAVE_MIN_GAIN)) return null;
+  return { pack: top.pack, need: top.pack.price - gems, gain: now > 0 ? top.rate / now - 1 : null };
+}
+
+/** "3d", "12h" or "under 1h" until a date; null without a date or when it has passed. */
+function leftText(iso: string | null | undefined, nowMs: number): string | null {
+  const hours = (Date.parse(iso ?? "") - nowMs) / 3600_000;
+  if (!(hours > 0)) return null;
+  return hours >= 24 ? `${Math.floor(hours / 24)}d` : hours >= 1 ? `${Math.floor(hours)}h` : "under 1h";
+}
+
+/** "opens in 2d" or "ends in 12h" */
+export function packTiming(pack: ShopPack, nowMs: number): string | null {
+  if (isComing(pack, nowMs)) return `opens in ${leftText(pack.startsAt, nowMs)}`;
+  const left = leftText(pack.endDate, nowMs);
+  return left ? `ends in ${left}` : null;
+}
+
+/** "Gold (50 gems) gives 23% more 4 star cards per gem. 40 gems to go." */
+export function savingText(data: SetShopData, nowMs: number): string | null {
+  const target = savingTarget(data, nowMs);
+  if (!target) return null;
+  const { pack, need, gain } = target;
+  const timing = packTiming(pack, nowMs);
+  const what = `${pack.pageTitle ?? pack.title} (${priceText(pack.price, pack.currency)}${timing ? `, ${timing}` : ""})`;
+  const why = gain === null ? "gives the most 4★ cards per gem" : `gives ${Math.round(gain * 100)}% more 4★ cards per gem`;
+  return `${what} ${why}. ${priceText(need, pack.currency)} to go.`;
+}
+
 /** Two packs count as the same when both star chances differ by less than this (0.02 = 2 points). */
 const SAME_WITHIN = 0.02;
 
@@ -239,6 +303,8 @@ export interface PackPaneView {
   numbers: Array<{ value: string; label: string }>;
   special: string | null;
   specialNote: string | null;
+  /** The pack that is better when the manager saves gems first. */
+  saving: string | null;
   together: string | null;
   bronzePlus: string | null;
   collections: string | null;
@@ -258,15 +324,22 @@ export function bronzePlusText(status: SetShopStatus | null): string | null {
 
 function gemVerdict(pack: ShopPack, data: SetShopData, nowMs: number): string {
   const { gems } = data;
+  if (isComing(pack, nowMs)) return `Not for sale yet, ${packTiming(pack, nowMs)}`;
   const twin = pack.special ? closestRegularPack(pack, data.packs) : null;
   const plan = gems === null ? null : bestUse(data.packs, "COMMON_GEM", gems, "lineups", nowMs);
-  if (gems !== null && plan?.items[0].pack.slug === pack.slug) return `Best pick for your ${priceText(gems, pack.currency)}: ${planText(plan)}`;
+  if (gems !== null && plan?.items[0].pack.slug === pack.slug) return `Best with the ${priceText(gems, pack.currency)} you have now: ${planText(plan)}`;
+  const saving = savingTarget(data, nowMs);
+  if (saving?.pack.slug === pack.slug) return `Best if you save up: you need ${priceText(saving.need, pack.currency)} more`;
   if (twin?.same) {
     const more = pack.price - twin.pack.price;
     const cost = more === 0 ? "same price" : `${priceText(Math.abs(more), pack.currency)} ${more > 0 ? "more" : "less"}`;
     return `About the same cards as ${twin.pack.title}, ${cost}`;
   }
-  if (gems !== null && pack.price > gems) return `You need ${priceText(pack.price - gems, pack.currency)} more`;
+  if (gems !== null && pack.price > gems) {
+    const need = `${priceText(pack.price - gems, pack.currency)} more`;
+    const timing = packTiming(pack, nowMs);
+    return `You need ${need}${timing ? ` and it ${timing}` : ""}`;
+  }
   const forMissing = gems === null ? null : bestUse(data.packs, "COMMON_GEM", gems, "collections", nowMs);
   if (forMissing?.items[0].pack.slug === pack.slug) return "Good for missing players, weaker for stars";
   if (plan) {
@@ -341,6 +414,7 @@ export function packContentsView({ pack, missingCount, signedIn }: OwnedPackData
     numbers: [],
     special: specialText(pack),
     specialNote: null,
+    saving: null,
     together: null,
     bronzePlus: null,
     collections: null,
@@ -376,6 +450,7 @@ export function packPaneView(pack: ShopPack, data: SetShopData, nowMs: number): 
     special: specialText(pack),
     specialNote:
       topVersion && twin?.same ? `Pick this only if you want a shot at the ${boostedName(topVersion.title).replace(/\s*\(.*\)$/, "")} card.` : null,
+    saving: null,
     together: null,
     bronzePlus: pack.special ? null : bronzePlusText(data.shopStatus),
     collections: null,
@@ -383,6 +458,7 @@ export function packPaneView(pack: ShopPack, data: SetShopData, nowMs: number): 
     oddsNote: null,
     slotsOpen: pack.currency === "COMMON_ESSENCE",
   };
+  view.saving = view.bestPick ? savingText(data, nowMs) : null;
   if (pack.buysLeft === 0) return { ...view, verdict: "You already bought this one", bronzePlus: null, specialNote: null };
   if (!n) {
     return {

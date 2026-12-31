@@ -133,8 +133,26 @@ describe("evaluateSoloPlay", () => {
     expect(evaluateSoloPlay({ ...base, level: 1, today: apart([0.05]), next: apart([0.9]) }).tone).toBe("play");
   });
 
-  it("gives no advice once teams are locked, and handles a day without teams", () => {
-    expect(evaluateSoloPlay({ ...base, teamsLocked: 2, today: apart([0.5]), next: apart([0.5]) }).tone).toBe("locked");
+  it("knows about teams that are already in", () => {
+    const strong = [0.5, 0.3, 0.05];
+    const more = evaluateSoloPlay({ ...base, livesLeft: 3, entered: 1, today: apart(strong), next: apart(strong) });
+    expect(more).toMatchObject({ tone: "split", entered: 1 });
+    expect(more.title).toMatch(/^Add \d more team/);
+    const enough = evaluateSoloPlay({ ...base, livesLeft: 3, entered: 1, today: apart([0.005]), next: apart([0.3]) });
+    expect(enough).toMatchObject({ tone: "set", enterToday: 0, title: "1 team is in, keep 3 lives" });
+    expect(evaluateSoloPlay({ ...base, livesLeft: 3, entered: 1, today: apart([]), next: apart([0.3]) }).tone).toBe("set");
+  });
+
+  it("rates teams that mix game days without talking about today", () => {
+    const same = apart([0.05, 0.03, 0.02]);
+    const call = evaluateSoloPlay({ ...base, mixedDays: true, nextLabel: "Thursday", today: same, next: same, laterDays: 4 });
+    expect(call).toMatchObject({ tone: "split", enterToday: 1, title: "Enter 1 team, keep 3 lives" });
+    expect(call.reasons.join(" ")).not.toMatch(/today|Thursday/);
+    expect(call.reasons[0]).toBe("Your best team has 5%, the next one 3%.");
+    expect(evaluateSoloPlay({ ...base, mixedDays: true, today: apart([0.004]), next: apart([0.004]) })).toMatchObject({ tone: "wait", title: "Skip these games" });
+  });
+
+  it("gives no advice without a free life, and handles a day without teams", () => {
     expect(evaluateSoloPlay({ ...base, livesLeft: 0, today: apart([0.5]), next: apart([]) }).tone).toBe("locked");
     expect(evaluateSoloPlay({ ...base, today: apart([]), next: apart([0.5]) }).tone).toBe("wait");
     expect(evaluateSoloPlay({ ...base, today: apart([]), next: apart([0.5]), gamesToday: 0 }).reasons[0]).toBe("No NBA games left today.");

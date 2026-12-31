@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SetShopData } from "../../src/calculators/packChoiceMath";
 import { placePane } from "../../src/content/packPane";
 import { createShopPackAdvisor, isSetShopUrl, type ShopPackAdvisor } from "../../src/content/shopPackAdvisor";
-import { shopData } from "../fixtures/packShop";
+import { shopData, shopPack } from "../fixtures/packShop";
 import { installChromeAndFetchMock } from "./helpers/chromeMock";
 import { createMiniDocument, type MiniDocument, MiniHTMLElement, runContentScriptInVm } from "./helpers/domHarness";
 
@@ -108,7 +108,28 @@ const ready = (data = shopData()) => {
   answer(data);
 };
 
+/** Playing Today on 2026-12-25: a 640 px card whose title block is only as wide as its text. */
+const live = (title: string, price: string) =>
+  `<div class="wide"><div class="tight"><h3>${title}</h3><div><button class="pill">${price}</button></div><button>Details</button></div></div>`;
+const LIVE_SILVER = shopPack({ slug: "divination-nba-silver-live-today-2026-12-25", title: "Silver Live Today", price: 10, category: "LIVE_TODAY", cardsCount: 3 });
+const LIVE_BRONZE = shopPack({ ...LIVE_SILVER, slug: "divination-nba-bronze-live-today-2026-12-25", title: "Bronze Live Today", price: 1000, currency: "COMMON_ESSENCE" });
+
 describe("Shop page pack buttons", () => {
+  it("also shows at the Playing Today packs, whose title block has no room beside the price", () => {
+    const section = createMiniDocument(`<html><body><section>${live("Silver Live Today", "10")}${live("Bronze Live Today", "1000")}</section></body></html>`, SHOP).querySelector("section")!;
+    doc.querySelector("main")!.appendChild(section);
+    const at = (left: number, width: number) => () => box(left, 300, width, 32);
+    section.querySelectorAll(".wide").forEach((wide, i) => {
+      const [cardLeft, tightLeft, tightWidth, pillLeft, pillWidth] = i === 0 ? [749, 994, 149, 1030, 77] : [1397, 1637, 159, 1671, 91];
+      wide.getBoundingClientRect = at(cardLeft, 640);
+      wide.querySelector(".tight")!.getBoundingClientRect = at(tightLeft, tightWidth);
+      wide.querySelector(".pill")!.getBoundingClientRect = at(pillLeft, pillWidth);
+    });
+    const data = shopData();
+    ready({ ...data, packs: [...data.packs, LIVE_SILVER, LIVE_BRONZE] });
+    expect(hosts().map((h) => h.getAttribute("data-jamassist-pack"))).toEqual(expect.arrayContaining([LIVE_SILVER.slug, LIVE_BRONZE.slug]));
+  });
+
   it("asks once and puts one button beside each pack that is certain", () => {
     advisor.sync();
     advisor.sync();
@@ -128,10 +149,12 @@ describe("Shop page pack buttons", () => {
     expect(doc.querySelector("section")?.querySelector("[data-jamassist-pack]")).toBeNull();
   });
 
-  it("marks only the best pack, with words and a dot", () => {
+  it("shows a ? at every pack and marks only the best one", () => {
     ready();
-    expect(hosts().map((h) => buttonOf(h).textContent)).toEqual(["Worth it?", "Best pick", "Worth it?", "Worth it?"]);
-    expect(buttonFor("Gold").querySelector(".dot")).not.toBeNull();
+    expect(hosts().map((h) => buttonOf(h).textContent)).toEqual(["?", "?", "?", "?"]);
+    expect(hosts().every((h) => !buttonOf(h).querySelector("img"))).toBe(true);
+    expect(hosts().filter((h) => buttonOf(h).querySelector(".dot"))).toHaveLength(1);
+    expect(buttonFor("Gold").getAttribute("aria-label")).toBe("Best with the gems you have now: Gold");
     expect(buttonFor("Silver").getAttribute("aria-label")).toBe("Is Silver worth it?");
   });
 
@@ -141,21 +164,17 @@ describe("Shop page pack buttons", () => {
     expect(hosts()[0].style).toMatchObject({ position: "absolute", left: "189px", top: "302px" });
   });
 
-  it("shows its words on Sorare's normal cards, also beside the widest buy pill", () => {
+  it("fits beside the widest buy pill and in a narrow card, and is left out where it would not fit", () => {
     layout(282, 91);
     ready();
     expect(hosts()).toHaveLength(4);
-    expect(hosts().some((h) => buttonOf(h).classList.contains("small"))).toBe(false);
-  });
-
-  it("keeps only the logo in a narrow card, and nothing where it would not fit", () => {
     layout(200);
-    ready();
-    expect(hosts().every((h) => buttonOf(h).classList.contains("small"))).toBe(true);
-    expect(buttonFor("Gold").title).toContain("Gold");
+    advisor.sync();
+    expect(hosts()).toHaveLength(4);
     layout(140);
     advisor.sync();
-    expect(hosts()).toHaveLength(0);
+    // The special offer stands alone in its row, so it still has room beside its card.
+    expect(hosts().map((h) => h.closest(".card")?.querySelector("h3")?.textContent)).toEqual(["December Solstice"]);
   });
 
   it("comes back after Sorare draws a card again", () => {
@@ -177,7 +196,7 @@ describe("Shop page pack buttons", () => {
     expect(hosts()).toHaveLength(4);
     expect(hosts()[1]).toBe(host);
     expect(host.style.left).toBe("204px");
-    expect(buttonOf(host).textContent).toBe("Best pick");
+    expect(buttonOf(host).textContent).toBe("?");
   });
 
   it("leaves a card that now shows another pack", () => {
@@ -202,9 +221,13 @@ describe("Shop page pack buttons", () => {
     buttonFor("Gold").click();
     const asked = sent.length;
     for (const fn of storageListeners) fn({ jamassist_settings_v2: { newValue: { walletBalance: { gemsAmount: 20 } } } }, "local");
-    expect(paneText()).toContain("You need 30 gems more");
-    expect(hosts().map((h) => buttonOf(h).textContent)).toEqual(["Worth it?", "Worth it?", "Best pick", "Worth it?"]);
+    expect(paneText()).toContain("Best if you save up: you need 30 gems more");
+    expect(buttonFor("Silver").classList.contains("now")).toBe(true);
+    expect(buttonFor("Gold").classList.contains("save")).toBe(true);
     expect(sent.length).toBe(asked + 1);
+    buttonFor("Silver").click();
+    expect(paneText()).toContain("Best with the 20 gems you have now: 2 Silver");
+    expect(paneText()).toContain("If you save up: Gold (50 gems) gives 23% more 4★ cards per gem. 30 gems to go.");
     advisor.destroy();
     expect(storageListeners.size).toBe(0);
   });
@@ -259,7 +282,7 @@ describe("Shop page pane", () => {
   it("opens with focus inside, one at a time, and asks for the missing players only then", () => {
     ready();
     buttonFor("Gold").click();
-    expect(paneText()).toContain("Best pick for your 70 gems: 1 Gold + 2 Silver");
+    expect(paneText()).toContain("Best with the 70 gems you have now: 1 Gold + 2 Silver");
     expect(focused?.getAttribute("role")).toBe("dialog");
     expect(buttonFor("Gold").getAttribute("aria-expanded")).toBe("true");
     expect(sent.at(-1)).toEqual({ type: "GET_SET_SHOP", full: true });

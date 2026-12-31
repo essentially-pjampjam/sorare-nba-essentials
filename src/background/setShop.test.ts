@@ -56,6 +56,7 @@ function fakeClient(signedIn: boolean, over: { brokenOdds?: boolean } = {}) {
                 effectivePrice: null,
                 maxPurchasePerPack: slug === SOLSTICE.slug ? 1 : null,
                 remainingSupply: null,
+                cardPackGroup: { startDate: slug === SOLSTICE.slug ? "2030-01-01T00:00:00Z" : null },
                 competition: slug === FOOTBALL_TWIN ? null : { slug: "nba" },
                 boostedPackOdds: slug === SOLSTICE.slug ? [{ probabilityBasisPoint: 50, cardPack: { title: "Full Holo" } }, { probabilityBasisPoint: 500, cardPack: { title: "Slot 5" } }] : [],
               },
@@ -63,6 +64,7 @@ function fakeClient(signedIn: boolean, over: { brokenOdds?: boolean } = {}) {
           ),
         };
       }
+      if (name === "ActiveSets") return { cardSets: { nodes: [{ slug: "divination", lastGameDate: "2027-01-07T03:00:00Z" }] } };
       if (name === "ActiveSet") return { cardSets: { nodes: [{ slug: "divination", name: "Divination", endDate: null }] } };
       if (name === "SetCollections") {
         const node = { slug: TEAM, name: "LAC", anyTeam: { name: "LA Clippers" }, userCardCollection: { fulfilledSlotsCount: 20, slotsCount: 56, ownedPlayersCount: 17, totalPlayersCount: 18 } };
@@ -89,6 +91,7 @@ describe("Set shop data", () => {
     expect(shop.packs.map((p) => p.title)).toEqual(["December Solstice", "Gold", "Silver"]);
     expect(shop.packs[0].buysLeft).toBe(1);
     expect(shop.packs[0].boosted.map((b) => b.pct)).toEqual([5, 0.5]);
+    expect(shop.packs.map((p) => p.startsAt)).toEqual(["2030-01-01T00:00:00Z", null, null]);
     expect(shop.packs[1].buysLeft).toBeNull();
     shop.packs[1].missingBySlot?.forEach((p) => expect(p).toBeCloseTo(0.1));
     expect(shop.packs[1].missingBySlot).toHaveLength(4);
@@ -134,7 +137,7 @@ describe("Set shop data", () => {
     expect(shop.signedIn).toBe(false);
     expect(shop.packs.every((p) => p.slots.length === 0 && p.oddsAt === null && p.missingBySlot === null)).toBe(true);
     expect(shop.packs[0].boosted).toHaveLength(2);
-    expect(client.asked).toEqual(["SetSpecialOffers", "fetchSetPacks", "SetPackDetails"]);
+    expect(client.asked).toEqual(["SetSpecialOffers", "fetchSetPacks", "SetPackDetails", "ActiveSets"]);
   });
 
   it("uses the last loaded odds with their date after signing out", async () => {
@@ -172,5 +175,55 @@ describe("Set shop data", () => {
     const shop = await loadSetShop(client, settings);
     expect(shop.packs).toEqual([]);
     expect(shop.error).toContain("500");
+  });
+
+  it("avoids deprecated CardPackGroup.cardPacks and deduplicates SpecialOffers, WeeklyDeals and FeaturedMarketSection packs", async () => {
+    const queries: string[] = [];
+    let passedFound: Array<{ slug: string }> = [];
+    const client = fakeClient(false);
+    const basePost = client.postGraphQL;
+    client.fetchSetPacks = async (found: Array<{ slug: string }> = []) => {
+      passedFound = found;
+      return [GOLD];
+    };
+    client.postGraphQL = (async (query: string, vars: Record<string, unknown>) => {
+      queries.push(query);
+      if (query.includes("SetSpecialOffers")) {
+        return {
+          market: {
+            setSections: [
+              {
+                __typename: "SpecialOffers",
+                cardPacks: [{ slug: SOLSTICE.slug }],
+              },
+              {
+                __typename: "WeeklyDeals",
+                cardPacks: [{ slug: "divination-special-offers-weekly-deal-nba" }],
+              },
+              {
+                __typename: "FeaturedMarketSection",
+                items: [
+                  { marketItem: { slug: SOLSTICE.slug } },
+                  { marketItem: { slug: "divination-special-offers-featured-nba" } },
+                  { marketItem: {} },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      return basePost(query, vars);
+    }) as typeof basePost;
+
+    await loadSetShop(client, settings, { refresh: true });
+    const specialQuery = queries.find((q) => q.includes("SetSpecialOffers")) ?? "";
+    expect(specialQuery).toBeTruthy();
+    expect(specialQuery).not.toContain("CardPackGroup");
+    expect(specialQuery).not.toContain("onlyForSale");
+    expect(passedFound.map((f) => f.slug)).toEqual([
+      SOLSTICE.slug,
+      "divination-special-offers-weekly-deal-nba",
+      "divination-special-offers-featured-nba",
+    ]);
   });
 });

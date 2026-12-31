@@ -666,8 +666,12 @@ export interface GalleryCard {
   seasonGamesPlayed?: number | null;
   /** Expected NBA minutes (ESPN: last 3 games and season average), used for minutes reliability & variance. */
   avgMinutes?: number | null;
+  /** The team the player is on now: his games, injuries and teammates. Null = no team at the moment. */
   teamName: string | null;
   teamSlug: string | null;
+  /** The team printed on the card, which stays after a trade: prices, quests and collections. */
+  cardTeamName?: string | null;
+  cardTeamSlug?: string | null;
   playerSlug: string;
   playerName: string;
   positions: NbaPosition[];
@@ -892,6 +896,8 @@ export interface DailyPickerPool {
   fetchedAt: number;
   /** Teams playing in the following daily window (after this picker's reset), for Set Solo timing. */
   laterTeamSlugs?: string[];
+  /** Every team's games of the next days (not the Game Week): opponent, rest and betting line per day. */
+  dayScheduleByTeam?: Record<string, TeamSlateSchedule>;
   /** Teams whose roster loaded / were requested (not-owned scan). */
   rosterTeamsLoaded?: number;
   rosterTeamsRequested?: number;
@@ -916,6 +922,8 @@ export interface TeamGameContext {
   spread: number | null;
   blowoutRisk: boolean;
   isBackToBack: boolean;
+  /** Opponent's share of games won, 0..1; null = not known. */
+  oppWinPct?: number | null;
 }
 
 export interface TeamSlateSchedule {
@@ -1066,22 +1074,57 @@ export interface SquadSnapshot {
 
 /** One step of the Set Solo board (`CareerStep`). */
 export interface SetBoardStep {
+  /** Sorare's id of the step; two sports can have the same target. */
+  id?: string;
   level: number;
   target: number;
   state: string;
   /** Lives of a step (one life = one team). */
   maxLineups: number;
-  /** Teams set that can still be edited. */
+  /** Teams that are not settled yet, the started ones included. */
   pendingLineups: number;
-  /** Teams with a started game. */
+  /** Those of them with a started game. */
   lockedLineups: number;
   /** Lives without a team. */
   remainingLineups: number;
 }
 
+/** A Solo team entered on Sorare and not settled yet. */
+export interface EnteredSoloTeam {
+  id: string;
+  cards: Array<{ cardSlug: string; playerSlug: string; gameId: string | null; /** Card bonus, 1.25 = +25%. Null = not on the page. */ bonus: number | null }>;
+}
+
+/** One game with Sorare's score and projection per player slug (without card bonus). */
+export interface SetGameScores {
+  gameId: string;
+  tipOffIso: string;
+  state: "pre" | "live" | "done";
+  players: Record<string, { score: number; projected: number; didNotPlay?: boolean }>;
+}
+
+/** Sorare's projection for each player's next game, by player slug. `day` = US game day. */
+export type GameProjections = Record<string, { points: number; day: string }>;
+
+/** Entered Solo teams of the step being played, with the scores of their games. */
+export interface SoloLive {
+  target: number;
+  level: number;
+  livesFree: number;
+  teams: EnteredSoloTeam[];
+  games: Record<string, SetGameScores>;
+  readAt: number;
+}
+
 /** Set Solo board read from an open sorare.com Set page. */
 export interface SetBoardSnapshot {
+  /** Read on a step's own page, which knows only that step. */
+  onlyStep?: true;
   soloSteps: SetBoardStep[];
+  /** Unsettled team ids of all steps; missing on readings before 3.1.5-exp6. */
+  teamIds?: string[];
+  /** Their cards. Only the page of a step has them, so other pages keep the last reading. */
+  teams?: EnteredSoloTeam[];
   setEndDate: string | null;
   scannedAt: number;
 }
@@ -1095,6 +1138,12 @@ export interface SetPlayCalls {
   soloTargets: number[] | null;
   /** The one running Set your cards belong to (only its cards are used here); null when unknown. */
   activeSetSlug?: string | null;
+  /** Cards in entered Solo teams: Sorare does not offer them for another team. */
+  enteredCardSlugs?: string[];
+  /** Entered teams by id, once one has started: when a new team is worth more. */
+  soloSwaps?: Record<string, import("../calculators/playOrSkipMath").SoloSwap>;
+  /** Last game of the Set that counts. */
+  setEndMs?: number | null;
   /** When the older of the two boards was read from Sorare. */
   readAt: number;
   computedAt: number;
@@ -1159,8 +1208,11 @@ export interface BargainListing {
   assetId: string;
   playerSlug: string;
   playerName: string;
+  /** Team printed on the card. */
   teamName: string | null;
   teamSlug?: string | null;
+  /** The team the player is on now; null = no team, missing = not known. */
+  playerTeamSlug?: string | null;
   pictureUrl?: string | null;
   cardEditionName?: string | null;
   isPrimaryOffer?: boolean;
@@ -1493,7 +1545,9 @@ export type BackgroundRequest =
   | { type: "GET_OWNED_PACK"; slug: string; full?: boolean }
   | { type: "GET_SET_COLLECTIONS"; username: string; refresh?: boolean; missing?: "cached" | "nearest" | "all" }
   | { type: "GET_SQUAD_SNAPSHOT" }
-  | { type: "GET_SET_PLAY_CALLS" }
+  | { type: "GET_SET_PLAY_CALLS"; /** Game days picked in the panel; the page button uses the last pick. */ timing?: string }
+  | { type: "GET_GAME_PROJECTIONS" }
+  | { type: "GET_SOLO_LIVE" }
   | { type: "CLEAR_WATCHLIST_ALERTS" }
   | { type: "DETECTED_USERNAME_FROM_CONTENT"; username: string; sourceUrl: string }
   | {

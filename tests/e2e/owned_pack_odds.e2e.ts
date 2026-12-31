@@ -105,7 +105,8 @@ describe("a pack that is ready to open", () => {
     odds.sync();
     expect(button()).toBeNull();
     vi.advanceTimersByTime(1000);
-    expect(button()?.textContent).toBe("What's inside?");
+    expect(button()?.textContent).toBe("?");
+    expect(button()?.getAttribute("aria-label")).toMatch(/^What can be in .+\?$/);
     expect(parseFloat(button()!.style.left)).toBeGreaterThanOrEqual(1149);
     expect(dockPill()).toBeNull();
     odds.sync();
@@ -228,9 +229,9 @@ describe("places", () => {
         const at = placeOwnedButton(win, view);
         if (at) {
           expect(at.left).toBeGreaterThanOrEqual(win.right);
-          expect(at.left + (at.small ? 28 : 124)).toBeLessThanOrEqual(width - 12);
+          expect(at.left + 28).toBeLessThanOrEqual(width - 12);
         }
-        const own = at ? box(at.left, at.top, 124, 28) : null;
+        const own = at ? box(at.left, at.top, 28, 28) : null;
         const p = placeOwnedPane(win, own, open.top, size, view);
         const bottom = p.top + Math.min(size.height, p.maxHeight);
         expect(p.left).toBeGreaterThanOrEqual(12);

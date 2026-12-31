@@ -32,13 +32,15 @@ import { LiveRulesCard, describeRuleChange, importantRuleChanges } from "../comp
 import { benchmarksForRarity } from "../../calculators/cutoffForecastMath";
 import { PartialCardsNote } from "../components/PartialCardsNote";
 import { StatusStrip } from "../components/StatusStrip";
-import { isGameWeekLocked, selectOpenGameWeek } from "../../calculators/countdownMath";
+import { isGameWeekLocked, projectionFromDay, selectOpenGameWeek, setEndNotice } from "../../calculators/countdownMath";
 import { editableLineups } from "../../calculators/editableLineups";
-import { dailySlateState, keepKnownSlate, liveDailyPool } from "../../calculators/dailySlateMath";
+import { dailySlateState, keepKnownSlate, liveDailyPool, nextGameDayByTeam } from "../../calculators/dailySlateMath";
 import { DailyPlayHub } from "../components/DailyPlayHub";
 import { DailySlateNotice } from "../components/DailySlateNotice";
 import { probabilityAtLeast } from "../../calculators/entryEvMath";
 import { PlayCallNote, useSetPlayCalls } from "../components/PlayCallNote";
+import { SoloTracker } from "../components/SoloTracker";
+import { scheduleForGameDay } from "../../calculators/vegasMath";
 import { SquadActivityCard } from "../components/SquadActivityCard";
 import { PackAdvisorCard } from "../components/PackAdvisorCard";
 import { ProProgressCard } from "../components/ProProgressCard";
@@ -53,7 +55,7 @@ import { EnergyBoostAdvisorCard } from "../components/EnergyBoostAdvisorCard";
 import { FILTER_HINT, FilterChip } from "../components/FilterChip";
 import { GameweekSuggestorPanel } from "../components/GameweekSuggestorPanel";
 import { exportLineupSharePng } from "../utils/lineupShareCard";
-import { evaluateInjuryBeneficiaries } from "../../calculators/injuryImpactMath";
+import { evaluateInjuryBeneficiaries, injuriesForGameWeek } from "../../calculators/injuryImpactMath";
 import { lineupRole, teamsMissingSomeone } from "../../calculators/withWithoutMath";
 import {
   isValidBoostCooldownExpiry,
@@ -69,6 +71,8 @@ import {
   SET_SOLO_LATER_WEIGHT,
   SET_SOLO_MAX_TEAMS,
   SET_SOLO_STEP_TARGETS,
+  teamsWithUnknownAbsence,
+  withGameProjections,
   type SetBuildMode,
   type SetSoloTiming,
 } from "../../calculators/commonSetMath";
@@ -78,6 +82,7 @@ import {
   buildSuggestedLineupFromCurrentEntry,
   compareCurrentVsOptimalLineups,
   computeTeamOutUsageBoostMap,
+  evaluateCardForLineup,
   explainOmittedLineupCards,
   findMutualCrossLineupSwaps,
   generateTopLineups,
@@ -88,6 +93,7 @@ import {
   getSorareNbaLobbyRarityRule,
   isCardRarityEligible,
   normalizePlayerName,
+  parseCustomProjections,
   recommendBestFormat,
   resolveEligibleLineupRarities,
   resolveSyncedLineupCardSlugs,
@@ -119,13 +125,18 @@ import {
   RARITY_META,
 } from "../../shared/constants";
 import { buildArenaLineupsUrl, buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
+import { IS_WEB } from "../../shared/platform";
+import { webUser } from "../../shared/webSession";
+import { ExtensionOnlyNote } from "../components/ExtensionOnlyNote";
 import type {
   AdventCalendarStatus,
   BargainListing,
   BargainsResult,
   Currency,
+  GalleryCard,
   GalleryResult,
   GameDataSnapshot,
+  GameProjections,
   InjuryStatus,
   LineupAgeFilter,
   LineupFormat,
@@ -142,6 +153,7 @@ import {
   getDailyPickerPool,
   openInActiveTab,
   syncAccountStateFromTabs,
+  getGameProjections,
 } from "../api";
 import { HeadToHeadCompareBox } from "../components/HeadToHeadCompareBox";
 import { PlayerCardRow } from "../components/PlayerCardRow";
@@ -289,6 +301,28 @@ function primaryPosKey(positions: readonly string[]): "G" | "F" | "C" {
   if (first === "basketball_forward") return "F";
   return "G";
 }
+
+/** "2027-01-01" -> "FRI"; "LATER" while the day is not known. */
+function usDayLabel(day: string | undefined): string {
+  return day ? new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }).toUpperCase() : "LATER";
+}
+
+/** Arena costs Energy, so it is off until the manager switches it on. The choice is kept. */
+const ARENA_KEY = "jamassist_plan_use_arena";
+const readUsesArena = (): boolean => {
+  try {
+    return localStorage.getItem(ARENA_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const saveUsesArena = (on: boolean): void => {
+  try {
+    localStorage.setItem(ARENA_KEY, on ? "1" : "0");
+  } catch {
+    // Storage is blocked: the choice lasts until the panel closes.
+  }
+};
 
 export function LineupsTab({
   gameData = null,
@@ -444,7 +478,7 @@ export function LineupsTab({
   const setTeamsResultRef = useRef<HTMLDivElement>(null);
   const [budgetCents, setBudgetCents] = useState<number>(1000);
   const [includeOwnedInBudget, setIncludeOwnedInBudget] = useState<boolean>(true);
-  const [includeArenaInPlan, setIncludeArenaInPlan] = useState<boolean>(true);
+  const [includeArenaInPlan, setIncludeArenaInPlan] = useState<boolean>(readUsesArena);
   const [selectedPlanIdx, setSelectedPlanIdx] = useState<number>(0);
 
   const strictInSeasonOnly = seasonRule === "5_in_season";
@@ -498,14 +532,6 @@ export function LineupsTab({
   const editableKey = editableNow.map((l) => l.id).join("|");
   const openLineups = useMemo(() => editableNow, [gallery, editableKey]);
   const lockedLineupCount = Math.max(0, (gallery?.currentLineups?.length ?? 0) - openLineups.length);
-
-  const teamOutBoostMap = useMemo(() => {
-    if (!gallery) return {};
-    return buildTeamOutStarMap(
-      [...gallery.cards, ...(gallery.commonCards ?? [])],
-      gallery.injuriesByName,
-    );
-  }, [gallery]);
 
   const [proSubTab, setProSubTab] = useState<"suggested" | "overview" | "daily" | "upgrades">(() => {
     try {
@@ -641,6 +667,31 @@ export function LineupsTab({
     return out;
   }, [dailyPool?.statsByName, gallery]);
 
+  // Pro lineups are for the open Game Week, while the injury report is about tonight.
+  const proInjuries = useMemo(() => {
+    if (!gallery) return {};
+    const week = selectOpenGameWeek(gallery.fixtures, Date.now());
+    return injuriesForGameWeek(
+      gallery.injuriesByName,
+      week ? { startMs: week.cutoffMs, endMs: Date.parse(week.fixture.endDate) } : null,
+      [
+        ...gallery.cards,
+        ...(gallery.commonCards ?? []),
+        ...(dailyPool?.rosterCards ?? []),
+        ...[...(bargains?.listings ?? []), ...allScannedBargains].map((b) => ({ playerName: b.playerName, sorareClassicProjected: b.projected })),
+      ],
+      Date.now(),
+    );
+  }, [allScannedBargains, bargains, dailyPool?.rosterCards, gallery]);
+
+  const teamOutBoostMap = useMemo(() => {
+    if (!gallery) return {};
+    return buildTeamOutStarMap(
+      [...gallery.cards, ...(gallery.commonCards ?? [])],
+      proInjuries,
+    );
+  }, [gallery, proInjuries]);
+
   // Derive teammate-OUT usage boosts once across the entire known roster (Pro + Common + live daily rosters)
   // so every optimizer & replacement advisor shares identical injury-redistribution context.
   const usageBoostPctByTeam = useMemo(() => {
@@ -650,6 +701,16 @@ export function LineupsTab({
       gallery.injuriesByName,
     );
   }, [dailyPool?.rosterCards, gallery]);
+  const proUsageBoost = useMemo(
+    () =>
+      gallery
+        ? computeTeamOutUsageBoostMap(
+            [...gallery.cards, ...(gallery.commonCards ?? []), ...(dailyPool?.rosterCards ?? [])],
+            proInjuries,
+          )
+        : {},
+    [dailyPool?.rosterCards, gallery, proInjuries],
+  );
 
   const [swapPoolMode, setSwapPoolMode] = useState<"bench_only" | "all">("bench_only");
 
@@ -665,11 +726,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -698,7 +759,8 @@ export function LineupsTab({
     resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const mutualCrossLineupSwaps = useMemo(() => {
@@ -712,11 +774,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -740,7 +802,8 @@ export function LineupsTab({
     resolvedAllowedRarities,
     strictInSeasonOnly,
     swapPoolMode,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const commonPool = gallery?.commonCards ?? [];
@@ -809,7 +872,7 @@ export function LineupsTab({
   // Game days timing applies to Set Solo & Squad: today only, today + tomorrow, or full GW slate.
   const [soloTiming, setSoloTiming] = useState<SetSoloTiming>(() => {
     try {
-      return normalizeSetSoloTiming(localStorage.getItem("setSoloTiming"));
+      return normalizeSetSoloTiming(localStorage.getItem("setSoloTiming") ?? "all_days");
     } catch {
       return "today_only";
     }
@@ -824,7 +887,7 @@ export function LineupsTab({
   };
 
   const [setStrategy, setSetStrategy] = useState<"proj" | "floor" | "ceiling">("proj");
-  const playCalls = useSetPlayCalls(commonPool.length > 0, gallery?.fetchedAt);
+  const playCalls = useSetPlayCalls(commonPool.length > 0, gallery?.fetchedAt, soloTiming);
   const soloTargetsKey = (playCalls?.soloTargets ?? SET_SOLO_STEP_TARGETS).join(",");
   const soloStepTargets = useMemo(() => soloTargetsKey.split(",").map(Number), [soloTargetsKey]);
   const [pickedStageTarget, setSetStageTarget] = useState<number | null>(null);
@@ -858,12 +921,35 @@ export function LineupsTab({
     setSetLockedSlugs((prev) => prev.filter((s) => s !== slug));
   };
 
+  // Set counts one game per player: his next one, which can be before the open Game Week.
+  const setEndMs = playCalls?.setEndMs ?? null;
+  const setGameDays = useMemo(
+    () => nextGameDayByTeam((dailyPool?.slateGames ?? []).filter((g) => setEndMs === null || Date.parse(g.tipOffIso) <= setEndMs), clockMs),
+    [dailyPool?.slateGames, clockMs, setEndMs],
+  );
+  const setGameDaysKey = JSON.stringify(setGameDays);
+  // Sorare's projection for exactly the next game of each player; loads after the teams are shown.
+  const [gameProjections, setGameProjections] = useState<GameProjections | null>(null);
+  // One request per game, so only where the numbers are shown.
+  const needsGameProjections = arenaMode === "set_common" ? commonPool.length > 0 : Boolean(gallery) && proSubTab === "daily";
+  useEffect(() => {
+    if (!needsGameProjections) return;
+    let alive = true;
+    getGameProjections()
+      .then((p) => alive && setGameProjections(p))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [needsGameProjections, setGameDaysKey, gallery?.fetchedAt]);
+  const enteredKey = (playCalls?.enteredCardSlugs ?? []).join(",");
   const needsDailySlate = setBuildMode === "squad" || soloTiming !== "all_days";
   const setAutoBuilt = useMemo(() => {
     if (!gallery || commonPool.length === 0) return null;
     // "Only today", "Today + tomorrow" and Squad need today's games; without them old teams would show.
     if (needsDailySlate && slateState !== "today" && slateState !== "next_day") return null;
-    return buildSetTeams(commonPool, {
+    const gameDays = JSON.parse(setGameDaysKey) as Record<string, string>;
+    return buildSetTeams(withGameProjections(commonPool, gameProjections, gameDays), {
       mode: setBuildMode,
       teamCount: effectiveSetTeams,
       projectionSource,
@@ -875,15 +961,20 @@ export function LineupsTab({
         dailyPool && dailyPool.window.teamSlugs.length > 0
           ? Object.fromEntries(dailyPool.window.teamSlugs.map((t) => [t, 1]))
           : gallery.gamesPerTeam,
-      allGamesPerTeam: gallery.gamesPerTeam,
-      scheduleByTeam: gallery.scheduleByTeam,
+      // Sorare lets every card play its next game, whatever the Pro Game Week is.
+      allGamesPerTeam:
+        Object.keys(gameDays).length > 0 ? Object.fromEntries(Object.keys(gameDays).map((t) => [t, 1])) : gallery.gamesPerTeam,
+      scheduleByTeam: dailyPool?.dayScheduleByTeam ?? gallery.scheduleByTeam,
+      gameDay: gameDays,
+      projectionFromDay: projectionFromDay(gallery.fixtures, Date.now()),
       avgMinutesByName,
       usageBoostPctByTeam,
       excludeOut,
       excludeQuestionable: setSkipGtd,
       disjointAcrossTeams: setNoRepeatCards,
       lockedCardSlugs: setLockedSlugs,
-      excludedCardSlugs: setExcludedSlugs,
+      // Cards in an entered Solo team are not offered for another one.
+      excludedCardSlugs: setBuildMode === "solo" ? [...setExcludedSlugs, ...enteredKey.split(",").filter(Boolean)] : setExcludedSlugs,
       setSlugFilter: effectiveSetSlugFilter === "all" ? null : effectiveSetSlugFilter,
       soloTiming,
       todayTeamSlugs: dailyPool?.window.teamSlugs ?? [],
@@ -892,6 +983,9 @@ export function LineupsTab({
     });
   }, [
     soloStepTargets,
+    setGameDaysKey,
+    gameProjections,
+    enteredKey,
     avgMinutesByName,
     commonPool,
     dailyPool,
@@ -913,6 +1007,26 @@ export function LineupsTab({
     usageBoostPctByTeam,
   ]);
 
+  /** Expected points of a card in an entered team, from the same model as the suggestions. */
+  const rateEnteredCard = (card: GalleryCard, day: string): { points: number; out: boolean } => {
+    const ev = evaluateCardForLineup(
+      card,
+      projectionSource,
+      parseCustomProjections(customProjectionsRaw),
+      gallery?.injuriesByName ?? {},
+      card.teamSlug ? { [card.teamSlug]: 1 } : {},
+      scheduleForGameDay(dailyPool?.dayScheduleByTeam ?? {}, day),
+      {
+        avgMinutesByName,
+        usageBoostPctByTeam,
+        singleGameScoring: true,
+        gameDay: day,
+        absenceNotProjected: teamsWithUnknownAbsence(withGameProjections(commonPool, gameProjections, setGameDays), gallery?.injuriesByName ?? {}),
+      },
+    );
+    return { points: ev.effectiveScore, out: ev.injuryStatus === "OUT" };
+  };
+
   // Skip used cards leaves out cards already entered for the open Game Week, also from page readings (names
   // only). Cards in a live Game Week stay available: Sorare lets them play in the next one.
   // The builders get this list instead of `excludeSubmittedCards`, which would also leave out live cards.
@@ -930,11 +1044,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       excludedCardSlugs: effectiveExcludedCardSlugs,
@@ -959,7 +1073,8 @@ export function LineupsTab({
     proSubTab,
     projectionSource,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   // Lineup strategy: max projection, safe floor (p10) or high ceiling (p90), optimized directly in DFS.
@@ -974,11 +1089,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       inSeasonOnly: strictInSeasonOnly,
@@ -1011,7 +1126,8 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const shownLineups = useMemo(
@@ -1040,7 +1156,7 @@ export function LineupsTab({
     return lineupContextsFromCurrentLineups(openLineups, gallery.cards, {
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       benchmarks: gallery.leaderboardBenchmarks,
@@ -1055,8 +1171,8 @@ export function LineupsTab({
     if (raw.length === 0) return raw;
     // Cross-enrich with live gallery injuries so cached scans immediately reflect OUT/DOUBTFUL/GTD
     // while keeping background seasonGamesPlayed/avgMinutes intact.
-    return enrichBargainListingsWithHealth(raw, {}, gallery?.injuriesByName ?? {});
-  }, [allScannedBargains, bargains, gallery?.injuriesByName]);
+    return enrichBargainListingsWithHealth(raw, {}, proInjuries);
+  }, [allScannedBargains, bargains, proInjuries]);
 
   // Focus grade (computed only while its panel is open: it scans market listings).
   const [focusOpen, setFocusOpen] = useState(false);
@@ -1070,11 +1186,11 @@ export function LineupsTab({
         allowedRarities: resolvedAllowedRarities,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         excludeOut,
         excludeQuestionable,
         inSeasonOnly: strictInSeasonOnly,
@@ -1107,7 +1223,8 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const budgetLineups = useMemo(() => {
@@ -1118,11 +1235,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       ageFilter,
       excludeOut,
       budgetCents,
@@ -1146,7 +1263,8 @@ export function LineupsTab({
     effectiveRarityFilter,
     resolvedAllowedRarities,
     strictInSeasonOnly,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const portfolioPlan = useMemo(() => {
@@ -1157,11 +1275,11 @@ export function LineupsTab({
       allowedRarities: resolvedAllowedRarities,
       projectionSource,
       customProjectionsRaw,
-      injuriesByName: gallery.injuriesByName,
+      injuriesByName: proInjuries,
       gamesPerTeam: gallery.gamesPerTeam,
       scheduleByTeam: gallery.scheduleByTeam,
       avgMinutesByName,
-      usageBoostPctByTeam,
+      usageBoostPctByTeam: proUsageBoost,
       excludeOut,
       excludeQuestionable,
       excludedCardSlugs: effectiveExcludedCardSlugs,
@@ -1187,7 +1305,8 @@ export function LineupsTab({
     proSubTab,
     projectionSource,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const planChoices = useMemo<GameweekPortfolioPlan[]>(() => {
@@ -1230,11 +1349,11 @@ export function LineupsTab({
         allowedRarities: resolvedAllowedRarities,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         excludeSubmittedCards,
       },
     });
@@ -1249,7 +1368,8 @@ export function LineupsTab({
     openLineups,
     projectionSource,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const generatedLineupBoostContexts = useMemo(() => {
@@ -1357,11 +1477,11 @@ export function LineupsTab({
       const resolved = buildSuggestedLineupFromCurrentEntry(entry, gallery.cards, {
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         benchmarks: gallery.leaderboardBenchmarks,
       });
       if (!resolved) continue;
@@ -1409,7 +1529,8 @@ export function LineupsTab({
     openLineups,
     projectionSource,
     seasonRule,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const activeBuyTarget = useMemo(
@@ -1457,11 +1578,11 @@ export function LineupsTab({
         maxPriceCents,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         ageFilter,
         benchmarks: gallery.leaderboardBenchmarks,
         benchmarkSeasonScope: activeBuyTarget.seasonScope,
@@ -1485,7 +1606,8 @@ export function LineupsTab({
     projectionSource,
     effectiveRarityFilter,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const comboSwaps = useMemo(() => {
@@ -1510,11 +1632,11 @@ export function LineupsTab({
         maxPriceCents,
         projectionSource,
         customProjectionsRaw,
-        injuriesByName: gallery.injuriesByName,
+        injuriesByName: proInjuries,
         gamesPerTeam: gallery.gamesPerTeam,
         scheduleByTeam: gallery.scheduleByTeam,
         avgMinutesByName,
-        usageBoostPctByTeam,
+        usageBoostPctByTeam: proUsageBoost,
         ageFilter,
         benchmarks: gallery.leaderboardBenchmarks,
         benchmarkSeasonScope: activeBuyTarget.seasonScope,
@@ -1537,7 +1659,8 @@ export function LineupsTab({
     projectionSource,
     effectiveRarityFilter,
     resolvedAllowedRarities,
-    usageBoostPctByTeam,
+    proUsageBoost,
+    proInjuries,
   ]);
 
   const compareCards = useMemo(() => {
@@ -1720,12 +1843,16 @@ export function LineupsTab({
           hidden={proSubTab !== "overview"}
           className={proSubTab === "overview" ? "jam-panel-enter space-y-3" : "hidden"}
         >
-          <div id="sec-progress">
-            <ProProgressCard gallery={gallery} />
-          </div>
+          {IS_WEB ? (
+            <ExtensionOnlyNote>Your entered lineups, XP and Essence are private on Sorare.</ExtensionOnlyNote>
+          ) : (
+            <div id="sec-progress">
+              <ProProgressCard gallery={gallery} />
+            </div>
+          )}
 
           {/* Quick XP Reserve Strip so Reserve Balance & Cooldowns are never buried */}
-          {gallery && (
+          {gallery && !IS_WEB && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-card px-3 py-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2">
                 <Zap className="h-3.5 w-3.5 text-amber-400" />
@@ -1812,7 +1939,7 @@ export function LineupsTab({
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <button
+                      <button data-extension-only
                         type="button"
                         onClick={() =>
                           void applyLineupHighlight(
@@ -1843,7 +1970,7 @@ export function LineupsTab({
           )}
 
       {/* Current Submitted/Open Lineups & Upgrade Swaps */}
-      {gallery && (
+      {gallery && !IS_WEB && (
         <details id="sec-swaps"
           open={currentLineupComparisons.length > 0}
           className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card"
@@ -2449,7 +2576,10 @@ export function LineupsTab({
                 if (nextIdx >= 0) setSelectedPlanIdx(nextIdx);
               }}
               includeArenaInPlan={includeArenaInPlan}
-              onToggleIncludeArena={() => setIncludeArenaInPlan((v) => !v)}
+              onToggleIncludeArena={() => {
+                saveUsesArena(!includeArenaInPlan);
+                setIncludeArenaInPlan(!includeArenaInPlan);
+              }}
               excludeOut={excludeOut}
               onToggleExcludeOut={() => setExcludeOut((v) => !v)}
               excludeQuestionable={excludeQuestionable}
@@ -2629,6 +2759,7 @@ export function LineupsTab({
         <AdventCard mode="pro" status={adventStatus} />
         <div id="sec-pro-daily">
           <DailyPlayHub
+            gameProjections={gameProjections}
             gallery={gallery}
             pool={dailyPool}
             poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed}
@@ -2650,7 +2781,7 @@ export function LineupsTab({
             hidden={setSubTab !== "packs"}
             className={setSubTab === "packs" ? "jam-panel-enter" : "hidden"}
           >
-            <div id="sec-set-packs"><PackAdvisorCard commonEssence={commonEssence} /></div>
+            <div id="sec-set-packs">{IS_WEB && !webUser() ? <p className="rounded-xl border border-white/8 bg-card px-3 py-2.5 text-[11px] text-slate-300">Sorare only gives the pack odds to signed-in managers. Sign in at the top to see them.</p> : <PackAdvisorCard commonEssence={commonEssence} />}</div>
           </div>
 
           {/* Set Squad & Solo Team Builder */}
@@ -2660,10 +2791,21 @@ export function LineupsTab({
             hidden={setSubTab !== "solo_squad"}
             className={setSubTab === "solo_squad" ? "jam-panel-enter space-y-3" : "hidden"}
           >
-            <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
+            {IS_WEB ? (
+              <ExtensionOnlyNote>Your running Squad and Solo teams are private on Sorare.</ExtensionOnlyNote>
+            ) : (
+              <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
+            )}
+
+          {!IS_WEB && setBuildMode === "solo" && gallery && (
+            <SoloTracker cards={gallery.commonCards ?? []} rate={rateEnteredCard} refreshKey={gallery.fetchedAt} swaps={playCalls?.soloSwaps} />
+          )}
 
           {/* Configurable N Teams Auto-Builder for Solo / Squad (16★ Common Set Rules) */}
           <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-set-400/20 bg-card p-3">
+            {setEndNotice(playCalls?.activeSetSlug, setEndMs, clockMs) && (
+              <p className="px-1 text-xs text-amber-200">{setEndNotice(playCalls?.activeSetSlug, setEndMs, clockMs)}</p>
+            )}
             <PlayCallNote calls={playCalls} mode={setBuildMode} />
             {/* Mode Switcher + Go */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2843,8 +2985,8 @@ export function LineupsTab({
                       ],
                       [
                         "all_days",
-                        "This week",
-                        "Uses all games until the current Pro Game Week ends",
+                        "All days",
+                        "Like Sorare's team picker: each player counts with his next game, also a few days from now",
                       ],
                     ] as Array<[SetSoloTiming, string, string]>
                   ).map(([id, label, hint]) => (
@@ -2965,7 +3107,7 @@ export function LineupsTab({
                         <div className="truncate text-[11px] text-slate-400">{preset.playerNames.join(", ")}</div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <button
+                        <button data-extension-only
                           type="button"
                           onClick={() =>
                             void applyLineupHighlight(
@@ -2998,7 +3140,7 @@ export function LineupsTab({
               <DailySlateNotice state={slateState} pool={dailyPool} busy={dailyPoolLoading} onRetry={() => void loadDailyPool(true)} />
             )}
             {needsDailySlate && slateState === "no_games" && setBuildMode === "solo" && (
-              <p className="text-[11px] text-slate-400">Choose &quot;This week&quot; above to plan for the coming games.</p>
+              <p className="text-[11px] text-slate-400">Choose &quot;All days&quot; above to plan for the coming games.</p>
             )}
 
             {/* SOLO MODE TEAM CARDS */}
@@ -3010,7 +3152,7 @@ export function LineupsTab({
               >
                 {setAutoBuilt.soloTeams.length === 0 && (
                   <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-2.5 text-xs text-amber-100">
-                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;This week&quot;, or clearing your must-play and skipped cards.
+                    Not enough eligible Common cards on today&apos;s slate for a 5-card team under the 16★ cap. Try switching Game days to &quot;Today + tomorrow&quot; or &quot;All days&quot;, or clearing your must-play and skipped cards.
                   </div>
                 )}
                 {setAutoBuilt.soloTeams.map((team, idx) => {
@@ -3023,6 +3165,8 @@ export function LineupsTab({
                     team.todayStepOdds.find((o) => o.target === setStageTarget) ?? team.todayStepOdds[0];
                   const nextTarget =
                     soloStepTargets[Math.min(soloStepTargets.length - 1, soloStepTargets.indexOf(setStageTarget) + 1)];
+                  // "Finish today" says nothing while most of the team plays later.
+                  const canFinishToday = soloTiming === "today_only" || (todayStepOdd?.hitPct ?? 0) > 0;
                   const nextStepOdd = team.stepOdds.find((o) => o.target === nextTarget);
                   const unweightedSlots = lu.slots.map((sl) => {
                     const t = sl.evaluated.card.teamSlug;
@@ -3136,7 +3280,7 @@ export function LineupsTab({
                               </>
                             )}
                           </button>
-                          <button
+                          <button data-extension-only
                             type="button"
                             onClick={() =>
                               void applyLineupHighlight(
@@ -3193,7 +3337,7 @@ export function LineupsTab({
                                 ? "TODAY"
                                 : isTomorrow
                                   ? "TMRW"
-                                  : "GW"
+                                  : usDayLabel(setGameDays[sl.evaluated.card.teamSlug ?? ""])
                               : compactSetBadgeLabel(sl.evaluated.card, edition),
                           isCaptain: false,
                         }))}
@@ -3211,7 +3355,7 @@ export function LineupsTab({
                       </div>
 
                       {/* 3-Column Stage Odds Strip (matches Pro visual hierarchy) */}
-                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+                      <div className={`mt-2 grid gap-1.5 text-center text-[11px] ${canFinishToday ? "grid-cols-3" : "grid-cols-2"}`}>
                         <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">Stage ≥{setStageTarget}</div>
                           <div
@@ -3226,7 +3370,7 @@ export function LineupsTab({
                             {activeStepOdd?.hitPct ?? 0}%
                           </div>
                         </div>
-                        <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
+                        {canFinishToday && <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">
                             {soloTiming !== "today_only"
                               ? `Finish Today (${team.todayPlayers}/5)`
@@ -3241,7 +3385,7 @@ export function LineupsTab({
                                 ? `${nextStepOdd?.hitPct ?? 0}%`
                                 : `${team.p10Floor.toFixed(0)} pts`}
                           </div>
-                        </div>
+                        </div>}
                         <div className="rounded-lg border border-white/6 bg-card px-1.5 py-1">
                           <div className="truncate text-slate-400">Range (p10-p90)</div>
                           <div className="font-bold text-slate-100 tabular-nums">
@@ -3345,8 +3489,8 @@ export function LineupsTab({
                           rarityFilter: "common",
                           format: "champion_16",
                           gamesPerTeam:
-                            soloTiming === "all_days"
-                              ? gallery.gamesPerTeam
+                            soloTiming === "all_days" && Object.keys(setGameDays).length > 0
+                              ? Object.fromEntries(Object.keys(setGameDays).map((t) => [t, 1]))
                               : dailyPool && dailyPool.window.teamSlugs.length > 0
                                 ? Object.fromEntries(dailyPool.window.teamSlugs.map((t) => [t, 1]))
                                 : gallery.gamesPerTeam,
@@ -3493,7 +3637,7 @@ export function LineupsTab({
                               </>
                             )}
                           </button>
-                          <button
+                          <button data-extension-only
                             type="button"
                             onClick={() =>
                               void applyLineupHighlight(
@@ -3719,7 +3863,7 @@ export function LineupsTab({
             className={setSubTab === "daily" ? "jam-panel-enter space-y-3" : "hidden"}
           >
               <AdventCard mode="set" status={adventStatus} />
-              <div id="sec-set-daily"><DailyPlayHub gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed} onRefreshPool={() => void loadDailyPool(true)} missions={["set_daily"]} /></div>
+              <div id="sec-set-daily"><DailyPlayHub gameProjections={gameProjections} gallery={gallery} pool={dailyPool} poolLoading={dailyPoolLoading} poolFailed={dailyPoolFailed} onRefreshPool={() => void loadDailyPool(true)} missions={["set_daily"]} /></div>
 
               {/* Set Quests & Arcade Guide */}
               <details id="sec-set-guide" className="cascade-section overflow-hidden rounded-2xl border border-white/8 bg-card">
@@ -4358,7 +4502,7 @@ export function LineupsTab({
                       <span>Save</span>
                     </button>
                   )}
-                  <button
+                  <button data-extension-only
                     type="button"
                     onClick={() =>
                       void applyLineupHighlight(
@@ -4814,7 +4958,7 @@ export function LineupsTab({
                     effectiveRarityFilter === "super_rare" && rarityEligibilityMode === "lobby_rules",
                   format: lineup.format,
                   gamesPerTeam: gallery.gamesPerTeam,
-                  injuriesByName: gallery.injuriesByName,
+                  injuriesByName: proInjuries,
                   excludeOut,
                   excludeQuestionable: false,
                   inSeasonOnly: lineup.format !== "champion_16" && seasonRule === "5_in_season",

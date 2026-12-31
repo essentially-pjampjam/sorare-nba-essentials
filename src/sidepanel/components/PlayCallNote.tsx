@@ -1,28 +1,31 @@
 import { CalendarCheck, Hourglass, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
+import { IS_WEB } from "../../shared/platform";
 import type { SetPlayCalls } from "../../shared/types";
-import { getSetPlayCalls } from "../api";
+import { getSetPlayCalls, onSetPagesChanged } from "../api";
 
 const REFRESH_MS = 5 * 60_000;
 
 /** Play-or-skip advice, refreshed while the Set builder is open. `refreshKey` reloads it at once. */
-export function useSetPlayCalls(active: boolean, refreshKey: unknown): SetPlayCalls | null {
+export function useSetPlayCalls(active: boolean, refreshKey: unknown, timing: string): SetPlayCalls | null {
   const [calls, setCalls] = useState<SetPlayCalls | null>(null);
   useEffect(() => {
     if (!active) return;
     let alive = true;
     const load = () => {
-      getSetPlayCalls()
+      getSetPlayCalls(timing)
         .then((c) => alive && setCalls(c))
         .catch(() => {});
     };
     load();
     const timer = setInterval(load, REFRESH_MS);
+    const stop = onSetPagesChanged(load);
     return () => {
       alive = false;
       clearInterval(timer);
+      stop();
     };
-  }, [active, refreshKey]);
+  }, [active, refreshKey, timing]);
   return calls;
 }
 
@@ -30,13 +33,15 @@ export function PlayCallNote({ calls, mode }: { calls: SetPlayCalls | null; mode
   if (!calls) return null;
   const call = mode === "squad" ? calls.squad : calls.solo;
   if (!call) {
+    // The website cannot read Sorare's own pages.
+    if (IS_WEB) return null;
     return (
       <p className="text-[11px] text-slate-400">
         Play or skip: open your {mode === "squad" ? "Squad" : "Arcade"} page on Sorare today, so your {mode === "squad" ? "captain's call" : "step and lives"} can be read.
       </p>
     );
   }
-  const go = call.tone === "play" || call.tone === "split";
+  const go = call.tone === "play" || call.tone === "split" || call.tone === "set";
   const hold = call.tone === "wait" || call.tone === "sit_out";
   const Icon = call.tone === "locked" ? Lock : hold ? Hourglass : CalendarCheck;
   return (

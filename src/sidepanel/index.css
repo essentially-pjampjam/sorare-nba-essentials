@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Named folders, so the website build (web/app) finds the same classes. */
+@import "tailwindcss" source("../");
+@source "../../sidepanel.html";
 
 /* Set (Common) identity: pure light gray, usable as text-set-300, bg-set-500/20, border-set-400/50 ... */
 @theme {
@@ -249,7 +251,13 @@ dialog::backdrop {
   isolation: isolate;
 }
 
-.jam-nav-tab:hover:not([aria-selected="true"]) {
+.jam-nav-tab:disabled {
+  color: #64748b;
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.jam-nav-tab:hover:not([aria-selected="true"], :disabled) {
   color: #f1f5f9;
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.09);
@@ -1163,9 +1171,6 @@ main td { font-variant-numeric: tabular-nums; }
 [id^="sec-"] {
   scroll-margin-top: calc(var(--jam-header-h, 0px) + var(--jam-jump-h, 44px));
 }
-
-/* Pro-only tabs while Set mode is on: quieter, but readable, because they still work. */
-[data-pro-only="true"] { opacity: 0.72; }
 
 /* Supercharged 5-star badge pulse & top-bar Wrapped button shimmer */
 @keyframes jamStarPulse {

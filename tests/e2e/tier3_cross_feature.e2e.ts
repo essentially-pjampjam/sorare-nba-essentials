@@ -822,6 +822,8 @@ describe("Tier 3 — Pairwise Cross-Feature Integration (F1–F16)", () => {
       ) => LineupComparisonLike[]
     >(optMod, "compareCurrentVsOptimalLineups", "src/calculators/lineupOptimizerMath.ts");
 
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-11-20T18:00:00Z")); // day of the first fixture game
     const ctx = await fetchExternalNbaContext();
     const orl = ctx.scheduleByTeam["orlando-magic"];
     expect(orl).toBeDefined();

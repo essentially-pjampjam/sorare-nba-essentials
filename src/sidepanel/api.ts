@@ -1,3 +1,4 @@
+import { setPagesChanged } from "../shared/setBoard";
 import type { SetShopData } from "../calculators/packChoiceMath";
 import type { SetCollectionsData } from "../calculators/setCollectionsMath";
 import type { NbaFinalsRecord } from "../calculators/wrappedMath";
@@ -7,7 +8,9 @@ import type {
   AdventCalendarStatus,
   BargainMode,
   DailyPickerPool,
+  GameProjections,
   SetPlayCalls,
+  SoloLive,
   SquadSnapshot,
   PickerMissionsByMode,
   ProProgressRecord,
@@ -549,8 +552,27 @@ export function getSquadSnapshot(): Promise<SquadSnapshot | null> {
 }
 
 /** Play-or-skip advice for Set Solo and Squad; null until the Set cards were loaded once. */
-export function getSetPlayCalls(): Promise<SetPlayCalls | null> {
-  return sendBackground<SetPlayCalls | null>({ type: "GET_SET_PLAY_CALLS" });
+export function getSetPlayCalls(timing: string): Promise<SetPlayCalls | null> {
+  return sendBackground<SetPlayCalls | null>({ type: "GET_SET_PLAY_CALLS", timing });
+}
+
+export function getGameProjections(): Promise<GameProjections> {
+  return sendBackground<GameProjections>({ type: "GET_GAME_PROJECTIONS" });
+}
+
+/** Calls back when a Sorare Set page showed something new (step, lives, teams, squad). Returns the stop function. */
+export function onSetPagesChanged(callback: () => void): () => void {
+  const events = typeof chrome !== "undefined" ? chrome.storage?.onChanged : undefined;
+  if (!events) return () => {};
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area === "local" && setPagesChanged(changes)) callback();
+  };
+  events.addListener(listener);
+  return () => events.removeListener(listener);
+}
+
+export function getSoloLive(): Promise<SoloLive | null> {
+  return sendBackground<SoloLive | null>({ type: "GET_SOLO_LIVE" });
 }
 
 /** `withRosters: false` answers right after the games and stats, without the 30 roster requests. */

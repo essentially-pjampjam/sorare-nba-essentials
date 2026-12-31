@@ -17,7 +17,11 @@ export interface LineupCardPreviewItem {
   powerMultiplier?: number | null;
   badge?: string | null;
   isCaptain?: boolean;
+  /** Shown instead of the projection, for a team that is already entered. */
+  status?: { text: string; tone: "score" | "live" | "wait"; title: string };
 }
+
+const STATUS_COLOR = { score: "text-white", live: "text-sky-200", wait: "text-slate-300" } as const;
 
 function buildCardTooltip(card: LineupCardPreviewItem): string {
   const parts: string[] = [card.playerName];
@@ -79,6 +83,7 @@ function badgeColorClass(badge?: string | null): string {
   if (clean === "TODAY" || clean === "TMRW" || clean === "GW") {
     return "border border-emerald-400/40 bg-slate-950/90 text-emerald-300";
   }
+  if (/^\+\d+%$/.test(clean)) return "bg-slate-950/80 text-slate-100";
   return "bg-sky-500/85 text-slate-950";
 }
 
@@ -126,7 +131,7 @@ export function LineupCardStrip({
           <div
             key={card.key}
             role="listitem"
-            title={buildCardTooltip(card)}
+            title={card.status?.title ?? buildCardTooltip(card)}
             className={`jam-card-preview relative overflow-hidden rounded-lg border ${rarityFrameClass(card.rarity)} shadow-sm`}
           >
             {/* Card artwork container with fixed 5:7 aspect ratio to prevent CLS */}
@@ -184,7 +189,13 @@ export function LineupCardStrip({
                 <div className="truncate text-[11px] font-semibold text-white">
                   {shortLastName(card.playerName)}
                 </div>
-                {typeof card.projectedPts === "number" && (
+                {card.status && (
+                  <div className={`truncate text-[11px] font-bold tabular-nums ${STATUS_COLOR[card.status.tone]}`}>
+                    {card.status.tone === "live" && <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-rose-400 align-middle" />}
+                    {card.status.text}
+                  </div>
+                )}
+                {!card.status && typeof card.projectedPts === "number" && (
                   <div className="flex items-center justify-center gap-1 text-[11px] font-bold tabular-nums">
                     <span className="text-emerald-300">{card.projectedPts.toFixed(1)}</span>
                     {typeof card.avgMinutes === "number" && card.avgMinutes > 0 && (

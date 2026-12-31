@@ -20,6 +20,35 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.5",
+    title: "v3.1.5: Now also a website, better picks for Pro and Daily",
+    items: [
+      "New: the tool also runs as a website, without a download: essentials.pjampjam.com/nba",
+      "Pro lineup suggestions leave out Arena until you switch on Use Arena. Your choice is kept.",
+      "Settings: tidier layout.",
+      "Fixed: your entered Solo teams count the card bonus during and after a game (Maxey 56 +25% = 70), and show the cards.",
+      "Fixed: a Solo team counts as started as soon as Sorare locks it, not a few minutes later. Before that you see until when you can change it.",
+      "Solo advice is right again if you also play Football on Sorare, and it updates as soon as you open a Set page.",
+      "No more flickering lights on Sorare's pages caused by our boxes.",
+      "Set Gallery opens at once, also with 1,000 cards. The scrap helper is on top and folds by player.",
+      "Craft and Deals are switched off while you are in Set, instead of jumping to Pro.",
+      "In the last week of a Set, one line tells you when it ends. Alerts no longer ask you to swap a player who is only out tonight.",
+      "Pro: players who only miss tonight stay in your suggestions for the next Game Week.",
+      "Daily Picker uses Sorare's projection for tonight's exact game.",
+      "New: your entered Solo teams with live scores, the chance to pass, the points to hope for from each player, and a hint when it is really better to swap a running team for a new one.",
+      "Set teams use Sorare's projection for the exact game each player plays next.",
+      "The play-or-skip box follows your Game days, counts teams you already entered and leaves out their cards.",
+      "The button on Sorare says Play, Play 1, Add 1, Team set or Skip.",
+      "Set Solo and Squad now rate each player on his next game: opponent, rest day and who is out. Before, they used the next Pro Game Week.",
+      "Stopped using Sorare's deprecated CardPackGroup.cardPacks (onlyForSale) field in the Set Shop query; reads Special Offers, Weekly Deals and Featured packs instead.",
+      "Traded players now count for their current team in lineups, daily picks and deals.",
+      "No more warnings about entered lineups you never had.",
+      "Daily missions for one game, like Nuggets @ Warriors, only suggest players of those two teams.",
+      "Every pack in Sorare's Shop has a round ? next to its price, also under Playing Today.",
+      "Green dot: best for the gems you have now. Amber dot: better if you save up, with the gems you still need.",
+    ],
+  },
+  {
     version: "3.1.4",
     title: "v3.1.4: Pack advice, Set collections and a calmer look",
     items: [

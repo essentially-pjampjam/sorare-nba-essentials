@@ -1,19 +1,22 @@
 import { useState } from "react";
+import { IS_WEB } from "../../shared/platform";
 import {
   bestUse,
   bronzePlusText,
   canBuy,
+  isComing,
   oddsDateNote,
   type PackCurrency,
   type PackGoal,
   type PackPlan,
   packPaneView,
   pctText,
+  packTiming,
   planText,
   priceText,
+  savingText,
   type SetShopData,
 } from "../../calculators/packChoiceMath";
-import { formatTimeLeft } from "../utils/format";
 
 const GOALS: Array<{ id: PackGoal; label: string }> = [
   { id: "lineups", label: "Best cards for lineups" },
@@ -30,7 +33,7 @@ function planReason(plan: PackPlan, goal: PackGoal, currency: PackCurrency): str
 /** Why there is no advice for a balance. */
 function noPlanText(shop: SetShopData, currency: PackCurrency, goal: PackGoal, balance: number | null): string {
   const packs = shop.packs.filter((p) => p.currency === currency && canBuy(p, Date.now()));
-  if (balance === null) return "Not read yet. Open Sorare's Set shop once.";
+  if (balance === null) return IS_WEB ? "The website cannot read this balance" : "Not read yet. Open Sorare's Set shop once.";
   const cheapest = Math.min(...packs.map((p) => p.price));
   if (packs.length > 0 && balance < cheapest) return `${priceText(cheapest - balance, currency)} more for the cheapest pack`;
   if (goal === "collections" && shop.missingCount === 0) return "You already have every player of this Set";
@@ -43,6 +46,7 @@ function BalanceRow({ shop, currency, goal }: { shop: SetShopData; currency: Pac
   if (!shop.packs.some((p) => p.currency === currency)) return null;
   const plan = balance === null ? null : bestUse(shop.packs, currency, balance, goal, Date.now());
   const unit = currency === "COMMON_GEM" ? "gems" : "Essence";
+  const saving = currency === "COMMON_GEM" && goal === "lineups" ? savingText(shop, Date.now()) : null;
   return (
     <div className="rounded-xl bg-inset px-2.5 py-2">
       <div className="text-[11px] text-slate-400">{balance === null ? `Your ${unit}` : `With your ${priceText(balance, currency)}`}</div>
@@ -54,6 +58,7 @@ function BalanceRow({ shop, currency, goal }: { shop: SetShopData; currency: Pac
       ) : (
         <div className="text-xs text-slate-200">{noPlanText(shop, currency, goal, balance)}</div>
       )}
+      {saving && <div className="mt-1 text-[11px] text-amber-200">If you save up: {saving}</div>}
     </div>
   );
 }
@@ -66,7 +71,7 @@ export function PackChoiceCard({ shop, firstGoal = "lineups" }: { shop: SetShopD
   // Old odds are fine to use, but never without their date.
   const oldest = shop.packs.reduce<number | null>((min, p) => (p.oddsAt !== null && (min === null || p.oddsAt < min) ? p.oddsAt : min), null);
   const oldOdds = oddsDateNote(oldest, now);
-  const specials = shop.packs.filter((p) => p.special && canBuy(p, now));
+  const specials = shop.packs.filter((p) => p.special && (canBuy(p, now) || isComing(p, now)));
   return (
     <div className="space-y-2">
       <div role="group" aria-label="What do you want from packs?" className="flex gap-1">
@@ -101,7 +106,7 @@ export function PackChoiceCard({ shop, firstGoal = "lineups" }: { shop: SetShopD
                 {" "}
                 {view.price}
                 {p.buysLeft !== null ? `, ${p.buysLeft} left for you` : ""}
-                {p.endDate ? `, ends in ${formatTimeLeft(p.endDate)}` : ""}
+                {packTiming(p, now) ? `, ${packTiming(p, now)}` : ""}
               </span>
             </div>
             <div>{view.verdict}.</div>

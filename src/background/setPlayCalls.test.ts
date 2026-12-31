@@ -72,6 +72,13 @@ describe("getSetPlayCalls", () => {
   });
   const run = (ask: () => Promise<ActiveSetsResponse>) => getSetPlayCalls("me", "blended_smart", ask);
 
+  it("counts a started team once", async () => {
+    // Live 2026-12-31: two teams, one of them started.
+    Object.assign(feed.board!.soloSteps[1], { pendingLineups: 2, lockedLineups: 1, remainingLineups: 2 });
+    const calls = await run(sets("divination"));
+    expect(calls?.solo?.entered).toBe(2);
+  });
+
   it("does not save a life for a day after the last game of the Set", async () => {
     const calls = await run(sets("divination"));
     expect(calls?.nextLabel).toBeNull();

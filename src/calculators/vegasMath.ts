@@ -1,3 +1,4 @@
+import type { TeamSlateSchedule } from "../shared/types";
 import { MODEL } from "./modelTuning";
 
 /** Spread (points) from which a game counts as a blowout risk for starters' minutes. */
@@ -59,6 +60,50 @@ export function playedDayBefore(day: string, playedDays: Iterable<string>): bool
   if (!Number.isFinite(t)) return false;
   const before = new Date(t - 86_400_000).toISOString().slice(0, 10);
   return [...playedDays].includes(before);
+}
+
+/** How hard an opponent is, from its share of games won (0..1). */
+export function classifyDifficulty(oppWinPct: number): "EASY" | "NEUTRAL" | "TOUGH" {
+  return oppWinPct <= 0.46 ? "EASY" : oppWinPct >= 0.55 ? "TOUGH" : "NEUTRAL";
+}
+
+/** One US game day for every team, or a day per team (Set Solo teams can mix days). */
+export type GameDayChoice = string | Record<string, string> | null | undefined;
+
+export function gameDayOf(teamSlug: string | null | undefined, gameDay: GameDayChoice): string | null {
+  if (!gameDay) return null;
+  return typeof gameDay === "string" ? gameDay : ((teamSlug && gameDay[teamSlug]) || null);
+}
+
+/**
+ * Keeps only the one game each team plays on its day: that opponent, rest and betting line. Teams
+ * without a known game that day are left out, so games of another day never count.
+ */
+export function scheduleForGameDay(
+  scheduleByTeam: Record<string, TeamSlateSchedule>,
+  gameDay: GameDayChoice,
+): Record<string, TeamSlateSchedule> {
+  const out: Record<string, TeamSlateSchedule> = {};
+  for (const [team, sched] of Object.entries(scheduleByTeam)) {
+    const day = gameDayOf(team, gameDay);
+    const game = day ? sched.gameContexts?.find((g) => g.date === day) : undefined;
+    if (!game) continue;
+    const difficulty = classifyDifficulty(game.oppWinPct ?? 0.5);
+    out[team] = {
+      ...sched,
+      games: 1,
+      matchups: [game.matchup],
+      hasBackToBack: game.isBackToBack,
+      difficultyTag: difficulty,
+      dvpByPos: { G: difficulty, F: difficulty, C: difficulty },
+      overUnder: null,
+      spread: game.spread,
+      impliedTeamTotal: game.impliedTeamTotal,
+      blowoutRisk: game.blowoutRisk,
+      gameContexts: [game],
+    };
+  }
+  return out;
 }
 
 /** Whether a game tip-off falls inside the Game Week range [start, end]. */

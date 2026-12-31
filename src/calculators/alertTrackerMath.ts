@@ -14,7 +14,8 @@ import type {
   TrackedAlertEvent,
   WatchlistEntry,
 } from "../shared/types";
-import { computeCountdownSnapshot } from "./countdownMath";
+import { computeCountdownSnapshot, selectOpenGameWeek } from "./countdownMath";
+import { injuriesForGameWeek } from "./injuryImpactMath";
 
 /** Default lead time for the GW cutoff reminder. */
 export const DEFAULT_CUTOFF_REMINDER_MINUTES = 60;
@@ -223,6 +224,15 @@ export function evaluateAlertEvents(
     }
   }
 
+  // Lineups are for the open Game Week, while ESPN's "out" is about the next game.
+  const openWeek = selectOpenGameWeek(inputs.fixtures, nowMs);
+  const weekInjuries = injuriesForGameWeek(
+    inputs.currentInjuriesByName,
+    openWeek ? { startMs: openWeek.cutoffMs, endMs: Date.parse(openWeek.fixture.endDate) } : null,
+    inputs.cards,
+    nowMs,
+  );
+
   if (prefs.injuryRiskEnabled) {
     const ownedByName = new Map<string, string[]>();
     for (const c of inputs.cards) {
@@ -246,7 +256,7 @@ export function evaluateAlertEvents(
       if (prefs.injuryLineupsOnly && lineupIds.length === 0) continue;
       push("injury_risk", `${key}:${cur.status}`, {
         title: `${cur.playerName}: ${prevStatus} → ${cur.status}`,
-        message: `${cur.comment || cur.rawStatus}${lineupIds.length ? ` In ${lineupIds.length} open lineup(s): consider a swap.` : ""}`,
+        message: `${cur.comment || cur.rawStatus}${lineupIds.length ? ` In ${lineupIds.length} open lineup(s): ${weekInjuries[rawKey].status === cur.status ? "consider a swap." : "a return is expected during that Game Week."}` : ""}`,
         playerName: cur.playerName,
         cardSlug: slugs[0],
         lineupIds,
@@ -282,7 +292,7 @@ export function evaluateAlertEvents(
       const health = findPreLockLineupRisks(
         inputs.currentLineups,
         inputs.cards,
-        inputs.currentInjuriesByName,
+        weekInjuries,
         inputs.gamesPerTeam,
       );
       if (health.flagged.length > 0) {
