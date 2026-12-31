@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { IS_WEB } from "../../shared/platform";
 import {
   bestUse,
   bronzePlusText,
@@ -32,7 +33,7 @@ function planReason(plan: PackPlan, goal: PackGoal, currency: PackCurrency): str
 /** Why there is no advice for a balance. */
 function noPlanText(shop: SetShopData, currency: PackCurrency, goal: PackGoal, balance: number | null): string {
   const packs = shop.packs.filter((p) => p.currency === currency && canBuy(p, Date.now()));
-  if (balance === null) return "Not read yet. Open Sorare's Set shop once.";
+  if (balance === null) return IS_WEB ? "The website cannot read this balance" : "Not read yet. Open Sorare's Set shop once.";
   const cheapest = Math.min(...packs.map((p) => p.price));
   if (packs.length > 0 && balance < cheapest) return `${priceText(cheapest - balance, currency)} more for the cheapest pack`;
   if (goal === "collections" && shop.missingCount === 0) return "You already have every player of this Set";

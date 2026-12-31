@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   LogIn,
+  LogOut,
   Maximize2,
   MoreHorizontal,
   Pencil,
@@ -44,6 +45,8 @@ import {
 } from "../shared/constants";
 import { setLiveGameRules } from "../shared/gameRules";
 import { IS_WEB } from "../shared/platform";
+import { takeSignInResult, webSignOut, webUser } from "../shared/webSession";
+import { WebSignIn } from "./components/WebSignIn";
 import type {
   BargainListing,
   BargainMode,
@@ -879,6 +882,10 @@ export function App() {
           chrome.storage.local.get(["jamassist_pending_tab", "jamassist_pending_nav"]),
         ]);
         setSettings(loaded);
+        const signIn = IS_WEB ? takeSignInResult() : null;
+        if (signIn && !signIn.ok) setError(signIn.error);
+        // Just signed in: show that manager, with all cards.
+        const signedInAs = signIn?.ok ? webUser()?.slug : undefined;
         const safeDetected =
           detected && !RESERVED_USER_SLUGS.has(detected.toLowerCase())
             ? detected
@@ -910,7 +917,8 @@ export function App() {
             void chrome.storage.local.remove(["jamassist_pending_tab", "jamassist_pending_nav"]);
           }
         }
-        const initialUser = loaded.username || safeDetected || "";
+        const initialUser = signedInAs ?? (loaded.username || safeDetected || "");
+        if (signedInAs && signedInAs !== loaded.username) setSettings(await saveSettings({ username: signedInAs }));
         setUsernameDraft(initialUser);
 
         // Cache-only on startup so opening Side Panel never blasts Sorare with automatic API calls.
@@ -937,6 +945,7 @@ export function App() {
         ]);
         setInitialized(true);
         void syncAccountStateFromTabs().catch(() => {});
+        if (signedInAs) void loadGallery(signedInAs, true);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
         setInitialized(true);
@@ -1801,6 +1810,7 @@ export function App() {
                   </button>
                 </form>
               )}
+              {IS_WEB && <WebSignIn />}
             </div>
 
             {!IS_WEB && <button
@@ -1915,6 +1925,11 @@ export function App() {
                     <button type="button" onClick={() => setShowSettings(true)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Settings className="h-3.5 w-3.5 text-slate-400" /> Settings &amp; themes
                     </button>
+                    {IS_WEB && webUser() && (
+                      <button type="button" onClick={() => void webSignOut()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
+                        <LogOut className="h-3.5 w-3.5 text-slate-400" /> Sign out <span className="ml-auto truncate text-slate-400">{webUser()?.nickname}</span>
+                      </button>
+                    )}
                     <div className="my-1 border-t border-white/8" />
                     <button
                       type="button"

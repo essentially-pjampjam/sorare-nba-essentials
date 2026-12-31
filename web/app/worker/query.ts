@@ -54,10 +54,12 @@ export const ALLOWED_QUERIES: Readonly<Record<string, number>> = {
   SetPackPlayers: GAME,
 };
 
-/** Asked only for a signed-in account, so the website never sends them. */
+/** The wallet stays between the manager and Sorare: the website never asks for it, signed in or not. */
 export const SIGNED_IN_ONLY = ["CurrentUserAccountCashFlow"];
 
 export const MAX_BODY_BYTES = 24_000;
+/** Signed in, the tool asks for more cards at once. */
+export const MAX_SIGNED_IN_BODY_BYTES = 60_000;
 
 export interface SorareRequest {
   query: string;

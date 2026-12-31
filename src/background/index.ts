@@ -1,4 +1,5 @@
 import { IS_WEB } from "../shared/platform";
+import { forgetWebUser, webUser } from "../shared/webSession";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { doesListingMatchWatchRule } from "../calculators/alertTrackerMath";
 import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
@@ -665,6 +666,18 @@ function applyQueueLimitsFromClient(): void {
 let lastOAuthRefresh: OAuthRefreshResult["status"] = "ok";
 
 async function syncOAuthBearerToClient(settings: UserSettings): Promise<void> {
+  if (IS_WEB) {
+    // Only a mark that there is a login: the server holds the real one and renews it.
+    sorareClient.setOAuthToken(webUser() ? "session" : null, {
+      onInvalidated: () => {
+        forgetWebUser();
+        applyQueueLimitsFromClient();
+        broadcastMessage({ type: "OAUTH_SESSION_EXPIRED" });
+      },
+    });
+    applyQueueLimitsFromClient();
+    return;
+  }
   if (!settings.cloudSyncUsername) {
     sorareClient.setOAuthToken(null);
     applyQueueLimitsFromClient();

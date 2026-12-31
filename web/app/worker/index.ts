@@ -1,8 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { NO_REQUESTS, takeTurn, visitorKey, type PaceState } from "./pace";
-import { checkSorareRequest, MAX_BODY_BYTES } from "./query";
+import { authorizeUrl, exchangeCode, refreshWith, revoke, whoIs, type LoginConfig } from "./login";
+import { checkSorareRequest, MAX_BODY_BYTES, MAX_SIGNED_IN_BODY_BYTES, type SorareRequest } from "./query";
+import { isId, randomId, readCookie, SESSION_DAYS, sessionName, SessionStore, type SessionUser, type Tokens } from "./session";
 
-const SORARE_URL = "https://api.sorare.com/graphql";
+const SESSION_COOKIE = "__Host-essentials";
+const STATE_COOKIE = "__Host-essentials-login";
 const MAX_ANSWER_BYTES = 6_000_000;
 
 /** One counter for all visitors: Sorare sees the website as one caller. */
@@ -32,6 +35,30 @@ export class SorarePace extends DurableObject<Env> {
   }
 }
 
+const loginConfig = (env: Env): LoginConfig => ({ site: env.SORARE_SITE, api: env.SORARE_API, clientId: env.SORARE_CLIENT_ID, secret: env.SORARE_CLIENT_SECRET });
+
+/** One signed-in browser: its login, locked with the id in the visitor's cookie, and its own allowance. */
+export class Session extends DurableObject<Env> {
+  private readonly store = new SessionStore(this.ctx.storage, refreshWith(loginConfig(this.env)));
+
+  start(id: string, tokens: Tokens, user: SessionUser) { return this.store.start(id, tokens, user); }
+  user(id: string) { return this.store.user(id); }
+  access(id: string) { return this.store.access(id); }
+  renew(id: string, stale: string) { return this.store.renew(id, stale); }
+  pause(ms: number) { return this.store.pause(ms); }
+  end(id: string) { return this.store.end(id); }
+  /** Nobody used it for a month. */
+  override async alarm() { await this.ctx.storage.deleteAll(); }
+}
+
+const cookie = (name: string, value: string, seconds: number): string => `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+const sessionCookie = (id: string): string => cookie(SESSION_COOKIE, id, SESSION_DAYS * 86_400);
+const sessionId = (request: Request): string | null => {
+  const id = readCookie(request.headers.get("Cookie"), SESSION_COOKIE);
+  return isId(id) ? id : null;
+};
+const sessionOf = async (env: Env, id: string) => env.SESSION.get(env.SESSION.idFromName(await sessionName(id)));
+
 const problem = (status: number, error: string, headers: Record<string, string> = {}): Response =>
   Response.json({ errors: [{ message: error }] }, { status, headers: { "Cache-Control": "no-store", ...headers } });
 
@@ -60,6 +87,47 @@ async function cacheKey(origin: string, query: string, variables: Record<string,
   return new Request(`${origin}/api/sorare/${Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("")}`);
 }
 
+const askApi = (env: Env, asked: SorareRequest, token?: string): Promise<Response> =>
+  fetch(new URL("/graphql", env.SORARE_API), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ query: asked.query, variables: asked.variables }),
+    signal: AbortSignal.timeout(18_000),
+  });
+
+const pauseOf = (answer: Response): number => {
+  const seconds = Number(answer.headers.get("Retry-After"));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 600) * 1000 : 65_000;
+};
+
+const signedOut = (): Response => problem(401, "Signed out.", { "Set-Cookie": cookie(SESSION_COOKIE, "", 0) });
+
+/** A question under the visitor's own login. Nothing of it is kept for others. */
+async function askSignedIn(env: Env, id: string, asked: SorareRequest): Promise<Response> {
+  const session = await sessionOf(env, id);
+  let turn = await session.access(id);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!turn) return signedOut();
+    if ("waitMs" in turn) return tooMany(turn.waitMs);
+    const answer = await askApi(env, asked, turn.token);
+    if (answer.status === 429) {
+      const pauseMs = pauseOf(answer);
+      await session.pause(pauseMs);
+      return tooMany(pauseMs);
+    }
+    const text = answer.status === 401 ? "" : await readText(answer.body, MAX_ANSWER_BYTES);
+    if (text === null) return problem(502, "Sorare's answer was too large.");
+    // Sorare also says "expired" with a normal status and no data.
+    const refused = answer.status === 401 || (!/"data"\s*:\s*\{/.test(text) && /unauthorized|(invalid|expired)[^"]*token|not authenticated/i.test(text));
+    if (!refused) {
+      if (!answer.ok) return problem(502, `Sorare answered with ${answer.status}.`);
+      return new Response(text, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
+    turn = await session.renew(id, turn.token);
+  }
+  return signedOut();
+}
+
 async function askSorare(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const { origin } = new URL(request.url);
   if (request.method !== "POST") return problem(405, "Use POST.", { Allow: "POST" });
@@ -70,10 +138,20 @@ async function askSorare(request: Request, env: Env, ctx: ExecutionContext): Pro
   const visitor = visitorKey(request.headers.get("CF-Connecting-IP") ?? "local");
   if (!(await env.VISITOR_LIMIT.limit({ key: visitor })).success) return tooMany(20_000);
 
-  const body = await readText(request.body, MAX_BODY_BYTES);
+  const id = sessionId(request);
+  const body = await readText(request.body, id ? MAX_SIGNED_IN_BODY_BYTES : MAX_BODY_BYTES);
   if (body === null) return problem(413, "Request too large.");
   const asked = checkSorareRequest(body);
   if (!asked) return problem(400, "This question is not supported.");
+
+  if (id) {
+    try {
+      return await askSignedIn(env, id, asked);
+    } catch (error) {
+      console.error(JSON.stringify({ event: "signed_in_failed", reason: error instanceof Error ? error.name : "unknown" }));
+      return problem(502, "Sorare did not answer.");
+    }
+  }
 
   const key = await cacheKey(origin, asked.query, asked.variables);
   const known = await caches.default.match(key);
@@ -91,19 +169,13 @@ async function askSorare(request: Request, env: Env, ctx: ExecutionContext): Pro
 
   let answer: Response;
   try {
-    answer = await fetch(SORARE_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ query: asked.query, variables: asked.variables }),
-      signal: AbortSignal.timeout(18_000),
-    });
+    answer = await askApi(env, asked);
   } catch (error) {
     console.error(JSON.stringify({ event: "sorare_unreachable", reason: error instanceof Error ? error.name : "unknown" }));
     return problem(502, "Sorare did not answer.");
   }
   if (answer.status === 429) {
-    const seconds = Number(answer.headers.get("Retry-After"));
-    const pauseMs = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 600) * 1000 : 65_000;
+    const pauseMs = pauseOf(answer);
     await pace.pause(pauseMs);
     console.warn(JSON.stringify({ event: "sorare_limit", pauseMs }));
     return tooMany(pauseMs);
@@ -120,10 +192,65 @@ async function askSorare(request: Request, env: Env, ctx: ExecutionContext): Pro
   return new Response(text, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
+const goTo = (path: string, cookies: string[]): Response => {
+  const headers = new Headers({ Location: path, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  for (const c of cookies) headers.append("Set-Cookie", c);
+  return new Response(null, { status: 302, headers });
+};
+
+async function login(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const visitor = visitorKey(request.headers.get("CF-Connecting-IP") ?? "local");
+  if (!(await env.LOGIN_LIMIT.limit({ key: visitor })).success) return goTo("/nba/?signin=busy", []);
+  const config = loginConfig(env);
+  const redirectUri = `${url.origin}/auth/callback`;
+  if (url.pathname === "/auth/login") {
+    const state = randomId();
+    return goTo(authorizeUrl(config, redirectUri, state), [cookie(STATE_COOKIE, state, 600)]);
+  }
+  const done = cookie(STATE_COOKIE, "", 0);
+  const state = readCookie(request.headers.get("Cookie"), STATE_COOKIE);
+  const code = url.searchParams.get("code");
+  // The answer must belong to a sign-in that this browser started.
+  if (!isId(state) || url.searchParams.get("state") !== state || !code) return goTo("/nba/?signin=cancelled", [done]);
+  try {
+    const tokens = await exchangeCode(config, code, redirectUri);
+    const user = tokens && (await whoIs(config, tokens.access));
+    if (!tokens || !user) return goTo("/nba/?signin=failed", [done]);
+    const old = sessionId(request);
+    if (old) await (await sessionOf(env, old)).end(old);
+    const id = randomId();
+    await (await sessionOf(env, id)).start(id, tokens, user);
+    return goTo("/nba/?signin=ok", [done, sessionCookie(id)]);
+  } catch (error) {
+    console.error(JSON.stringify({ event: "login_failed", reason: error instanceof Error ? error.name : "unknown" }));
+    return goTo("/nba/?signin=failed", [done]);
+  }
+}
+
+async function logout(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (request.method !== "POST" || request.headers.get("Origin") !== new URL(request.url).origin) return problem(403, "Not allowed from here.");
+  const id = sessionId(request);
+  const tokens = id ? await (await sessionOf(env, id)).end(id) : null;
+  if (tokens) ctx.waitUntil(revoke(loginConfig(env), tokens));
+  return Response.json({ ok: true }, { headers: { "Set-Cookie": cookie(SESSION_COOKIE, "", 0), "Cache-Control": "no-store" } });
+}
+
+async function me(request: Request, env: Env): Promise<Response> {
+  const id = sessionId(request);
+  const user = id ? await (await sessionOf(env, id)).user(id) : null;
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  if (id) headers.set("Set-Cookie", user ? sessionCookie(id) : cookie(SESSION_COOKIE, "", 0));
+  return Response.json({ user }, { headers });
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/api/sorare") return askSorare(request, env, ctx);
+    if (url.pathname === "/api/me") return me(request, env);
+    if (url.pathname === "/auth/login" || url.pathname === "/auth/callback") return login(request, env);
+    if (url.pathname === "/auth/logout") return logout(request, env, ctx);
     if (url.pathname === "/") return Response.redirect(`${url.origin}/nba/`, 302);
     if (url.pathname.startsWith("/api/")) return problem(404, "Not found.");
     return env.ASSETS.fetch(request);

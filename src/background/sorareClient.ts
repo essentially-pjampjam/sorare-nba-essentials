@@ -298,6 +298,16 @@ export class SorareClient {
       "Content-Type": "application/json",
       Accept: "application/json",
     };
+    if (IS_WEB) {
+      // The website's server adds the login from the visitor's session, so the page never holds it.
+      return fetch(SORARE_GRAPHQL_URL, {
+        method: "POST",
+        headers,
+        credentials: useBearer ? "same-origin" : "omit",
+        signal: combineWithTimeout(signal, 30_000),
+        body: JSON.stringify({ query, variables }),
+      });
+    }
     if (preferBearer && useBearer && this.oauthToken) {
       headers["Authorization"] = `Bearer ${this.oauthToken}`;
     } else if (this.apiKey) {
@@ -311,7 +321,7 @@ export class SorareClient {
       headers,
       // Keep extension calls isolated from the user's sorare.com browser session cookies
       credentials: "omit",
-      signal: combineWithTimeout(signal, IS_WEB ? 30_000 : 20_000),
+      signal: combineWithTimeout(signal, 20_000),
       body: JSON.stringify({ query, variables }),
     });
   }
@@ -3763,7 +3773,8 @@ export class SorareClient {
     signal?: AbortSignal,
     maxPages = 8,
   ): Promise<AccountCashFlowSummary | null> {
-    if (!this.hasOAuthToken() && !this.hasApiKey()) return null;
+    // The wallet is not sent through the website.
+    if (IS_WEB || (!this.hasOAuthToken() && !this.hasApiKey())) return null;
     const source: "oauth" | "api_key" = this.hasApiKey() ? "api_key" : "oauth";
 
     const query = `

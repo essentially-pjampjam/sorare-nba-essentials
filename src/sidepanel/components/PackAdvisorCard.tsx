@@ -1,6 +1,7 @@
 import { Package, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { packNumbers, packPaneView, pctText, priceText } from "../../calculators/packChoiceMath";
+import { IS_WEB } from "../../shared/platform";
 import { scanSetShopStatus } from "../api";
 import { useSetShop } from "../utils/useSetShop";
 import { GoButton } from "./GoButton";
@@ -63,7 +64,7 @@ export function PackAdvisorCard({ commonEssence: commonEssenceProp }: { commonEs
 
       {!shop && busy && <div className="text-[11px] text-slate-400">Loading packs...</div>}
       {shop && packs.length > 0 && <PackChoiceCard shop={shop} />}
-      {shop && !shop.shopStatus && (
+      {shop && !shop.shopStatus && !IS_WEB && (
         <div className="mt-1.5 text-[11px] text-slate-400">
           Open Set Daily Solo or Set Shop on Sorare and press Scan shop to sync your Daily Pack and Bronze+ progress.
         </div>
