@@ -1,175 +1,87 @@
 :root {
-  --red: #c8002b;
-  --paper: #fff8f2;
-  --size: clamp(6.5rem, 17vmin, 11rem);
+  color-scheme: dark;
+  --wall: #242425;
+  --ink: 1;
+  --name: min(86vw, 190vh);
+  --ball: clamp(104px, 9.4vw, 148px);
 }
-
-* {
-  box-sizing: border-box;
-}
-
-html {
-  background: var(--red);
-  color: var(--paper);
-  font: 500 1rem/1.4 system-ui, "Segoe UI", Roboto, sans-serif;
-}
-
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--wall); overflow: auto; }
 body {
-  margin: 0;
-  min-height: 100dvh;
-  display: grid;
-  grid-template-rows: 1fr auto;
+  position: relative;
+  height: 100vh;
+  height: 100svh;
+  min-height: 300px;
   overflow: hidden;
+  background: radial-gradient(90% 80% at 36% 20%, #303031, #1c1c1d) fixed;
+  color: #f4f4f4;
+  font: 400 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  touch-action: pinch-zoom;
 }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.lit canvas { opacity: 1; }
 
-main {
-  display: grid;
-  place-items: center;
-  /* The name sits a little low, so there is sky for the bubbles. */
-  padding: calc(var(--size) + 2rem) clamp(1rem, 5vw, 5rem) 1rem;
-}
+/* the name */
+.name { position: absolute; left: 50%; top: 53%; width: var(--name); transform: translate(-50%, -50%); }
+.name svg { display: block; width: 100%; height: auto; overflow: visible; }
+.name .two { display: none; }
+.lit .name svg { visibility: hidden; }
+.say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-h1 {
-  margin: 0;
-  width: min(100%, 90rem);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-}
-
-h1 svg {
-  display: block;
-  width: 100%;
-  fill: currentColor;
-  overflow: visible;
-}
-
-/* The place the first dot left. */
-.empty {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 5;
-  stroke-dasharray: 14 18;
-  opacity: 0.4;
-}
-
-.hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
-#projects {
-  position: absolute;
-  inset: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 1rem;
-  margin: 0;
-  padding: max(1rem, env(safe-area-inset-top)) 1rem 0;
+/* the bubbles: the first one hangs above the first j */
+.projects {
+  position: absolute; left: 50%; top: 7.5vh;
+  width: var(--name); transform: translateX(-50%);
+  display: flex; flex-wrap: wrap; gap: 14px calc((100% - 15.4% - var(--ball) * 4.5) / 4);
+  padding-left: calc(15.4% - var(--ball) / 2);
   list-style: none;
 }
-
-.bubble {
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  width: var(--size);
-  height: var(--size);
-  padding: 0.75rem;
+.projects li:nth-child(even) { margin-top: 3.4vh; }
+.projects a {
+  display: grid; place-content: center;
+  width: var(--ball); height: var(--ball);
   border-radius: 50%;
-  background: var(--paper);
-  color: var(--red);
-  text-align: center;
-  text-decoration: none;
-  user-select: none;
-  -webkit-user-drag: none;
+  background: radial-gradient(circle at 42% 26%, #6a6a6b, #4a4a4b 52%, #2c2c2d);
+  box-shadow: 0 34px 44px -14px rgb(0 0 0 / .55);
+  color: #fff; text-align: center; text-decoration: none;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
 }
+.projects a[data-color="#e2603a"] { background: radial-gradient(circle at 42% 26%, #ff7a50, #e2603a 52%, #7d3017); }
+.lit .projects li a { background: none; box-shadow: none; will-change: transform; }
+.projects a[data-color] { color: #1d0b04; }
+.projects b, .projects small { display: block; opacity: var(--ink); }
+.projects b { font-size: calc(var(--ball) * .19); font-weight: 600; letter-spacing: .01em; line-height: 1.15; }
+.projects small { font-size: max(11px, calc(var(--ball) * .092)); line-height: 1.25; }
 
-.bubble b {
-  font-size: calc(var(--size) * 0.25);
-  line-height: 1;
-  letter-spacing: -0.03em;
-}
-
-.bubble span {
-  margin-top: 0.35em;
-  max-width: 9ch;
-  font-size: max(0.75rem, calc(var(--size) * 0.085));
-  line-height: 1.2;
-}
-
-/* With bubbles.js running, every bubble floats freely. */
-.floating #projects {
-  display: block;
-  padding: 0;
-}
-
-.floating .bubble {
-  position: absolute;
-  top: 0;
-  left: 0;
-  touch-action: none;
-  cursor: grab;
-}
-
-.floating .bubble.held {
-  cursor: grabbing;
-}
-
-.bubble:hover {
-  background: #fff;
-}
-
-:focus-visible {
-  outline: 3px solid var(--paper);
-  outline-offset: 4px;
-}
-
-/* Barely there until you look for them. */
 footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.25rem 1.25rem;
-  padding: 0.75rem 1rem max(1rem, env(safe-area-inset-bottom));
-  font-size: 0.875rem;
+  position: absolute; left: 0; right: 0; bottom: max(2.2vh, 8px);
+  display: flex; justify-content: center; gap: 28px;
+}
+footer a { padding: 8px 2px; font-size: 13px; line-height: 18px; color: #a3a3a4; text-decoration: none; }
+footer a:hover { color: #f4f4f4; }
+a:focus-visible { outline: 2px solid #f4f4f4; outline-offset: 4px; }
+footer a:focus-visible { outline-offset: 0; border-radius: 4px; }
+
+/* tall screens: pjam over pjam */
+@media (max-aspect-ratio: 1/1) {
+  :root { --name: min(82vw, 60vh); --ball: clamp(98px, 26vw, 150px); }
+  .name { top: 55%; }
+  .name .one { display: none; }
+  .name .two { display: block; }
+  .projects { top: 6vh; padding-left: calc(32% - var(--ball) / 2); }
+  /* more than one: rows of three */
+  .projects:has(li + li) { --ball: min(25.6vw, 150px); padding-left: 0; justify-content: center; gap: 10px 2.4vw; }
+  .projects li:nth-child(n) { margin-top: 0; }
+  .projects li:nth-child(3n + 2) { margin-top: 14px; }
+}
+/* phones on their side */
+@media (max-height: 480px) and (min-aspect-ratio: 1/1) {
+  :root { --name: min(78vw, 175vh); --ball: 96px; }
+  .name { top: 59%; }
+  .projects { top: 10px; }
+  .projects li:nth-child(even) { margin-top: 8px; }
 }
 
-footer a {
-  padding: 0.5rem 0.25rem;
-  color: #ff9fae;
-  text-decoration: none;
-}
-
-footer a:hover,
-footer a:focus-visible {
-  color: var(--paper);
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-}
-
-/* The name says the same thing twice, so on a tall screen it stacks. */
-@media (max-aspect-ratio: 4 / 5) {
-  h1 {
-    width: min(100%, 60dvh);
-    grid-template-columns: 1fr;
-  }
-
-  :root {
-    --size: clamp(6.5rem, 30vw, 11rem);
-  }
-}
-
-/* A phone on its side has no room above the name. */
-@media (max-height: 26rem) {
-  :root {
-    --size: 6rem;
-  }
-
-  main {
-    padding-top: 3rem;
-  }
-}
+/* 404 */
+.gone { height: 100%; display: grid; place-content: center; font-size: 18px; }
+.gone a { color: #ff8a63; }

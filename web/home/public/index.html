@@ -5,25 +5,64 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>pjampjam</title>
   <meta name="description" content="Things made by pjampjam.">
-  <meta name="theme-color" content="#c8002b">
+  <meta name="theme-color" content="#242425">
   <link rel="canonical" href="https://pjampjam.com/">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
-  <script src="/bubbles.js" defer></script>
+  <script src="/name.js" defer></script>
 </head>
 <body>
+  <canvas aria-hidden="true"></canvas>
   <main>
-    <h1>
-      <span class="hidden">pjampjam</span>
-      <!-- The name, drawn from Gabarito (SIL Open Font License). The dot of the first j became a project. -->
-      <svg viewBox="0 -760 2181 1000" aria-hidden="true"><path id="pjam" d="M330 14Q267 14 220 -14Q174 -42 148 -100Q123 -157 123 -245Q123 -327 150 -384Q176 -442 223 -473Q270 -504 332 -504Q398 -504 448 -470Q499 -437 528 -378Q557 -320 557 -245Q557 -171 528 -112Q498 -53 446 -20Q395 14 330 14ZM43 190V-490H177L224 -345H215V-154H224V190ZM295 -163Q327 -163 350 -186Q373 -210 373 -245Q373 -280 350 -304Q327 -328 295 -328Q263 -328 239 -304Q215 -280 215 -245Q215 -210 239 -186Q263 -163 295 -163ZM618 196Q591 196 573 192Q555 188 550 186V33Q556 34 562 35Q569 36 582 36Q599 36 609 22Q619 8 619 -17V-490H800V31Q800 74 782 112Q763 149 723 172Q683 196 618 196ZM1029 13Q979 13 939 -8Q899 -29 876 -66Q853 -103 853 -150Q853 -204 878 -240Q904 -276 944 -294Q985 -313 1031 -313Q1105 -313 1152 -279Q1200 -245 1213 -177L1144 -197V-303Q1144 -327 1126 -342Q1109 -358 1076 -358Q1049 -358 1014 -351Q978 -344 939 -324L887 -450Q933 -473 988 -488Q1044 -504 1105 -504Q1177 -504 1226 -478Q1276 -453 1301 -406Q1326 -358 1326 -292V0H1170L1138 -99L1213 -123Q1198 -62 1154 -24Q1110 13 1029 13ZM1095 -104Q1118 -104 1132 -118Q1146 -131 1146 -150Q1146 -169 1132 -182Q1118 -196 1095 -196Q1070 -196 1056 -182Q1043 -169 1043 -150Q1043 -131 1056 -118Q1070 -104 1095 -104ZM1396 0V-490H1529L1565 -385L1496 -394Q1520 -421 1554 -446Q1587 -471 1628 -488Q1668 -504 1713 -504Q1759 -504 1788 -488Q1818 -471 1834 -443Q1851 -415 1858 -379Q1865 -343 1865 -304V0H1684V-273Q1684 -307 1676 -317Q1667 -327 1652 -327Q1632 -327 1611 -316Q1590 -306 1562 -285L1517 -373H1577V0ZM1971 0V-273Q1971 -307 1963 -317Q1955 -327 1940 -327Q1920 -327 1899 -316Q1878 -306 1850 -285L1784 -394Q1808 -421 1842 -446Q1875 -471 1916 -488Q1956 -504 2000 -504Q2046 -504 2076 -488Q2106 -471 2122 -443Q2139 -415 2146 -379Q2153 -343 2153 -304V0Z"/><circle id="home" class="empty" cx="709.0" cy="-648.5" r="102.0"/></svg>
-      <svg viewBox="0 -760 2181 1000" aria-hidden="true"><use href="#pjam"/><circle cx="709.0" cy="-648.5" r="102.0"/></svg>
+    <h1 class="name">
+      <span class="say">pjampjam</span>
+      <!-- Own drawing. Without WebGL or JavaScript this picture stays; name.js draws the lit version. -->
+      <svg class="one" viewBox="0 0 22.84 5.13" aria-hidden="true" focusable="false">
+        <defs>
+          <path id="n1" d="M0.41 2.6V4.72M0.41 2.6a1 1 0 1 1 2 0a1 1 0 1 1-2 0M3.49 1.6V4.06a0.66 0.66 0 0 1-0.66 0.66M3.43 0.47a0.06 0.06 0 1 1 0.12 0a0.06 0.06 0 1 1-0.12 0M4.57 2.6a1 1 0 1 1 2 0a1 1 0 1 1-2 0M6.57 2.6V3.6M7.83 3.6V2.34a0.74 0.74 0 0 1 1.48 0V3.6M9.31 3.6V2.34a0.74 0.74 0 0 1 1.48 0V3.6M12.05 2.6V4.72M12.05 2.6a1 1 0 1 1 2 0a1 1 0 1 1-2 0M15.13 1.6V4.06a0.66 0.66 0 0 1-0.66 0.66M15.07 0.47a0.06 0.06 0 1 1 0.12 0a0.06 0.06 0 1 1-0.12 0M16.21 2.6a1 1 0 1 1 2 0a1 1 0 1 1-2 0M18.21 2.6V3.6M19.47 3.6V2.34a0.74 0.74 0 0 1 1.48 0V3.6M20.95 3.6V2.34a0.74 0.74 0 0 1 1.48 0V3.6"/>
+          <filter id="n1-s" x="-10%" y="-20%" width="120%" height="150%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation=".16"/></filter>
+        </defs>
+        <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#n1" x=".12" y=".3" stroke="#0c0c0d" stroke-opacity=".75" stroke-width=".6" filter="url(#n1-s)"/>
+          <use href="#n1" x="0" y="0" stroke="#2d2d2e" stroke-width="0.82"/>
+          <use href="#n1" x="-0.005" y="-0.009" stroke="#383839" stroke-width="0.764"/>
+          <use href="#n1" x="-0.009" y="-0.018" stroke="#3e3e3f" stroke-width="0.707"/>
+          <use href="#n1" x="-0.014" y="-0.027" stroke="#424243" stroke-width="0.649"/>
+          <use href="#n1" x="-0.018" y="-0.036" stroke="#464647" stroke-width="0.589"/>
+          <use href="#n1" x="-0.023" y="-0.045" stroke="#4a4a4b" stroke-width="0.528"/>
+          <use href="#n1" x="-0.027" y="-0.055" stroke="#4d4d4e" stroke-width="0.465"/>
+          <use href="#n1" x="-0.032" y="-0.064" stroke="#505051" stroke-width="0.4"/>
+          <use href="#n1" x="-0.036" y="-0.073" stroke="#535354" stroke-width="0.333"/>
+          <use href="#n1" x="-0.041" y="-0.082" stroke="#565657" stroke-width="0.261"/>
+          <use href="#n1" x="-0.045" y="-0.091" stroke="#59595a" stroke-width="0.184"/>
+          <use href="#n1" x="-0.05" y="-0.1" stroke="#5b5b5c" stroke-width="0.098"/>
+        </g>
+      </svg>
+      <svg class="two" viewBox="0 0 11.2 10.83" aria-hidden="true" focusable="false">
+        <defs>
+          <path id="n2" d="M0.41 2.6V4.72M0.41 2.6a1 1 0 1 1 2 0a1 1 0 1 1-2 0M3.49 1.6V4.06a0.66 0.66 0 0 1-0.66 0.66M3.43 0.47a0.06 0.06 0 1 1 0.12 0a0.06 0.06 0 1 1-0.12 0M4.57 2.6a1 1 0 1 1 2 0a1 1 0 1 1-2 0M6.57 2.6V3.6M7.83 3.6V2.34a0.74 0.74 0 0 1 1.48 0V3.6M9.31 3.6V2.34a0.74 0.74 0 0 1 1.48 0V3.6M0.41 8.3V10.42M0.41 8.3a1 1 0 1 1 2 0a1 1 0 1 1-2 0M3.49 7.3V9.76a0.66 0.66 0 0 1-0.66 0.66M3.43 6.17a0.06 0.06 0 1 1 0.12 0a0.06 0.06 0 1 1-0.12 0M4.57 8.3a1 1 0 1 1 2 0a1 1 0 1 1-2 0M6.57 8.3V9.3M7.83 9.3V8.04a0.74 0.74 0 0 1 1.48 0V9.3M9.31 9.3V8.04a0.74 0.74 0 0 1 1.48 0V9.3"/>
+          <filter id="n2-s" x="-10%" y="-20%" width="120%" height="150%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation=".16"/></filter>
+        </defs>
+        <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#n2" x=".12" y=".3" stroke="#0c0c0d" stroke-opacity=".75" stroke-width=".6" filter="url(#n2-s)"/>
+          <use href="#n2" x="0" y="0" stroke="#2d2d2e" stroke-width="0.82"/>
+          <use href="#n2" x="-0.005" y="-0.009" stroke="#383839" stroke-width="0.764"/>
+          <use href="#n2" x="-0.009" y="-0.018" stroke="#3e3e3f" stroke-width="0.707"/>
+          <use href="#n2" x="-0.014" y="-0.027" stroke="#424243" stroke-width="0.649"/>
+          <use href="#n2" x="-0.018" y="-0.036" stroke="#464647" stroke-width="0.589"/>
+          <use href="#n2" x="-0.023" y="-0.045" stroke="#4a4a4b" stroke-width="0.528"/>
+          <use href="#n2" x="-0.027" y="-0.055" stroke="#4d4d4e" stroke-width="0.465"/>
+          <use href="#n2" x="-0.032" y="-0.064" stroke="#505051" stroke-width="0.4"/>
+          <use href="#n2" x="-0.036" y="-0.073" stroke="#535354" stroke-width="0.333"/>
+          <use href="#n2" x="-0.041" y="-0.082" stroke="#565657" stroke-width="0.261"/>
+          <use href="#n2" x="-0.045" y="-0.091" stroke="#59595a" stroke-width="0.184"/>
+          <use href="#n2" x="-0.05" y="-0.1" stroke="#5b5b5c" stroke-width="0.098"/>
+        </g>
+      </svg>
     </h1>
-    <nav aria-label="Projects">
-      <ul id="projects">
-        <li><a class="bubble" href="https://essentials.pjampjam.com/nba/"><b>NBA</b><span>Essentials for Sorare</span></a></li>
-      </ul>
-    </nav>
+    <ul class="projects" aria-label="Projects">
+      <li><a data-color="#e2603a" href="https://essentials.pjampjam.com/nba/"><b>NBA</b><small>Essentials<br>for Sorare</small></a></li>
+    </ul>
   </main>
   <footer>
     <!--email_off--><a href="mailto:hello@pjampjam.com">hello@pjampjam.com</a><!--/email_off-->
