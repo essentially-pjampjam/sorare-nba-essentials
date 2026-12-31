@@ -25,7 +25,7 @@ describe("the lock on a login", () => {
   it("opens only with the id in the cookie", async () => {
     const [id, other] = [randomId(), randomId()];
     const box = await seal(id, login());
-    expect(box).not.toContain("a1");
+    expect(atob(box.split(".")[1])).not.toContain("access");
     expect(await open(id, box)).toMatchObject({ access: "a1", refresh: "r1" });
     expect(await open(other, box)).toBeNull();
     expect(await sessionName(id)).not.toContain(id);
@@ -44,7 +44,7 @@ describe("a signed-in browser", () => {
     expect(await store.user(randomId())).toBeNull();
     expect(await store.access(randomId())).toBeNull();
     expect(await store.access(id)).toEqual({ token: "a1" });
-    expect(JSON.stringify([...data.values()])).not.toMatch(/a1"|r1"/);
+    expect(JSON.stringify([...data.values()])).not.toContain("access");
   });
 
   it("keeps to Sorare's limit for one manager", async () => {

@@ -6,15 +6,12 @@ export interface WebUser {
 
 let user: WebUser | null = null;
 
-/** Asked once, before the tool starts: signing in or out always loads the page again. */
-export async function loadWebSession(): Promise<void> {
-  try {
-    const answer = await fetch("/api/me", { signal: AbortSignal.timeout(8000) });
-    const { user: found } = (await answer.json()) as { user?: WebUser | null };
-    user = answer.ok && found?.slug ? found : null;
-  } catch {
-    user = null;
-  }
+let signOut: () => Promise<void> = async () => {};
+
+/** Called once by the website's start file, before the tool starts. Signing in or out loads the page again. */
+export function startWebSession(found: WebUser | null, onSignOut: () => Promise<void>): void {
+  user = found;
+  signOut = onSignOut;
 }
 
 export const webUser = (): WebUser | null => user;
@@ -24,10 +21,7 @@ export function forgetWebUser(): void {
   user = null;
 }
 
-export async function webSignOut(): Promise<void> {
-  await fetch("/auth/logout", { method: "POST" });
-  window.location.reload();
-}
+export const webSignOut = (): Promise<void> => signOut();
 
 const SIGN_IN_ERRORS: Record<string, string> = {
   cancelled: "Sign-in was cancelled.",
