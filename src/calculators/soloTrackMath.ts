@@ -47,11 +47,19 @@ export function shareLeft(tipOffMs: number | null, nowMs: number): number {
   return Math.max(MODEL.soloTracker.minShareLeft, Math.min(1, 1 - played));
 }
 
+/**
+ * Sorare locks a team at the scheduled time, but its game data says "scheduled" until the real tip-off
+ * about 10 minutes later (seen live 2026-12-31). So the clock decides.
+ */
+const atClock = (p: TrackedPlayer, nowMs: number): TrackedPlayer =>
+  p.state === "pre" && p.tipOffMs !== null && p.tipOffMs <= nowMs ? { ...p, state: "live" } : p;
+
 /** Where an entered Solo team stands and whether its cards are better used elsewhere. */
-export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: number, swap?: SoloSwap): SoloTeamTrack {
+export function trackSoloTeam(entered: TrackedPlayer[], target: number, nowMs: number, swap?: SoloSwap): SoloTeamTrack {
+  const players = entered.map((p) => atClock(p, nowMs));
   const sdOf = (p: TrackedPlayer) => p.expected * singleGameCv(p.expected);
   const rows = players.map((p) => {
-    const share = p.state === "done" || (p.out && p.state === "pre") ? 0 : p.state === "live" ? shareLeft(p.tipOffMs, nowMs) : 1;
+    const share = p.state === "done" || (p.out && p.score === 0) ? 0 : p.state === "live" ? shareLeft(p.tipOffMs, nowMs) : 1;
     return { p, toCome: p.expected * share, variance: sdOf(p) ** 2 * share };
   });
   const score = players.reduce((t, p) => t + p.score, 0);
@@ -102,6 +110,8 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
 
 const pctText = (p: number): string => (p > 0 && p < 1 ? "under 1%" : `${Math.round(p)}%`);
 
+const clockText = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
 /** One or two plain sentences for the advice. */
 export function soloAdviceText(track: SoloTeamTrack): string {
   const why = track.swap ? " A new team now would not be worth more." : "";
@@ -111,7 +121,7 @@ export function soloAdviceText(track: SoloTeamTrack): string {
     case "missed":
       return `Missed by ${track.needed}. Sorare can still correct scores.`;
     case "swap": {
-      const at = track.nextTipMs === null ? "" : ` before ${new Date(track.nextTipMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      const at = track.nextTipMs === null ? "" : ` before ${clockText(track.nextTipMs)}`;
       return `A new team is the better try now (${pctText(track.swap?.freshPct ?? 0)}, this one ${pctText(track.chancePct)}). If you want it: cancel this team on Sorare${at}, then enter a new one. A cancelled team costs its life, like a missed one.`;
     }
     case "unlikely":
@@ -121,7 +131,7 @@ export function soloAdviceText(track: SoloTeamTrack): string {
     case "keep":
       return "Keep it.";
     case "not_started":
-      return "Not started: you can still change it for free.";
+      return `Not started: you can still change it for free${track.nextTipMs === null ? "" : ` until ${clockText(track.nextTipMs)}`}.`;
   }
 }
 

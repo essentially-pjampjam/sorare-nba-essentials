@@ -2,6 +2,11 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.5-exp12
+
+- A Solo team counts as started from the scheduled game time. Sorare locks it then, but its game data says "scheduled" for about 10 more minutes, so the panel wrongly said you could still change it.
+- A team that has not started now shows until when you can change it.
+
 ## 3.1.5-exp11
 
 Added:
