@@ -9,109 +9,16 @@ const scene = (() => {
   const shift = Number.isFinite(wish) ? wish - Date.now() : 0;
   const clock = () => new Date(Date.now() + shift);
 
-  // ---- Holidays. Only some of the dots on the j change, so that it stays calm. ----
-  const EVENTS = {
-    newyear: { dot: 'spark', colours: ['#ffe9b0', '#ffffff', '#ffd9f2'] },
-    lunar: { dot: 'lantern', colours: ['#e8402f'], tint: [255, 120, 70] },
-    valentine: { dot: 'heart', colours: ['#ff6f91', '#ff9ab0'], tint: [255, 120, 150] },
-    women: { dot: 'tulip', colours: ['#ffd34d', '#ff8fb3', '#ff6b6b', '#c79bff'] },
-    patrick: { dot: 'clover', colours: ['#4fd07f'], tint: [90, 215, 130] },
-    holi: { dot: 'powder', colours: ['#ff4fa0', '#ffc52e', '#39d0c3', '#8f6bff', '#6fdc4b'] },
-    easter: { dot: 'egg', colours: ['#ffc6e0', '#c9e7ff', '#fff0a8', '#c8f2cf', '#e0cffc'] },
-    eid: { dot: 'crescent', colours: ['#ffe3a0'], tint: [240, 210, 130] },
-    earth: { dot: 'leaf', colours: ['#6ddc8b', '#a8e063'], tint: [110, 220, 150] },
-    mother: { dot: 'tulip', colours: ['#ff8fb3', '#ffb3c8', '#ffd1dc'] },
-    midsummer: { dot: 'daisy', colours: ['#ffffff'], tint: [250, 214, 120] },
-    halloween: { dot: 'eyes', colours: ['#ffb02e'], tint: [255, 128, 32] },
-    muertos: { dot: 'marigold', colours: ['#ff9a1f', '#ffb93b'], tint: [255, 150, 60] },
-    diwali: { dot: 'flame', colours: ['#ffb43a'], tint: [255, 170, 70] },
-    thanks: { dot: 'leaf', colours: ['#e8782f', '#d9a02b', '#c4482b'], tint: [240, 150, 70] },
-    hanukkah: { dot: 'flame', colours: ['#bcd9ff'], tint: [140, 185, 255] },
-    christmas: { dot: 'bulb', colours: ['#ff5a52', '#ffd257', '#5fd38a', '#6db7ff'] },
-  };
-  /** National days, only for visitors from there: [day, colours of the flag, standing stripes]. */
-  const LANDS = {
-    LV: [[504, 1118], ['#a4343a', '#fff', '#a4343a']], LT: [[216], ['#fdb913', '#006a44', '#c1272d']], EE: [[224], ['#2f7fd6', '#111', '#fff']],
-    FI: [[1206], ['#fff', '#2a5db0', '#fff']], SE: [[606], ['#2f77b5', '#fecc02', '#2f77b5']], NO: [[517], ['#d4304a', '#fff', '#2a4b9b']],
-    DK: [[605], ['#d4304a', '#fff', '#d4304a']], PL: [[503, 1111], ['#fff', '#dc3050']], DE: [[1003], ['#111', '#dd2020', '#ffce00']],
-    FR: [[714], ['#2a52be', '#fff', '#ef4135'], 1], BE: [[721], ['#111', '#fdda24', '#ef3340'], 1], NL: [[427], ['#ff8c1a']],
-    IT: [[602], ['#1fa055', '#fff', '#d8313c'], 1], ES: [[1012], ['#d02030', '#f6c100', '#d02030']], PT: [[610], ['#1a8a3a', '#e8303a'], 1],
-    CH: [[801], ['#e0302a', '#fff', '#e0302a']], AT: [[1026], ['#e0303a', '#fff', '#e0303a']], CZ: [[1028], ['#fff', '#d8202a']],
-    HU: [[820], ['#d04050', '#fff', '#4a8a5a']], GR: [[325], ['#2a6fc0', '#fff', '#2a6fc0']], UA: [[824], ['#2f77d0', '#ffd700']],
-    TR: [[1029], ['#e0303a']], US: [[704], ['#d0364a', '#fff', '#3f63b8']], CA: [[701], ['#e0303a', '#fff', '#e0303a'], 1],
-    MX: [[916], ['#1a8a5a', '#fff', '#d8303a'], 1], BR: [[907], ['#20a050', '#ffdf00', '#2a4fa0']], AR: [[525, 709], ['#8cc6f0', '#fff', '#8cc6f0']],
-    IN: [[126, 815], ['#ff9933', '#fff', '#20903a']], JP: [[211], ['#fff', '#d0304a', '#fff']], KR: [[815], ['#d0364a', '#3f63b8']],
-  };
-  // The moon of India decides these two; the dates are looked up until 2030.
-  const DIWALI = { 2027: 1029, 2028: 1017, 2029: 1105, 2030: 1026 }, HOLI = { 2027: 322, 2028: 311, 2029: 301, 2030: 320 };
-
-  // New moon in Beijing, sometimes minutes from midnight: too close for the calendar of the browser.
-  const LUNAR = { 2027: 206, 2028: 126, 2029: 213, 2030: 203, 2031: 123, 2032: 211 };
-  const ORTHODOX = ['GR', 'CY', 'UA', 'RO', 'BG', 'RS', 'MK', 'ME', 'GE', 'MD', 'BY', 'RU'];
-
-  /** Easter Sunday: the Gregorian computus, or the Julian one for Orthodox countries. */
-  function easter(year, land) {
-    if (ORTHODOX.includes(land)) {
-      const a = year % 4, b = year % 7, c = year % 19, d = (19 * c + 15) % 30, e = (2 * a + 4 * b - d + 34) % 7, n = d + e + 114;
-      return new Date(year, Math.floor(n / 31) - 1, (n % 31) + 1 + 13);
-    }
-    const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = b >> 2, e = b % 4;
-    const g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = c >> 2, k = c % 4;
-    const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 19 * l) / 433), n = h + l - 7 * m + 90;
-    const month = Math.floor(n / 25);
-    return new Date(year, month - 1, (n - 90 + 33 * month + 19) % 32);
-  }
-  const calendars = {};
-  /** Month and day in another calendar, where the browser knows it. */
-  function inCalendar(name, date) {
-    try {
-      const format = calendars[name] ??= new Intl.DateTimeFormat(`en-u-ca-${name}`, { day: 'numeric', month: 'numeric' });
-      if (format.resolvedOptions().calendar !== name) return { month: '', day: 0 };
-      const parts = format.formatToParts(date), get = (type) => parts.find((p) => p.type === type)?.value;
-      return { month: get('month'), day: Number(get('day')) };
-    } catch { return { month: '', day: 0 }; }
-  }
-  function eventOf(date, land) {
-    const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate(), day = m * 100 + d, week = date.getDay();
-    if (day === 1231 || day === 101) return 'newyear';
-    if (LANDS[land]?.[0].includes(day)) return 'nation';
-    if (day >= 1224 && day <= 1226) return 'christmas';
-    const moon = LUNAR[y] ? { month: '1', day: day - LUNAR[y] + 1 } : inCalendar('chinese', date);
-    if (moon.month === '1' && moon.day >= 1 && moon.day <= 2) return 'lunar';
-    if (day === 214) return 'valentine';
-    if (day === 308) return 'women';
-    if (day === 317) return 'patrick';
-    if (day === HOLI[y]) return 'holi';
-    const days = Math.round((new Date(y, m - 1, d) - easter(y, land)) / 864e5);
-    if (days >= -2 && days <= 1) return 'easter';
-    const islam = inCalendar('islamic-umalqura', date);
-    if ((islam.month === '10' && islam.day <= 2) || (islam.month === '12' && islam.day >= 10 && islam.day <= 11)) return 'eid';
-    if (day === 422) return 'earth';
-    if (land === 'MX' && day === 510) return 'mother';
-    if (m === 5 && week === 0 && d >= 8 && d <= 14 && !['GB', 'IE', 'FR', 'SE', 'PL', 'ES', 'PT', 'HU', 'LT', 'NO', 'MX', 'AR', 'KR'].includes(land)) return 'mother'; // these have another day
-    if (day === 623 || day === 624) return 'midsummer';
-    if (day === 1031) return 'halloween';
-    if (day === 1101 || day === 1102) return 'muertos';
-    if (day === DIWALI[y]) return 'diwali';
-    if (land === 'US' && m === 11 && week === 4 && d >= 22 && d <= 28) return 'thanks';
-    for (const year of [y, y - 1]) { const k = Math.round((new Date(y, m - 1, d) - hanukkah(year)) / 864e5); if (k >= 0 && k < 8) return 'hanukkah'; }
-    return day >= 1218 && day <= 1230 ? 'christmas' : null;
-  }
-  const kislev = {};
-  /** 25 Kislev of this year, always between late November and the end of December. */
-  function hanukkah(year) {
-    if (!(year in kislev)) {
-      kislev[year] = new Date(NaN);
-      for (let d = 25; d < 70; d++) { const date = new Date(year, 10, d, 12), h = inCalendar('hebrew', date); if (h.day === 25 && /^(3|Kislev)$/.test(h.month)) { kislev[year] = new Date(year, 10, d); break; } }
-    }
-    return kislev[year];
-  }
+  // The celebrations are in events.js, how their days are written in days.js. Without them it is a normal day.
+  const LIST = typeof EVENTS === 'undefined' || typeof days === 'undefined' ? [] : EVENTS;
+  const hex = (c) => (c.length < 6 ? [...c.slice(1)].map((d) => d + d) : c.slice(1).match(/../g)).map((d) => parseInt(d, 16));
 
   // ---- State ----
-  let W = 0, H = 0, still = () => false, name = null, event = null, asked = 'auto', known = '', drop = () => {}, changed = () => {};
+  let W = 0, H = 0, still = () => false, event = null, show = null, asked = 'auto', known = '', drop = () => {}, changed = () => {};
   let weather = { kind: 'clear', force: 0, wind: 0 }, sun = null, south = false;
   let land = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Riga' ? 'LV' : null;
   let keep = [], ball = { x: 0, y: 0, r: 0, night: false, home: { x: 0, y: 0 } };
+  let started = null, before = null, tone = null;
   let flakes = [], stars = [], flash = 0, bolt = null, nextBolt = 5, wet = 0;
 
   /** What the server said, or what the test page asks for. */
@@ -127,26 +34,27 @@ const scene = (() => {
   }
   function setDay(day) {
     asked = day || 'auto';
-    const today = `${asked} ${land} ${clock().toDateString()}`;
+    const now = clock(), own = asked === 'auto' ? LIST : LIST.filter((e) => e.id === asked);
+    const next = LIST.length ? days.showAt(own, now.getTime(), land) : null;
+    if (next?.at !== show?.at || next?.event !== show?.event) started = before = null;
+    show = next;
+    const today = `${asked} ${land} ${now.toDateString()} ${show?.event.id}`;
     if (today === known) return;
     known = today;
-    name = asked === 'auto' ? eventOf(clock(), land) : asked;
-    if (name === 'nation') { const [, colours, up] = LANDS[land] ?? LANDS.LV; event = { dot: 'flag', colours, up }; } else event = EVENTS[name] ?? null;
+    event = show?.event ?? (asked !== 'auto' ? own[0] : LIST.length ? days.eventOn(LIST, now, land) : null) ?? null;
+    tone = event?.tint ? hex(event.tint) : null;
+    fireworks.colours = event?.fire?.map(hex) ?? null;
     changed(true);
   }
-  /** Seconds since the last New Year, or, in December, below zero until the next. By the visitor's own clock. */
-  function sinceNewYear() {
-    const now = clock(), y = now.getFullYear() + (now.getMonth() === 11 ? 1 : 0);
-    return (now - new Date(y, 0, 1)) / 1000;
-  }
+  /** Seconds since the start of the show, below zero before it; nothing when there is none. */
+  const sinceShow = () => (show ? (clock() - show.at) / 1000 : null);
   /*
-   * Seconds of the show. Before midnight it is the time left, below zero. After midnight it runs from 00:00; who
+   * Seconds of the show. Before it starts it is the time left, below zero. Then it runs from the start; who
    * opens the page (or wakes the laptop) in the first quarter of an hour still gets the whole show from the start.
    */
-  let started = null, before = null;
   function showTime() {
-    if (name !== 'newyear') return null;
-    const t = sinceNewYear(), now = performance.now() / 1000;
+    if (!show) return null;
+    const t = sinceShow(), now = performance.now() / 1000;
     if (t < 0) { started = null; before = { t, now }; return t; }
     if (started === null && document.hidden) return 1e9; // nobody is looking: the show waits
     if (started === null) {
@@ -155,11 +63,13 @@ const scene = (() => {
     }
     return now - started;
   }
-  /** What stands in the pattern in place of names: the time left on 31 December, the new year on 1 January. */
+  /** What is written in light after the show has started, or null. */
+  const finale = () => show?.event.show.text?.replace('{year}', String(new Date(show.at).getFullYear())) ?? null;
+  /** What stands in the pattern in place of names: the time left, and later the text of the show. */
   function word() {
     const t = showTime();
     if (t === null) return null;
-    if (t >= 0) return t > 7.5 || still() ? String(clock().getFullYear()) : null;
+    if (t >= 0) return t > 7.5 || still() ? finale() : null;
     const left = Math.ceil(-t), two = (n) => String(n).padStart(2, '0');
     return left > 86399 || left <= 60 ? null : `${two(Math.floor(left / 3600))}:${two(Math.floor(left / 60) % 60)}:${two(left % 60)}`;
   }
@@ -178,7 +88,7 @@ const scene = (() => {
   function tint(c) {
     const pull = (from, to, k) => from.map((v, i) => v + (to[i] - v) * k);
     let mixed = c;
-    if (event?.tint) mixed = mixed.map((v, i) => (i < 2 ? pull(v, event.tint.map((t) => t * 0.2), 0.3) : pull(v, event.tint.map((t) => t * [0, 0, 1, 0.8, 0.45, 1][i]), 0.45)));
+    if (tone) mixed = mixed.map((v, i) => (i < 2 ? pull(v, tone.map((t) => t * 0.2), 0.3) : pull(v, tone.map((t) => t * [0, 0, 1, 0.8, 0.45, 1][i]), 0.45)));
     const dull = { cloud: 0.25, rain: 0.34, thunder: 0.5, fog: 0.4, snow: 0.25 }[weather.kind] ?? 0;
     if (dull) mixed = mixed.map((v, i) => { const g = 0.3 * v[0] + 0.55 * v[1] + 0.15 * v[2]; return pull(v, [g * 0.94, g * 0.99, g * 1.08], dull * (i < 2 ? 0.8 : 0.7)).map((n) => n * (weather.kind === 'thunder' ? 0.85 : 0.96)); });
     return mixed;
@@ -210,10 +120,10 @@ const scene = (() => {
     aim();
     return ball;
   }
-  /** For the last ten minutes of the year the moon comes to the middle of the page, behind the countdown. */
+  /** For the last ten minutes before a show the ball comes to the middle of the page, behind the countdown. */
   function aim() {
-    const t = name === 'newyear' ? sinceNewYear() : null, ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
-    const k = t === null || !ball.night ? 0 : t < 0 ? ease((t + 600) / 590) : 1 - ease((t - 600) / 600);
+    const t = sinceShow(), ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
+    const k = t === null ? 0 : t < 0 ? ease((t + 600) / 590) : 1 - ease((t - 600) / 600);
     ball.x = ball.home.x + (W / 2 - ball.home.x) * k; ball.y = ball.home.y + (middle() - ball.home.y) * k;
   }
   const middle = () => (keep.length > 1 ? (keep[0].y + keep[keep.length - 1].y) / 2 : H / 2);
@@ -372,7 +282,8 @@ const scene = (() => {
         ctx.arc(0, 0, s, 0, TAU); ctx.clip();
         event.colours.forEach((c, i) => { ctx.fillStyle = c; const a = -s + (2 * s * i) / n; if (event.up) ctx.fillRect(a, -s, (2 * s) / n + 0.5, 2 * s); else ctx.fillRect(-s, a, 2 * s, (2 * s) / n + 0.5); });
         ctx.beginPath();
-      }
+      } else if (/^\w*$/.test(event.dot ?? '')) ctx.arc(0, 0, r * 1.2, 0, TAU); // a shape that does not exist: a coloured dot
+      else { ctx.font = `${r * 3.4}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(event.dot, 0, r * 0.2); }
       ctx.fill();
       ctx.restore();
     }
@@ -445,7 +356,7 @@ const scene = (() => {
     }
   }
 
-  // ---- The night of the year ----
+  // ---- The show ----
   let hailed = false, comet = 0, seen60 = null;
   function drawFire(ctx, dt) {
     if (still()) return;
@@ -457,8 +368,8 @@ const scene = (() => {
       const n = Math.ceil(-t);
       if (n !== seen60) { seen60 = n; if (n === 45 || n === 30 || n === 15) fireworks.comet((comet = 1 - comet) ? 0.12 : 0.88); }
     }
-    const evening = name === 'nation' && clock().getHours() >= 21;
-    if (t === null || t >= 0 || t < -1.2) fireworks.conduct(t ?? -1e9, t !== null ? sinceNewYear() : -1e9, evening);
+    const [h, min] = (event?.evening ?? '24:00').split(':').map(Number), now = clock(), evening = now.getHours() * 60 + now.getMinutes() >= h * 60 + min;
+    if (t === null || t >= 0 || t < -1.2) fireworks.conduct(t ?? -1e9, sinceShow() ?? -1e9, evening, (show?.event.show.rockets ?? 12) * 3600);
     fireworks.draw(ctx, dt);
   }
 
@@ -485,7 +396,7 @@ const scene = (() => {
     setTimeout(tick, 1000 - (clock().getTime() % 1000) + 4);
   })();
   return {
-    dots, special, morph, layout, place, tint, hourOf, setWeather, setDay, tap, behind, shade, light: fireworks.light, drawDots, drawWeather, drawFire, word, clock, eventOf, moonAngle, sinceNewYear, showTime, middle, easter,
-    listen: (onDrop, onChange) => { drop = onDrop; changed = onChange; fireworks.listen(onDrop); }, get event() { return event; }, get name() { return name; },
+    dots, special, morph, layout, place, tint, hourOf, setWeather, setDay, tap, behind, shade, light: fireworks.light, drawDots, drawWeather, drawFire, word, clock, moonAngle, showTime, finale, middle,
+    listen: (onDrop, onChange) => { drop = onDrop; changed = onChange; fireworks.listen(onDrop); }, get event() { return event; },
   };
 })();

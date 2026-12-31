@@ -22,17 +22,28 @@
   <fieldset id="look" aria-label="Look"></fieldset>
   <fieldset id="sky" aria-label="Colour"></fieldset>
   <label>Weather <select name="weather"><option>clear<option>cloud<option>fog<option>rain<option>thunder<option>snow</select></label>
-  <label>Day <select name="day"><option>auto<option>none<option>newyear<option>lunar<option>valentine<option>women<option>patrick<option>holi<option>easter<option>eid<option>earth<option>mother<option>midsummer<option>halloween<option>muertos<option>diwali<option>thanks<option>hanukkah<option>christmas<option>nation</select></label>
-  <a href="/?at=2026-12-31T23:59:45&weather=clear" target="_blank" style="color:#ffd76a">Midnight show</a>
+  <label>Day <select name="day"><option>auto<option>none</select></label>
+  <span id="shows"></span>
   <label class="hour">Time <input type="range" name="hour" min="0" max="23.75" step=".25"><output></output></label>
 </form>
 <iframe title="Homepage"></iframe>
+<script src="/days.js"></script>
+<script src="/events.js"></script>
 <script>
   const form = document.forms[0], frame = document.querySelector('iframe'), out = document.querySelector('output');
   const fill = (name, all) => { document.getElementById(name).innerHTML = Object.entries(all).map(([v, t], i) => `<label class="pick"><input type="radio" name="${name}" value="${v}" ${i ? '' : 'checked'}>${t}</label>`).join(''); };
   fill('look', { tight: 'Slime, close', slime: 'Slime', blob: 'Blob', stack: 'Stacked', pp: 'pp', rings: 'Rings' });
   fill('sky', { clock: 'Time of day', vapor: 'Vaporwave', gray: 'Gray' });
   const d = new Date();
+  // Every event of events.js, and for each show a link that starts 15 seconds before it.
+  for (const { id } of EVENTS) form.day.add(new Option(id));
+  for (const e of EVENTS) {
+    const at = days.starts(e, Date.now(), Date.now() + 400 * 864e5, e.only?.[0])[0];
+    if (!at) continue;
+    const a = document.createElement('a'), t = new Date(at - 15000 - new Date(at).getTimezoneOffset() * 60000);
+    a.href = `/?at=${t.toISOString().slice(0, 19)}&weather=clear&day=${e.id}`; a.target = '_blank'; a.textContent = `Show: ${e.id}`; a.style.cssText = 'color:#ffd76a;margin-right:1em';
+    document.getElementById('shows').append(a);
+  }
   form.hour.value = d.getHours() + d.getMinutes() / 60;
   for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (form[k]) form[k].value = v;
   const show = () => {

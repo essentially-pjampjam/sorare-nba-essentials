@@ -226,7 +226,7 @@
     const wide = [...text].reduce((n, c) => n + (c === ':' ? 0 : 2), 0);
     return { x, y, long, gap: (long / u - wide) / text.length };
   }
-  /** Puts the time (or the year) into the pattern. Only letters change: nothing else on the page is touched. */
+  /** Puts the time (or the text of the show) into the pattern. Only letters change: nothing else on the page is touched. */
   function count() {
     if (!all.some((o) => o.l === look.letters[0])) return; // the letters of another look: layout() is about to change them
     const text = look.exact ? scene.word() : null;
@@ -244,7 +244,7 @@
     [...text].forEach((c, i) => { slots[i].l = { w: c === ':' ? 0 : 2, lines: DIGITS[c] }; });
   }
 
-  // ---- The last minute, and the first seconds of the year ----
+  // ---- The last minute, and the first seconds of the show ----
   const ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); }, out3 = (k) => 1 - (1 - Math.max(0, Math.min(1, k))) ** 3;
   const breath = { q: 0, speed: 0 };
   let beat = null, burstAt = null;
@@ -268,7 +268,7 @@
   }
   /**
    * Draws big digits as light: a soft dark edge keeps the letters away, then a glow without steps, then the stroke,
-   * which runs from white over the colour of the hour to gold and rose the closer midnight is (gold: 0 to 1).
+   * which runs from white over the colour of the hour to gold and rose the closer the end is (gold: 0 to 1).
    */
   function big(path, x, y, size, alpha, { core = 0, thin = 1, edge = 1, gold = 0 } = {}) {
     ctx.save();
@@ -315,9 +315,11 @@
     }
     if (t < 1.1) return;
     if (t > 7.5) { count(); return; } // it has landed: from the next picture on it is part of the pattern
-    // The year is written in light, stands for a moment, then goes home into the pattern.
-    const text = String(scene.clock().getFullYear()), home = seat(text), go = ease((t - 6) / 1.5), gap = 0.45 + (home.gap - 0.45) * go;
-    const size = year + (u - year) * go, x = W / 2 + (home.x + home.long / 2 - (home.gap * u) / 2 - W / 2) * go, y = cy + (home.y - cy) * go, wide = 8 + 3 * gap;
+    // The text (the new year) is written in light, stands for a moment, then goes home into the pattern.
+    const text = scene.finale();
+    if (!text) return;
+    const home = seat(text), go = ease((t - 6) / 1.5), gap = 0.45 + (home.gap - 0.45) * go;
+    const full = year * Math.min(1, 9.77 / (2.45 * text.length)), size = full + (u - full) * go, x = W / 2 + (home.x + home.long / 2 - (home.gap * u) / 2 - W / 2) * go, y = cy + (home.y - cy) * go, wide = text.length * 2 + (text.length - 1) * gap;
     [...text].forEach((c, i) => {
       const k = out3((t - 1.1 - i * 0.16) / 0.75);
       if (k <= 0) return;
@@ -607,7 +609,7 @@
     ctx.globalCompositeOperation = 'source-over';
     scene.drawWeather(ctx, frame, time);
     if (showing !== null && showing >= 0 && showing < 3 && !still()) {
-      // One slow swell of light at midnight, never a flash.
+      // One slow swell of light when it starts, never a flash.
       ctx.globalAlpha = 0.16 * Math.min(1, showing / 0.25) * Math.exp(-Math.max(0, showing - 0.25) * 1.6);
       fill('lighter', paint.hot);
       ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
@@ -701,7 +703,7 @@
     asked = Date.now();
     fetch('/sky').then((r) => (r.status === 200 ? r.json() : null)).then((w) => { if (w) scene.setWeather(w); }).catch(() => {});
   }
-  // In the last minutes of the year the screen of a phone should not go dark.
+  // Around a show the screen of a phone should not go dark.
   let lock = null;
   function awake() {
     const t = scene.showTime(), wanted = t !== null && t > -300 && t < 90 && !document.hidden;

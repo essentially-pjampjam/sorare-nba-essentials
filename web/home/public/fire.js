@@ -10,8 +10,9 @@ const fireworks = (() => {
   const WHITE = [255, 252, 244], GOLD = [255, 196, 96], CROWN = [255, 224, 160], EMBER = [255, 120, 40];
   const C = { red: [255, 84, 92], pink: [255, 110, 184], violet: [176, 132, 255], blue: [92, 150, 255], cyan: [96, 224, 255], green: [112, 240, 150], lemon: [255, 236, 120], orange: [255, 152, 72] };
   // Colours that go well together: a volley uses one pair and gold, not everything at once.
-  const PAIRS = [[C.pink, C.cyan], [C.violet, C.lemon], [C.blue, GOLD], [C.red, WHITE], [C.green, C.violet], [C.orange, C.blue], [C.cyan, WHITE], [C.pink, GOLD]];
+  const OWN = [[C.pink, C.cyan], [C.violet, C.lemon], [C.blue, GOLD], [C.red, WHITE], [C.green, C.violet], [C.orange, C.blue], [C.cyan, WHITE], [C.pink, GOLD]];
 
+  let PAIRS = OWN; // or the colours of the event
   let W = 0, H = 0, links = [], wind = 0, narrow = false;
   let rockets = [], shells = [], lights = [], cores = [], smoke = [];
   let quality = 1, slow = 11, usual = 17, checked = 0, lastGroup = -9, groupLight = 0, quiet = 9, fading = 0, swapped = 0;
@@ -127,16 +128,16 @@ const fireworks = (() => {
   const one = (size = 1) => rocket(between(0.1, 0.9) * W, between(0.14, 0.44) * H, any([...BRIGHT, ...CALM, ...RICH]), { size: size * between(0.75, 1.1) });
   let curtain = -9;
 
-  /** The first salvo: launched before midnight, open at midnight. */
+  /** The first salvo: launched before the start, open exactly then. */
   function salute(open) {
     const n = narrow ? 5 : 7;
-    for (let i = 0; i < n; i++) rocket(W * (0.1 + (0.8 * i) / (n - 1)), H * (0.2 + 0.08 * (i % 2)), i % 2 ? 'peony' : 'kamuro', { size: 1.1, open, sure: true, pair: PAIRS[i % 2 ? 7 : 2] });
-    rocket(W * 0.5, H * 0.34, 'peony', { size: 2, open: open + 0.4, sure: true, pair: [C.pink, GOLD] });
+    for (let i = 0; i < n; i++) rocket(W * (0.1 + (0.8 * i) / (n - 1)), H * (0.2 + 0.08 * (i % 2)), i % 2 ? 'peony' : 'kamuro', { size: 1.1, open, sure: true, pair: PAIRS === OWN ? OWN[i % 2 ? 7 : 2] : any(PAIRS) });
+    rocket(W * 0.5, H * 0.34, 'peony', { size: 2, open: open + 0.4, sure: true, pair: PAIRS === OWN ? [C.pink, GOLD] : PAIRS[0] });
     at = open + 1.1;
   }
   let at = 0, party = -1;
-  /** t: seconds of the show, `age`: seconds of the new year. */
-  function conduct(t, age, evening) {
+  /** t: seconds of the show, `age`: seconds since it really began, `long`: until when there are rockets. */
+  function conduct(t, age, evening, long) {
     const now = secs();
     if (now < at) return;
     if (now < party) { volley(any([BRIGHT, RICH, GRAND])); at = now + between(0.7, 1.2); }
@@ -145,8 +146,8 @@ const fireworks = (() => {
       else if (t < 40) { volley(CALM); at = now + between(1.7, 2.6); if (t > 30 && curtain < 0) curtain = now + 7; }
       else if (t < 76) { volley(any([RICH, BRIGHT, GRAND])); at = now + between(1, 1.7); }
       else { volley(GRAND); one(1.3); at = now + (narrow ? 1.1 : 0.85); }
-    } else if (age >= 0 && age < 900) { if (Math.random() < 0.3) volley(any([BRIGHT, CALM, RICH])); else { one(); if (Math.random() < 0.5) one(); } at = now + between(2.5, 5); }
-    else if (age >= 900 && age < 43200) { one(); if (Math.random() < 0.25) one(); at = now + between(6, 11) + 26 * (age / 43200); }
+    } else if (age >= 0 && age < Math.min(900, long)) { if (Math.random() < 0.3) volley(any([BRIGHT, CALM, RICH])); else { one(); if (Math.random() < 0.5) one(); } at = now + between(2.5, 5); }
+    else if (age >= 900 && age < long) { one(); if (Math.random() < 0.25) one(); at = now + between(6, 11) + 26 * (age / long); }
     else if (evening) { one(0.9); at = now + between(9, 18); }
     else at = now + 0.3;
   }
@@ -296,6 +297,12 @@ const fireworks = (() => {
     layout, clear, conduct, draw, light, salute, shatter, burst,
     comet: (side) => rocket(W * side, H * 0.25, 'comet', { from: W * side }),
     celebrate: () => { party = secs() + 9; at = 0; },
-    listen: (f) => { onBurst = f; }, set wind(v) { wind = v; }, set pace(ms) { usual = ms; },  get busy() { return quiet < 3; }, get count() { return flying(); }, get quality() { return quality; },
+    listen: (f) => { onBurst = f; },
+    /** The colours for all shells, or null for the usual ones. Black does not shine and is left out. */
+    set colours(list) {
+      const c = (list ?? []).filter((v, i, all) => Math.max(...v) > 60 && all.findIndex((o) => `${o}` === `${v}`) === i).map((v) => mixed(v, WHITE, 0.12));
+      PAIRS = c.length ? c.map((v, i) => [v, c.length > 1 ? c[(i + 1) % c.length] : WHITE]) : OWN;
+    },
+    set wind(v) { wind = v; }, set pace(ms) { usual = ms; },  get busy() { return quiet < 3; }, get count() { return flying(); }, get quality() { return quality; },
   };
 })();
