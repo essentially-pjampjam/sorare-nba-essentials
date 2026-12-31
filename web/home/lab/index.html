@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pjampjam looks</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { display: grid; grid-template-rows: auto 1fr; height: 100dvh; background: #111; color: #eee; font: 500 14px/1.3 Inter, system-ui, sans-serif; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; padding: .6rem 1rem; }
+  fieldset { display: flex; flex-wrap: wrap; gap: .25rem; border: 0; padding: 0; }
+  label.pick { padding: .45rem .75rem; border-radius: 9px; background: #222; cursor: pointer; }
+  label.pick:has(:checked) { background: #eee; color: #111; }
+  label.pick:focus-within { outline: 2px solid #8af; }
+  .pick input { position: absolute; opacity: 0; }
+  .hour { display: flex; gap: .6rem; align-items: center; }
+  .hour:has(:disabled) { opacity: .35; }
+  output { min-width: 3em; font-variant-numeric: tabular-nums; }
+  iframe { width: 100%; height: 100%; border: 0; }
+</style>
+<form>
+  <fieldset id="look" aria-label="Look"></fieldset>
+  <fieldset id="sky" aria-label="Colour"></fieldset>
+  <label class="hour">Time <input type="range" name="hour" min="0" max="23.75" step=".25"><output></output></label>
+</form>
+<iframe title="Homepage"></iframe>
+<script>
+  const form = document.forms[0], frame = document.querySelector('iframe'), out = document.querySelector('output');
+  const fill = (name, all) => { document.getElementById(name).innerHTML = Object.entries(all).map(([v, t], i) => `<label class="pick"><input type="radio" name="${name}" value="${v}" ${i ? '' : 'checked'}>${t}</label>`).join(''); };
+  fill('look', { blob: 'Blob', stack: 'Stacked', pp: 'pp', rings: 'Rings', slime: 'Slime (saved)' });
+  fill('sky', { clock: 'Time of day', vapor: 'Vaporwave', gray: 'Gray' });
+  const d = new Date();
+  form.hour.value = d.getHours() + d.getMinutes() / 60;
+  for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (form[k]) form[k].value = v;
+  const show = () => {
+    const h = +form.hour.value;
+    out.value = `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+    form.hour.disabled = form.sky.value !== 'clock';
+    const hash = `#look=${form.look.value}&sky=${form.sky.value}&hour=${h}`;
+    history.replaceState(null, '', hash);
+    if (frame.src) frame.contentWindow.location.hash = hash; else frame.src = `/${hash}`;
+  };
+  form.oninput = show; form.onsubmit = (e) => e.preventDefault();
+  show();
+</script>
+</html>

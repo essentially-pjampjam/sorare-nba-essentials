@@ -73,6 +73,13 @@ a:focus-visible { outline: 3px solid #fff !important; outline-offset: 3px; }
   footer { bottom: 1.25rem; }
 }
 
+/* The click area is the whole opening in the pattern. */
+.bubble, footer a { position: relative; }
+.bubble::after, footer a::after { content: ""; position: absolute; inset: calc(-1 * var(--field, 0px)); border-radius: inherit; }
+footer a::after { inset-inline: 0; border-radius: 0; }
+footer a:first-of-type::after { left: calc(-1 * var(--field, 0px)); border-radius: 4rem 0 0 4rem; }
+footer a:last-of-type::after { right: calc(-1 * var(--field, 0px)); border-radius: 0 4rem 4rem 0; }
+
 /* 404 */
 .gone { height: 100%; display: grid; place-content: center; }
 .gone p { padding: 1rem 1.5rem; border-radius: 2rem; background: var(--page); }
