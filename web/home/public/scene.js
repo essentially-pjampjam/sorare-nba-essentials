@@ -69,7 +69,7 @@ const scene = (() => {
   function word() {
     const t = showTime();
     if (t === null) return null;
-    if (t >= 0) return t > 7.5 || still() ? finale() : null;
+    if (t >= 0) return t > 6.4 || still() ? finale() : null;
     const left = Math.ceil(-t), two = (n) => String(n).padStart(2, '0');
     return left > 86399 || left <= 60 ? null : `${two(Math.floor(left / 3600))}:${two(Math.floor(left / 60) % 60)}:${two(left % 60)}`;
   }
@@ -134,11 +134,11 @@ const scene = (() => {
     const e = D + (6.289 * Math.sin(N) - 2.1 * Math.sin(M) + 1.274 * Math.sin(2 * D - N) + 0.658 * Math.sin(2 * D) + 0.214 * Math.sin(2 * N) + 0.11 * Math.sin(D)) * rad;
     return ((e % TAU) + TAU) % TAU;
   }
-  /** The lit part, with the centre at 0,0. `more` moves the edge between light and dark a little. */
-  function litPath(r, more = 0) {
+  /** The lit part, with the centre at 0,0. */
+  function litPath(r) {
     const p = new Path2D();
     if (!ball.night) { p.arc(0, 0, r, 0, TAU); return p; }
-    const angle = moonAngle(), k = Math.max(-1, Math.min(1, Math.cos(angle) + more));
+    const angle = moonAngle(), k = Math.cos(angle);
     p.arc(0, 0, r, -Math.PI / 2, Math.PI / 2); p.ellipse(0, 0, Math.abs(k) * r, r, 0, Math.PI / 2, -Math.PI / 2, k > 0);
     if ((angle < Math.PI) !== south) return p; // growing: lit on the right, seen from the north
     const turned = new Path2D(); turned.addPath(p, new DOMMatrix([-1, 0, 0, 1, 0, 0]));
@@ -147,36 +147,28 @@ const scene = (() => {
   function drawBall(ctx, r, paint) {
     const { night } = ball, lit = night ? (1 - Math.cos(moonAngle())) / 2 : 1;
     const halo = ctx.createRadialGradient(0, 0, r * 0.9, 0, 0, r * GLOWS);
-    halo.addColorStop(0, paint.sun(0.05 + 0.2 * lit)); halo.addColorStop(0.35, paint.sun(0.02 + 0.07 * lit)); halo.addColorStop(1, paint.sun(0));
+    halo.addColorStop(0, paint.sun(0.3 * lit)); halo.addColorStop(0.4, paint.sun(0.09 * lit)); halo.addColorStop(1, paint.sun(0));
     ctx.fillStyle = halo;
     ctx.beginPath(); ctx.arc(0, 0, r * GLOWS, 0, TAU); ctx.arc(0, 0, r, 0, TAU, true); ctx.fill();
-    // Light in the middle, a little warmer towards the edge, like a real ball of light.
-    const face = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-    face.addColorStop(0, paint.pale(0.86)); face.addColorStop(0.72, paint.pale(0.6)); face.addColorStop(1, paint.pale(0.24));
-    if (night) {
-      // The dark side is just visible, and the light ends softly where it really ends tonight.
-      ctx.fillStyle = paint.sun(0.07); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
-      ctx.fillStyle = face;
-      const soft = 9;
-      for (let i = 0; i < soft; i++) { ctx.globalAlpha = 1 / (soft - i); ctx.fill(litPath(r, (soft / 2 - i) * -0.012)); }
-      ctx.globalAlpha = 1;
-    } else { ctx.fillStyle = face; ctx.fill(litPath(r)); }
+    // One even light with one clean edge: the phase of tonight.
+    if (night) { ctx.fillStyle = paint.sun(0.12); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = paint.pale(0.6); ctx.fill(litPath(r));
   }
 
   const GLOWS = 1.75, disc = document.createElement('canvas'), dtx = disc.getContext('2d');
   let painted = '';
-  const seen = () => ({ clear: 0.94, cloud: 0.8, snow: 0.3, fog: 0.24 })[weather.kind] ?? 0.16;
-  /** Letters that stand on the bright ball turn dark. Called while only the letters can be coloured. */
+  const seen = () => ({ clear: 1, cloud: 0.8, snow: 0.5, fog: 0.4 })[weather.kind] ?? 0.3;
+  const FAINT = 0.17; // the ball is only just there
+  /** Letters in front of the ball catch a little of its light. Called while only the letters can be coloured. */
   function shade(ctx, paint) {
     aim();
-    if (seen() < 0.5) return;
-    ctx.save(); ctx.translate(ball.x, ball.y); ctx.fillStyle = paint.ground; ctx.globalAlpha = 0.9;
+    ctx.save(); ctx.translate(ball.x, ball.y); ctx.fillStyle = paint.sun(1); ctx.globalAlpha = 0.3 * seen();
     ctx.fill(litPath(ball.r)); ctx.restore();
   }
   /** Behind the letters, before the page colour goes under everything. */
   function behind(ctx, paint, time) {
     ctx.globalCompositeOperation = 'destination-over';
-    ctx.globalAlpha = seen();
+    ctx.globalAlpha = seen() * FAINT;
     // Painted once and kept: under the letters everything has to go down in one piece.
     const size = Math.ceil(ball.r * 2 * GLOWS), scale = Math.min(devicePixelRatio || 1, 1.5), key = `${size} ${scale} ${ball.night} ${south} ${ball.night ? moonAngle().toFixed(2) : ''} ${paint.sun(1)} ${paint.pale(0.5)}`;
     if (key !== painted) {
@@ -212,22 +204,28 @@ const scene = (() => {
    */
   function morph(id, time) {
     if (still()) return 1;
-    const spark = event.dot === 'spark', round = spark ? 7 + 6 * scatter(id + 0.7) : 13 + 9 * scatter(id + 0.7), stay = spark ? 0.5 : round * 0.52, turn = spark ? 0.55 : 0.9;
-    const t = (time + scatter(id + 0.25) * round) % round, ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
+    const spark = event.dot === 'spark', round = spark ? 9 + 7 * scatter(id + 0.7) : 14 + 9 * scatter(id + 0.7), stay = spark ? 0.4 : round * 0.48, turn = spark ? 1.1 : 1.3;
+    const t = (time + scatter(id + 0.25) * round) % round, ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * v * (v * (6 * v - 15) + 10); };
     return ease(t / turn) * (1 - ease((t - turn - stay) / (turn * 1.5)));
   }
+  const lines = {};
+  const drawn = (figure) => (typeof FIGURES === 'undefined' || !Object.hasOwn(FIGURES, figure) ? null : lines[figure] ??= FIGURES[figure].map((d) => new Path2D(d)));
   function drawDots(ctx, time) {
     if (!event) return;
-    for (const { x, y, r: full, id, m } of dots) {
-      if (m < 0.01) continue;
-      // Light first, then the new shape grows out of it.
-      const shine = still() ? 0 : 4 * m * (1 - m), r = full * (0.35 + 0.65 * m + 0.3 * shine * m);
-      if (shine > 0.03) {
-        const g = ctx.createRadialGradient(x, y, 0, x, y, full * 6);
-        g.addColorStop(0, `rgb(255 250 235 / ${0.75 * shine})`); g.addColorStop(0.25, `rgb(255 244 220 / ${0.22 * shine})`); g.addColorStop(1, 'rgb(255 244 220 / 0)');
+    const part = (m, from, to) => { const v = Math.max(0, Math.min(1, (m - from) / (to - from))); return v * v * (3 - 2 * v); };
+    for (const { x, y, r: full, own, id, m: whole } of dots) {
+      // First the dot takes the new colour, exactly on top of itself; then the shape grows out of it. Back the same way.
+      const cover = part(whole, 0, 0.4), star = event.dot === 'spark', m = star ? cover : part(whole, 0.4, 0.8), shape = part(whole, 0.4, 1);
+      const pick = Math.floor(scatter(id + 0.5) * event.colours.length), phase = scatter(id + 0.25) * TAU, beat = still() ? 0.8 : 0.5 + 0.5 * Math.sin(time * 1.3 + phase);
+      const shine = still() ? 0 : part(whole, 0.1, 0.7) * (star ? 1 : 1 - part(whole, 0.7, 1)), r = full * (0.45 + 0.55 * shape);
+      if (shine > 0.01) {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, full * 6), a = star ? 0.34 : 0.5;
+        g.addColorStop(0, `rgb(255 250 235 / ${a * shine})`); g.addColorStop(0.25, `rgb(255 244 220 / ${a * 0.3 * shine})`); g.addColorStop(1, 'rgb(255 244 220 / 0)');
         ctx.fillStyle = g; ctx.fillRect(x - full * 6, y - full * 6, full * 12, full * 12);
       }
-      const pick = Math.floor(scatter(id + 0.5) * event.colours.length), phase = scatter(id + 0.25) * TAU, beat = still() ? 0.8 : 0.5 + 0.5 * Math.sin(time * 1.3 + phase);
+      const left = star ? 0 : own * (1 - part(whole, 0.55, 0.85));
+      if (left > 0.2) { ctx.globalAlpha = cover; ctx.fillStyle = event.colours[pick]; ctx.beginPath(); ctx.arc(x, y, left, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+      if (m < 0.01) continue;
       ctx.save();
       ctx.translate(x, y);
       ctx.globalAlpha = m;
@@ -240,8 +238,8 @@ const scene = (() => {
       } else if (event.dot === 'spark') {
         // The dot itself grows points, shines, and becomes the dot again.
         for (let i = 0; i <= 48; i++) {
-          const a = (i * TAU) / 48 + m * 0.25, k = (i % 12) / 6, point = full * (0.42 + 3.6 * Math.abs(1 - k) ** 5);
-          ctx.lineTo(Math.cos(a) * (full * (1 - m) + point * m), Math.sin(a) * (full * (1 - m) + point * m));
+          const a = (i * TAU) / 48 + shape * 0.25, k = (i % 12) / 6, far = own * (1 - shape) + full * (0.42 + 3.6 * Math.abs(1 - k) ** 5) * shape;
+          ctx.lineTo(Math.cos(a) * far, Math.sin(a) * far);
         }
       } else if (event.dot === 'heart') {
         const s = r * (1.6 + 0.12 * beat);
@@ -282,6 +280,10 @@ const scene = (() => {
         ctx.arc(0, 0, s, 0, TAU); ctx.clip();
         event.colours.forEach((c, i) => { ctx.fillStyle = c; const a = -s + (2 * s * i) / n; if (event.up) ctx.fillRect(a, -s, (2 * s) / n + 0.5, 2 * s); else ctx.fillRect(-s, a, 2 * s, (2 * s) / n + 0.5); });
         ctx.beginPath();
+      } else if (drawn(event.dot)) {
+        const z = r / 4.6;
+        ctx.scale(z, z); ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = 2.6; ctx.strokeStyle = ctx.fillStyle;
+        for (const d of drawn(event.dot)) ctx.stroke(d);
       } else if (/^\w*$/.test(event.dot ?? '')) ctx.arc(0, 0, r * 1.2, 0, TAU); // a shape that does not exist: a coloured dot
       else { ctx.font = `${r * 3.4}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(event.dot, 0, r * 0.2); }
       ctx.fill();

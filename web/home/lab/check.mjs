@@ -3,10 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const site = join(import.meta.dirname, '..', 'public'), text = async (f) => readFile(join(site, f), 'utf8');
-const { days, EVENTS } = new Function(`${await text('days.js')}\n${await text('events.js')}\nreturn { days, EVENTS };`)();
+const { days, EVENTS, FIGURES } = new Function(`${await text('days.js')}\n${await text('events.js')}\n${await text('figures.js')}\nreturn { days, EVENTS, FIGURES };`)();
 const shapes = [...(await text('scene.js')).matchAll(/event\.dot === '(\w+)'/g)].map((m) => m[1]);
 const land = process.argv[2]?.toUpperCase() ?? 'LV', wrong = [], soon = [], today = days.ofDate(new Date()), year = new Date().getFullYear();
-const KEYS = ['id', 'when', 'only', 'not', 'dot', 'colours', 'tint', 'fire', 'evening', 'up', 'show'], SHOW = ['on', 'at', 'text', 'rockets', 'stay'];
+const KEYS = ['id', 'when', 'only', 'not', 'dot', 'figure', 'pen', 'colours', 'tint', 'fire', 'evening', 'up', 'show'], SHOW = ['on', 'at', 'text', 'rockets', 'stay'];
 const colour = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i, time = /^([01]\d|2[0-3]):[0-5]\d$/, seen = new Set();
 
 for (const e of EVENTS) {
@@ -20,9 +20,10 @@ for (const e of EVENTS) {
   const all = [e.when, e.show?.on].flat().filter(Boolean).map((w) => (typeof w === 'string' ? { on: w } : w));
   for (const w of all) try { days.read(w.on); } catch (error) { bad(error.message); }
   for (const o of [e, ...all]) for (const c of [...(o.only ?? []), ...(o.not ?? [])]) if (!/^[A-Z]{2}$/.test(c)) bad(`country "${c}"`);
-  if (!e.dot || (/^\w+$/.test(e.dot) && !shapes.includes(e.dot))) bad(`dot "${e.dot}" does not exist; there are ${[...new Set(shapes)].join(', ')}, or an emoji`);
+  if (!e.dot || (/^\w+$/.test(e.dot) && !shapes.includes(e.dot) && !FIGURES[e.dot])) bad(`dot "${e.dot}" does not exist; there are ${[...new Set(shapes)].join(', ')}, or an emoji`);
+  if (e.figure && !FIGURES[e.figure]) bad(`figure "${e.figure}" does not exist; there are ${Object.keys(FIGURES).join(', ')}`);
   if (!e.colours?.length) bad('needs colours');
-  for (const c of [...(e.colours ?? []), ...(e.fire ?? []), ...(e.tint ? [e.tint] : [])]) if (!colour.test(c)) bad(`colour "${c}"`);
+  for (const c of [...(e.colours ?? []), ...(e.fire ?? []), ...(e.pen ?? []), ...(e.tint ? [e.tint] : [])]) if (!colour.test(c)) bad(`colour "${c}"`);
   if (e.evening && !time.test(e.evening)) bad(`evening "${e.evening}"`);
   if (e.show) {
     const { at = '00:00', text: words, stay = 24, rockets = 12 } = e.show;

@@ -47,13 +47,29 @@
     9: [[...line(0.7, 1, 1.5, 0), ...arc(1, -0.35, 0.65, PI * 0.17, PI * 2.17)]],
     ':': [arc(0, -0.5, 0.1, 0, 2 * PI), arc(0, 0.5, 0.1, 0, 2 * PI)],
   });
-  const DIGITS = digits();
   grain = 0.2;
-  /** The same digits, finer and standing exactly around their middle. */
-  const LARGE = Object.fromEntries(Object.entries(digits()).map(([c, lines]) => {
-    const xs = lines.flat().map((p) => p[0]), mid = (Math.min(...xs) + Math.max(...xs)) / 2;
-    return [c, lines.map((l) => l.map(([x, y]) => [x - mid, y]))];
+  /**
+   * Every letter and digit as two lines of the same number of points, standing around x = 0 (a letter: around its
+   * place in the word). So anything can flow into anything: point by point.
+   */
+  const POINTS = 44;
+  const even = (points) => {
+    const far = [0];
+    for (let i = 1; i < points.length; i++) far.push(far[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+    let j = 1;
+    return Array.from({ length: POINTS }, (_, i) => {
+      const want = (far.at(-1) * i) / (POINTS - 1);
+      while (j < far.length - 1 && far[j] < want) j++;
+      const k = (want - far[j - 1]) / (far[j] - far[j - 1] || 1), [a, b] = [points[j - 1], points[j]];
+      return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+    });
+  };
+  const pair = (lines) => [...even(lines[0]), ...even(lines[1] ?? lines[0])];
+  const GLYPHS = Object.fromEntries(Object.entries(digits()).map(([c, lines]) => {
+    const xs = lines.flat().map((p) => p[0]), mid = c === '1' ? 1 : (Math.min(...xs) + Math.max(...xs)) / 2;
+    return [c, pair(lines.map((l) => l.map(([x, y]) => [x - mid, y])))];
   }));
+  const blend = (from, to, k) => from.map((p, i) => [p[0] + (to[i][0] - p[0]) * k, p[1] + (to[i][1] - p[1]) * k]);
   grain = 1;
   /*
    * word: letters with the room after them. rows: room to the next row, repeated. shift: how much later each
@@ -100,7 +116,7 @@
   const still = () => calm.matches || query.has('x');
 
   let W = 0, H = 0, u = 16, reach = 200;
-  let letters = [], slots = [], all = [];
+  let letters = [], swaps = [], all = [];
   let raf = 0, last = 0, time = 0, frame = 0, raw = 0;
   const want = { x: 0.62, y: 0.42 }, now = { x: 0.62, y: 0.42, vx: 0, vy: 0 };
   // The pointer's bulge: here (mouse in the window, finger on the screen), side (1 up, -1 down: a click turns
@@ -201,7 +217,7 @@
       t.y = y;
     }
     letters = [];
-    slots = [];
+    swaps = []; number = null; drawing = null;
     let id = 0;
     for (const row of rows) {
       if (row.y < -3 * room * u || row.y > H + 3 * room * u) continue;
@@ -213,7 +229,7 @@
     all = letters;
     fillWater();
     scene.layout(W, H, still, things);
-    count();
+    count(true);
     scene.place(light.sky === 'clock' ? 12 : 20);
     mix();
   }
@@ -226,107 +242,236 @@
     const wide = [...text].reduce((n, c) => n + (c === ':' ? 0 : 2), 0);
     return { x, y, long, gap: (long / u - wide) / text.length };
   }
-  /** Puts the time (or the text of the show) into the pattern. Only letters change: nothing else on the page is touched. */
-  function count() {
+  /**
+   * Puts the time (or the text of the show) into the pattern: the letters of one or two names flow into the digits,
+   * and back into letters when it is over. Each swap keeps where its points are now, where they go and since when.
+   */
+  function count(now = false) {
     if (!all.some((o) => o.l === look.letters[0])) return; // the letters of another look: layout() is about to change them
     const text = look.exact ? scene.word() : null;
-    if (!text) {
-      if (slots.length) { for (const o of all) if (!letters.includes(o)) o.born = time; slots = []; letters = all; }
-      return;
+    let known = swaps.find((s) => s.text && text && (s.text.length > 4) === (text.length > 4));
+    if (text && known?.text === text) return;
+    if (!text && !swaps.some((s) => s.text)) return;
+    for (const s of swaps) if (s.text && s !== known) aim(s, null, now);
+    if (text) {
+      if (!known) {
+        const { x, y, long } = seat(text);
+        known = swaps.find((s) => s.x === x && s.y === y && s.long === long);
+        if (!known) {
+          const own = all.filter((o) => o.y === y && o.x > x - 1 && o.x < x + long - 1).sort((a, b) => a.x - b.x);
+          known = { x, y, long, own, text: null, home: own.map((o) => pair(o.l.lines).map(([px, py]) => [px + (o.x - x) / u, py])) };
+          known.now = known.home; known.hot = 0;
+          swaps.push(known);
+        }
+      }
+      aim(known, text, now);
     }
-    if (slots.length !== text.length) {
-      const { x: start, y, long, gap } = seat(text);
-      slots = [];
-      let x = start;
-      for (const c of text) { slots.push({ l: null, x, y, id: 0, slot: true }); x += ((c === ':' ? 0 : 2) + gap) * u; }
-      letters = all.filter((o) => o.y !== y || o.x < start - 1 || o.x > start + long - 1).concat(slots);
+    relist();
+  }
+  /** The letters that stand on their own: all but those that are something else now. */
+  function relist() {
+    const taken = new Set([...swaps.flatMap((s) => s.own), ...(drawing?.own ?? [])]);
+    letters = all.filter((o) => !taken.has(o));
+  }
+  function aim(s, text, now) {
+    const slow = !text !== !s.text; // between letters and digits; from one second to the next is quicker
+    s.from = s.now; s.warm = s.hot; s.text = text; s.at = now || still() ? -9 : time; s.long2 = slow ? 1.1 : 0.45;
+    if (!text) { s.to = s.home; return; }
+    const { gap } = seat(text), places = [];
+    let x = 0;
+    for (const c of text) { const w = c === ':' ? 0 : 2; places.push(GLYPHS[c].map(([px, py]) => [px + x + w / 2, py])); x += w + gap; }
+    s.to = s.home.map((_, i) => places[Math.floor((i * text.length) / s.home.length)]);
+  }
+  /** Moves the swaps on, and takes away those that are letters again. */
+  function flowText() {
+    let done = false;
+    for (const s of swaps) {
+      const k = ease((time - s.at) / s.long2);
+      s.now = k >= 1 ? s.to : s.from.map((p, i) => blend(p, s.to[i], k)); s.hot = s.warm + ((s.text ? 1 : 0) - s.warm) * k;
+      if (!s.text && k >= 1) { s.gone = true; done = true; }
     }
-    [...text].forEach((c, i) => { slots[i].l = { w: c === ':' ? 0 : 2, lines: DIGITS[c] }; });
+    if (done) { swaps = swaps.filter((s) => !s.gone); relist(); }
   }
 
   // ---- The last minute, and the first seconds of the show ----
-  const ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); }, out3 = (k) => 1 - (1 - Math.max(0, Math.min(1, k))) ** 3;
+  const ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
   const breath = { q: 0, speed: 0 };
-  let beat = null, burstAt = null;
-  /** How bright the letters are: they step back while the countdown grows. */
+  /**
+   * The big number: { text, now: its points on the page, wide: stroke, free: how far it has left the pattern (0 to 1) }.
+   * It grows out of the digits in the pattern, every number flows into the next, and all letters flow around it.
+   */
+  let number = null, burst = false;
+  /** How bright the letters are: they step back a little while the number grows. */
   function dimming(t) {
     if (t === null || t < -60 || !look.exact || (t >= 0 && still())) return 1;
-    if (t < -12) return 1 - (0.35 * (t + 60)) / 48;
-    if (t < -0.5) return 0.65 - 0.3 * ease((t + 12) / 3);
-    return t < 0 ? 0.35 - 0.13 * ((t + 0.5) / 0.5) : 0.22 + 0.78 * (1 - Math.exp(-2.4 * t));
+    if (t < 0) return 1 - 0.15 * ease((t + 60) / 48) - 0.2 * ease((t + 12) / 4);
+    return 0.65 + 0.35 * ease(t / 2.5);
   }
   /** Sizes: one unit is half the height of a digit. */
   function sizes() {
     const free = things.length > 1 ? things[things.length - 1].y - things[things.length - 1].R - things[0].y - things[0].R : H * 0.7;
-    const one = Math.min(0.86 * W, 0.88 * free) / 2.42;
-    return { one, two: Math.min((0.86 * W) / 4.92, 0.56 * one), year: Math.min((0.88 * W) / 9.77, 0.5 * one) };
+    const one = Math.min(0.8 * W, 0.8 * free) / 2.42;
+    return { one, two: Math.min((0.8 * W) / 4.92, 0.6 * one), year: Math.min((0.84 * W) / 9.77, 0.5 * one) };
   }
-  function digitPath(text, gap) {
-    const p = new Path2D(), wide = text.length * 2 + (text.length - 1) * gap;
-    [...text].forEach((c, i) => { const cx = -wide / 2 + 1 + i * (2 + gap); for (const l of LARGE[c]) l.forEach(([x, y], j) => (j ? p.lineTo(cx + x, y) : p.moveTo(cx + x, y))); });
-    return p;
+  /** Where the number should be at this moment of the show. */
+  function goal(t) {
+    if (t === null || t < -60 || t > 7.5 || !look.exact || (t >= 0 && still())) return null;
+    const { one, two, year } = sizes(), cy = scene.middle();
+    if (t < 0) {
+      const n = Math.ceil(-t) || 1, size = n >= 10 ? two * ((2.2 * u) / two) ** ((n - 10) / 50) : one * (0.62 + (0.38 * (9 - n)) / 8);
+      return { text: String(n), size: size * (still() ? 1 : 1 - 0.12 * Math.max(0, (t + 0.5) / 0.5) ** 2), x: W / 2, y: cy, gap: 0.5 };
+    }
+    const text = scene.finale();
+    if (!text) return null;
+    const full = year * Math.min(1, 9.77 / (2.45 * text.length)), home = seat(text), k = ease((t - 5.6) / 1.9), gap = 0.45 + (home.gap - 0.45) * k;
+    const wide = text.length * 2 + (text.length - 1) * home.gap;
+    return { text, size: full + (u - full) * k, x: W / 2 + (home.x + (wide * u) / 2 - W / 2) * k, y: cy + (home.y - cy) * k, gap };
   }
-  /**
-   * Draws big digits as light: a soft dark edge keeps the letters away, then a glow without steps, then the stroke,
-   * which runs from white over the colour of the hour to gold and rose the closer the end is (gold: 0 to 1).
+  function grow(t) {
+    const g = goal(t);
+    if (!g) { number = null; return; }
+    if (drawing) { drawing = null; relist(); }
+    if (number?.drawn) number = null;
+    const n = g.text.length, free = ease((g.size / u - 1) / 1.6), wide = n * 2 + (n - 1) * g.gap;
+    const places = [...g.text].map((c, i) => GLYPHS[c].map(([x, y]) => {
+      const px = g.x + (x - wide / 2 + 1 + i * (2 + g.gap)) * g.size, py = g.y + y * g.size;
+      if (free > 0.99) return [px, py];
+      warp(px, py, g.y); // still in the pattern: it moves along with the letters
+      return [out[0] + (px - out[0]) * free, out[1] + (py - out[1]) * free];
+    }));
+    if (number?.text !== g.text) {
+      // The points of the old number (or of the digits in the pattern) are where the new one starts from.
+      const row = !number && t < -58 && !still() && swaps.find((s) => s.home.length === 8);
+      const old = number?.now ?? (row ? row.now.map((g) => g.map(([x, y]) => { warp(row.x + x * u, row.y + y * u, row.y); return [out[0], out[1]]; })) : places);
+      if (row) { swaps = swaps.filter((s) => s !== row); for (const o of row.own) o.born = time; relist(); }
+      const many = Math.max(old.length, n);
+      const from = Array.from({ length: many }, (_, i) => old[Math.floor((i * old.length) / many)]);
+      if (number && t < 0 && !still()) drop(W / 2, g.y, 0.5);
+      number = { text: g.text, from, was: number?.wide ?? (row ? 0.56 * u : 0), at: number || row ? t : -99, long: t >= 0 ? 1.15 : row ? 0.95 : 0.62 };
+    }
+    // Soft like jelly: a little too far, then back.
+    const p = still() ? 9 : t - number.at, k = p >= number.long * 1.6 ? 1 : 1 - Math.exp((-5.2 * p) / number.long) * Math.cos((3.6 * p) / number.long) * (1 - ease(p / (number.long * 1.6)));
+    number.now = k === 1 ? places : number.from.map((f, i) => blend(f, places[Math.floor((i * n) / number.from.length)], k));
+    if (k === 1) number.from = places;
+    number.wide = number.was + (g.size * (0.56 - 0.16 * free) - number.was) * Math.min(1, k); number.free = free; number.size = g.size; number.y = g.y;
+    if (t >= 0 && !burst) {
+      // At zero the number bursts into light, and the dots of the j fly up as confetti.
+      burst = true;
+      if (t < 1) {
+        const cloud = number.from[0].flatMap(([x, y], i) => (i % 2 ? [] : Array.from({ length: W < 600 ? 1 : 2 }, () => [x + (Math.random() - 0.5) * number.wide, y + (Math.random() - 0.5) * number.wide])));
+        fireworks.shatter(cloud, W / 2, g.y);
+        const dots = letters.filter((o) => o.l.at === LETTER_J && o.x > 0 && o.x < W && o.y > 0 && o.y < H + 3 * u && o.id % 2).map((o) => [o.x, o.y - 2.12 * u]);
+        for (let i = 0; i < 3; i++) fireworks.shatter(dots.filter((_, j) => j % 3 === i), W / 2, H * 2, { force: 0.05, up: 520, fall: 210, drag: 0.9, fade: 0.34, wide: 3.4, tail: 0.25, c: [[255, 214, 120], [255, 150, 200], [140, 220, 255]][i] });
+        drop(W / 2, g.y, 2.2);
+      }
+    } else if (t < 0) burst = false;
+  }
+  /*
+   * The drawing of a special day. Every line pair of it is one letter: the one that stands nearest. Those letters
+   * flow into the drawing, it stays a while, and they flow back to their places.
    */
-  function big(path, x, y, size, alpha, { core = 0, thin = 1, edge = 1, gold = 0 } = {}) {
+  let drawing = null, wait = 3;
+  const IN = 2.2, STAY = 11, OUT = 2.2, REST = 34;
+  const figures = {};
+  function figure(name) {
+    if (typeof FIGURES === 'undefined' || !Object.hasOwn(FIGURES, name ?? '')) return null;
+    return figures[name] ??= FIGURES[name].map((d) => {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      const long = path.getTotalLength();
+      return Array.from({ length: POINTS }, (_, i) => { const p = path.getPointAtLength((long * i) / (POINTS - 1)); return [p.x / 10, p.y / 10]; });
+    });
+  }
+  function sketch(t) {
+    const lines = look.exact && (t === null || t > 100) ? figure(scene.event?.figure) : null;
+    if (!lines) { if (drawing) { drawing = null; relist(); } return; }
+    const free = things.length > 1 ? things[things.length - 1].y - things[things.length - 1].R - things[0].y - things[0].R : H * 0.7;
+    const size = Math.min(0.36 * W, 0.36 * free), cx = W / 2, cy = scene.middle();
+    if (!drawing) {
+      if (!still() && (wait -= frame) > 0) return;
+      const own = [], glyphs = [];
+      for (const line of lines) {
+        const at = line.map(([x, y]) => [cx + x * size, cy + y * size]), [mx, my] = at[POINTS >> 1];
+        const o = letters.filter((l) => !own.includes(l)).reduce((a, b) => (Math.hypot(b.x + (b.l.w * u) / 2 - mx, b.y - my) < Math.hypot(a.x + (a.l.w * u) / 2 - mx, a.y - my) ? b : a));
+        own.push(o); glyphs.push([...at, ...at]);
+      }
+      drawing = { own, glyphs, home: own.map((o) => pair(o.l.lines)), at: time, name: scene.event.figure };
+      relist();
+      if (!still()) drop(cx, cy, 0.6);
+    }
+    const age = time - drawing.at, k = still() ? 1 : ease(age / IN) * (1 - ease((age - IN - STAY) / OUT));
+    if ((age > IN + STAY && k <= 0) || drawing.name !== scene.event.figure) { drawing = null; wait = REST; relist(); return; }
+    // The lines start and arrive one after another.
+    const n = lines.length, soft = drawing.own.map((_, i) => (still() ? 1 : ease(k * 1.35 - (0.35 * i) / n)));
+    const now = drawing.home.map((g, i) => { const o = drawing.own[i]; return g.map(([x, y], j) => { warp(o.x + x * u, o.y + y * u, o.y); const to = drawing.glyphs[i][j]; return [out[0] + (to[0] - out[0]) * soft[i], out[1] + (to[1] - out[1]) * soft[i]]; }); });
+    number = { drawn: true, now, soft, wides: soft.map((v) => u * look.thin + (0.15 * size - u * look.thin) * v), wide: 0.15 * size, free: k, size, y: cy };
+  }
+
+  /** One clean stroke with a soft shadow under it. In the last seconds it turns from the colour of the hour to gold. */
+  function drawNumber(t) {
+    if (!number) return;
+    if (number.drawn) { drawFigure(); return; }
+    const { now: glyphs, size, wide, free, y } = number, path = new Path2D(), gold = t < 0 ? ease((t + 11) / 9) : 1 - ease((t - 5.4) / 1.6);
+    for (const g of glyphs) for (let i = 0; i < g.length; i++) if (i % POINTS) path.lineTo(g[i][0], g[i][1]); else path.moveTo(g[i][0], g[i][1]);
+    const to = [255, 206, 128].map((v, i) => paint.tone[i] + (v - paint.tone[i]) * gold), face = ctx.createLinearGradient(0, y - 1.2 * size, 0, y + 1.2 * size);
+    face.addColorStop(0, rgb(to.map((v) => v + (255 - v) * 0.85 * free))); face.addColorStop(1, rgb(to));
     ctx.save();
-    ctx.translate(x, y); ctx.scale(size, size);
-    ctx.lineCap = ctx.lineJoin = 'round';
-    const stroke = (w, style, a) => { ctx.globalAlpha = alpha * a; ctx.lineWidth = w; ctx.strokeStyle = style; ctx.stroke(path); };
-    if (edge) for (let i = 0; i < 8; i++) stroke(0.42 + (1.05 - i * 0.1) * edge, paint.deep, 0.24);
-    const face = ctx.createLinearGradient(0, -1.2, 0, 1.2), blend = (from, to) => rgb(from.map((v, i) => v + (to[i] - v) * gold));
-    face.addColorStop(0, '#fff'); face.addColorStop(0.45, blend(paint.tone, [255, 222, 150])); face.addColorStop(1, blend(paint.tone, [255, 138, 158]));
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 9; i++) stroke((0.42 + (0.95 * (9 - i)) / 9) * thin, face, 0.026);
-    ctx.globalCompositeOperation = 'source-over';
-    stroke(0.4 * thin, face, 1);
-    if (core) stroke(0.4 * thin, '#fff', core);
+    ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = wide; ctx.strokeStyle = face;
+    ctx.shadowColor = paint.dark(0.6 * free); ctx.shadowBlur = 0.3 * size * scale; ctx.shadowOffsetY = 0.07 * size * scale;
+    ctx.stroke(path);
     ctx.restore();
   }
-  function countdown(t) {
-    if (t === null || t < -60 || (t > 7.5 && (slots.length || t > 9)) || !look.exact) return;
-    const { one, two, year } = sizes(), cy = scene.middle(), quiet = still();
-    if (t < 0) {
-      const n = Math.ceil(-t), p = quiet ? 1 : n + t, size = (k) => (k >= 10 ? two * ((1.7 * u) / two) ** ((k - 10) / 50) : one * (0.62 + (0.38 * (9 - k)) / 8));
-      if (n !== beat) { beat = n; if (!quiet) drop(W / 2, cy, n > 10 ? 0.5 : 0.9 + (10 - n) * 0.07); }
-      const kick = 1 - (n > 10 ? 0.08 : 0.2) * Math.exp(-9 * p) * Math.cos(14 * p), hold = quiet ? 0 : Math.max(0, (t + 0.5) / 0.5) ** 2;
-      if (n < 10 && p < 0.5 && !quiet) {
-        // The last number flies on towards you and dissolves.
-        const k = out3(p / 0.5);
-        big(digitPath(String(n + 1), 0.5), W / 2, cy, size(n + 1) * (1 + 0.45 * k), 0.55 * (1 - p / 0.5), { thin: 1 - 0.75 * k, edge: 0, gold: 1 });
-      }
-      big(digitPath(String(n), 0.5), W / 2, cy, size(n) * kick * (1 + (n <= 10 ? 0.03 * p : 0)) * (1 - 0.14 * hold), n === 60 ? ease(p / 0.5) : Math.min(1, p / 0.12), { core: Math.max(hold, 0.7 * (1 - p / 0.35), 0) * (quiet ? 0 : 1), gold: n > 10 ? 0 : 0.35 + 0.65 * ((10 - n) / 9) });
-      burstAt = null;
-      return;
+
+  const trace = (g) => { const p = new Path2D(); g.forEach(([x, y], i) => (i % POINTS ? p.lineTo(x, y) : p.moveTo(x, y))); return p; };
+  /** The cloth of a flag ends straight. */
+  const cap = (i) => (i && number.soft[i] > 0.6 && drawing?.name.startsWith('flag') ? 'butt' : 'round');
+  function drawFigure() {
+    const { now, soft, wides, size } = number, tones = scene.event.pen ?? scene.event.colours;
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    // First all shadows, then all lines, so that no line lies in the shadow of another.
+    for (const pass of [0, 1]) {
+      now.forEach((g, i) => {
+        if (soft[i] < 0.01) return;
+        ctx.globalAlpha = soft[i]; ctx.lineWidth = wides[i]; ctx.lineCap = cap(i); ctx.strokeStyle = tones[i % tones.length];
+        ctx.shadowColor = pass ? 'transparent' : paint.dark(0.5); ctx.shadowBlur = 0.2 * size * scale; ctx.shadowOffsetY = 0.04 * size * scale;
+        ctx.stroke(trace(g));
+      });
     }
-    if (quiet) return;
-    if (burstAt === null) {
-      // The 1 becomes the first shell, and the dots of all the j fly up as confetti.
-      burstAt = t; beat = null;
-      if (t < 1) {
-        const points = LARGE[1].flat().flatMap(([x, y]) => Array.from({ length: W < 600 ? 5 : 8 }, () => [W / 2 + (x + (Math.random() - 0.5) * 0.3) * one * 0.86, cy + (y + (Math.random() - 0.5) * 0.3) * one * 0.86]));
-        fireworks.shatter(points, W / 2, cy);
-        const dots = letters.filter((o) => o.l?.at === LETTER_J && o.x > 0 && o.x < W && o.y > 0 && o.y < H + 3 * u && o.id % 2).map((o) => [o.x, o.y - 2.12 * u]);
-        for (let i = 0; i < 3; i++) fireworks.shatter(dots.filter((_, k) => k % 3 === i), W / 2, H * 2, { force: 0.05, up: 520, fall: 210, drag: 0.9, fade: 0.34, wide: 3.4, tail: 0.25, c: [[255, 214, 120], [255, 150, 200], [140, 220, 255]][i] });
-        drop(W / 2, cy, 2.2);
+    ctx.restore();
+  }
+
+  /**
+   * How the big number pushes the letters away, on the grid of the water: like a thing, but in the shape of its
+   * strokes. In the middle between two strokes the pushes cancel out, so nothing is ever torn.
+   */
+  const field = { x: null, y: null, tight: null, under: null, on: false };
+  function press() {
+    field.on = !!number && number.free > 0.01;
+    if (!field.on) return;
+    const { w, h, cell } = water, { size, free, wide } = number, R = (wide / 2 + 0.75 * u) * free, eps = ((number.drawn ? 0.09 : 0.16) * size) ** 2, ramp = (0.3 * R) ** 2;
+    if (field.x?.length !== w * h) for (const k of ['x', 'y', 'tight', 'under']) field[k] = new Float32Array(w * h);
+    const px = [], py = [], step = number.now.length > 5 ? 5 : number.now.length > 2 ? 4 : 3;
+    for (const g of number.now) for (let i = 0; i < (number.drawn ? POINTS : g.length); i += step) { px.push(g[i][0]); py.push(g[i][1]); }
+    const left = Math.min(...px), right = Math.max(...px), top = Math.min(...py), low = Math.max(...py);
+    for (let j = 0, i = 0; j < h; j++) {
+      for (let c = 0; c < w; c++, i++) {
+        const x = (c - 1) * cell, y = (j - 1) * cell;
+        // Too far from the whole number to feel anything (this is most of the page).
+        if (Math.hypot(Math.max(0, left - x, x - right), Math.max(0, top - y, y - low)) > 6 * R) { field.x[i] = field.y[i] = field.tight[i] = field.under[i] = 0; continue; }
+        let sx = 0, sy = 0, sum = 0, near = 1e12;
+        for (let n = 0; n < px.length; n++) {
+          const dx = x - px[n], dy = y - py[n], d2 = dx * dx + dy * dy, q = 1 / (d2 + eps), q2 = q * q;
+          sx += dx * q2; sy += dy * q2; sum += q2;
+          if (d2 < near) near = d2;
+        }
+        const d = Math.sqrt(near), fall = Math.exp(-d / (1.7 * R)) * (1 - ease(d / (6 * R)));
+        if (fall < 0.002) { field.x[i] = field.y[i] = field.tight[i] = field.under[i] = 0; continue; }
+        field.under[i] = 1 - ease((d - 0.45 * R) / (0.5 * R));
+        const ox = sx / sum, oy = sy / sum, o = Math.hypot(ox, oy), push = (R * fall * Math.min(1, o / (d || 1)) * d) / Math.sqrt(near + ramp) / (o || 1);
+        field.x[i] = ox * push; field.y[i] = oy * push; field.tight[i] = fall * free;
       }
     }
-    if (t < 1.1) return;
-    if (t > 7.5) { count(); return; } // it has landed: from the next picture on it is part of the pattern
-    // The text (the new year) is written in light, stands for a moment, then goes home into the pattern.
-    const text = scene.finale();
-    if (!text) return;
-    const home = seat(text), go = ease((t - 6) / 1.5), gap = 0.45 + (home.gap - 0.45) * go;
-    const full = year * Math.min(1, 9.77 / (2.45 * text.length)), size = full + (u - full) * go, x = W / 2 + (home.x + home.long / 2 - (home.gap * u) / 2 - W / 2) * go, y = cy + (home.y - cy) * go, wide = text.length * 2 + (text.length - 1) * gap;
-    [...text].forEach((c, i) => {
-      const k = out3((t - 1.1 - i * 0.16) / 0.75);
-      if (k <= 0) return;
-      ctx.save(); ctx.setLineDash(k < 1 ? [7.5 * k, 99] : []);
-      big(digitPath(c, 0), x + (-wide / 2 + 1 + i * (2 + gap)) * size, y, size, Math.min(1, k * 2), { core: Math.max(0, 1 - k), edge: 1 - 0.25 * go, gold: 1 - go });
-      ctx.restore();
-    });
   }
 
   /*
@@ -439,8 +584,9 @@
       const sx = at(water.gx, x, y) * 7, sy = at(water.gy, x, y) * 7, slide = (1.35 * u) / (1 + Math.hypot(sx, sy));
       mx -= sx * slide; my -= sy * slide;
     }
-    mx *= hold; my *= hold;
     let tight = 0;
+    if (field.on) { mx += at(field.x, x, y); my += at(field.y, x, y); tight = at(field.tight, x, y); }
+    mx *= hold; my *= hold;
     for (let i = 0; i < n; i++) {
       const t = things[i], fall = Math.exp(-t.d / (t.R * SOFT));
       if (fall < 0.004) continue; // less than half a pixel
@@ -540,13 +686,19 @@
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.lineCap = ctx.lineJoin = 'round';
     const showing = scene.showTime();
+    field.on = false;
+    grow(showing);
+    if (showing !== null && showing > -62 && showing < 9) count();
+    flowText();
+    if (!number) sketch(showing);
+    press();
     if (performance.now() - paint.at > 60000) mix();
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, W, H);
     ctx.strokeStyle = '#fff';
     const edge = 5 * u, shapes = [], bright = [];
     scene.dots.length = 0;
-    for (const { l, x, y, id, slot, born } of letters) {
+    for (const { l, x, y, id, born } of letters) {
       warp(x + (l.w * u) / 2, y, y);
       const cx = out[0], cy = out[1], tight = out[2], free = out[3];
       if (cx < -edge || cx > W + edge || cy < -edge || cy > H + edge) continue;
@@ -559,11 +711,12 @@
         if (points === J.lines[1] && scene.special(id)) {
           const m = scene.morph(id, time);
           if (m > 0) {
-            // This dot is turning into something else: what is left of it shrinks away by exactly as much.
+            // The dot stays as it is until the new shape has covered it, and is back before that one lets go.
             warp(x, y - 2.12 * u, y);
-            const line = look.thin + (look.heavy - look.thin) * near, star = scene.event.dot === 'spark', rest = (0.1 + line / 2) * u * (star ? 1 : 1 - m);
-            scene.dots.push({ x: out[0], y: out[1], r: u * 0.3 * (1 + 0.5 * near), id, m });
-            if (rest > 0.2) { ctx.fillStyle = '#fff'; ctx.globalAlpha = star ? 1 - m : 1; ctx.beginPath(); ctx.arc(out[0], out[1], rest, 0, 2 * PI); ctx.fill(); }
+            const line = (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.3 * crest), r = (0.1 + line / 2) * u;
+            scene.dots.push({ x: out[0], y: out[1], r: u * 0.3 * (1 + 0.5 * near), own: r, id, m });
+            const rest = r * (1 - ease((m - 0.4) / 0.25));
+            if (rest > 0.2) { ctx.fillStyle = '#fff'; ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(out[0], out[1], rest, 0, 2 * PI); ctx.fill(); }
             continue;
           }
         }
@@ -573,12 +726,25 @@
           if (rough && (i % 3 === 0 || i === points.length - 1)) { if (i) rough.lineTo(out[0], out[1]); else rough.moveTo(out[0], out[1]); }
         }
       }
-      if (slot) { bright.push({ path, width: u * (0.56 + 0.3 * near) }); continue; }
       if (look.rings) { shapes.push({ path, rough, near }); continue; }
       ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.3 * crest);
-      ctx.globalAlpha = (crest < 0 ? 1 + 0.3 * crest : 1) * (born ? ease((time - born) / 0.8) : 1);
+      // A letter that would lie under the number steps back, so that only whole letters stand around it.
+      const hidden = field.on ? at(field.under, x + (l.w * u) / 2, y) * Math.min(1, number.free * 2) : 0;
+      if (hidden > 0.98) continue;
+      ctx.globalAlpha = (1 - hidden) * (crest < 0 ? 1 + 0.3 * crest : 1) * (born ? ease((time - born) / 1.2) : 1);
       ctx.stroke(path);
       if (look.melt && d2 < 9) shapes.push({ path, width: ctx.lineWidth });
+    }
+    if (number?.drawn) number.now.forEach((g, i) => { ctx.globalAlpha = 1; ctx.lineWidth = number.wides[i]; ctx.lineCap = cap(i); ctx.stroke(trace(g)); ctx.lineCap = 'round'; });
+    for (const s of swaps) {
+      for (const g of s.now) {
+        const path = new Path2D();
+        let tight = 0;
+        g.forEach(([px, py], i) => { warp(s.x + px * u, s.y + py * u, s.y); tight = Math.max(tight, out[2]); if (i % POINTS) path.lineTo(out[0], out[1]); else path.moveTo(out[0], out[1]); });
+        ctx.globalAlpha = 1; ctx.lineWidth = u * (look.thin + 0.16 * s.hot) * (1 - 0.35 * tight * (1 - s.hot));
+        ctx.stroke(path);
+        if (s.hot > 0.01) bright.push({ path, width: ctx.lineWidth, hot: s.hot });
+      }
     }
     ctx.globalAlpha = 1;
     if (look.rings) rings(shapes);
@@ -595,7 +761,8 @@
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.strokeStyle = paint.hot;
-    for (const b of bright) { ctx.lineWidth = b.width; ctx.stroke(b.path); }
+    for (const b of bright) { ctx.globalAlpha = b.hot; ctx.lineWidth = b.width; ctx.stroke(b.path); }
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-atop';
     if (light.sky !== 'gray') scene.shade(ctx, paint);
     scene.light(ctx);
@@ -615,7 +782,7 @@
       ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
     scene.drawFire(ctx, raw);
-    countdown(showing);
+    drawNumber(showing);
     ctx.lineCap = ctx.lineJoin = 'round';
   }
 

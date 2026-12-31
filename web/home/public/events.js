@@ -12,7 +12,10 @@
  *            { on: '05-10', only: ['MX'] }                    a day for some countries only
  * only, not   countries (two letters) that get it, or that do not.
  * dot      what some dots of the j turn into: spark, heart, tulip, clover, powder, egg, crescent, leaf, daisy,
- *          marigold, eyes, flame, bulb, lantern, flag (stripes; up: true for standing ones), or any emoji: '🏀'.
+ *          marigold, eyes, flame, bulb, lantern, flag (stripes; up: true for standing ones), any name from
+ *          figures.js, or any emoji: '🏀'.
+ * figure   a drawing that some letters flow into now and then: the names are in figures.js.
+ * pen      the colours of the lines of the drawing, one after another. Without it: `colours`.
  * colours  the colours of those dots.
  * tint     a colour that is mixed into the whole page, softly.
  * fire     colours of the fireworks, two or more. Without it they use their own.
@@ -44,26 +47,46 @@ const EVENTS = (() => {
     IN: [['01-26', '08-15'], ['#ff9933', '#fff', '#20903a']], JP: ['02-11', ['#fff', '#d0304a', '#fff']], KR: ['08-15', ['#d0364a', '#3f63b8']],
   };
 
+  const cloth = (colours, lines) => Array.from({ length: lines }, (_, i) => colours[Math.floor((i * colours.length) / lines)]);
+  const TREE = ['#4fc27a', '#c98a56'];
+
   return [
     { id: 'newyear', when: '12-31 for 2 days', dot: 'spark', colours: ['#ffe9b0', '#ffffff', '#ffd9f2'], show: { on: '01-01', at: '00:00', text: '{year}', rockets: 12 } },
-    ...Object.entries(LANDS).map(([land, [when, colours, up]]) => ({ id: `nation-${land}`, when, only: [land], dot: 'flag', colours, up, fire: colours, evening: '21:00' })),
-    { id: 'christmas', when: '12-24 for 3 days', ...xmas },
-    { id: 'lunar', when: 'lunar for 2 days', dot: 'lantern', colours: ['#e8402f'], tint: '#ff7846' },
-    { id: 'valentine', when: '02-14', dot: 'heart', colours: ['#ff6f91', '#ff9ab0'], tint: '#ff7896' },
-    { id: 'women', when: '03-08', dot: 'tulip', colours: ['#ffd34d', '#ff8fb3', '#ff6b6b', '#c79bff'] },
-    { id: 'patrick', when: '03-17', dot: 'clover', colours: ['#4fd07f'], tint: '#5ad782' },
-    { id: 'holi', when: 'holi', dot: 'powder', colours: ['#ff4fa0', '#ffc52e', '#39d0c3', '#8f6bff', '#6fdc4b'] },
-    { id: 'easter', when: 'easter-2 for 4 days', dot: 'egg', colours: ['#ffc6e0', '#c9e7ff', '#fff0a8', '#c8f2cf', '#e0cffc'] },
-    { id: 'eid', when: ['islamic 10-1 for 2 days', 'islamic 12-10 for 2 days'], dot: 'crescent', colours: ['#ffe3a0'], tint: '#f0d282' },
-    { id: 'earth', when: '04-22', dot: 'leaf', colours: ['#6ddc8b', '#a8e063'], tint: '#6edc96' },
-    // The countries under `not` have another day.
-    { id: 'mother', when: [{ on: '05-10', only: ['MX'] }, { on: '2nd sun of may', not: ['GB', 'IE', 'FR', 'SE', 'PL', 'ES', 'PT', 'HU', 'LT', 'NO', 'MX', 'AR', 'KR'] }], dot: 'tulip', colours: ['#ff8fb3', '#ffb3c8', '#ffd1dc'] },
-    { id: 'midsummer', when: '06-23 for 2 days', dot: 'daisy', colours: ['#ffffff'], tint: '#fad678' },
-    { id: 'halloween', when: '10-31', dot: 'eyes', colours: ['#ffb02e'], tint: '#ff8020' },
-    { id: 'muertos', when: '11-01 for 2 days', dot: 'marigold', colours: ['#ff9a1f', '#ffb93b'], tint: '#ff963c' },
-    { id: 'diwali', when: 'diwali', dot: 'flame', colours: ['#ffb43a'], tint: '#ffaa46' },
-    { id: 'thanks', when: '4th thu of nov', only: ['US'], dot: 'leaf', colours: ['#e8782f', '#d9a02b', '#c4482b'], tint: '#f09646' },
-    { id: 'hanukkah', when: 'hebrew kislev-25 for 8 days', dot: 'flame', colours: ['#bcd9ff'], tint: '#8cb9ff' },
-    { id: 'christmas-time', when: '12-18 for 13 days', ...xmas },
+    ...Object.entries(LANDS).map(([land, [when, colours, up]]) => ({ id: `nation-${land}`, when, only: [land], dot: 'flag', figure: up ? 'flagup' : 'flag', pen: ['#c9ccd6', ...cloth(colours, up ? 9 : 6)], colours, up, fire: colours, evening: '21:00' })),
+    { id: 'christmas', figure: 'tree', pen: TREE, when: '12-24 for 3 days', ...xmas },
+    { id: 'lunar', figure: 'lantern', pen: ['#f04a38', '#ffcf5a', '#f04a38', '#ffcf5a'], when: 'lunar for 2 days', dot: 'lantern', colours: ['#e8402f'], tint: '#ff7846' },
+    { id: 'valentine', figure: 'heart', when: '02-14', dot: 'heart', colours: ['#ff6f91', '#ff9ab0'], tint: '#ff7896' },
+    { id: 'women', figure: 'tulip', pen: ['#ffd34d', '#6fcf8a', '#6fcf8a'], when: '03-08', dot: 'tulip', colours: ['#ffd34d', '#ff8fb3', '#ff6b6b', '#c79bff'] },
+    { id: 'patrick', figure: 'clover', when: '03-17', dot: 'clover', colours: ['#4fd07f'], tint: '#5ad782' },
+    { id: 'holi', figure: 'drop', when: 'holi', dot: 'powder', colours: ['#ff4fa0', '#ffc52e', '#39d0c3', '#8f6bff', '#6fdc4b'] },
+    { id: 'easter', figure: 'egg', when: 'easter-2 for 4 days', dot: 'egg', colours: ['#ffc6e0', '#c9e7ff', '#fff0a8', '#c8f2cf', '#e0cffc'] },
+    { id: 'eid', figure: 'crescent', when: ['islamic 10-1 for 2 days', 'islamic 12-10 for 2 days'], dot: 'crescent', colours: ['#ffe3a0'], tint: '#f0d282' },
+    { id: 'earth', figure: 'leaf', when: '04-22', dot: 'leaf', colours: ['#6ddc8b', '#a8e063'], tint: '#6edc96' },
+    // Family days are on another date nearly everywhere: first the countries of their own, then all the others.
+    { id: 'mother', figure: 'bouquet', pen: ['#ff8fb3', '#6fcf8a', '#ffc3d4', '#6fcf8a', '#ffd98a', '#6fcf8a'], when: [
+      { on: 'easter-21', only: ['GB', 'IE'] }, { on: '2nd sun of feb', only: ['NO'] }, { on: '1st sun of may', only: ['ES', 'PT', 'HU', 'LT', 'RO'] }, { on: '05-08', only: ['KR'] },
+      { on: '05-10', only: ['MX'] }, { on: '05-26', only: ['PL'] }, { on: 'last sun of may', only: ['FR', 'SE'] }, { on: '3rd sun of oct', only: ['AR'] },
+      { on: '2nd sun of may', not: ['GB', 'IE', 'FR', 'SE', 'PL', 'ES', 'PT', 'HU', 'LT', 'RO', 'NO', 'MX', 'AR', 'KR'] },
+    ], dot: 'tulip', colours: ['#ff8fb3', '#ffb3c8', '#ffd1dc'] },
+    { id: 'father', figure: 'tie', when: [
+      { on: '03-19', only: ['IT', 'ES', 'PT', 'HR'] }, { on: 'easter+39', only: ['DE'] }, { on: '1st sun of jun', only: ['LT', 'CH'] }, { on: '2nd sun of jun', only: ['AT', 'BE'] }, { on: '06-23', only: ['PL'] },
+      { on: '2nd sun of aug', only: ['BR'] }, { on: '1st sun of sep', only: ['AU', 'NZ'] }, { on: '2nd sun of sep', only: ['LV'] }, { on: '2nd sun of nov', only: ['EE', 'FI', 'SE', 'NO', 'IS'] },
+      { on: '3rd sun of jun', not: ['IT', 'ES', 'PT', 'HR', 'DE', 'LT', 'CH', 'AT', 'BE', 'PL', 'BR', 'AU', 'NZ', 'LV', 'EE', 'FI', 'SE', 'NO', 'IS', 'DK', 'KR'] },
+    ], dot: 'tie', colours: ['#7fb2ff', '#ffd27a'] },
+    { id: 'midsummer', figure: 'sun', when: '06-23 for 2 days', dot: 'daisy', colours: ['#ffffff'], tint: '#fad678' },
+    { id: 'halloween', figure: 'ghost', pen: ['#fff1dc', '#ffb02e'], when: '10-31', dot: 'eyes', colours: ['#ffb02e'], tint: '#ff8020' },
+    { id: 'muertos', figure: 'skull', pen: ['#fff1dc', '#ff9a1f', '#ff9a1f', '#fff1dc'], when: '11-01 for 2 days', dot: 'marigold', colours: ['#ff9a1f', '#ffb93b'], tint: '#ff963c' },
+    { id: 'diwali', figure: 'lamp', pen: ['#e0803a', '#ffd25a'], when: 'diwali', dot: 'flame', colours: ['#ffb43a'], tint: '#ffaa46' },
+    { id: 'thanks', figure: 'leaf', when: '4th thu of nov', only: ['US'], dot: 'leaf', colours: ['#e8782f', '#d9a02b', '#c4482b'], tint: '#f09646' },
+    { id: 'hanukkah', figure: 'menorah', pen: ['#bcd9ff', '#bcd9ff', '#bcd9ff', '#bcd9ff', '#bcd9ff', '#ffd98a', '#ffd98a', '#ffd98a'], when: 'hebrew kislev-25 for 8 days', dot: 'flame', colours: ['#bcd9ff'], tint: '#8cb9ff' },
+    // Small days, only when nothing bigger is on.
+    { id: 'pi', figure: 'pi', when: '03-14', dot: 'pi', colours: ['#8fd0ff', '#ffd98a'] },
+    { id: 'fools', figure: 'smile', when: '04-01', dot: '🙃', colours: ['#ffd95a'] },
+    { id: 'music', figure: 'note', when: '06-21', dot: 'note', colours: ['#c79bff', '#7fe3ff'] },
+    { id: 'moonday', figure: 'rocket', when: '07-20', dot: 'spark', colours: ['#e6ecff', '#ff9d6b'] },
+    { id: 'cats', figure: 'cat', when: '08-08', dot: 'cat', colours: ['#ffc58a', '#ffe9d0'] },
+    { id: 'coffee', figure: 'cup', when: '10-01', dot: 'cup', colours: ['#e0b088', '#fff0dc'] },
+    { id: 'basketball', figure: 'basketball', when: '12-21', dot: '🏀', colours: ['#ff9a4a', '#ffc98f'] },
+    { id: 'christmas-time', figure: 'tree', pen: TREE, when: '12-18 for 13 days', ...xmas },
   ];
 })();
