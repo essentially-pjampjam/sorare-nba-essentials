@@ -19,6 +19,7 @@ import { usGameDay } from "../../calculators/vegasMath";
 import { nextDailyResetMs } from "../../calculators/countdownMath";
 import { dailySlateState } from "../../calculators/dailySlateMath";
 import { buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
+import { IS_WEB } from "../../shared/platform";
 import type { DailyPickerPool, GalleryResult, GameProjections, PickerMissionsByMode } from "../../shared/types";
 import { applyLineupHighlight, getPickerMissions, scanPickerMissions } from "../api";
 import { DailySlateNotice } from "./DailySlateNotice";
@@ -260,7 +261,9 @@ export function DailyPlayHub({ gallery, pool, poolLoading, poolFailed = false, o
           </span>
         ) : (
           <span className="text-amber-300">
-            {snapshot ? "Pickers are from yesterday" : "Using default pickers"}: open Sorare's missions (Go) to sync today's, it updates on its own.
+            {IS_WEB
+              ? "This is the usual rule. Sorare sometimes changes it: check today's mission there (Go)."
+              : `${snapshot ? "Pickers are from yesterday" : "Using default pickers"}: open Sorare's missions (Go) to sync today's, it updates on its own.`}
           </span>
         )}
         <button data-extension-only

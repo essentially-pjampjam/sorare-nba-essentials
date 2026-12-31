@@ -192,7 +192,7 @@ export function CommandPaletteModal({
         id: "nav-settings",
         group: "Tab",
         title: "Settings",
-        subtitle: "Colors, alerts, sync, API key and backup",
+        subtitle: IS_WEB ? "Colors and backup" : "Colors, alerts, sync, API key and backup",
         onSelect: () => {
           onOpenSettings();
           onClose();

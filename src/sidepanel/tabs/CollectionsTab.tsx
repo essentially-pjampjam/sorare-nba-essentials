@@ -27,6 +27,7 @@ import {
   SIGN_IN_SPEEDUP,
   MAX_REQUESTS_PER_MINUTE,
 } from "../../shared/constants";
+import { IS_WEB } from "../../shared/platform";
 import type {
   BargainsResult,
   CardCounts,
@@ -738,7 +739,8 @@ export function CollectionsTab({
           </div>
           {!questEval.syncedFromSorare && (
             <div className="rounded-lg border border-white/6 bg-card/70 px-2.5 py-1 text-[11px] text-slate-400">
-              Tip: sold 1st-owner cards keep counting on Sorare Collect. Open Sorare&apos;s Collect modal once on any tab to auto-sync exact quest progress.
+              Tip: sold 1st-owner cards keep counting on Sorare Collect.{" "}
+              {IS_WEB ? "They are missing here." : "Open Sorare's Collect modal once on any tab to auto-sync exact quest progress."}
             </div>
           )}
 
@@ -1269,9 +1271,15 @@ export function CollectionsTab({
 
             {(allUnpricedIncompleteSlugs.length > 0 || Boolean(pricingSlug)) && (
               <div className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
-                Without sign-in Sorare is read at most {MAX_REQUESTS_PER_MINUTE} times a minute, so Load All (
-                {allUnpricedIncompleteSlugs.length}) can take several minutes. Signing in with Sorare is about{" "}
-                {SIGN_IN_SPEEDUP}x faster.
+                {IS_WEB ? (
+                  <>Load All ({allUnpricedIncompleteSlugs.length}) can take several minutes.</>
+                ) : (
+                  <>
+                    Without sign-in Sorare is read at most {MAX_REQUESTS_PER_MINUTE} times a minute, so Load All (
+                    {allUnpricedIncompleteSlugs.length}) can take several minutes. Signing in with Sorare is about{" "}
+                    {SIGN_IN_SPEEDUP}x faster.
+                  </>
+                )}
               </div>
             )}
 

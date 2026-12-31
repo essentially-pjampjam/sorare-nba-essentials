@@ -1,5 +1,6 @@
 import { CalendarCheck, Hourglass, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
+import { IS_WEB } from "../../shared/platform";
 import type { SetPlayCalls } from "../../shared/types";
 import { getSetPlayCalls, onSetPagesChanged } from "../api";
 
@@ -32,6 +33,8 @@ export function PlayCallNote({ calls, mode }: { calls: SetPlayCalls | null; mode
   if (!calls) return null;
   const call = mode === "squad" ? calls.squad : calls.solo;
   if (!call) {
+    // The website cannot read Sorare's own pages.
+    if (IS_WEB) return null;
     return (
       <p className="text-[11px] text-slate-400">
         Play or skip: open your {mode === "squad" ? "Squad" : "Arcade"} page on Sorare today, so your {mode === "squad" ? "captain's call" : "step and lives"} can be read.
