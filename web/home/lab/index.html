@@ -26,7 +26,7 @@
 <script>
   const form = document.forms[0], frame = document.querySelector('iframe'), out = document.querySelector('output');
   const fill = (name, all) => { document.getElementById(name).innerHTML = Object.entries(all).map(([v, t], i) => `<label class="pick"><input type="radio" name="${name}" value="${v}" ${i ? '' : 'checked'}>${t}</label>`).join(''); };
-  fill('look', { blob: 'Blob', stack: 'Stacked', pp: 'pp', rings: 'Rings', slime: 'Slime (saved)' });
+  fill('look', { tight: 'Slime, close', slime: 'Slime', blob: 'Blob', stack: 'Stacked', pp: 'pp', rings: 'Rings' });
   fill('sky', { clock: 'Time of day', vapor: 'Vaporwave', gray: 'Gray' });
   const d = new Date();
   form.hour.value = d.getHours() + d.getMinutes() / 60;

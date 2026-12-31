@@ -28,12 +28,16 @@
   ] };
   const NAME = [[P, 1.08], [J, 1.08], [A, 1.24], [m, 1.24], [P, 1.08], [J, 1.08], [A, 1.24], [m, 2.7]];
   const HALF = [[P, 1.08], [J, 1.08], [A, 1.24], [m, 3]];
+  // No room between words, and the rows fit into each other: tails and dots stand in the free places of the next
+  // row. So the room is the same everywhere, between letters and between rows.
+  const ROOM = 1.16, CLOSE = [[P, ROOM], [J, ROOM], [A, ROOM], [m, ROOM]];
   /*
    * word: letters with the room after them. rows: room to the next row, repeated. shift: how much later each
    * row starts, in words. top, low: highest and lowest point of a letter. thin, heavy: stroke width far from
    * and near the pointer. reach: how far the pointer goes, of the longer side. bulge: how much it magnifies.
    */
   const LOOKS = {
+    tight: { word: CLOSE, rows: [3.12 + ROOM], shift: [0.52, 0.02], size: 1.08, top: -2.12, low: 2.1, thin: 0.4, heavy: 0.78, reach: 0.15, bulge: 0.34, wave: 0.24, exact: true },
     slime: { word: NAME, rows: [5.35], shift: [0.02, 0.27], size: 1, top: -2.12, low: 2.1, thin: 0.36, heavy: 0.8, reach: 0.15, bulge: 0.42, wave: 0.28 },
     blob: { word: NAME, rows: [5.35], shift: [0.02, 0.27], size: 1, top: -2.12, low: 2.1, thin: 0.54, heavy: 1.9, reach: 0.125, bulge: 0.1, wave: 0.2, melt: true },
     stack: { word: HALF, rows: [4.95, 6.3], shift: [0, 0, 0.5, 0.5], size: 1.05, top: -2.12, low: 2.1, thin: 0.56, heavy: 1.9, reach: 0.125, bulge: 0.1, wave: 0.2, melt: true },
@@ -86,7 +90,7 @@
 
   function choose() {
     const hash = new URLSearchParams(location.hash.slice(1)), get = (k) => hash.get(k) ?? query.get(k) ?? page.dataset[k];
-    look = LOOKS[get('look')] ?? LOOKS.slime;
+    look = LOOKS[get('look')] ?? LOOKS.tight;
     period = 0;
     look.letters = look.word.map(([l, gap]) => { const o = { ...l, at: period }; period += l.w + gap; return o; });
     light = { sky: get('sky') ?? 'gray', hour: get('hour') };
@@ -134,17 +138,22 @@
       t.R = r.height * 0.46 + (look.rings ? 0.45 : 0.1) * u; t.half = Math.max(0, (r.width - r.height) / 2); t.high = r.height;
       t.x = r.left + r.width / 2; t.y = r.top + r.height / 2;
     }
+    if (look.exact && things.length > 1) {
+      // The size changes a little so that a whole number of rows fits between the first and the last thing.
+      const far = things.at(-1).y - things[0].y, row = look.rows[0];
+      u = far / (row * Math.max(1, Math.round(far / (row * u))));
+    }
     // Rows from far above to far below. A seam is the middle of the free room under a row.
     const rows = [], room = look.rows.reduce((a, b) => a + b);
     for (let y = 0, i = 0; y < 2 * H + 6 * room * u; i++) {
       const next = look.rows[i % look.rows.length] * u;
-      rows.push({ y, seam: y + (look.low * u + next + look.top * u) / 2, shift: look.shift[i % look.shift.length], open: next });
+      rows.push({ even: i % 2 === 0, y, seam: y + (look.low * u + next + look.top * u) / 2, shift: look.shift[i % look.shift.length], open: next });
       y += next;
     }
     // A thing always opens the mass at a seam, so no letter is ever cut in two. The first one sets the rows,
     // at the widest seam there is.
     const wide = Math.max(...look.rows) * u;
-    const middle = rows.find((r) => r.seam > H / 2 + 3 * room * u && r.open === wide);
+    const middle = rows.find((r) => r.seam > H / 2 + 3 * room * u && r.open === wide && r.even);
     const lift = (things.length ? things[0].y : H / 2) - middle.seam;
     for (const r of rows) { r.y += lift; r.seam += lift; }
     // The rows move apart a little, so that the last thing finds a seam exactly where it stands.
@@ -164,7 +173,7 @@
     letters = [];
     for (const row of rows) {
       if (row.y < -3 * room * u || row.y > H + 3 * room * u) continue;
-      const base = W / 2 - (row.shift + (look.word.length > 4 ? 0 : 0.42)) * period * u, n = Math.ceil(W / 2 / (period * u)) + 2;
+      const base = W / 2 - (row.shift + (look.exact || look.word.length > 4 ? 0 : 0.42)) * period * u, n = Math.ceil(W / 2 / (period * u)) + 2;
       for (let k = -n; k <= n; k++) {
         for (const l of look.letters) letters.push({ l, x: base + (k * period + l.at) * u, y: row.y });
       }
@@ -174,13 +183,15 @@
 
   const out = [0, 0, 0, 1]; // x, y, how much the mass is squeezed here, how far it is from the things
   /** Where a point of the resting pattern goes. */
-  function warp(x, y) {
+  function warp(x, y, row) {
     // Close to a thing everything else pushes less, so a point can never be pushed over its seam.
     let hold = 1;
     const n = things.length, soft = 9 * u * u;
     for (let i = 0; i < n; i++) {
       const t = things[i];
-      const qx = x - Math.max(t.x - t.half, Math.min(t.x + t.half, x)), qy = y - t.y;
+      const qx = x - Math.max(t.x - t.half, Math.min(t.x + t.half, x)), side = row < t.y ? -1 : 1;
+      // A row stays on its own side, even where a tail or a dot reaches the seam.
+      const qy = side * Math.max(side * (y - t.y), 0.05 * u);
       t.qx = qx; t.qy = qy; t.d = Math.sqrt(qx * qx + qy * qy) || 1e-6;
       t.w = (t.d * t.d) / (t.d * t.d + soft);
       hold *= t.w;
@@ -292,7 +303,7 @@
     ctx.strokeStyle = '#fff';
     const edge = 5 * u, shapes = [];
     for (const { l, x, y } of letters) {
-      warp(x + (l.w * u) / 2, y);
+      warp(x + (l.w * u) / 2, y, y);
       const cx = out[0], cy = out[1], tight = out[2], free = out[3];
       if (cx < -edge || cx > W + edge || cy < -edge || cy > H + edge) continue;
       const d2 = ((cx - now.x * W) ** 2 + (cy - now.y * H) ** 2) / (reach * reach);
@@ -300,7 +311,7 @@
       const path = new Path2D(), rough = look.rings ? new Path2D() : null; // rough: fewer points, for wide lines
       for (const points of l.lines) {
         for (let i = 0; i < points.length; i++) {
-          warp(x + points[i][0] * u, y + points[i][1] * u);
+          warp(x + points[i][0] * u, y + points[i][1] * u, y);
           if (i) path.lineTo(out[0], out[1]); else path.moveTo(out[0], out[1]);
           if (rough && (i % 3 === 0 || i === points.length - 1)) { if (i) rough.lineTo(out[0], out[1]); else rough.moveTo(out[0], out[1]); }
         }
