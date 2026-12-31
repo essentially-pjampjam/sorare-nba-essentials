@@ -1,6 +1,7 @@
 /**
  * pjampjam.com. Files are served as they are; only /sky runs code: it tells the page the weather where the visitor
- * roughly is. The place comes from Cloudflare (no permission question), is rounded to about 50 km and never stored.
+ * roughly is. The place comes from Cloudflare (no permission question), is rounded to about 50 km, and
+ * nothing about a visitor is kept: only the weather of an area, for a quarter of an hour.
  * The weather is what the nearest airport reports right now, from the public-domain feed of the US weather service.
  */
 const RAD = Math.PI / 180;
@@ -32,7 +33,7 @@ export function readReport({ wxString = '', cover = '', clouds = [], wdir, wspd 
 }
 
 async function nearest(lat, lon) {
-  const box = [lat - 2.5, lon - 4, lat + 2.5, lon + 4].map((v) => v.toFixed(1)).join(',');
+  const box = [Math.max(-90, lat - 2.5), Math.max(-180, lon - 4), Math.min(90, lat + 2.5), Math.min(180, lon + 4)].map((v) => v.toFixed(1)).join(',');
   const answer = await fetch(`https://aviationweather.gov/api/data/metar?bbox=${box}&format=json`, { headers: { 'User-Agent': 'homepage-weather/1.0' }, signal: AbortSignal.timeout(5000) });
   if (!answer.ok) throw new Error(`weather ${answer.status}`);
   const text = await answer.text(), all = text ? JSON.parse(text) : [];
@@ -52,13 +53,15 @@ export default {
     const key = `https://sky.invalid/${lat}/${lon}`, kept = await caches.default.match(key);
     let weather = kept ? await kept.json() : null;
     if (!weather) {
+      let keep = 900;
       try {
         weather = await nearest(lat, lon);
       } catch (error) {
         console.error(JSON.stringify({ at: 'sky', error: String(error) }));
         weather = { kind: 'clear', force: 0, wind: 0 };
+        keep = 60; // try again soon
       }
-      ctx.waitUntil(caches.default.put(key, new Response(JSON.stringify(weather), { headers: { 'Cache-Control': 'public, max-age=900' } })));
+      ctx.waitUntil(caches.default.put(key, new Response(JSON.stringify(weather), { headers: { 'Cache-Control': `public, max-age=${keep}` } })));
     }
     const sky = { ...weather, ...sunTimes(lat, lon, Date.now()), south: lat < 0, land: request.cf?.country ?? null };
     return Response.json(sky, { headers: { 'Cache-Control': 'private, max-age=600', 'X-Content-Type-Options': 'nosniff' } });

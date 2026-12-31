@@ -51,13 +51,15 @@ const scene = (() => {
     const g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = c >> 2, k = c % 4;
     const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 19 * l) / 433), n = h + l - 7 * m + 90;
     const month = Math.floor(n / 25);
-    return new Date(year, month - 1, (n + 33 * month + 19) % 32);
+    return new Date(year, month - 1, (n - 90 + 33 * month + 19) % 32);
   }
-  /** Month and day in another calendar, which the browser knows. */
+  const calendars = {};
+  /** Month and day in another calendar, where the browser knows it. */
   function inCalendar(name, date) {
     try {
-      const parts = new Intl.DateTimeFormat(`en-u-ca-${name}`, { day: 'numeric', month: 'numeric' }).formatToParts(date);
-      const get = (type) => parts.find((p) => p.type === type)?.value;
+      const format = calendars[name] ??= new Intl.DateTimeFormat(`en-u-ca-${name}`, { day: 'numeric', month: 'numeric' });
+      if (format.resolvedOptions().calendar !== name) return { month: '', day: 0 };
+      const parts = format.formatToParts(date), get = (type) => parts.find((p) => p.type === type)?.value;
       return { month: get('month'), day: Number(get('day')) };
     } catch { return { month: '', day: 0 }; }
   }
@@ -77,14 +79,13 @@ const scene = (() => {
     const islam = inCalendar('islamic-umalqura', date);
     if ((islam.month === '10' && islam.day <= 2) || (islam.month === '12' && islam.day >= 10 && islam.day <= 11)) return 'eid';
     if (day === 422) return 'earth';
-    if (m === 5 && week === 0 && d >= 8 && d <= 14) return 'mother';
+    if (m === 5 && week === 0 && d >= 8 && d <= 14 && !['GB', 'IE', 'FR', 'SE', 'PL', 'ES', 'PT', 'HU', 'LT', 'NO'].includes(land)) return 'mother'; // these have another day
     if (day === 623 || day === 624) return 'midsummer';
     if (day === 1031) return 'halloween';
     if (day === 1101 || day === 1102) return 'muertos';
     if (day === DIWALI[y]) return 'diwali';
     if (land === 'US' && m === 11 && week === 4 && d >= 22 && d <= 28) return 'thanks';
-    const jewish = inCalendar('hebrew', date), k = Math.round((new Date(y, m - 1, d) - hanukkah(y)) / 864e5);
-    if (jewish.day && k >= 0 && k < 8) return 'hanukkah';
+    for (const year of [y, y - 1]) { const k = Math.round((new Date(y, m - 1, d) - hanukkah(year)) / 864e5); if (k >= 0 && k < 8) return 'hanukkah'; }
     return day >= 1218 && day <= 1230 ? 'christmas' : null;
   }
   const kislev = {};
@@ -98,10 +99,10 @@ const scene = (() => {
   }
 
   // ---- State ----
-  let W = 0, H = 0, still = false, name = null, event = null, asked = 'auto', drop = () => {}, changed = () => {};
+  let W = 0, H = 0, still = () => false, name = null, event = null, asked = 'auto', known = '', drop = () => {}, changed = () => {};
   let weather = { kind: 'clear', force: 0, wind: 0 }, sun = null, south = false;
   let land = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Riga' ? 'LV' : null;
-  let keep = [], ball = { x: 0, y: 0, r: 0, night: false };
+  let keep = [], ball = { x: 0, y: 0, r: 0, night: false, home: { x: 0, y: 0 } };
   let flakes = [], stars = [], flash = 0, bolt = null, nextBolt = 5, wet = 0;
 
   /** What the server said, or what the test page asks for. */
@@ -109,29 +110,46 @@ const scene = (() => {
     weather = { kind: w.kind ?? 'clear', force: w.force ?? (w.kind === 'clear' ? 0 : 0.8), wind: Math.max(-60, Math.min(60, w.wind ?? 12)) };
     const local = (ms) => { const d = new Date(ms); return d.getHours() + d.getMinutes() / 60; };
     sun = w.up && w.down && local(w.down) - local(w.up) > 1 ? { up: local(w.up), down: local(w.down) } : null;
-    south = !!w.south; land = w.land ?? land; flakes = [];
+    south = !!w.south; land = w.land ?? land; flakes = []; fireworks.wind = weather.wind;
     setDay(asked);
+    changed(true);
   }
   function setDay(day) {
     asked = day || 'auto';
-    const next = asked === 'auto' ? eventOf(clock(), land) : asked === 'nation' ? 'nation' : asked;
-    if (next === name) return;
-    name = next;
+    const today = `${asked} ${land} ${clock().toDateString()}`;
+    if (today === known) return;
+    known = today;
+    name = asked === 'auto' ? eventOf(clock(), land) : asked;
     if (name === 'nation') { const [, colours, up] = LANDS[land] ?? LANDS.LV; event = { dot: 'flag', colours, up }; } else event = EVENTS[name] ?? null;
-    changed();
+    changed(true);
   }
   /** Seconds since the last New Year, or, in December, below zero until the next. By the visitor's own clock. */
   function sinceNewYear() {
     const now = clock(), y = now.getFullYear() + (now.getMonth() === 11 ? 1 : 0);
     return (now - new Date(y, 0, 1)) / 1000;
   }
-  /** What stands in the pattern in place of the name: the time left on 31 December, the new year on 1 January. */
-  function word() {
+  /*
+   * Seconds of the show. Before midnight it is the time left, below zero. After midnight it runs from 00:00; who
+   * opens the page (or wakes the laptop) in the first quarter of an hour still gets the whole show from the start.
+   */
+  let started = null, before = null;
+  function showTime() {
     if (name !== 'newyear') return null;
-    const s = sinceNewYear(), two = (n) => String(n).padStart(2, '0');
-    if (s >= 0 && s < 86400) return String(clock().getFullYear());
-    const left = Math.ceil(-s);
-    return left > 86400 ? null : left === 86400 ? '23:59:59' : `${two(Math.floor(left / 3600))}:${two(Math.floor(left / 60) % 60)}:${two(left % 60)}`;
+    const t = sinceNewYear(), now = performance.now() / 1000;
+    if (t < 0) { started = null; before = { t, now }; return t; }
+    if (started === null) {
+      const live = before && t < 2 && now - before.now < 2;
+      if (!live && t >= 900) started = now - t; else { started = now - (live ? t : 0); if (!live) fireworks.salute(now + 1.1); }
+    }
+    return now - started;
+  }
+  /** What stands in the pattern in place of names: the time left on 31 December, the new year on 1 January. */
+  function word() {
+    const t = showTime();
+    if (t === null) return null;
+    if (t >= 0) return t > 7.5 || still() ? String(clock().getFullYear()) : null;
+    const left = Math.ceil(-t), two = (n) => String(n).padStart(2, '0');
+    return left > 86399 || left <= 60 ? null : `${two(Math.floor(left / 3600))}:${two(Math.floor(left / 60) % 60)}:${two(left % 60)}`;
   }
 
   /** The hour the colours should show: the visitor's own sunrise is always at 6:30 and sunset at 18:42. */
@@ -153,28 +171,38 @@ const scene = (() => {
   }
 
   function layout(w, h, frozen, links) {
-    W = w; H = h; still = frozen; keep = links;
+    still = frozen; keep = links;
+    fireworks.layout(w, h, links);
+    if (w === W && h === H) return;
+    W = w; H = h;
     // Few stars, most of them faint: like a real sky over a town.
-    stars = Array.from({ length: Math.round((W * H) / 26000) }, () => ({ x: Math.random() * W, y: Math.random() * H, r: 0.5 + 0.9 * Math.random() ** 3, t: Math.random() * TAU, s: between(0.15, 0.5) }));
+    const n = Math.round((W * H) / 26000);
+    while (stars.length < n) stars.push({ x: Math.random(), y: Math.random(), r: 0.5 + 0.9 * Math.random() ** 3, t: Math.random() * TAU, s: between(0.15, 0.5) });
+    stars.length = n;
     flakes = [];
-    skyCanvas.width = W; skyCanvas.height = H;
   }
 
   // ---- Sun and moon ----
-  /** Moves the ball aside so that it is never behind the white words of a link. */
-  function around(b, r) {
-    for (const t of keep) {
-      const qx = b.x - Math.max(t.x - t.half, Math.min(t.x + t.half, b.x)), qy = b.y - t.y, d = Math.hypot(qx, qy) || 1, room = t.R + r * 1.3;
-      if (d < room) { b.x += (qx / d) * (room - d); b.y += (qy / d) * (room - d); }
-    }
-  }
-  /** One arc over the page: up on the left, down on the right. */
+  /**
+   * As big as the room between the links allows. It comes in from the left edge, stands in the middle at midday
+   * and at midnight, and leaves on the right.
+   */
   function place(hour) {
     const night = hour < 6.5 || hour >= 18.7, way = night ? ((hour - 18.7 + 24) % 24) / 11.8 : (hour - 6.5) / 12.2;
-    ball = { night, r: Math.max(24, Math.min(W, H) * 0.052), x: W * (0.07 + 0.86 * way), y: H * (0.74 - 0.56 * Math.sin(way * Math.PI)) };
-    around(ball, ball.r);
+    const high = keep.length > 1 ? keep[0].y + keep[0].R * 1.35 : H * 0.2, low = keep.length > 1 ? keep[keep.length - 1].y - keep[keep.length - 1].R * 1.9 : H * 0.85;
+    const r = Math.max(60, Math.min((low - high) / 2, W * 0.43));
+    ball = { night, r, low: Math.abs(2 * way - 1) ** 2.2, x: -r * 0.72 + (W + r * 1.44) * way, y: (high + low) / 2 + (1 - Math.sin(way * Math.PI)) * r * 0.22 };
+    ball.home = { x: ball.x, y: ball.y };
+    aim();
     return ball;
   }
+  /** For the last ten minutes of the year the moon comes to the middle of the page, behind the countdown. */
+  function aim() {
+    const t = name === 'newyear' ? sinceNewYear() : null, ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
+    const k = t === null || !ball.night ? 0 : t < 0 ? ease((t + 600) / 590) : 1 - ease((t - 600) / 600);
+    ball.x = ball.home.x + (W / 2 - ball.home.x) * k; ball.y = ball.home.y + (middle() - ball.home.y) * k;
+  }
+  const middle = () => (keep.length > 1 ? (keep[0].y + keep[keep.length - 1].y) / 2 : H / 2);
   /** Tonight's moon: how far it is from the sun (0 new, half a turn full). Meeus' short series, good to about 1 %. */
   function moonAngle() {
     const T = (clock().getTime() / 864e5 + 2440587.5 - 2451545) / 36525, rad = Math.PI / 180;
@@ -182,44 +210,67 @@ const scene = (() => {
     const e = D + (6.289 * Math.sin(N) - 2.1 * Math.sin(M) + 1.274 * Math.sin(2 * D - N) + 0.658 * Math.sin(2 * D) + 0.214 * Math.sin(2 * N) + 0.11 * Math.sin(D)) * rad;
     return ((e % TAU) + TAU) % TAU;
   }
+  /** The lit part, with the centre at 0,0. `more` moves the edge between light and dark a little. */
+  function litPath(r, more = 0) {
+    const p = new Path2D();
+    if (!ball.night) { p.arc(0, 0, r, 0, TAU); return p; }
+    const angle = moonAngle(), k = Math.max(-1, Math.min(1, Math.cos(angle) + more));
+    p.arc(0, 0, r, -Math.PI / 2, Math.PI / 2); p.ellipse(0, 0, Math.abs(k) * r, r, 0, Math.PI / 2, -Math.PI / 2, k > 0);
+    if ((angle < Math.PI) !== south) return p; // growing: lit on the right, seen from the north
+    const turned = new Path2D(); turned.addPath(p, new DOMMatrix([-1, 0, 0, 1, 0, 0]));
+    return turned;
+  }
   function drawBall(ctx, r, paint) {
-    const angle = moonAngle(), lit = ball.night ? (1 - Math.cos(angle)) / 2 : 1;
-    const halo = ctx.createRadialGradient(0, 0, r * 0.7, 0, 0, r * 3.1);
-    halo.addColorStop(0, paint.sun(0.07 + 0.25 * lit)); halo.addColorStop(1, paint.sun(0));
+    const { night } = ball, lit = night ? (1 - Math.cos(moonAngle())) / 2 : 1;
+    const halo = ctx.createRadialGradient(0, 0, r * 0.9, 0, 0, r * GLOWS);
+    halo.addColorStop(0, paint.sun(0.05 + 0.2 * lit)); halo.addColorStop(0.35, paint.sun(0.02 + 0.07 * lit)); halo.addColorStop(1, paint.sun(0));
     ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(0, 0, r * 3.1, 0, TAU); ctx.fill();
-    const face = ctx.createRadialGradient(-r * 0.25, -r * 0.25, 0, 0, 0, r);
-    face.addColorStop(0, '#fffdf6'); face.addColorStop(1, paint.sun(1));
-    if (!ball.night) { ctx.fillStyle = face; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); return; }
-    // The dark side is just visible, the lit side ends where it really ends tonight.
-    ctx.fillStyle = paint.dark(1); ctx.beginPath(); ctx.arc(0, 0, r * 0.995, 0, TAU); ctx.fill();
-    ctx.fillStyle = paint.sun(0.13); ctx.fill();
-    const k = Math.cos(angle);
-    if ((angle < Math.PI) === south) ctx.scale(-1, 1); // growing: lit on the right, seen from the north
-    ctx.fillStyle = face;
-    ctx.beginPath(); ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2); ctx.ellipse(0, 0, Math.abs(k) * r, r, 0, Math.PI / 2, -Math.PI / 2, k > 0); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, r * GLOWS, 0, TAU); ctx.arc(0, 0, r, 0, TAU, true); ctx.fill();
+    // Light in the middle, a little warmer towards the edge, like a real ball of light.
+    const face = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    face.addColorStop(0, paint.pale(0.86)); face.addColorStop(0.72, paint.pale(0.6)); face.addColorStop(1, paint.pale(0.24));
+    if (night) {
+      // The dark side is just visible, and the light ends softly where it really ends tonight.
+      ctx.fillStyle = paint.sun(0.07); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = face;
+      const soft = 9;
+      for (let i = 0; i < soft; i++) { ctx.globalAlpha = 1 / (soft - i); ctx.fill(litPath(r, (soft / 2 - i) * -0.012)); }
+      ctx.globalAlpha = 1;
+    } else { ctx.fillStyle = face; ctx.fill(litPath(r)); }
   }
 
-  const disc = document.createElement('canvas'), dtx = disc.getContext('2d');
-  const seen = () => ({ clear: 1, cloud: 0.6, snow: 0.45 })[weather.kind] ?? 0.2;
+  const GLOWS = 1.75, disc = document.createElement('canvas'), dtx = disc.getContext('2d');
+  let painted = '';
+  const seen = () => ({ clear: 0.94, cloud: 0.8, snow: 0.3, fog: 0.24 })[weather.kind] ?? 0.16;
+  /** Letters that stand on the bright ball turn dark. Called while only the letters can be coloured. */
+  function shade(ctx, paint) {
+    aim();
+    if (seen() < 0.5) return;
+    ctx.save(); ctx.translate(ball.x, ball.y); ctx.fillStyle = paint.ground; ctx.globalAlpha = 0.9;
+    ctx.fill(litPath(ball.r)); ctx.restore();
+  }
   /** Behind the letters, before the page colour goes under everything. */
   function behind(ctx, paint, time) {
     ctx.globalCompositeOperation = 'destination-over';
     ctx.globalAlpha = seen();
-    // Painted on its own first: under the letters everything has to go down in one piece.
-    const size = Math.ceil(ball.r * 6.4), scale = Math.min(devicePixelRatio || 1, 2);
-    if (disc.height !== Math.round(size * scale)) disc.width = disc.height = Math.round(size * scale);
-    dtx.setTransform(scale, 0, 0, scale, 0, 0);
-    dtx.clearRect(0, 0, size, size);
-    dtx.translate(size / 2, size / 2);
-    drawBall(dtx, ball.r, paint);
+    // Painted once and kept: under the letters everything has to go down in one piece.
+    const size = Math.ceil(ball.r * 2 * GLOWS), scale = Math.min(devicePixelRatio || 1, 1.5), key = `${size} ${scale} ${ball.night} ${south} ${ball.night ? moonAngle().toFixed(2) : ''} ${paint.sun(1)} ${paint.pale(0.5)}`;
+    if (key !== painted) {
+      painted = key;
+      const px = Math.round(size * scale);
+      if (disc.width !== px || disc.height !== px) disc.width = disc.height = px; else { dtx.setTransform(1, 0, 0, 1, 0, 0); dtx.clearRect(0, 0, px, px); }
+      dtx.setTransform(scale, 0, 0, scale, (size / 2) * scale, (size / 2) * scale);
+      drawBall(dtx, ball.r, paint);
+    }
     ctx.drawImage(disc, ball.x - size / 2, ball.y - size / 2, size, size);
     if (ball.night) {
       ctx.fillStyle = '#fff';
-      for (const s of stars) {
+      for (const { x: sx, y: sy, ...s } of stars) {
+        s.x = sx * W; s.y = sy * H;
+        if ((s.x - ball.x) ** 2 + (s.y - ball.y) ** 2 < (ball.r * 1.04) ** 2) continue; // no stars in front of the moon
         // Mostly quiet; now and then one of them lights up.
-        const wink = still ? 0 : Math.max(0, Math.sin(time * s.s + s.t)) ** 24;
-        ctx.globalAlpha = seen() * (0.22 + 0.7 * wink);
+        const wink = still() ? 0 : Math.max(0, Math.sin(time * s.s + s.t)) ** 24;
+        ctx.globalAlpha = Math.min(1, seen()) * (0.22 + 0.7 * wink);
         ctx.beginPath(); ctx.arc(s.x, s.y, s.r * (1 + 0.9 * wink), 0, TAU); ctx.fill();
       }
     }
@@ -231,24 +282,43 @@ const scene = (() => {
   /** Is the dot of this j a special one? Always the same ones, scattered. */
   const scatter = (id) => Math.abs(Math.sin(id * 12.9898) * 43758.5453) % 1;
   const special = (id) => !!event && scatter(id) < (event.dot === 'spark' ? 0.34 : 0.22);
+  /**
+   * How much this dot has changed: 0 is the dot of the j, 1 is the other thing. It gathers light, turns, stays a
+   * while, and turns back. Every dot has its own time, so there are always a few and never all.
+   */
+  function morph(id, time) {
+    if (still()) return 1;
+    const spark = event.dot === 'spark', round = spark ? 7 + 6 * scatter(id + 0.7) : 13 + 9 * scatter(id + 0.7), stay = spark ? 0.5 : round * 0.52, turn = spark ? 0.55 : 0.9;
+    const t = (time + scatter(id + 0.25) * round) % round, ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
+    return ease(t / turn) * (1 - ease((t - turn - stay) / (turn * 1.5)));
+  }
   function drawDots(ctx, time) {
     if (!event) return;
-    for (const { x, y, r, id } of dots) {
-      const pick = Math.floor(scatter(id + 0.5) * event.colours.length), phase = scatter(id + 0.25) * TAU, beat = still ? 0.8 : 0.5 + 0.5 * Math.sin(time * 1.3 + phase);
+    for (const { x, y, r: full, id, m } of dots) {
+      if (m < 0.01) continue;
+      // Light first, then the new shape grows out of it.
+      const shine = still() ? 0 : 4 * m * (1 - m), r = full * (0.35 + 0.65 * m + 0.3 * shine * m);
+      if (shine > 0.03) {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, full * 6);
+        g.addColorStop(0, `rgb(255 250 235 / ${0.75 * shine})`); g.addColorStop(0.25, `rgb(255 244 220 / ${0.22 * shine})`); g.addColorStop(1, 'rgb(255 244 220 / 0)');
+        ctx.fillStyle = g; ctx.fillRect(x - full * 6, y - full * 6, full * 12, full * 12);
+      }
+      const pick = Math.floor(scatter(id + 0.5) * event.colours.length), phase = scatter(id + 0.25) * TAU, beat = still() ? 0.8 : 0.5 + 0.5 * Math.sin(time * 1.3 + phase);
       ctx.save();
       ctx.translate(x, y);
+      ctx.globalAlpha = m;
       ctx.fillStyle = event.colours[pick];
       ctx.beginPath();
       const petals = (n, far, size) => { for (let i = 0; i < n; i++) { const a = (i * TAU) / n + id; ctx.moveTo(Math.cos(a) * r * far + r * size, Math.sin(a) * r * far); ctx.arc(Math.cos(a) * r * far, Math.sin(a) * r * far, r * size, 0, TAU); } };
       if (event.dot === 'bulb') {
-        ctx.globalAlpha = 0.12 + 0.2 * beat; ctx.arc(0, 0, r * 2.6, 0, TAU); ctx.fill();
-        ctx.globalAlpha = 0.7 + 0.3 * beat; ctx.beginPath(); ctx.arc(0, 0, r * 1.25, 0, TAU);
+        ctx.globalAlpha = m * (0.12 + 0.2 * beat); ctx.arc(0, 0, r * 2.6, 0, TAU); ctx.fill();
+        ctx.globalAlpha = m * (0.7 + 0.3 * beat); ctx.beginPath(); ctx.arc(0, 0, r * 1.25, 0, TAU);
       } else if (event.dot === 'spark') {
-        // Like a star: dark most of the time, then one clear glint.
-        const glint = still ? 0.6 : Math.max(0, Math.sin(time * 0.55 + phase)) ** 14, s = r * 3.6 * glint;
-        if (glint < 0.02) { ctx.restore(); continue; }
-        ctx.globalAlpha = Math.min(1, glint * 1.4);
-        for (let i = 0; i < 8; i++) { const a = (i * TAU) / 8, d = i % 2 ? s * 0.16 : s; ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d); }
+        // The dot itself grows points, shines, and becomes the dot again.
+        for (let i = 0; i <= 48; i++) {
+          const a = (i * TAU) / 48 + m * 0.25, k = (i % 12) / 6, point = full * (0.42 + 3.6 * Math.abs(1 - k) ** 5);
+          ctx.lineTo(Math.cos(a) * (full * (1 - m) + point * m), Math.sin(a) * (full * (1 - m) + point * m));
+        }
       } else if (event.dot === 'heart') {
         const s = r * (1.6 + 0.12 * beat);
         ctx.moveTo(0, s); ctx.bezierCurveTo(-s * 1.7, -s * 0.2, -s * 0.8, -s * 1.3, 0, -s * 0.4); ctx.bezierCurveTo(s * 0.8, -s * 1.3, s * 1.7, -s * 0.2, 0, s);
@@ -271,15 +341,15 @@ const scene = (() => {
         ctx.arc(0, 0, r * 1.7, 0.6, TAU - 0.6); ctx.arc(r * 0.75, 0, r * 1.18, TAU - 0.95, 0.95, true);
       } else if (event.dot === 'flame') {
         const s = r * (1.75 + 0.25 * beat);
-        ctx.globalAlpha = 0.16 + 0.12 * beat; ctx.arc(0, 0, r * 3, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+        ctx.globalAlpha = m * (0.16 + 0.12 * beat); ctx.arc(0, 0, r * 3, 0, TAU); ctx.fill(); ctx.globalAlpha = m * (1);
         ctx.beginPath(); ctx.moveTo(0, -s * 1.25); ctx.quadraticCurveTo(s, 0, 0, s * 0.75); ctx.quadraticCurveTo(-s, 0, 0, -s * 1.25);
       } else if (event.dot === 'lantern') {
         ctx.ellipse(0, 0, r * 1.6, r * 1.3, 0, 0, TAU); ctx.fill();
         ctx.fillStyle = '#ffcf5a'; ctx.beginPath(); ctx.rect(-r * 0.7, -r * 1.6, r * 1.4, r * 0.35); ctx.rect(-r * 0.7, r * 1.25, r * 1.4, r * 0.35); ctx.rect(-r * 0.12, r * 1.6, r * 0.24, r * 0.9);
       } else if (event.dot === 'powder') {
-        ctx.globalAlpha = 0.3; ctx.arc(0, 0, r * 2.7, 0, TAU); ctx.fill(); ctx.globalAlpha = 0.9; ctx.beginPath(); petals(5, 1, 0.8);
+        ctx.globalAlpha = m * (0.3); ctx.arc(0, 0, r * 2.7, 0, TAU); ctx.fill(); ctx.globalAlpha = m * (0.9); ctx.beginPath(); petals(5, 1, 0.8);
       } else if (event.dot === 'eyes') {
-        const open = !still && Math.sin(time * 0.7 + phase) > 0.96 ? 0.1 : 1;
+        const open = !still() && Math.sin(time * 0.7 + phase) > 0.96 ? 0.1 : 1;
         for (const s of [-1, 1]) { ctx.moveTo(s * r * 1.05 + r * 0.8, 0); ctx.ellipse(s * r * 1.05, 0, r * 0.8, r * 1.05 * open, 0, 0, TAU); }
         ctx.fill(); ctx.fillStyle = '#1a0d05'; ctx.beginPath();
         if (open === 1) for (const s of [-1, 1]) { ctx.moveTo(s * r * 1.05 + r * 0.22, 0); ctx.ellipse(s * r * 1.05, 0, r * 0.22, r * 0.8, 0, 0, TAU); }
@@ -309,7 +379,7 @@ const scene = (() => {
         ctx.fillRect(-r, -r, 2 * r, 2 * r); ctx.restore();
       }
     }
-    if (still) return;
+    if (still()) return;
     if (kind === 'rain' || kind === 'thunder') {
       const n = Math.round(Math.min(220, (W * H) / 6500) * force);
       while (flakes.length < n) flakes.push({ x: Math.random(), y: Math.random(), z: between(0.6, 1.3) });
@@ -361,135 +431,26 @@ const scene = (() => {
     }
   }
 
-  // ---- Fireworks ----
-  /*
-   * They live on their own canvas that fades slowly, so every spark leaves a trail. All sparks of a shell share
-   * one path per frame. Each shell also lights up the letters around it, softly and never faster than a breath.
-   */
-  const skyCanvas = document.createElement('canvas'), sky = skyCanvas.getContext('2d');
-  const GLOW = [[255, 214, 102], [255, 110, 176], [110, 216, 255], [176, 142, 255], [126, 240, 160], [255, 150, 90], [255, 244, 214]];
-  const GOLD = [255, 200, 104];
-  let rockets = [], shells = [], lights = [], later = [], fading = 0, quiet = 0, next = 0, party = 0, salute = false;
-  const sparks = () => shells.reduce((n, s) => n + s.p.length, 0);
-  const rocket = (x, y, kind, size = 1, delay = 0, from = x + between(-0.05, 0.05) * W) => later.push({ wait: delay, x, y, kind, size, from });
-
-  function burst({ x, y, kind, size }) {
-    const base = Math.min(W * 0.9, H, 1000) * 0.23 * size, room = (W < 600 ? 1100 : 2600) - sparks(), c = any(GLOW);
-    const make = (n, radius, more = {}, form = (a) => [Math.cos(a), Math.sin(a), between(0.86, 1.04)]) => {
-      const drag = more.drag ?? 2, p = [];
-      for (let i = 0; i < Math.min(n, room); i++) { const [vx, vy, v] = form((i / n) * TAU, i); p.push({ x, y, vx: vx * v * radius * drag, vy: vy * v * radius * drag }); }
-      shells.push({ p, c, drag, fall: 46, life: 1, fade: 0.55, wide: 2.2, ...more });
-    };
-    const ball3 = () => { const z = Math.random() * 2 - 1, a = Math.random() * TAU, r = Math.sqrt(1 - z * z); return [Math.cos(a) * r, Math.sin(a) * r, 1]; };
-    if (kind === 'willow') make(90 * size, base * 1.25, { c: GOLD, drag: 1.5, fall: 78, fade: 0.33, wide: 1.8 }, ball3);
-    else if (kind === 'palm') make(14, base * 1.2, { c: GOLD, fall: 70, fade: 0.45, wide: 4 });
-    else if (kind === 'ring') { const t = Math.random() * 3, s = between(0.35, 0.7); make(64, base * 1.1, { fade: 0.7 }, (a) => { const X = Math.cos(a), Y = Math.sin(a) * s; return [X * Math.cos(t) - Y * Math.sin(t), X * Math.sin(t) + Y * Math.cos(t), 1]; }); make(26, base * 0.45, { c: any(GLOW), fade: 0.8 }, ball3); }
-    else if (kind === 'heart') make(70, base * 0.075, { c: GLOW[1], fall: 20, fade: 0.5 }, (a) => [16 * Math.sin(a) ** 3, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)), 1]);
-    else { make(110 * size, base, {}, ball3); make(44 * size, base * 0.52, { c: any(GLOW), fade: 0.7 }, ball3); if (kind === 'crackle') shells.at(-2).crackle = true; }
-    if (lights.length < 7) lights.push({ x, y, r: base * 2.6, c, t: 0, force: Math.min(1, 0.6 * size) });
-    drop(x, y, 0.8);
-  }
-
-  const KINDS = ['peony', 'peony', 'willow', 'ring', 'crackle', 'palm'];
-  /** Several rockets that belong together. */
-  function volley() {
-    const n = W < 600 ? 5 : 9, form = Math.floor(Math.random() * 5), kind = any(KINDS);
-    if (form === 0) for (let i = 0; i < n; i++) rocket(W * (0.08 + (0.84 * i) / (n - 1)), H * (0.24 + 0.05 * Math.sin(i * 2)), kind, 0.8, i * 0.13);
-    else if (form === 1) for (let i = 0; i < 5; i++) rocket(W * (0.14 + 0.18 * i), H * (0.18 + 0.05 * Math.abs(i - 2)), kind, 0.95, 0.1 * Math.abs(i - 2), W * 0.5);
-    else if (form === 2) rocket(W * between(0.35, 0.65), H * 0.3, any(['willow', 'peony']), 1.9);
-    else if (form === 3) for (const side of [0.2, 0.8]) { rocket(W * side, H * 0.26, 'ring', 1.2); rocket(W * side, H * 0.46, 'palm', 1, 0.5); }
-    else { rocket(W * 0.5, H * 0.3, 'heart', 1.5); for (const side of [0.18, 0.82]) rocket(W * side, H * 0.36, 'crackle', 1, 0.35); }
-  }
-  const one = (size = 1) => rocket(between(0.1, 0.9) * W, between(0.14, 0.46) * H, any(KINDS), size * between(0.75, 1.1));
-
-  /** Who shoots when: the big show at midnight, then ever quieter until noon. */
-  function conduct(dt) {
-    party = Math.max(0, party - dt);
-    const t = name === 'newyear' ? sinceNewYear() : -1e9;
-    // The first shells leave the ground early, so that they open at 00:00:00.
-    if (t > -1.15 && t < 0 && !salute) {
-      salute = true;
-      for (let i = 0; i < 7; i++) rocket(W * (0.1 + (0.8 * i) / 6), H * (0.2 + 0.07 * (i % 2)), i % 2 ? 'peony' : 'willow', 1.1);
-      rocket(W * 0.5, H * 0.34, 'peony', 2, 0.35);
-      next = 1.9;
-      return;
-    }
-    next -= dt;
-    if (next > 0) return;
-    if (party > 0 || (t >= 0 && t < 90)) {
-      volley();
-      if (t > 76 && t < 90) { volley(); one(1.4); } // finale
-      next = t > 76 && t < 90 ? 0.8 : between(0.8, 1.5);
-    } else if (t >= 90 && t < 900) { if (Math.random() < 0.3) volley(); else { one(); if (Math.random() < 0.5) one(); } next = between(2.5, 5); }
-    else if (t >= 900 && t < 43200) { one(); if (Math.random() < 0.25) one(); const calm = t / 43200; next = between(6, 11) + 26 * calm; }
-    else if (name === 'nation' && clock().getHours() >= 21) { one(0.9); next = between(9, 18); }
-    else next = 0.5;
-  }
-
-  /** Their light on the letters; called while only the letters can be coloured. */
-  function light(ctx) {
-    for (const l of lights) {
-      const a = l.force * Math.min(1, l.t / 0.22) * Math.exp(-Math.max(0, l.t - 0.22) * 1.5), g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.r), c = l.c.join(' ');
-      g.addColorStop(0, `rgb(${c} / ${0.75 * a})`); g.addColorStop(1, `rgb(${c} / 0)`);
-      ctx.fillStyle = g; ctx.fillRect(l.x - l.r, l.y - l.r, 2 * l.r, 2 * l.r);
-    }
-  }
+  // ---- The night of the year ----
+  let hailed = false, comet = 0, seen60 = null;
   function drawFire(ctx, dt) {
-    if (still) return;
-    conduct(dt);
-    for (let i = later.length - 1; i >= 0; i--) { later[i].wait -= dt; if (later[i].wait <= 0) { if (rockets.length < 24) rockets.push({ ...later[i], t: 0, px: later[i].from, py: H + 10 }); later.splice(i, 1); } }
-    for (const l of lights) l.t += dt;
-    lights = lights.filter((l) => l.t < 3.2);
-    quiet = rockets.length || shells.length ? 0 : quiet + dt;
-    if (quiet > 2.5) { if (fading >= 0) { sky.clearRect(0, 0, W, H); fading = -1; } return; }
-    // Fades in steps that are big enough to really reach nothing.
-    fading = Math.max(0, fading) + dt;
-    if (fading > 0.03) { sky.globalCompositeOperation = 'destination-out'; sky.fillStyle = `rgb(0 0 0 / ${1 - Math.exp(-fading * 3)})`; sky.fillRect(0, 0, W, H); fading = 0; }
-    sky.globalCompositeOperation = 'source-over';
-    sky.lineCap = 'round';
-    for (let i = rockets.length - 1; i >= 0; i--) {
-      const f = rockets[i];
-      f.t += dt / 1.1;
-      const k = 1 - (1 - Math.min(1, f.t)) ** 2, x = f.from + (f.x - f.from) * k + Math.sin(f.t * 24) * 1.2, y = H + 10 + (f.y - H - 10) * k;
-      sky.strokeStyle = 'rgb(255 214 150 / .8)'; sky.lineWidth = 2.4;
-      sky.beginPath(); sky.moveTo(f.px, f.py); sky.lineTo(x, y); sky.stroke();
-      f.px = x; f.py = y;
-      if (f.t >= 1) { rockets.splice(i, 1); burst({ ...f, x, y }); }
+    if (still()) return;
+    const t = showTime();
+    if (t !== null && t < 0) {
+      if (t > -1.1 && !hailed) { hailed = true; fireworks.salute(performance.now() / 1000 - t); }
+      if (t < -1.1) hailed = false;
+      // A single comet at three quarters, half and one quarter of the last minute.
+      const n = Math.ceil(-t);
+      if (n !== seen60) { seen60 = n; if (n === 45 || n === 30 || n === 15) fireworks.comet((comet = 1 - comet) ? 0.12 : 0.88); }
     }
-    for (let i = shells.length - 1; i >= 0; i--) {
-      const s = shells[i], slow = Math.exp(-dt * s.drag);
-      s.life -= dt * s.fade;
-      if (s.life <= 0) { shells.splice(i, 1); continue; }
-      sky.strokeStyle = `rgb(${s.c.map((v) => Math.round(v + (255 - v) * Math.max(0, s.life - 0.8) * 4)).join(' ')} / ${Math.min(1, s.life * 1.8)})`;
-      sky.lineWidth = s.wide * (0.5 + 0.5 * s.life);
-      sky.beginPath();
-      for (const q of s.p) {
-        sky.moveTo(q.x, q.y);
-        q.vx *= slow; q.vy = q.vy * slow + s.fall * dt; q.x += q.vx * dt; q.y += q.vy * dt;
-        sky.lineTo(q.x, q.y);
-      }
-      sky.stroke();
-      if (s.crackle && s.life < 0.45) {
-        s.crackle = false;
-        const p = s.p.filter((_, n) => n % 2 === 0).flatMap((q) => Array.from({ length: 3 }, () => ({ x: q.x, y: q.y, vx: between(-60, 60), vy: between(-60, 60) })));
-        if (sparks() + p.length < 2800) shells.push({ p, c: GLOW[6], drag: 2.4, fall: 30, life: 1, fade: 1.3, wide: 1.5 });
-      }
-    }
-    // The words of the links stay clear.
-    sky.globalCompositeOperation = 'destination-out';
-    for (const t of keep) {
-      const w = t.half + t.R * 1.25, h = t.R * 1.25, g = sky.createRadialGradient(0, 0, 0.55, 0, 0, 1);
-      g.addColorStop(0, 'rgb(0 0 0 / .8)'); g.addColorStop(1, 'rgb(0 0 0 / 0)');
-      sky.save(); sky.translate(t.x, t.y); sky.scale(w, h); sky.fillStyle = g; sky.fillRect(-1, -1, 2, 2); sky.restore();
-    }
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.drawImage(skyCanvas, 0, 0, W, H);
-    ctx.globalCompositeOperation = 'source-over';
+    const evening = name === 'nation' && clock().getHours() >= 21;
+    if (t === null || t >= 0 || t < -1.2) fireworks.conduct(t ?? -1e9, t !== null ? sinceNewYear() : -1e9, evening);
+    fireworks.draw(ctx, dt);
   }
 
   // ---- Secrets: type pjam, or tap five times quickly ----
   let typed = '', taps = [];
-  const celebrate = () => { party = 9; next = 0; };
+  const celebrate = () => fireworks.celebrate();
   addEventListener('keydown', (e) => {
     if (e.key.length !== 1) return;
     typed = (typed + e.key.toLowerCase()).slice(-4);
@@ -501,10 +462,16 @@ const scene = (() => {
     if (taps.length >= 5) { celebrate(); taps = []; }
   }
 
+  // Looks at the clock right after each full second.
   let shown;
-  setInterval(() => { setDay(asked); const w = word(); if (w !== shown) { shown = w; changed(); } }, 100);
+  (function tick() {
+    setDay(asked);
+    const w = word();
+    if (w !== shown) { shown = w; changed(false); }
+    setTimeout(tick, 1000 - (clock().getTime() % 1000) + 4);
+  })();
   return {
-    dots, special, layout, place, tint, hourOf, setWeather, setDay, tap, behind, light, drawDots, drawWeather, drawFire, word, clock, eventOf, moonAngle, sinceNewYear,
-    listen: (onDrop, onChange) => { drop = onDrop; changed = onChange; }, get event() { return event; }, get name() { return name; },
+    dots, special, morph, layout, place, tint, hourOf, setWeather, setDay, tap, behind, shade, light: fireworks.light, drawDots, drawWeather, drawFire, word, clock, eventOf, moonAngle, sinceNewYear, showTime, middle, easter,
+    listen: (onDrop, onChange) => { drop = onDrop; changed = onChange; fireworks.listen(onDrop); }, get event() { return event; }, get name() { return name; },
   };
 })();
