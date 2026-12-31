@@ -2,13 +2,14 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.5-exp10
+## 3.1.5-exp11
 
 Added:
 - **End of a Set:** in its last week one line in Set > Lineups says when the last games are. The date and the name come from Sorare, so it works for every Set.
-- **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. It says "too early to say" until a whole game is over. Only when the chance has really fallen it offers to cancel, which frees the cards for another team.
+- **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. While a team runs it compares it with the best new team its cards could make now, and tells you to swap only when that is worth more than saving the life for a later day, with the time of the next game.
 
 Changed:
+- Daily Picker explains its picks in plain words.
 - **Set Gallery:** the scrap helper is on top. Players to scrap, on hold and to keep are separate folds, each player opens with a click, and the settings are folded away.
 - **Craft and Deals** are clearly switched off in Set. They no longer jump to Pro.
 - **Set teams use Sorare's projection for the exact next game** of each player instead of one for another Game Week. When a star is out but still projected, his teammates count higher.

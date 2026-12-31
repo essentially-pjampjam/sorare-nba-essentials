@@ -1140,6 +1140,8 @@ export interface SetPlayCalls {
   activeSetSlug?: string | null;
   /** Cards in entered Solo teams: Sorare does not offer them for another team. */
   enteredCardSlugs?: string[];
+  /** Entered teams by id, once one has started: when a new team is worth more. */
+  soloSwaps?: Record<string, import("../calculators/playOrSkipMath").SoloSwap>;
   /** Last game of the Set that counts. */
   setEndMs?: number | null;
   /** When the older of the two boards was read from Sorare. */

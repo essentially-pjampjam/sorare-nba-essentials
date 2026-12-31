@@ -171,6 +171,39 @@ function laterChances(usual: (teamsIn: number) => number, days: number, livesLef
   return chance;
 }
 
+/** What a new team made of a running team's cards is worth. */
+export interface SoloSwap {
+  /** Below this chance (percent) of the running team, cancelling it for a new team pays. 0 = never. */
+  belowPct: number;
+  /** Chance of the best new team, percent. */
+  freshPct: number;
+}
+
+/**
+ * When to give up a running Solo team. Cancelling costs its life, exactly like missing the target, and
+ * frees its cards at once. The new team uses one of the other lives, which could also be saved for a
+ * later day. So it only pays when the new team is worth more than that.
+ */
+export function soloSwap(args: {
+  livesLeft: number;
+  level: number;
+  /** Teams possible now without the running team's cards, and with them. */
+  other: SoloDayChances;
+  freed: SoloDayChances;
+  /** A usual later try with all cards, and how many of those are left. */
+  usual: SoloDayChances;
+  laterTries: number;
+}): SoloSwap {
+  const freshPct = (args.freed.each[0] ?? 0) * 100;
+  if (args.livesLeft <= 0 || freshPct === 0) return { belowPct: 0, freshPct };
+  // On step 1 lives are free: losing them all only starts step 1 again.
+  const livesLeft = args.level === 1 ? Math.max(args.livesLeft, args.freed.each.length) : args.livesLeft;
+  const later = laterChances((k) => anyOfBest(args.usual, k), args.laterTries, livesLeft);
+  const keep = bestSplit((k) => anyOfBest(args.other, k), later, livesLeft);
+  const swap = bestSplit((k) => anyOfBest(args.freed, k), later, livesLeft);
+  return { belowPct: Math.max(0, keep >= 1 ? 0 : 1 - (1 - swap) / (1 - keep)) * 100, freshPct };
+}
+
 /**
  * How many Solo teams to enter today. A step gives 4 lives, a missed team costs one, and losing all
  * of them goes back to step 1, so a weak extra team today can cost a stronger try on the next game day.

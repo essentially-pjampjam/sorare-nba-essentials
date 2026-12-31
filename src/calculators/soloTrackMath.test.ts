@@ -18,27 +18,28 @@ describe("entered Solo teams", () => {
     expect(t.chancePct).toBeLessThan(50);
   });
 
-  it("offers to cancel once there is almost no chance, but never on the last life", () => {
-    const t = trackSoloTeam([done(12), player({}), player({}), player({}), player({})], 260, NOW);
-    expect(t.advice).toBe("cancel");
-    expect(soloAdviceText(t, 3)).toContain("cancel it on Sorare if you want");
-    expect(soloAdviceText(t, 0)).toContain("last life: let it run");
-    // No game to come: cancelling frees nothing earlier.
-    const last = trackSoloTeam([done(12), done(20), player({ state: "live", tipOffMs: NOW - 3_600_000 })], 260, NOW);
-    expect(last.advice).toBe("unlikely");
+  // The owner's team of 2026-12-31: about 2% before the first game, one player on 0 after half an hour.
+  const running = (score: number, swap?: { belowPct: number; freshPct: number }) =>
+    trackSoloTeam([player({ expected: 26, state: "live", score, tipOffMs: NOW - 32 * 60_000 }), ...[55, 46, 39, 36].map((expected) => player({ expected }))], 260, NOW, swap);
+
+  it("lets a long shot run when a new team is not worth more", () => {
+    for (const score of [0, 3, 8]) {
+      const text = soloAdviceText(running(score, { belowPct: 0, freshPct: 3 }));
+      expect(text).toMatch(/let it run/i);
+      expect(text).toContain("A new team now would not be worth more.");
+    }
+    // Nothing known about a new team: no claim about it.
+    expect(soloAdviceText(running(0))).not.toContain("new team");
   });
 
-  it("does not judge a team by the first minutes of one game", () => {
-    // The owner's team of 2026-12-31: 2% before the first game, one player on 0 after half an hour.
-    const team = (score: number) =>
-      trackSoloTeam([player({ expected: 26, state: "live", score, tipOffMs: NOW - 32 * 60_000 }), ...[55, 46, 39, 36].map((expected) => player({ expected }))], 260, NOW);
-    expect(team(0).startPct).toBeLessThan(5);
-    for (const score of [0, 3, 8]) expect(soloAdviceText(team(score), 2)).toBe("Too early to say. Let it run.");
-  });
-
-  it("knows that a long shot stays one while it does what was expected", () => {
-    const t = trackSoloTeam([done(26), ...[55, 46, 39, 36].map((expected) => player({ expected }))], 260, NOW);
-    expect(t.advice).toBe("long_shot");
+  it("offers a new team early, with the time of the next game, when it is worth more", () => {
+    const t = running(0, { belowPct: 3, freshPct: 4 });
+    expect(t).toMatchObject({ advice: "swap", nextTipMs: NOW + 3_600_000 });
+    expect(soloAdviceText(t)).toMatch(/better try now \(4%, this one (under 1|1|2)%\).*before .*costs its life, like a missed one/);
+    // Not for a hair, and not when all its players have started.
+    expect(running(0, { belowPct: t.chancePct + 0.3, freshPct: 4 }).advice).not.toBe("swap");
+    const late = trackSoloTeam([done(12), done(20), player({ state: "live", tipOffMs: NOW - 3_600_000 })], 260, NOW, { belowPct: 5, freshPct: 6 });
+    expect(late.advice).toBe("unlikely");
   });
 
   it("never suggests to cancel before the first game", () => {

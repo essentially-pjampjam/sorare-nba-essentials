@@ -256,13 +256,13 @@ export function rankDailyPickerCandidates(
       Math.max(1, Math.min(92, (1 - normalCdf(-z)) * 100 * injuryFactor(ev.injuryStatus))),
     );
 
-    let rationale = `Balanced floor vs L10+${margin} target`;
+    let rationale = `Needs ${Math.abs(edgeVsTarget).toFixed(1)} more than expected`;
     if (l10 <= 13 && projectedScore >= 20) {
-      rationale = `Depressed L10 (${l10}) keeps target at 20.0 floor while projecting ${projectedScore}`;
+      rationale = `Low average (${l10}), so 20 is enough`;
     } else if (ev.allSources.l5 !== null && ev.allSources.l5 > l10 + 5) {
-      rationale = `Hot L5 form (${ev.allSources.l5.toFixed(1)} vs ${l10} L10)`;
+      rationale = `In form: ${Math.round(ev.allSources.l5)} in the last 5 games, ${Math.round(l10)} in the last 10`;
     } else if (edgeVsTarget >= 0) {
-      rationale = `Projection clears L10+${margin} bar by +${edgeVsTarget.toFixed(1)} pts`;
+      rationale = `Expected ${edgeVsTarget.toFixed(1)} more than needed`;
     }
 
     candidates.push({

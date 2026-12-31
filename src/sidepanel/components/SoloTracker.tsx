@@ -1,17 +1,16 @@
 import { Activity } from "lucide-react";
 import { useEffect, useState } from "react";
 import { soloAdviceText, trackSoloTeam, trackedPlayers, type SoloAdvice } from "../../calculators/soloTrackMath";
-import type { GalleryCard, SoloLive } from "../../shared/types";
+import type { GalleryCard, SetPlayCalls, SoloLive } from "../../shared/types";
 import { getSoloLive, onSetPagesChanged } from "../api";
 
 const ADVICE_COLOR: Record<SoloAdvice, string> = {
   reached: "text-emerald-300",
   keep: "text-emerald-300",
   not_started: "text-slate-300",
-  too_early: "text-slate-300",
   long_shot: "text-slate-300",
-  unlikely: "text-amber-300",
-  cancel: "text-amber-300",
+  unlikely: "text-slate-300",
+  swap: "text-sky-300",
   missed: "text-slate-400",
 };
 
@@ -20,10 +19,13 @@ export function SoloTracker({
   cards,
   rate,
   refreshKey,
+  swaps,
 }: {
   cards: GalleryCard[];
   rate: (card: GalleryCard, day: string) => { points: number; out: boolean };
   refreshKey: unknown;
+  /** Per team id: what a new team would be worth. */
+  swaps?: SetPlayCalls["soloSwaps"];
 }) {
   const [live, setLive] = useState<SoloLive | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -69,7 +71,7 @@ export function SoloTracker({
         <p className="text-slate-400">Open your team&apos;s page on Sorare once (tap the step), so its players can be read.</p>
       )}
       {live.teams.map((team, i) => {
-        const track = trackSoloTeam(trackedPlayers(team, live.games, cards, rate), live.target, nowMs);
+        const track = trackSoloTeam(trackedPlayers(team, live.games, cards, rate), live.target, nowMs, swaps?.[team.id]);
         return (
           <div key={team.id} className="space-y-1.5 rounded-xl border border-white/8 bg-inset p-2.5">
             <div className="flex items-baseline justify-between gap-2 tabular-nums">
@@ -95,7 +97,7 @@ export function SoloTracker({
                 </li>
               ))}
             </ul>
-            <p className={ADVICE_COLOR[track.advice]}>{soloAdviceText(track, live.livesFree)}</p>
+            <p className={ADVICE_COLOR[track.advice]}>{soloAdviceText(track)}</p>
           </div>
         );
       })}

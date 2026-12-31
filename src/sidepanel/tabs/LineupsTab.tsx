@@ -2767,7 +2767,7 @@ export function LineupsTab({
             <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
 
           {setBuildMode === "solo" && gallery && (
-            <SoloTracker cards={gallery.commonCards ?? []} rate={rateEnteredCard} refreshKey={gallery.fetchedAt} />
+            <SoloTracker cards={gallery.commonCards ?? []} rate={rateEnteredCard} refreshKey={gallery.fetchedAt} swaps={playCalls?.soloSwaps} />
           )}
 
           {/* Configurable N Teams Auto-Builder for Solo / Squad (16★ Common Set Rules) */}

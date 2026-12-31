@@ -1,5 +1,6 @@
 import type { EnteredSoloTeam, GalleryCard, SetGameScores } from "../shared/types";
 import { probabilityAtLeast } from "./entryEvMath";
+import type { SoloSwap } from "./playOrSkipMath";
 import { MODEL, singleGameCv } from "./modelTuning";
 import { usGameDay } from "./vegasMath";
 
@@ -16,7 +17,7 @@ export interface TrackedPlayer {
   out?: boolean;
 }
 
-export type SoloAdvice = "reached" | "missed" | "too_early" | "cancel" | "unlikely" | "long_shot" | "keep" | "not_started";
+export type SoloAdvice = "reached" | "missed" | "swap" | "unlikely" | "long_shot" | "keep" | "not_started";
 
 export interface SoloTeamTrack {
   score: number;
@@ -28,6 +29,10 @@ export interface SoloTeamTrack {
   chancePct: number;
   /** The same before the first game, percent. */
   startPct: number;
+  /** What a new team would be worth; null when not known. */
+  swap: SoloSwap | null;
+  /** The next game of a player who has not started. */
+  nextTipMs: number | null;
   /** Players whose game is not over. */
   playersLeft: number;
   advice: SoloAdvice;
@@ -43,7 +48,7 @@ export function shareLeft(tipOffMs: number | null, nowMs: number): number {
 }
 
 /** Where an entered Solo team stands and whether its cards are better used elsewhere. */
-export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: number): SoloTeamTrack {
+export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: number, swap?: SoloSwap): SoloTeamTrack {
   const sdOf = (p: TrackedPlayer) => p.expected * singleGameCv(p.expected);
   const rows = players.map((p) => {
     const share = p.state === "done" || (p.out && p.state === "pre") ? 0 : p.state === "live" ? shareLeft(p.tipOffMs, nowMs) : 1;
@@ -61,9 +66,9 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
     target,
   );
   const started = players.some((p) => p.state !== "pre");
-  // A few quiet minutes say little: judge a team only after a whole game, or when somebody is ruled out.
-  const known = players.some((p) => p.state === "done" || p.out);
-  const { cancelBelowPct, cancelBelowStartShare, longShotBelowPct } = MODEL.soloTracker;
+  // A swap only helps while some of its players have not started: the others are free after tonight anyway.
+  const nextTips = players.filter((p) => p.state === "pre" && !p.out && p.tipOffMs !== null && p.tipOffMs > nowMs).map((p) => p.tipOffMs!);
+  const better = Boolean(swap) && nextTips.length > 0 && swap!.belowPct - chancePct >= MODEL.soloTracker.swapMarginPct;
   const advice: SoloAdvice =
     needed <= 0
       ? "reached"
@@ -71,22 +76,21 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
         ? "missed"
         : !started
           ? "not_started"
-          : chancePct >= longShotBelowPct
-            ? "keep"
-            : !known
-              ? "too_early"
-              : chancePct >= cancelBelowPct || chancePct >= startPct * cancelBelowStartShare
+          : better
+            ? "swap"
+            : chancePct >= MODEL.soloTracker.longShotBelowPct
+              ? "keep"
+              : chancePct >= MODEL.soloTracker.unlikelyBelowPct
                 ? "long_shot"
-                : // Cancelling only helps cards whose game is still to come.
-                  players.some((p) => p.state === "pre")
-                  ? "cancel"
-                  : "unlikely";
+                : "unlikely";
   return {
     score: Math.round(score * 10) / 10,
     expectedTotal: Math.round((score + toCome) * 10) / 10,
     needed: Math.round(needed * 10) / 10,
     chancePct: Math.round(chancePct * 10) / 10,
     startPct: Math.round(startPct * 10) / 10,
+    swap: swap ?? null,
+    nextTipMs: nextTips.length > 0 ? Math.min(...nextTips) : null,
     playersLeft: rows.filter((r) => r.toCome > 0).length,
     advice,
     players: rows.map(({ p, toCome: t }) => ({
@@ -96,23 +100,24 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
   };
 }
 
-/** One plain sentence for the advice. `livesFree` = lives without a team. */
-export function soloAdviceText(track: SoloTeamTrack, livesFree: number): string {
+const pctText = (p: number): string => (p > 0 && p < 1 ? "under 1%" : `${Math.round(p)}%`);
+
+/** One or two plain sentences for the advice. */
+export function soloAdviceText(track: SoloTeamTrack): string {
+  const why = track.swap ? " A new team now would not be worth more." : "";
   switch (track.advice) {
     case "reached":
       return "Target reached. Claim it on Sorare.";
     case "missed":
       return `Missed by ${track.needed}. Sorare can still correct scores.`;
-    case "cancel":
-      return livesFree > 0
-        ? "Very unlikely now. Let it run, or cancel it on Sorare if you want these cards in another team."
-        : "Very unlikely now, but it is your last life: let it run.";
+    case "swap": {
+      const at = track.nextTipMs === null ? "" : ` before ${new Date(track.nextTipMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      return `A new team is the better try now (${pctText(track.swap?.freshPct ?? 0)}, this one ${pctText(track.chancePct)}). If you want it: cancel this team on Sorare${at}, then enter a new one. A cancelled team costs its life, like a missed one.`;
+    }
     case "unlikely":
-      return "Very unlikely now. Let it run: the cards are free again after the last game.";
-    case "too_early":
-      return "Too early to say. Let it run.";
+      return `Very unlikely now, but let it run.${why}`;
     case "long_shot":
-      return "A long shot. Let it run.";
+      return `A long shot. Let it run.${why}`;
     case "keep":
       return "Keep it.";
     case "not_started":

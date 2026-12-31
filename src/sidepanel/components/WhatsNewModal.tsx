@@ -20,8 +20,8 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp10",
-    title: "v3.1.5-exp10: Better picks for Pro and Daily",
+    version: "3.1.5-exp11",
+    title: "v3.1.5-exp11: Better picks for Pro and Daily",
     items: [
       "Solo advice is right again if you also play Football on Sorare, and it updates as soon as you open a Set page.",
       "No more flickering lights on Sorare's pages caused by our boxes.",
@@ -30,7 +30,7 @@ const RELEASE_HIGHLIGHTS: Array<{
       "In the last week of a Set, one line tells you when it ends. Alerts no longer ask you to swap a player who is only out tonight.",
       "Pro: players who only miss tonight stay in your suggestions for the next Game Week.",
       "Daily Picker uses Sorare's projection for tonight's exact game.",
-      "New: your entered Solo teams with live scores, the chance to pass, the points to hope for from each player, and calm advice: it waits for a whole game before it judges a team.",
+      "New: your entered Solo teams with live scores, the chance to pass, the points to hope for from each player, and a hint when it is really better to swap a running team for a new one.",
       "Set teams use Sorare's projection for the exact game each player plays next.",
       "The play-or-skip box follows your Game days, counts teams you already entered and leaves out their cards.",
       "The button on Sorare says Play, Play 1, Add 1, Team set or Skip.",

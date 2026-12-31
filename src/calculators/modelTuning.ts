@@ -72,10 +72,9 @@ export const MODEL = {
     /** Usual length of an NBA game on the wall clock, from the real tip-off. */
     gameMinutes: 130,
     minShareLeft: 0.04,
-    /** Below this chance (%) the cards are worth more in another team. */
-    cancelBelowPct: 1,
-    /** And it must have fallen below this share of its chance at the start: a 2% team is not worse at 1.5%. */
-    cancelBelowStartShare: 1 / 3,
+    /** A new team must be better by this many percentage points before a running one is given up. */
+    swapMarginPct: 0.5,
+    unlikelyBelowPct: 1,
     longShotBelowPct: 5,
   },
   /** Reward odds (%) from which a suggested lineup is called strong / solid. */

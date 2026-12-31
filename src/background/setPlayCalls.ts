@@ -20,7 +20,9 @@ import {
   readToday,
   selectPlayDays,
   simulateSoloDay,
+  soloSwap,
   type PlayDay,
+  type SoloSwap,
   type SoloTeam,
 } from "../calculators/playOrSkipMath";
 import { usGameDay } from "../calculators/vegasMath";
@@ -252,6 +254,21 @@ export async function getSetPlayCalls(
     const later = spansLeft === 0 ? { each: [], any: [] } : entered.length > 0 ? of([]) : now;
     return { today: now, next: later, laterDays: Math.max(0, spansLeft - 1) };
   };
+  const soloSwaps = (): Record<string, SoloSwap> => {
+    // Before the first game a team can be changed for free.
+    if (!step || step.lockedLineups === 0 || step.remainingLineups === 0) return {};
+    const of = (leaveOut: string[]) => simulateSoloDay(mixedTeams(leaveOut).map((t) => toSoloTeam(t.lineup)), step.target);
+    const other = of(entered);
+    const usual = of([]);
+    return Object.fromEntries(
+      (boards.board?.teams ?? []).map((team) => {
+        const freed = of(entered.filter((slug) => !team.cards.some((c) => c.cardSlug === slug)));
+        // A team plays about every second day (see soloArgs).
+        const laterTries = Math.floor((usableNext ? daysAfterNext : 0) / 2);
+        return [team.id, soloSwap({ livesLeft: step.remainingLineups, level: step.level, other, freed, usual, laterTries })];
+      }),
+    );
+  };
   // Targets of a Set that is over must not stay in the lineup builder.
   const savedBoard = boards.board && !(boardEndMs !== null && boardEndMs < nowMs) ? boards.board : null;
   return {
@@ -284,6 +301,7 @@ export async function getSetPlayCalls(
     soloTargets: savedBoard ? savedBoard.soloSteps.map((s) => s.target) : [...SET_SOLO_STEP_TARGETS],
     activeSetSlug,
     enteredCardSlugs: entered,
+    soloSwaps: soloSwaps(),
     setEndMs,
     computedAt: nowMs,
   };
