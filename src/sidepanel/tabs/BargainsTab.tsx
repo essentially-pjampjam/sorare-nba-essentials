@@ -1,3 +1,4 @@
+import { IS_WEB } from "../../shared/platform";
 import type { GalleryResult } from "../../shared/types";
 import { JumpBar } from "../components/JumpBar";
 import { SealDealsSection } from "../components/SealDealsSection";
@@ -381,7 +382,9 @@ export function BargainsTab({
         <span className="text-[11px] font-semibold text-emerald-300">
           {combinedAlerts.length > 0
             ? `${combinedAlerts.length} match${combinedAlerts.length === 1 ? "" : "es"} now`
-            : "Checks every 10 min"}
+            : IS_WEB
+              ? ""
+              : "Checks every 10 min"}
         </span>
       </summary>
       <div className="space-y-2 border-t border-white/8 bg-inset p-3 text-[11px]">

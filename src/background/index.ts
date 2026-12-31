@@ -655,7 +655,9 @@ function applyQueueLimitsFromClient(): void {
     // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 45/min.
     queue.setLimits(OAUTH_MODE_REQUESTS_PER_MINUTE, OAUTH_MODE_SPACING_MS, 2);
   } else {
-    queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
+    // The website server keeps the shared limit and says when to wait, so a visitor may use all of it.
+    if (IS_WEB) queue.setLimits(18, 200, 2);
+    else queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
   }
 }
 
@@ -696,6 +698,8 @@ function applyNetworkMode(settings: UserSettings): void {
 }
 
 function ensureWatchlistAlarm(): void {
+  // On the website a check runs when you ask for it: all visitors share one allowance.
+  if (IS_WEB) return;
   void ensureAlarm(WATCHLIST_ALARM_NAME, 10);
 }
 

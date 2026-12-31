@@ -1,3 +1,4 @@
+import { IS_WEB } from "../shared/platform";
 import {
   canonicalizeNbaTeamSlug,
   LIVE_CRAFT_CLUE_CONFIGS,
@@ -983,6 +984,9 @@ export function evaluateLiveCraftBoard(
   const beforeStep = (b: LiveCraftBefore): LiveCraftStep => {
     const chance = `4★ or better: ${b.fourStarPct}%${b.fourStarWithCluesPct !== null ? `, with your free clues ${b.fourStarWithCluesPct}%` : ""}`;
     if (essence === null || b.craftsAffordable === null) {
+      if (IS_WEB) {
+        return makeStep(0, "attention", "How much Essence do you have?", "Type Essence", "Type it in the small field at the top right. The website cannot read it from Sorare.", [chance]);
+      }
       return makeStep(0, "attention", "Essence not read yet", "Read Essence", "Read from Sorare's craft page. If the page is open and nothing changes, reload it.", [chance]);
     }
     const firstClue = scoutFirst ? "BEST_STAR_RANK" : freePick.find((c) => useNow.has(c));
