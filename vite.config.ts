@@ -27,7 +27,8 @@ function contentScriptBuild(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), contentScriptBuild()],
   test: {
-    isolate: false,
+    // Every file gets its own modules. Shared ones made mocks fail on computers with few cores (GitHub).
+    isolate: true,
     // Work copies under .claude hold their own copies of every test.
     exclude: ["**/node_modules/**", "**/dist/**", ".claude/**"],
   },
