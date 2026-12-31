@@ -14,7 +14,7 @@ const fireworks = (() => {
 
   let W = 0, H = 0, links = [], wind = 0, narrow = false;
   let rockets = [], shells = [], lights = [], cores = [], smoke = [];
-  let quality = 1, slow = 11, checked = 0, lastGroup = -9, groupLight = 0, quiet = 9, fading = 0, swapped = 0;
+  let quality = 1, slow = 11, usual = 17, checked = 0, lastGroup = -9, groupLight = 0, quiet = 9, fading = 0, swapped = 0;
   const canvas = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
   let [trail, tx] = canvas(), [old, ox] = canvas();
   const [near, nx] = canvas(), [far, fx] = canvas();
@@ -38,8 +38,9 @@ const fireworks = (() => {
     for (const c of [trail, old]) { c.width = W; c.height = H; }
     near.width = Math.ceil(W / 4); near.height = Math.ceil(H / 4); far.width = Math.ceil(W / 16); far.height = Math.ceil(H / 16);
   }
-  function clear() {
-    rockets = []; shells = []; lights = []; cores = []; smoke = []; g.life.fill(0); g.alive = 0;
+  /** Takes everything out of the air; rockets that have yet to open may stay. */
+  function clear(all) {
+    rockets = all ? [] : rockets.filter((r) => r.open > secs()); shells = []; lights = []; cores = []; smoke = []; g.life.fill(0); g.alive = 0;
     for (const c of [tx, ox]) c.clearRect(0, 0, W, H);
   }
 
@@ -186,7 +187,7 @@ const fireworks = (() => {
   function draw(ctx, dt) {
     const now = secs(), step = Math.min(dt, 0.12), parts = Math.max(1, Math.ceil(step / 0.033));
     slow += (Math.min(dt, 0.2) * 1000 - slow) * 0.06;
-    if (now > checked) { checked = now + 0.5; quality = slow > 21 ? Math.max(0.4, quality - 0.1) : slow < 17.5 ? Math.min(1, quality + 0.03) : quality; }
+    if (now > checked) { checked = now + 0.5; quality = slow > Math.max(21, usual * 1.25) ? Math.max(0.4, quality - 0.1) : slow < Math.max(17.5, usual * 1.08) ? Math.min(1, quality + 0.03) : quality; }
     const busy = rockets.length || shells.length || g.alive || now < curtain;
     quiet = busy ? 0 : quiet + dt;
     if (quiet > 3) return;
@@ -295,6 +296,6 @@ const fireworks = (() => {
     layout, clear, conduct, draw, light, salute, shatter, burst,
     comet: (side) => rocket(W * side, H * 0.25, 'comet', { from: W * side }),
     celebrate: () => { party = secs() + 9; at = 0; },
-    listen: (f) => { onBurst = f; }, set wind(v) { wind = v; }, get busy() { return quiet < 3; }, get count() { return flying(); }, get quality() { return quality; },
+    listen: (f) => { onBurst = f; }, set wind(v) { wind = v; }, set pace(ms) { usual = ms; },  get busy() { return quiet < 3; }, get count() { return flying(); }, get quality() { return quality; },
   };
 })();

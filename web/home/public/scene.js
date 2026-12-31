@@ -45,8 +45,16 @@ const scene = (() => {
   // The moon of India decides these two; the dates are looked up until 2030.
   const DIWALI = { 2027: 1029, 2028: 1017, 2029: 1105, 2030: 1026 }, HOLI = { 2027: 322, 2028: 311, 2029: 301, 2030: 320 };
 
-  /** Easter Sunday (Gregorian computus). */
-  function easter(year) {
+  // New moon in Beijing, sometimes minutes from midnight: too close for the calendar of the browser.
+  const LUNAR = { 2027: 206, 2028: 126, 2029: 213, 2030: 203, 2031: 123, 2032: 211 };
+  const ORTHODOX = ['GR', 'CY', 'UA', 'RO', 'BG', 'RS', 'MK', 'ME', 'GE', 'MD', 'BY', 'RU'];
+
+  /** Easter Sunday: the Gregorian computus, or the Julian one for Orthodox countries. */
+  function easter(year, land) {
+    if (ORTHODOX.includes(land)) {
+      const a = year % 4, b = year % 7, c = year % 19, d = (19 * c + 15) % 30, e = (2 * a + 4 * b - d + 34) % 7, n = d + e + 114;
+      return new Date(year, Math.floor(n / 31) - 1, (n % 31) + 1 + 13);
+    }
     const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = b >> 2, e = b % 4;
     const g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = c >> 2, k = c % 4;
     const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 19 * l) / 433), n = h + l - 7 * m + 90;
@@ -68,18 +76,19 @@ const scene = (() => {
     if (day === 1231 || day === 101) return 'newyear';
     if (LANDS[land]?.[0].includes(day)) return 'nation';
     if (day >= 1224 && day <= 1226) return 'christmas';
-    const moon = inCalendar('chinese', date);
-    if (moon.month === '1' && moon.day <= 2) return 'lunar';
+    const moon = LUNAR[y] ? { month: '1', day: day - LUNAR[y] + 1 } : inCalendar('chinese', date);
+    if (moon.month === '1' && moon.day >= 1 && moon.day <= 2) return 'lunar';
     if (day === 214) return 'valentine';
     if (day === 308) return 'women';
     if (day === 317) return 'patrick';
     if (day === HOLI[y]) return 'holi';
-    const days = Math.round((new Date(y, m - 1, d) - easter(y)) / 864e5);
+    const days = Math.round((new Date(y, m - 1, d) - easter(y, land)) / 864e5);
     if (days >= -2 && days <= 1) return 'easter';
     const islam = inCalendar('islamic-umalqura', date);
     if ((islam.month === '10' && islam.day <= 2) || (islam.month === '12' && islam.day >= 10 && islam.day <= 11)) return 'eid';
     if (day === 422) return 'earth';
-    if (m === 5 && week === 0 && d >= 8 && d <= 14 && !['GB', 'IE', 'FR', 'SE', 'PL', 'ES', 'PT', 'HU', 'LT', 'NO'].includes(land)) return 'mother'; // these have another day
+    if (land === 'MX' && day === 510) return 'mother';
+    if (m === 5 && week === 0 && d >= 8 && d <= 14 && !['GB', 'IE', 'FR', 'SE', 'PL', 'ES', 'PT', 'HU', 'LT', 'NO', 'MX', 'AR', 'KR'].includes(land)) return 'mother'; // these have another day
     if (day === 623 || day === 624) return 'midsummer';
     if (day === 1031) return 'halloween';
     if (day === 1101 || day === 1102) return 'muertos';
@@ -109,7 +118,9 @@ const scene = (() => {
   function setWeather(w) {
     weather = { kind: w.kind ?? 'clear', force: w.force ?? (w.kind === 'clear' ? 0 : 0.8), wind: Math.max(-60, Math.min(60, w.wind ?? 12)) };
     const local = (ms) => { const d = new Date(ms); return d.getHours() + d.getMinutes() / 60; };
-    sun = w.up && w.down && local(w.down) - local(w.up) > 1 ? { up: local(w.up), down: local(w.down) } : null;
+    // Sunset can come after midnight. And with a VPN the times belong to another place: then noon is not at noon.
+    const up = w.up && w.down ? local(w.up) : 0, len = w.up && w.down ? (local(w.down) - up + 24) % 24 : 0, noon = (up + len / 2) % 24;
+    sun = w.always ? { always: w.always } : len > 0.5 && noon > 10 && noon < 16 ? { up, len } : null;
     south = !!w.south; land = w.land ?? land; flakes = []; fireworks.wind = weather.wind;
     setDay(asked);
     changed(true);
@@ -137,9 +148,10 @@ const scene = (() => {
     if (name !== 'newyear') return null;
     const t = sinceNewYear(), now = performance.now() / 1000;
     if (t < 0) { started = null; before = { t, now }; return t; }
+    if (started === null && document.hidden) return 1e9; // nobody is looking: the show waits
     if (started === null) {
       const live = before && t < 2 && now - before.now < 2;
-      if (!live && t >= 900) started = now - t; else { started = now - (live ? t : 0); if (!live) fireworks.salute(now + 1.1); }
+      if (!live && t >= 900) started = now - t; else { started = now - (live ? t : 0); if (!live && !still()) fireworks.salute(now + 1.1); }
     }
     return now - started;
   }
@@ -156,9 +168,11 @@ const scene = (() => {
   function hourOf(date) {
     const h = date.getHours() + date.getMinutes() / 60;
     if (!sun) return h;
-    const { up, down } = sun;
-    if (h >= up && h < down) return 6.5 + ((h - up) / (down - up)) * 12.2;
-    return (18.7 + (((h - down + 24) % 24) / (24 - down + up)) * 11.8) % 24;
+    // Where the sun does not set (or rise) it goes round once a day all the same.
+    if (sun.always === 'day') return 6.5 + (h / 24) * 12.2;
+    if (sun.always === 'night') return (18.7 + (((h + 12) % 24) / 24) * 11.8) % 24;
+    const since = (h - sun.up + 24) % 24;
+    return since < sun.len ? 6.5 + (since / sun.len) * 12.2 : (18.7 + ((since - sun.len) / (24 - sun.len)) * 11.8) % 24;
   }
   /** Colours of the hour, with the weather and the holiday mixed in. */
   function tint(c) {
@@ -466,7 +480,7 @@ const scene = (() => {
   let shown;
   (function tick() {
     setDay(asked);
-    const w = word();
+    const t = showTime(), w = t !== null && t < 0 && t >= -61 ? `last ${Math.ceil(-t)}` : word();
     if (w !== shown) { shown = w; changed(false); }
     setTimeout(tick, 1000 - (clock().getTime() % 1000) + 4);
   })();

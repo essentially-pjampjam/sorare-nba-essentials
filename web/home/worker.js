@@ -6,14 +6,14 @@
  */
 const RAD = Math.PI / 180;
 
-/** Sunrise and sunset of today as times, or nothing where the sun does not rise or set. */
+/** Sunrise and sunset of today as times, or that it is always day or night there. */
 export function sunTimes(lat, lon, now) {
   const day = Math.floor(now / 864e5 + 2440587.5 - 2451545 + 0.0008 + 0.5), noon = day - lon / 360;
   const M = (357.5291 + 0.98560028 * noon) % 360, C = 1.9148 * Math.sin(M * RAD) + 0.02 * Math.sin(2 * M * RAD);
   const L = (M + C + 282.9372) % 360, top = 2451545 + noon + 0.0053 * Math.sin(M * RAD) - 0.0069 * Math.sin(2 * L * RAD);
   const sin = Math.sin(L * RAD) * Math.sin(23.4397 * RAD), cos = Math.cos(Math.asin(sin));
   const h = (Math.sin(-0.833 * RAD) - Math.sin(lat * RAD) * sin) / (Math.cos(lat * RAD) * cos);
-  if (h < -1 || h > 1) return {};
+  if (h < -1 || h > 1) return { always: h < -1 ? 'day' : 'night' };
   const half = Math.acos(h) / RAD / 360, time = (jd) => Math.round((jd - 2440587.5) * 864e5);
   return { up: time(top - half), down: time(top + half) };
 }
@@ -58,12 +58,12 @@ export default {
         weather = await nearest(lat, lon);
       } catch (error) {
         console.error(JSON.stringify({ at: 'sky', error: String(error) }));
-        weather = { kind: 'clear', force: 0, wind: 0 };
+        weather = { kind: 'clear', force: 0, wind: 0, failed: true };
         keep = 60; // try again soon
       }
       ctx.waitUntil(caches.default.put(key, new Response(JSON.stringify(weather), { headers: { 'Cache-Control': `public, max-age=${keep}` } })));
     }
     const sky = { ...weather, ...sunTimes(lat, lon, Date.now()), south: lat < 0, land: request.cf?.country ?? null };
-    return Response.json(sky, { headers: { 'Cache-Control': 'private, max-age=600', 'X-Content-Type-Options': 'nosniff' } });
+    return Response.json(sky, { headers: { 'Cache-Control': `private, max-age=${weather.failed ? 60 : 600}`, 'X-Content-Type-Options': 'nosniff' } });
   },
 };

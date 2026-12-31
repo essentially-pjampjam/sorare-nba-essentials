@@ -228,6 +228,7 @@
   }
   /** Puts the time (or the year) into the pattern. Only letters change: nothing else on the page is touched. */
   function count() {
+    if (!all.some((o) => o.l === look.letters[0])) return; // the letters of another look: layout() is about to change them
     const text = look.exact ? scene.word() : null;
     if (!text) {
       if (slots.length) { for (const o of all) if (!letters.includes(o)) o.born = time; slots = []; letters = all; }
@@ -249,7 +250,7 @@
   let beat = null, burstAt = null;
   /** How bright the letters are: they step back while the countdown grows. */
   function dimming(t) {
-    if (t === null || t < -60) return 1;
+    if (t === null || t < -60 || !look.exact || (t >= 0 && still())) return 1;
     if (t < -12) return 1 - (0.35 * (t + 60)) / 48;
     if (t < -0.5) return 0.65 - 0.3 * ease((t + 12) / 3);
     return t < 0 ? 0.35 - 0.13 * ((t + 0.5) / 0.5) : 0.22 + 0.78 * (1 - Math.exp(-2.4 * t));
@@ -285,7 +286,7 @@
     ctx.restore();
   }
   function countdown(t) {
-    if (t === null || t < -60 || t > 7.5 || !look.exact) return;
+    if (t === null || t < -60 || (t > 7.5 && (slots.length || t > 9)) || !look.exact) return;
     const { one, two, year } = sizes(), cy = scene.middle(), quiet = still();
     if (t < 0) {
       const n = Math.ceil(-t), p = quiet ? 1 : n + t, size = (k) => (k >= 10 ? two * ((1.7 * u) / two) ** ((k - 10) / 50) : one * (0.62 + (0.38 * (9 - k)) / 8));
@@ -313,6 +314,7 @@
       }
     }
     if (t < 1.1) return;
+    if (t > 7.5) { count(); return; } // it has landed: from the next picture on it is part of the pattern
     // The year is written in light, stands for a moment, then goes home into the pattern.
     const text = String(scene.clock().getFullYear()), home = seat(text), go = ease((t - 6) / 1.5), gap = 0.45 + (home.gap - 0.45) * go;
     const size = year + (u - year) * go, x = W / 2 + (home.x + home.long / 2 - (home.gap * u) / 2 - W / 2) * go, y = cy + (home.y - cy) * go, wide = 8 + 3 * gap;
@@ -320,7 +322,7 @@
       const k = out3((t - 1.1 - i * 0.16) / 0.75);
       if (k <= 0) return;
       ctx.save(); ctx.setLineDash(k < 1 ? [7.5 * k, 99] : []);
-      big(digitPath(c, 0), x + (-wide / 2 + 1 + i * (2 + gap)) * size, y, size, Math.min(1, k * 2), { core: Math.max(0, 1 - k), edge: 1 - 0.7 * go, gold: 1 - go });
+      big(digitPath(c, 0), x + (-wide / 2 + 1 + i * (2 + gap)) * size, y, size, Math.min(1, k * 2), { core: Math.max(0, 1 - k), edge: 1 - 0.25 * go, gold: 1 - go });
       ctx.restore();
     });
   }
@@ -644,12 +646,18 @@
     try { draw(); failed = 0; } catch (error) { if (++failed > 3) { page.classList.remove('live'); throw error; } }
     wake();
   }
-  let failed = 0, slowFor = 0, fastFor = 0;
+  let failed = 0, slowFor = 0, usual = 17, tried = null;
+  /** Less sharp only where that really helps: a phone that saves power draws 30 pictures whatever we do. */
   function measure(gap) {
     if (fireworks.busy || gap > 200) return; // during a show the fireworks save on sparks instead
-    slowFor = gap > 26 ? slowFor + gap : Math.max(0, slowFor - gap); fastFor = gap < 19 ? fastFor + gap : 0;
-    if (slowFor > 1500 && sharp > 0.6) { sharp *= 0.75; slowFor = 0; layout(); }
-    else if (fastFor > 15000 && sharp < 1) { sharp = Math.min(1, sharp / 0.75); fastFor = -1e9; layout(); }
+    usual += (gap - usual) * 0.03; fireworks.pace = usual;
+    if (tried) {
+      if ((tried.wait -= gap) > 0) return;
+      if (usual > tried.gap * 0.88) { sharp = tried.sharp; tried = { wait: Infinity }; layout(); } else tried = null;
+      return;
+    }
+    slowFor = gap > 26 ? slowFor + gap : Math.max(0, slowFor - gap);
+    if (slowFor > 1500 && sharp > 0.6) { tried = { gap: usual, sharp, wait: 3000 }; sharp *= 0.75; slowFor = 0; layout(); }
   }
   function wake() { if (!raf && !document.hidden && !still()) raf = requestAnimationFrame(step); }
 
@@ -679,9 +687,9 @@
     drop(e.clientX, e.clientY, 0.7 * push.side);
   });
   addEventListener('resize', () => { layout(); draw(); });
-  document.addEventListener('visibilitychange', () => { wake(); awake(); if (!document.hidden && Date.now() - asked > 18e5) sky(); });
+  document.addEventListener('visibilitychange', () => { fireworks.clear(); last = 0; wake(); awake(); if (!document.hidden && Date.now() - asked > 18e5) sky(); });
   canvas.addEventListener('contextrestored', () => { layout(); draw(); wake(); });
-  calm.addEventListener('change', () => { if (still()) { push.up = push.here = 1; fillWater(); water.most = 0; fireworks.clear(); } else { push.here = false; last = 0; } count(); draw(); wake(); });
+  calm.addEventListener('change', () => { if (still()) { push.up = push.here = 1; fillWater(); water.most = 0; fireworks.clear(true); } else { push.here = false; last = 0; } count(); draw(); wake(); });
 
   addEventListener('hashchange', () => { choose(); layout(); draw(); });
 
@@ -697,7 +705,7 @@
   let lock = null;
   function awake() {
     const t = scene.showTime(), wanted = t !== null && t > -300 && t < 90 && !document.hidden;
-    if (wanted && !lock) { lock = true; navigator.wakeLock?.request('screen').then((l) => { lock = l; l.addEventListener('release', () => { lock = null; }); }).catch(() => {}); }
+    if (wanted && !lock) { lock = true; navigator.wakeLock?.request('screen').then((l) => { lock = l; l.addEventListener('release', () => { lock = null; }); }).catch(() => { lock = null; }); }
     else if (!wanted && lock?.release) lock.release();
   }
   setInterval(awake, 20000);
