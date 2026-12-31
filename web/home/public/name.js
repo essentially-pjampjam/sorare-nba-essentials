@@ -31,6 +31,20 @@
   // No room between words, and the rows fit into each other: tails and dots stand in the free places of the next
   // row. So the room is the same everywhere, between letters and between rows.
   const ROOM = 1.16, CLOSE = [[P, ROOM], [J, ROOM], [A, ROOM], [m, ROOM]];
+  // The same hand draws digits, as wide as the round letters.
+  const DIGITS = {
+    0: [arc(1, 0, 1, 0, 2 * PI)],
+    1: [[...line(0.45, -0.5, 1.1, -1), ...line(1.1, -1, 1.1, 1)]],
+    2: [[...arc(1, -0.36, 0.64, -PI, 0.35), ...line(1.5, 0.05, 0.3, 1), ...line(0.3, 1, 1.75, 1)]],
+    3: [[...line(0.35, -1, 1.6, -1), ...line(1.6, -1, 0.95, -0.25), ...arc(0.98, 0.37, 0.63, -PI / 2, PI * 0.8)]],
+    4: [[...line(1.4, 1, 1.4, -1), ...line(1.4, -1, 0.15, 0.45), ...line(0.15, 0.45, 1.9, 0.45)]],
+    5: [[...line(1.6, -1, 0.55, -1), ...line(0.55, -1, 0.45, -0.18), ...arc(0.98, 0.34, 0.66, -PI * 0.7, PI * 0.8)]],
+    6: [[...line(1.3, -1, 0.5, 0), ...arc(1, 0.35, 0.65, PI * 1.17, PI * 3.17)]],
+    7: [[...line(0.25, -1, 1.7, -1), ...line(1.7, -1, 0.8, 1)]],
+    8: [arc(1, -0.5, 0.49, 0, 2 * PI), arc(1, 0.42, 0.58, 0, 2 * PI)],
+    9: [[...line(0.7, 1, 1.5, 0), ...arc(1, -0.35, 0.65, PI * 0.17, PI * 2.17)]],
+    ':': [arc(0, -0.5, 0.1, 0, 2 * PI), arc(0, 0.5, 0.1, 0, 2 * PI)],
+  };
   /*
    * word: letters with the room after them. rows: room to the next row, repeated. shift: how much later each
    * row starts, in words. top, low: highest and lowest point of a letter. thin, heavy: stroke width far from
@@ -76,7 +90,7 @@
   const still = () => calm.matches || query.has('x');
 
   let W = 0, H = 0, u = 16, reach = 200;
-  let letters = [];
+  let letters = [], slots = [];
   let raf = 0, last = 0, time = 0, frame = 0;
   const want = { x: 0.62, y: 0.42 }, now = { x: 0.62, y: 0.42, vx: 0, vy: 0 };
   // The pointer's bulge: here (mouse in the window, finger on the screen), side (1 up, -1 down: a click turns
@@ -105,12 +119,12 @@
   function colours() {
     if (light.sky === 'gray') return { c: [42, 42, 180, 160, 140, 214].map((v) => [v, v, v + 2]), x: 0.5, y: 0.4, dark: 0.92 };
     if (light.sky === 'vapor') return { c: VAPOR, x: 0.86, y: 0.2, dark: 0.58 };
-    const hour = Number(light.hour ?? scene.hourOf(new Date())) || 0;
+    const hour = Number(light.hour ?? scene.hourOf(scene.clock())) || 0;
     const i = Math.max(1, DAY.findIndex((d) => d.hour >= hour)), a = DAY[i - 1], b = DAY[i], k = (hour - a.hour) / (b.hour - a.hour);
     const c = a.colours.map((from, n) => from.map((v, j) => v + (b.colours[n][j] - v) * k));
     // The light comes from the ball: the sun by day, the moon by night.
     const ball = scene.place(hour);
-    return { c, x: ball.x / W, y: ball.y / H, dark: 0.58, hour };
+    return { c, x: ball.x / W, y: ball.y / H, dark: 0.58 };
   }
 
   let paint;
@@ -124,7 +138,7 @@
     vignette.addColorStop(0, 'rgb(8 8 12 / 0)');
     vignette.addColorStop(0.6, `rgb(8 8 12 / ${dark * 0.5})`);
     vignette.addColorStop(1, `rgb(8 8 12 / ${dark})`);
-    paint = { back, ink, vignette, hot: c[5], cold: rgb(raw[5], 0), shade: c[0], clear: rgb(raw[0], 0), hour: now.hour ?? 12, sun: (a) => rgb(raw[5], a), dark: (a) => rgb(raw[0].map((v) => v * 0.5), a), at: performance.now() };
+    paint = { back, ink, vignette, hot: c[5], cold: rgb(raw[5], 0), shade: c[0], clear: rgb(raw[0], 0), sun: (a) => rgb(raw[5], a), dark: (a) => rgb(raw[0].map((v) => v * 0.5), a), at: performance.now() };
     page.style.setProperty('--page', c[0]);
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', c[0]);
   }
@@ -132,7 +146,7 @@
   function layout() {
     W = innerWidth; H = innerHeight;
     if (W < 60 || H < 60) { paint = null; return; } // a tab that has no size yet
-    const scale = Math.min(devicePixelRatio || 1, 2);
+    const scale = Math.min(devicePixelRatio || 1, 2) * sharp;
     canvas.width = Math.round(W * scale); canvas.height = Math.round(H * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.lineCap = ctx.lineJoin = 'round';
@@ -177,17 +191,38 @@
       t.y = y;
     }
     letters = [];
+    slots = [];
+    let id = 0;
     for (const row of rows) {
       if (row.y < -3 * room * u || row.y > H + 3 * room * u) continue;
       const base = W / 2 - (row.shift + (look.exact || look.word.length > 4 ? 0 : 0.42)) * period * u, n = Math.ceil(W / 2 / (period * u)) + 2;
       for (let k = -n; k <= n; k++) {
-        for (const l of look.letters) letters.push({ l, x: base + (k * period + l.at) * u, y: row.y });
+        for (const l of look.letters) letters.push({ l, x: base + (k * period + l.at) * u, y: row.y, id: (id += 1) });
       }
     }
+    count();
     fillWater();
-    scene.layout(W, H, u, still(), things);
+    scene.layout(W, H, still(), things);
     scene.place(light.sky === 'clock' ? 12 : 20);
     mix();
+  }
+
+  /** Puts the time (or the year) in the place of whole names, in the row nearest to the middle of the page. */
+  function count() {
+    const text = look.exact ? scene.word() : null;
+    if (!text) { if (slots.length) layout(); return; }
+    if (slots.length !== text.length) {
+      if (slots.length) { slots = []; layout(); return; }
+      const names = text.length > 4 ? 2 : 1, long = names * period * u;
+      // The whole names that stand nearest to the middle, sideways above all.
+      const off = (o) => Math.abs(o.x + long / 2 - W / 2) + 0.35 * Math.abs(o.y - H * 0.5);
+      const { x: start, y } = letters.filter((o) => o.l.at === 0 && o.l === look.letters[0]).reduce((a, b) => (off(b) < off(a) ? b : a));
+      letters = letters.filter((o) => o.y !== y || o.x < start - 1 || o.x > start + long - 1);
+      const wide = [...text].reduce((n, c) => n + (c === ':' ? 0 : 2), 0), gap = (long / u - wide) / text.length;
+      let x = start;
+      for (const c of text) { const o = { l: null, x, y, id: 0, slot: true }; slots.push(o); letters.push(o); x += ((c === ':' ? 0 : 2) + gap) * u; }
+    }
+    [...text].forEach((c, i) => { slots[i].l = { w: c === ':' ? 0 : 2, lines: DIGITS[c] }; });
   }
 
   /*
@@ -217,7 +252,7 @@
       if (water.next <= 0) {
         const x = W * (0.08 + 0.84 * Math.random()), y = H * (0.12 + 0.76 * Math.random());
         drop(x, y, 0.6 + 0.4 * Math.random());
-        water.next = Math.random() < 0.35 ? 0.25 : 1.1 + 1.5 * Math.random();
+        water.next = Math.random() < 0.25 ? 0.35 : 2.4 + 2.6 * Math.random();
       }
     }
     const tick = 1 / 120, pace = (21 * u * tick) / cell, pull = pace * pace, beat = 1.65;
@@ -225,7 +260,7 @@
       for (const d of drops) {
         // A drop bobs up and down twice and sends out a ring each time.
         d.age += tick;
-        const force = d.force * 0.006 * Math.sin(2 * PI * beat * d.age) * Math.max(0, 1 - (d.age * beat) / 2.5);
+        const force = d.force * 0.0055 * Math.sin(2 * PI * beat * d.age) * Math.max(0, 1 - (d.age * beat) / 2.5);
         const cx = d.x / cell + 1, cy = d.y / cell + 1, size = (2.4 * u) / cell, far = Math.ceil(size * 2.2);
         for (let y = Math.max(1, Math.floor(cy - far)); y <= Math.min(h - 2, cy + far); y++) {
           for (let x = Math.max(1, Math.floor(cx - far)); x <= Math.min(w - 2, cx + far); x++) {
@@ -240,7 +275,7 @@
           // A closed neighbour counts as equally high, so the wave comes back from it.
           const v = high[i];
           const sum = (open[i - 1] ? high[i - 1] : v) + (open[i + 1] ? high[i + 1] : v) + (open[i - w] ? high[i - w] : v) + (open[i + w] ? high[i + w] : v);
-          speed[i] = (speed[i] + pull * (sum - 4 * v)) * 0.9935;
+          speed[i] = (speed[i] + pull * (sum - 4 * v)) * 0.968;
         }
       }
       for (let i = 0; i < high.length; i++) high[i] = (high[i] + speed[i]) * 0.9995;
@@ -396,10 +431,9 @@
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, W, H);
     ctx.strokeStyle = '#fff';
-    const edge = 5 * u, shapes = [];
-    let k = 0;
+    const edge = 5 * u, shapes = [], bright = [];
     scene.dots.length = 0;
-    for (const { l, x, y } of letters) {
+    for (const { l, x, y, id, slot } of letters) {
       warp(x + (l.w * u) / 2, y, y);
       const cx = out[0], cy = out[1], tight = out[2], free = out[3];
       if (cx < -edge || cx > W + edge || cy < -edge || cy > H + edge) continue;
@@ -409,10 +443,10 @@
       const crest = water.most > 0.004 ? Math.max(-1, Math.min(1, at(water.high, cx, cy) * 1.9)) * free : 0;
       const path = new Path2D(), rough = look.rings ? new Path2D() : null; // rough: fewer points, for wide lines
       for (const points of l.lines) {
-        if (scene.event && points === J.lines[1]) {
+        if (points === J.lines[1] && scene.special(id)) {
           warp(x, y - 2.12 * u, y);
-          scene.dots.push({ x: out[0], y: out[1], r: u * 0.3 * (1 + 0.5 * near), k: (k += 1) });
-          continue;
+          scene.dots.push({ x: out[0], y: out[1], r: u * 0.3 * (1 + 0.5 * near), id });
+          if (scene.event.dot !== 'spark') continue;
         }
         for (let i = 0; i < points.length; i++) {
           warp(x + points[i][0] * u, y + points[i][1] * u, y);
@@ -420,6 +454,7 @@
           if (rough && (i % 3 === 0 || i === points.length - 1)) { if (i) rough.lineTo(out[0], out[1]); else rough.moveTo(out[0], out[1]); }
         }
       }
+      if (slot) { bright.push({ path, width: u * (0.56 + 0.3 * near) }); continue; }
       if (look.rings) { shapes.push({ path, rough, near }); continue; }
       ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.3 * crest);
       ctx.globalAlpha = crest < 0 ? 1 + 0.3 * crest : 1;
@@ -437,21 +472,27 @@
     ctx.globalAlpha = Math.min(1, Math.abs(push.up)) * (push.up > 0 ? 0.85 : 0.6);
     fill('source-atop', glow);
     ctx.globalAlpha = 1;
+    scene.light(ctx);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = paint.hot;
+    for (const b of bright) { ctx.lineWidth = b.width; ctx.stroke(b.path); }
     ctx.globalCompositeOperation = 'source-over';
     scene.drawDots(ctx, time);
     if (light.sky !== 'gray') scene.behind(ctx, paint, time);
     fill('destination-over', paint.back);
     ctx.globalCompositeOperation = 'source-over';
-    if (light.sky !== 'gray') scene.drawHoop(ctx, paint, time);
     fill('source-over', paint.vignette);
     scene.drawWeather(ctx, frame, time);
-    scene.drawShot(ctx, frame, paint);
-    scene.drawFire(ctx, frame, paint.hour);
+    scene.drawFire(ctx, frame);
     ctx.lineCap = ctx.lineJoin = 'round';
   }
 
+  // On a slow device the picture gets a little less sharp instead of slow.
+  let sharp = 1, cost = 0;
   function step(t) {
     raf = 0;
+    if (last && t - last < 10.5) { wake(); return; } // fast screens: no more than about 90 pictures a second
+    const began = performance.now();
     const dt = Math.min(0.033, last ? (t - last) / 1000 : 0.016);
     last = t; time += dt; frame = dt;
     if (!paint) { wake(); return; }
@@ -467,6 +508,8 @@
     now.vx += ((sx * W * pull) / dt - now.vx) * flowing; now.vy += ((sy * H * pull) / dt - now.vy) * flowing;
     for (const o of things) o.grow += ((o.over ? 0.1 : 0) - o.grow) * (1 - Math.exp(-dt * 7));
     draw();
+    cost += (performance.now() - began - cost) * 0.02;
+    if (cost > 14 && sharp > 0.6) { sharp *= 0.75; cost = 6; layout(); }
     wake();
   }
   function wake() { if (!raf && !document.hidden && !still()) raf = requestAnimationFrame(step); }
@@ -493,7 +536,6 @@
   addEventListener('click', (e) => {
     if (still() || e.target.closest?.('a')) return;
     scene.tap();
-    if (scene.shoot(e.clientX, e.clientY)) return;
     push.side = -push.side;
     drop(e.clientX, e.clientY, 0.7 * push.side);
   });
@@ -503,7 +545,7 @@
 
   addEventListener('hashchange', () => { choose(); layout(); draw(); });
 
-  scene.onDrop(drop);
+  scene.listen(drop, () => { if (!paint) return; count(); mix(); if (still()) draw(); });
   // The weather where the visitor roughly is; without an answer the sky stays clear.
   if (!query.has('weather') && !location.hash.includes('weather')) {
     fetch('/sky').then((r) => (r.status === 200 ? r.json() : null)).then((sky) => { if (sky) { scene.setWeather(sky); if (paint) mix(); if (still()) draw(); } }).catch(() => {});
