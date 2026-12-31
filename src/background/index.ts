@@ -1222,6 +1222,8 @@ async function saveSettingsNow(
 }
 
 async function assertNoCooldown(): Promise<void> {
+  // The website shares its requests, so waiting for a turn is normal there. The queue waits by itself.
+  if (IS_WEB) return;
   const raw = await chrome.storage.local.get(COOLDOWN_KEY);
   const storedUntil = (raw[COOLDOWN_KEY] as number | undefined) ?? 0;
   const until = Math.max(storedUntil, Date.now() + queue.getCooldownRemainingMs());

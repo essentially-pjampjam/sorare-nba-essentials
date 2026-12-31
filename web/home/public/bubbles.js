@@ -110,8 +110,8 @@ if (!still.matches && links.length > 0 && start) {
     b.el.addEventListener("pointerup", drop);
     b.el.addEventListener("pointercancel", drop);
     b.el.addEventListener("pointerleave", (e) => { if (!b.el.hasPointerCapture(e.pointerId)) drop(e); });
-    // Letting go after a throw must not open the project.
-    b.el.addEventListener("click", (e) => { if (moved > 8) e.preventDefault(); });
+    // Letting go after a throw must not open the project. The Enter key (detail 0) always does.
+    b.el.addEventListener("click", (e) => { if (moved > 8 && e.detail > 0) e.preventDefault(); });
     place(b);
   }
 

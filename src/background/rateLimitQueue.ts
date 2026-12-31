@@ -277,6 +277,16 @@ export class RateLimitQueue {
     }
   }
 
+  /** Cancel ends the wait at once, so the place in the queue is free again. */
+  private async sleepUnlessCancelled(ms: number, signal?: AbortSignal): Promise<void> {
+    if (!signal) return this.sleep(ms);
+    let wake = () => {};
+    const cancelled = new Promise<void>((resolve) => (wake = resolve));
+    signal.addEventListener("abort", wake, { once: true });
+    await Promise.race([this.sleep(ms), cancelled]);
+    signal.removeEventListener("abort", wake);
+  }
+
   private async executeWithRetry<T>(item: QueueItem<T>): Promise<void> {
     let attempt = 0;
     while (true) {
@@ -301,7 +311,7 @@ export class RateLimitQueue {
         attempt += 1;
         const backoff =
           err.retryAfterMs ?? this.baseRetryDelayMs * Math.pow(2, attempt - 1);
-        await this.sleep(backoff);
+        await this.sleepUnlessCancelled(backoff, item.signal);
       }
     }
   }

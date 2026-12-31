@@ -20,6 +20,7 @@ import type {
   Currency,
   GalleryCard,
 } from "../../shared/types";
+import { IS_WEB } from "../../shared/platform";
 import { openInActiveTab } from "../api";
 import { QUEST_LABEL } from "../../shared/seasonData";
 import { formatMoney } from "../utils/format";
@@ -159,16 +160,20 @@ export function CommandPaletteModal({
           onClose();
         },
       },
-      {
-        id: "nav-dashboard",
-        group: "Tab",
-        title: "Open in a full tab",
-        subtitle: "The same tools with more room",
-        onSelect: () => {
-          onOpenDashboard();
-          onClose();
-        },
-      },
+      ...(IS_WEB
+        ? []
+        : [
+            {
+              id: "nav-dashboard",
+              group: "Tab" as const,
+              title: "Open in a full tab",
+              subtitle: "The same tools with more room",
+              onSelect: () => {
+                onOpenDashboard();
+                onClose();
+              },
+            },
+          ]),
       ...(onOpenGuides
         ? [
             {

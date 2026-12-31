@@ -2539,7 +2539,7 @@ export function LineupsTab({
                   ))}
                   {newRuleChanges.length > 3 && <div>and {newRuleChanges.length - 3} more (XP &amp; Buys, Competition rules)</div>}
                 </div>
-                <button data-extension-only
+                <button
                   type="button"
                   onClick={() => setRulesSeenAt(Date.now())}
                   className="shrink-0 rounded-lg border border-amber-300/40 px-2 py-1 font-semibold hover:bg-amber-400/15"
@@ -2760,7 +2760,7 @@ export function LineupsTab({
             hidden={setSubTab !== "packs"}
             className={setSubTab === "packs" ? "jam-panel-enter" : "hidden"}
           >
-            <div id="sec-set-packs"><PackAdvisorCard commonEssence={commonEssence} /></div>
+            <div id="sec-set-packs">{IS_WEB ? <ExtensionOnlyNote>Pack odds and your balances need a Sorare sign-in.</ExtensionOnlyNote> : <PackAdvisorCard commonEssence={commonEssence} />}</div>
           </div>
 
           {/* Set Squad & Solo Team Builder */}

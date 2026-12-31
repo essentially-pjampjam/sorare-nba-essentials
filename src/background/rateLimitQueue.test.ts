@@ -51,6 +51,20 @@ describe("RateLimitQueue", () => {
     expect(sleep).toHaveBeenCalledWith(25);
   });
 
+  it("a cancelled request does not sit out its wait", async () => {
+    const queue = new RateLimitQueue({ maxPerMinute: 18, maxRetries: 10, sleep: () => new Promise(() => {}) });
+    const stop = new AbortController();
+    const waiting = queue.enqueue(
+      async () => {
+        setTimeout(() => stop.abort(), 0);
+        throw new RateLimitedError("slow down", 429, 600_000);
+      },
+      undefined,
+      stop.signal,
+    );
+    await expect(waiting).rejects.toBeInstanceOf(ScanCancelledError);
+  });
+
   it("enforces sliding-window request cap", async () => {
     let clock = 1000;
     const sleep = vi.fn(async (ms: number) => {

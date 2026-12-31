@@ -1891,7 +1891,7 @@ export function App() {
                     <button type="button" onClick={() => void handleToggleCurrency()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/8">
                       <Wallet className="h-3.5 w-3.5 text-slate-400" /> Currency <span className="ml-auto font-semibold">{settings.currency}</span>
                     </button>
-                    {(settings.username || usernameDraft).trim() && (
+                    {!IS_WEB && (settings.username || usernameDraft).trim() && (
                       <button
                         type="button"
                         disabled={anyLoading}
@@ -2970,6 +2970,7 @@ export function App() {
         Use at own risk • Estimates only (not financial advice) • Unofficial
         companion by pjampjam (not affiliated with Sorare or NBA) • Your data stays{" "}
         {IS_WEB ? "in this browser" : "on this device unless you sign in to sync"} • MIT License
+        {IS_WEB && <> • <a href="/privacy" className="underline underline-offset-2 hover:text-slate-200">Privacy</a></>}
       </footer>
       </div>
     </div>

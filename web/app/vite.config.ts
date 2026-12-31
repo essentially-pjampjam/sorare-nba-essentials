@@ -27,6 +27,7 @@ export default defineConfig({
         cpSync(resolve(repo, "public/icons"), resolve(out, "icons"), { recursive: true });
         cpSync(resolve(repo, "public/logo.png"), resolve(out, "logo.png"));
         cpSync(resolve(root, "_headers"), resolve(out, "_headers"));
+        cpSync(resolve(root, "pages"), out, { recursive: true });
       },
     },
   ],

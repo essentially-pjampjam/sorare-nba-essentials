@@ -1,6 +1,7 @@
 /**
- * Which Sorare questions the website may ask. This is no open relay: one named read from the list,
- * nothing about a signed-in account, no writes. A test compares the list with the tool's own queries.
+ * Which Sorare questions the website may ask: one read under a name from the list, nothing about a signed-in
+ * account, no writes. Only the name is compared, not the fields, so this keeps to public data and leaves
+ * fair use to pace.ts. A test compares the list with the tool's own queries.
  */
 
 /** Seconds an answer may be reused, by what it is about. */

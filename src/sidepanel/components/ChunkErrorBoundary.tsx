@@ -94,7 +94,7 @@ export class ChunkErrorBoundary extends Component<
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl jam-btn-primary px-3.5 py-1.5 text-xs font-semibold text-slate-950 shadow-sm"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Reload Side Panel
+              Reload
             </button>
           </div>
         </div>
@@ -104,11 +104,10 @@ export class ChunkErrorBoundary extends Component<
     return (
       <div className="my-3 rounded-2xl border border-amber-400/35 bg-card p-4 text-center text-xs text-slate-200">
         <div className="font-semibold text-amber-200">
-          Extension build updated
+          This part could not be loaded
         </div>
         <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-          A new build was written to disk while this panel was open. Reload the
-          panel to load the updated tab bundle.
+          Reload to try again.
         </p>
         <button
           type="button"
@@ -116,7 +115,7 @@ export class ChunkErrorBoundary extends Component<
           className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl jam-btn-primary px-3.5 py-1.5 text-xs font-semibold text-slate-950 shadow-sm"
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          Reload Side Panel
+          Reload
         </button>
       </div>
     );

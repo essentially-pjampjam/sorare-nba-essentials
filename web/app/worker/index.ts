@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { takeTurn, type PaceState } from "./pace";
+import { NO_REQUESTS, takeTurn, visitorKey, type PaceState } from "./pace";
 import { checkSorareRequest, MAX_BODY_BYTES } from "./query";
 
 const SORARE_URL = "https://api.sorare.com/graphql";
@@ -7,19 +7,28 @@ const MAX_ANSWER_BYTES = 6_000_000;
 
 /** One counter for all visitors: Sorare sees the website as one caller. */
 export class SorarePace extends DurableObject<Env> {
-  async take(): Promise<number> {
-    const { state, waitMs } = takeTurn(await this.read(), Date.now());
-    await this.ctx.storage.put("pace", state);
+  // Visitors are told apart by a scrambled address that is forgotten after a minute.
+  private readonly salt = crypto.randomUUID();
+  private state: PaceState | null = null;
+
+  async take(visitor: string): Promise<number> {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(this.salt + visitor));
+    const who = Array.from(new Uint8Array(bytes, 0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+    const { state, waitMs } = takeTurn(await this.read(), who, Date.now());
+    this.state = state;
+    // A refused try changes nothing that has to survive a restart.
+    if (waitMs === 0) await this.ctx.storage.put("turns", state);
     return waitMs;
   }
 
   async pause(ms: number): Promise<void> {
     const state = await this.read();
-    await this.ctx.storage.put("pace", { ...state, pausedUntil: Math.max(state.pausedUntil, Date.now() + ms) });
+    this.state = { ...state, pausedUntil: Math.max(state.pausedUntil, Date.now() + ms) };
+    await this.ctx.storage.put("turns", this.state);
   }
 
   private async read(): Promise<PaceState> {
-    return (await this.ctx.storage.get<PaceState>("pace")) ?? { sent: [], pausedUntil: 0 };
+    return this.state ?? (await this.ctx.storage.get<PaceState>("turns")) ?? NO_REQUESTS;
   }
 }
 
@@ -58,7 +67,7 @@ async function askSorare(request: Request, env: Env, ctx: ExecutionContext): Pro
   if (request.headers.get("Origin") !== origin) return problem(403, "Not allowed from here.");
   if (!request.headers.get("Content-Type")?.startsWith("application/json")) return problem(415, "Send JSON.");
 
-  const visitor = request.headers.get("CF-Connecting-IP") ?? "local";
+  const visitor = visitorKey(request.headers.get("CF-Connecting-IP") ?? "local");
   if (!(await env.VISITOR_LIMIT.limit({ key: visitor })).success) return tooMany(20_000);
 
   const body = await readText(request.body, MAX_BODY_BYTES);
@@ -71,7 +80,13 @@ async function askSorare(request: Request, env: Env, ctx: ExecutionContext): Pro
   if (known) return new Response(known.body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Reused": "1" } });
 
   const pace = env.PACE.get(env.PACE.idFromName("sorare"));
-  const waitMs = await pace.take();
+  let waitMs: number;
+  try {
+    waitMs = await pace.take(visitor);
+  } catch (error) {
+    console.error(JSON.stringify({ event: "pace_failed", reason: error instanceof Error ? error.name : "unknown" }));
+    return problem(503, "The website is busy. Try again in a minute.", { "Retry-After": "60" });
+  }
   if (waitMs > 0) return tooMany(waitMs);
 
   let answer: Response;
