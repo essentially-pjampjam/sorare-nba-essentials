@@ -20,8 +20,8 @@
     });
   };
   const PI = Math.PI, M = 0.7; // M: radius of the m arches
-  const P = { w: 2, lines: [line(0, 0, 0, 2.1), arc(1, 0, 1, 0, 2 * PI)] };
-  const J = { w: 0, lines: [[...line(0, -1, 0, 1.45), ...arc(-0.65, 1.45, 0.65, 0, PI / 2)], arc(0, -2.12, 0.1, 0, 2 * PI)] };
+  const P = { w: 2, low: true, lines: [line(0, 0, 0, 2.1), arc(1, 0, 1, 0, 2 * PI)] };
+  const J = { w: 0, low: true, lines: [[...line(0, -1, 0, 1.45), ...arc(-0.65, 1.45, 0.65, 0, PI / 2)], arc(0, -2.12, 0.1, 0, 2 * PI)] };
   const A = { w: 2, lines: [arc(1, 0, 1, 0, 2 * PI), line(2, 0, 2, 1)] };
   const m = { w: 4 * M, lines: [
     [...line(0, 1, 0, M - 1), ...arc(M, M - 1, M, PI, 2 * PI), ...line(2 * M, M - 1, 2 * M, 1)],
@@ -391,11 +391,12 @@
     } else if (t < 0) burst = false;
   }
   /*
-   * The drawing of a special day. Every line pair of it is one letter: the one that stands nearest. Those letters
-   * flow into the drawing, it stays a while, and they flow back to their places.
+   * The drawing of a special day. Its lines are cut into pieces as long as a letter, and every piece is the letter
+   * that stands there: it stretches into its part of the line, stays a while, and is a letter again. All the time it
+   * moves with the mass like any other letter: with the pointer, the waves and the clicks.
    */
   let drawing = null, wait = 3;
-  const IN = 2.2, STAY = 11, OUT = 2.2, REST = 34;
+  const IN = 2.8, STAY = 11, OUT = 2.8, REST = 34, PIECE = 12;
   const figures = {};
   function figure(name) {
     if (typeof FIGURES === 'undefined' || !Object.hasOwn(FIGURES, name ?? '')) return null;
@@ -413,30 +414,56 @@
     const size = Math.min(0.36 * W, 0.36 * free), cx = W / 2, cy = scene.middle();
     if (!drawing) {
       if (!still() && (wait -= frame) > 0) return;
-      const own = [], glyphs = [];
-      for (const line of lines) {
-        const at = line.map(([x, y]) => [cx + x * size, cy + y * size]), [mx, my] = at[POINTS >> 1];
-        const o = letters.filter((l) => !own.includes(l)).reduce((a, b) => (Math.hypot(b.x + (b.l.w * u) / 2 - mx, b.y - my) < Math.hypot(a.x + (a.l.w * u) / 2 - mx, a.y - my) ? b : a));
-        own.push(o); glyphs.push([...at, ...at]);
-      }
-      drawing = { own, glyphs, home: own.map((o) => pair(o.l.lines)), at: time, name: scene.event.figure };
+      const parts = [], own = [], homes = [];
+      lines.forEach((line, tone) => {
+        const at = line.map(([x, y]) => [cx + x * size, cy + y * size]);
+        let long = 0;
+        for (let i = 1; i < at.length; i++) long += Math.hypot(at[i][0] - at[i - 1][0], at[i][1] - at[i - 1][1]);
+        const n = Math.max(1, Math.round(long / (2.7 * u)));
+        for (let k = 0; k < n; k++) {
+          const to = Array.from({ length: PIECE }, (_, i) => { const f = ((k + i / (PIECE - 1)) / n) * (at.length - 1), a = Math.min(at.length - 2, Math.floor(f)), v = f - a; return [at[a][0] + (at[a + 1][0] - at[a][0]) * v, at[a][1] + (at[a + 1][1] - at[a][1]) * v]; });
+          const [mx, my] = to[PIECE >> 1], far = (l) => Math.hypot(l.x + (l.l.w * u) / 2 - mx, l.y - my);
+          const o = letters.reduce((a, b) => (far(b) < far(a) ? b : a));
+          let home = own.indexOf(o);
+          if (home < 0) { home = own.push(o) - 1; const g = pair(o.l.lines), some = (from) => Array.from({ length: PIECE }, (_, i) => g[from + Math.round((i * (POINTS - 1)) / (PIECE - 1))]); homes.push([...some(0), ...some(POINTS)]); }
+          parts.push({ to, home, tone, first: !parts.some((p) => p.home === home) });
+        }
+      });
+      drawing = { own, homes, parts, at: time, name: scene.event.figure };
       relist();
       if (!still()) drop(cx, cy, 0.6);
     }
     const age = time - drawing.at, k = still() ? 1 : ease(age / IN) * (1 - ease((age - IN - STAY) / OUT));
     if ((age > IN + STAY && k <= 0) || drawing.name !== scene.event.figure) { drawing = null; wait = REST; relist(); return; }
-    // The lines start and arrive one after another.
-    const n = lines.length, soft = drawing.own.map((_, i) => (still() ? 1 : ease(k * 1.35 - (0.35 * i) / n)));
-    const now = drawing.home.map((g, i) => { const o = drawing.own[i]; return g.map(([x, y], j) => { warp(o.x + x * u, o.y + y * u, o.y); const to = drawing.glyphs[i][j]; return [out[0] + (to[0] - out[0]) * soft[i], out[1] + (to[1] - out[1]) * soft[i]]; }); });
-    number = { drawn: true, now, soft, wides: soft.map((v) => u * look.thin + (0.15 * size - u * look.thin) * v), wide: 0.15 * size, free: k, size, y: cy };
+    const { own, homes, parts } = drawing, wide = Math.max(0.085 * size, 0.7 * u), rest = [], spot = [now.x * W, now.y * H];
+    const homeNow = k < 1 ? homes.map((g, i) => g.map(([x, y]) => { warp(own[i].x + x * u, own[i].y + y * u, own[i].y); return [out[0], out[1], out[2]]; })) : null;
+    const pieces = parts.map(({ to, home, tone, first }, i) => {
+      // The pieces start and arrive one after another, along the lines.
+      const v = still() ? 1 : ease(k * 1.5 - (0.5 * i) / parts.length), path = new Path2D(), [mx, my] = to[PIECE >> 1];
+      const sway = to.map(([x, y]) => { motion(x, y); return [x + moved[0], y + moved[1]]; });
+      for (let line = 0; line < (v < 1 ? 2 : 1); line++) {
+        sway.forEach(([x, y], j) => {
+          const h = v < 1 ? homeNow[home][line * PIECE + j] : null, px = h ? h[0] + (x - h[0]) * v : x, py = h ? h[1] + (y - h[1]) * v : y;
+          if (j) path.lineTo(px, py); else path.moveTo(px, py);
+        });
+      }
+      const o = own[home], hx = o.x + (o.l.w * u) / 2, x = hx + (mx - hx) * v, y = o.y + (my - o.y) * v;
+      if (i % Math.ceil(parts.length / 36) === 0) for (const j of [0, PIECE >> 1, PIECE - 1]) rest.push([hx + (to[j][0] - hx) * v, o.y + (to[j][1] - o.y) * v]);
+      // As thick as a letter would be here: more under the pointer, more on a wave.
+      const d2 = ((sway[PIECE >> 1][0] - spot[0]) ** 2 + (sway[PIECE >> 1][1] - spot[1]) ** 2) / (reach * reach), near = d2 > 9 ? 0 : Math.exp(-d2), up = near * Math.max(0, push.up), deep = near * Math.max(0, -push.up);
+      const crest = water.most > 0.004 ? Math.max(-1, Math.min(1, at(water.high, x, y) * 1.9)) : 0, tight = homeNow ? homeNow[home][0][2] : 0;
+      const letter = u * (look.thin + (look.heavy - look.thin) * up) * (1 - 0.35 * tight), line = wide * (1 + 0.4 * up);
+      return { path, tone, v, first, up, deep, width: (letter + (line - letter) * v) * (1 - 0.4 * deep) * (1 + 0.3 * crest) };
+    });
+    number = { drawn: true, now: pieces, rest: [rest], wide, free: k, size, y: cy };
   }
 
   /** One clean stroke with a soft shadow under it. In the last seconds it turns from the colour of the hour to gold. */
   function drawNumber(t) {
     if (!number) return;
-    if (number.drawn) { drawFigure(); return; }
+    if (number.drawn) return; // it stands among the letters: see draw()
     const { now: glyphs, size, wide, free, y } = number, path = new Path2D(), gold = t < 0 ? ease((t + 11) / 9) : 1 - ease((t - 5.4) / 1.6);
-    for (const g of glyphs) for (let i = 0; i < g.length; i++) if (i % POINTS) path.lineTo(g[i][0], g[i][1]); else path.moveTo(g[i][0], g[i][1]);
+    for (const g of glyphs) for (let i = 0; i < g.length; i++) { motion(g[i][0], g[i][1]); const x = g[i][0] + moved[0] * free, y = g[i][1] + moved[1] * free; if (i % POINTS) path.lineTo(x, y); else path.moveTo(x, y); }
     const to = [255, 206, 128].map((v, i) => paint.tone[i] + (v - paint.tone[i]) * gold), face = ctx.createLinearGradient(0, y - 1.2 * size, 0, y + 1.2 * size);
     face.addColorStop(0, rgb(to.map((v) => v + (255 - v) * 0.85 * free))); face.addColorStop(1, rgb(to));
     ctx.save();
@@ -446,23 +473,15 @@
     ctx.restore();
   }
 
-  const trace = (g) => { const p = new Path2D(); g.forEach(([x, y], i) => (i % POINTS ? p.lineTo(x, y) : p.moveTo(x, y))); return p; };
-  /** The cloth of a flag ends straight. */
-  const cap = (i) => (i && number.soft[i] > 0.6 && drawing?.name.startsWith('flag') ? 'butt' : 'round');
+  /** The drawing in its colours, with some of the light that falls on the letters there. */
   function drawFigure() {
-    const { now, soft, wides, size } = number, tones = scene.event.pen ?? scene.event.colours;
-    ctx.save();
-    ctx.lineCap = ctx.lineJoin = 'round';
-    // First all shadows, then all lines, so that no line lies in the shadow of another.
-    for (const pass of [0, 1]) {
-      now.forEach((g, i) => {
-        if (soft[i] < 0.01) return;
-        ctx.globalAlpha = soft[i]; ctx.lineWidth = wides[i]; ctx.lineCap = cap(i); ctx.strokeStyle = tones[i % tones.length];
-        ctx.shadowColor = pass ? 'transparent' : paint.dark(0.5); ctx.shadowBlur = 0.2 * size * scale; ctx.shadowOffsetY = 0.04 * size * scale;
-        ctx.stroke(trace(g));
-      });
+    const tones = (scene.event.pen ?? scene.event.colours).map((c) => (c.length < 6 ? [1, 2, 3].map((i) => parseInt(c[i] + c[i], 16)) : [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))));
+    for (const p of number.now) {
+      if (p.v < 0.01) continue;
+      const k = 0.1 + 0.3 * p.up;
+      ctx.globalAlpha = p.v; ctx.lineWidth = p.width; ctx.strokeStyle = rgb(tones[p.tone % tones.length].map((v, i) => v * (1 - 0.35 * p.deep) + (paint.tone[i] - v) * k)); ctx.stroke(p.path);
     }
-    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   /**
@@ -475,8 +494,8 @@
     if (!field.on) return;
     const { w, h, cell } = water, { size, wide } = number, free = number.free * (number.fade ?? 1), R = (wide / 2 + 0.75 * u) * free, eps = ((number.drawn ? 0.09 : 0.16) * size) ** 2, ramp = (0.3 * R) ** 2;
     if (field.x?.length !== w * h) for (const k of ['x', 'y', 'tight', 'under']) field[k] = new Float32Array(w * h);
-    const px = [], py = [], step = number.now.length > 5 ? 5 : number.now.length > 2 ? 4 : 3;
-    for (const g of number.now) for (let i = 0; i < (number.drawn ? POINTS : g.length); i += step) { px.push(g[i][0]); py.push(g[i][1]); }
+    const px = [], py = [], step = number.drawn ? 1 : number.now.length > 2 ? 4 : 3;
+    for (const g of number.drawn ? number.rest : number.now) for (let i = 0; i < g.length; i += step) { px.push(g[i][0]); py.push(g[i][1]); }
     const left = Math.min(...px), right = Math.max(...px), top = Math.min(...py), low = Math.max(...py);
     for (let j = 0, i = 0; j < h; j++) {
       for (let c = 0; c < w; c++, i++) {
@@ -577,21 +596,9 @@
     return (grid[i] * (1 - kx) + grid[i + 1] * kx) * (1 - ky) + (grid[i + w] * (1 - kx) + grid[i + w + 1] * kx) * ky;
   }
 
-  const out = [0, 0, 0, 1]; // x, y, how much the mass is squeezed here, how far it is from the things
-  /** Where a point of the resting pattern goes. */
-  function warp(x, y, row) {
-    // Close to a thing everything else pushes less, so a point can never be pushed over its seam.
-    let hold = 1;
-    const n = things.length, soft = 9 * u * u;
-    for (let i = 0; i < n; i++) {
-      const t = things[i];
-      const qx = x - Math.max(t.x - t.half, Math.min(t.x + t.half, x)), side = row < t.y ? -1 : 1;
-      // A row stays on its own side, even where a tail or a dot reaches the seam.
-      const qy = side * Math.max(side * (y - t.y), 0.05 * u);
-      t.qx = qx; t.qy = qy; t.d = Math.sqrt(qx * qx + qy * qy) || 1e-6;
-      t.w = (t.d * t.d) / (t.d * t.d + soft);
-      hold *= t.w;
-    }
+  const moved = [0, 0];
+  /** How the whole mass moves at a point: the same for letters, numbers and drawings. */
+  function motion(x, y) {
     // The pointer: a bulge, a drag along its way, and a slow wave through the whole mass.
     const ax = x - now.x * W, ay = y - now.y * H, a2 = (ax * ax + ay * ay) / (2 * reach * reach), near = a2 > 9 ? 0 : Math.exp(-a2);
     const wave = still() ? 0 : u * look.wave;
@@ -608,6 +615,26 @@
       const sx = at(water.gx, x, y) * 7, sy = at(water.gy, x, y) * 7, slide = (1.35 * u) / (1 + Math.hypot(sx, sy));
       mx -= sx * slide; my -= sy * slide;
     }
+    moved[0] = mx; moved[1] = my;
+  }
+
+  const out = [0, 0, 0, 1]; // x, y, how much the mass is squeezed here, how far it is from the things
+  /** Where a point of the resting pattern goes. */
+  function warp(x, y, row) {
+    // Close to a thing everything else pushes less, so a point can never be pushed over its seam.
+    let hold = 1;
+    const n = things.length, soft = 9 * u * u;
+    for (let i = 0; i < n; i++) {
+      const t = things[i];
+      const qx = x - Math.max(t.x - t.half, Math.min(t.x + t.half, x)), side = row < t.y ? -1 : 1;
+      // A row stays on its own side, even where a tail or a dot reaches the seam.
+      const qy = side * Math.max(side * (y - t.y), 0.05 * u);
+      t.qx = qx; t.qy = qy; t.d = Math.sqrt(qx * qx + qy * qy) || 1e-6;
+      t.w = (t.d * t.d) / (t.d * t.d + soft);
+      hold *= t.w;
+    }
+    motion(x, y);
+    let mx = moved[0], my = moved[1];
     let tight = 0;
     if (field.on) { mx += at(field.x, x, y); my += at(field.y, x, y); tight = at(field.tight, x, y); }
     mx *= hold; my *= hold;
@@ -753,13 +780,13 @@
       if (look.rings) { shapes.push({ path, rough, near }); continue; }
       ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.3 * crest);
       // A letter that would lie under the number steps back, so that only whole letters stand around it.
-      const hidden = field.on ? at(field.under, x + (l.w * u) / 2, y) * Math.min(1, number.free * 2) * (number.fade ?? 1) : 0;
+      const hidden = field.on ? Math.max(at(field.under, x + (l.w * u) / 2, y), l.low ? at(field.under, x, y + 1.7 * u) : 0) * Math.min(1, number.free * 2) * (number.fade ?? 1) : 0;
       if (hidden > 0.98) continue;
       ctx.globalAlpha = (1 - hidden) * (crest < 0 ? 1 + 0.3 * crest : 1) * (born ? ease((time - born) / 1.2) : 1);
       ctx.stroke(path);
       if (look.melt && d2 < 9) shapes.push({ path, width: ctx.lineWidth });
     }
-    if (number?.drawn) number.now.forEach((g, i) => { ctx.globalAlpha = 1; ctx.lineWidth = number.wides[i]; ctx.lineCap = cap(i); ctx.stroke(trace(g)); ctx.lineCap = 'round'; });
+    if (number?.drawn) for (const p of number.now) if (p.first || p.v > 0) { ctx.globalAlpha = 1; ctx.lineWidth = p.width; ctx.stroke(p.path); }
     for (const s of swaps) {
       for (const g of s.now) {
         const path = new Path2D();
@@ -788,6 +815,7 @@
     ctx.strokeStyle = paint.hot;
     for (const b of bright) { ctx.globalAlpha = b.hot; ctx.lineWidth = b.width; ctx.stroke(b.path); }
     ctx.globalAlpha = 1;
+    if (number?.drawn) drawFigure();
     ctx.globalCompositeOperation = 'source-atop';
     if (light.sky !== 'gray') scene.shade(ctx, paint);
     scene.light(ctx);

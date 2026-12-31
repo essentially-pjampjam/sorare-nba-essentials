@@ -54,7 +54,7 @@ const EVENTS = (() => {
 
   return [
     { id: 'newyear', when: '12-31 for 2 days', dot: 'spark', colours: ['#ffe9b0', '#ffffff', '#ffd9f2'], show: { on: '01-01', at: '00:00', text: '{year}', rockets: 12 } },
-    ...Object.entries(LANDS).map(([land, [when, colours, up]]) => ({ id: `nation-${land}`, when, only: [land], dot: 'flag', figure: up ? 'flagup' : 'flag', pen: ['#c9ccd6', ...cloth(colours, up ? 9 : 6)], colours, up, fire: colours, evening: '21:00' })),
+    ...Object.entries(LANDS).map(([land, [when, colours, up]]) => ({ id: `nation-${land}`, when, only: [land], dot: 'flag', figure: up ? 'flagup' : 'flag', pen: ['#c9ccd6', ...cloth(colours, up ? 18 : 12)], colours, up, fire: colours, evening: '21:00' })),
     { id: 'pjampjam', figure: 'cake', when: '10-02', pen: ['#ff9ac0', '#fff1dc', '#8fd0ff', '#8fd0ff', '#8fd0ff', '#ffd25a', '#ffd25a', '#ffd25a'], dot: 'spark', colours: ['#ffd25a', '#ff9ac0', '#8fd0ff'], show: { on: '10-02', at: '00:00', before: 1, rockets: 3 } },
     // The first release was on 18 November 2026: from then on it wears a hat once a year.
     { id: 'nba-birthday', hat: 'nba', figure: 'hat', when: '11-18 from 2027', pen: ['#ff7ab0', '#ffd25a', '#7fe3ff', '#ffd25a'], dot: 'spark', colours: ['#ffd25a', '#ff7ab0', '#7fe3ff'], evening: '20:00' },
