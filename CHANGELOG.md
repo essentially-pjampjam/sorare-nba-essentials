@@ -2,13 +2,15 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.5-exp8
+## 3.1.5-exp9
 
 Added:
 - **End of a Set:** in its last week one line in Set > Lineups says when the last games are. The date and the name come from Sorare, so it works for every Set.
 - **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. Below 1% it suggests to cancel: on Sorare the cards are free again at once and the life is lost either way.
 
 Changed:
+- **Set Gallery:** the scrap helper is on top. Players to scrap, on hold and to keep are separate folds, each player opens with a click, and the settings are folded away.
+- **Craft and Deals** are clearly switched off in Set. They no longer jump to Pro.
 - **Set teams use Sorare's projection for the exact next game** of each player instead of one for another Game Week. When a star is out but still projected, his teammates count higher.
 - **Daily Picker uses Sorare's projection for tonight's exact game** in the fantasy missions, and counts players higher when a star of their team is out but still projected.
 - **Play or skip follows your Game days.** It also counts the teams you already entered, leaves their cards out of new suggestions, and knows that your best cards are free again two days later.
@@ -19,6 +21,11 @@ Changed:
 - Prepared for packs with a start date: they would not count as buyable and would show when they open. Sorare has not used such a date in the NBA shop yet.
 
 Fixed:
+- **Wrong Solo step for managers who also play Football:** after switching from Football to NBA in the same tab, the advice could use the Football board ("Step 1, add 2 teams" on NBA step 5). Solo, Squad and the end of the Set now only use what Sorare marks as NBA.
+- The panel updates as soon as a Sorare Set page shows something new, and the button on Sorare says "checking" while a page is being read.
+- **Flickering lights on Sorare's pages:** our boxes no longer blur what is behind them, which made Chrome redraw Sorare's light effects.
+- **Security:** a Sorare login is only ever sent to the built-in sign-in server, and CSV exports cannot start a spreadsheet formula.
+- **Gallery opened slowly in Set** with many cards, so the first click seemed to do nothing. It now builds 60 cards at a time (1,066 cards: 45 ms instead of 660 ms).
 - **Alerts** no longer ask you to swap a player who only misses tonight and is expected back during the Game Week of your lineup.
 - The pack advice no longer tells you to save gems for a Set that ends within a week.
 - **Pro suggestions left out players who are only out tonight.** A player who is expected back during the next Game Week, and whom Sorare projects for it, now counts as questionable or doubtful instead of out.

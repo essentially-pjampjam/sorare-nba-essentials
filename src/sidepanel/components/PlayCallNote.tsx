@@ -1,7 +1,7 @@
 import { CalendarCheck, Hourglass, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SetPlayCalls } from "../../shared/types";
-import { getSetPlayCalls } from "../api";
+import { getSetPlayCalls, onSetPagesChanged } from "../api";
 
 const REFRESH_MS = 5 * 60_000;
 
@@ -18,9 +18,11 @@ export function useSetPlayCalls(active: boolean, refreshKey: unknown, timing: st
     };
     load();
     const timer = setInterval(load, REFRESH_MS);
+    const stop = onSetPagesChanged(load);
     return () => {
       alive = false;
       clearInterval(timer);
+      stop();
     };
   }, [active, refreshKey, timing]);
   return calls;

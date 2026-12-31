@@ -1,7 +1,6 @@
+import { SET_BOARD_KEY, SQUAD_SNAPSHOT_KEY } from "../shared/setBoard";
 import type { SetBoardSnapshot, SquadSnapshot } from "../shared/types";
 
-const SQUAD_SNAPSHOT_KEY = "squad_snapshot_v1";
-const SET_BOARD_KEY = "set_board_snapshot_v1";
 
 /**
  * Runs inside the sorare.com page (MAIN world) and reads the Set Squad data Sorare already loaded
@@ -25,17 +24,20 @@ export function readSquadFromPage(): SquadSnapshot | { error: string } {
     const slug = String(u.slug ?? "");
     return slug ? { slug, nickname: String(u.nickname ?? slug) } : null;
   };
-  const squadEntry = Object.entries(ex).find(([k]) => k.startsWith("Squad:"));
-  if (!squadEntry) return { error: "No Squad found. Open sorare.com/nba/series/squad in this tab first." };
-  const squad = squadEntry[1];
+  // Someone who also plays Football has both squads and both boards in the page: Sorare names the sport.
+  const own = Object.entries(ex).filter(([k]) => k.startsWith("CurrentUser:")).flatMap(([, u]) => Object.entries(u));
+  const mine = (field: RegExp) => deref(own.find(([f]) => field.test(f) && /"NBA"/.test(f))?.[1]);
+  const squad = mine(/^squad\(/);
+  if (!squad) return { error: "No Squad found. Open sorare.com/nba/series/squad in this tab first." };
+  const squadBoard = mine(/^setBoard\(.*"SQUAD"/);
   const members = Array.isArray(squad.members)
     ? (squad.members as unknown[]).map(user).filter((u): u is { slug: string; nickname: string } => u !== null)
     : [];
-  const steps = Object.entries(ex)
-    .filter(([k]) => k.startsWith("SquadStep:"))
+  const steps = (Array.isArray(squadBoard?.steps) ? (squadBoard.steps as unknown[]) : [])
+    .map(deref)
     // The Play page only holds each stage's state: without a target it is no reading.
-    .filter(([, s]) => Number(s.target) > 0)
-    .map(([, s]) => {
+    .filter((s): s is Entity => s !== null && Number(s.target) > 0)
+    .map((s) => {
       const lineups = Array.isArray(s.squadLeaderboardLineups) ? (s.squadLeaderboardLineups as unknown[]) : [];
       const lineupUsers = lineups
         .map((r) => {
@@ -61,11 +63,7 @@ export function readSquadFromPage(): SquadSnapshot | { error: string } {
     members,
     steps,
     playsCurrentMatchday: typeof squad.playsCurrentMatchday === "boolean" ? squad.playsCurrentMatchday : null,
-    nextMatchdayAt:
-      Object.entries(ex)
-        .filter(([k]) => k.startsWith("SquadBoard:"))
-        .map(([, b]) => b.nextMatchdayAt)
-        .find((d): d is string => typeof d === "string") ?? null,
+    nextMatchdayAt: typeof squadBoard?.nextMatchdayAt === "string" ? squadBoard.nextMatchdayAt : null,
     scannedAt: Date.now(),
   };
 }
@@ -78,19 +76,27 @@ export function readSoloBoardFromPage(): SetBoardSnapshot | null {
   if (!client) return null;
   const ex = client.cache.extract();
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const board = Object.entries(ex).find(([k, v]) => k.startsWith("CareerBoard:") && Array.isArray(v.steps))?.[1];
+  // Sorare keeps one board per sport in the page (Football has other targets): only the NBA one counts.
+  const boardRef = Object.entries(ex)
+    .filter(([k]) => k.startsWith("CurrentUser:"))
+    .flatMap(([, u]) => Object.entries(u))
+    .find(([f]) => /^setBoard\(.*"CAREER"/.test(f) && /"NBA"/.test(f))?.[1] as { __ref?: string } | null | undefined;
+  const found = boardRef?.__ref ? ex[boardRef.__ref] : undefined;
+  const board = Array.isArray(found?.steps) ? found : undefined;
+  const pageStep = /\/nba\/series\/([0-9a-f-]{36})/.exec(window.location.pathname)?.[1];
   // A step's own page, opened directly, has no board: only that step and its teams.
   const stepRefs = board
     ? (board.steps as Array<{ __ref?: string }>)
     : Object.entries(ex)
-        .filter(([k, v]) => k.startsWith("CareerStep:") && num(v.target) > 0 && Array.isArray(v.myLineups))
+        .filter(([k, v]) => k.startsWith("CareerStep:") && pageStep && k.includes(pageStep) && num(v.target) > 0 && Array.isArray(v.myLineups))
         .map(([k]) => ({ __ref: k }));
   if (!board && stepRefs.length !== 1) return null;
   const soloSteps = stepRefs
-    .map((r) => (r?.__ref ? ex[r.__ref] : undefined))
-    .filter((s): s is Entity => Boolean(s) && num(s?.target) > 0)
-    .map((s, i) => ({
-      level: i + 1,
+    .map((r, i) => ({ ref: r?.__ref ?? "", level: i + 1, s: r?.__ref ? ex[r.__ref] : undefined }))
+    .filter((x): x is { ref: string; level: number; s: Entity } => num(x.s?.target) > 0)
+    .map(({ ref, level, s }) => ({
+      id: /Task:([0-9a-f-]{36})/.exec(ref)?.[1] ?? "",
+      level,
       target: num(s.target),
       state: String(s.state ?? ""),
       maxLineups: num(s.maxLineupsCount) || 4,
@@ -98,7 +104,8 @@ export function readSoloBoardFromPage(): SetBoardSnapshot | null {
       lockedLineups: num(s.lockedLineupsCount),
       remainingLineups: num(s.remainingLineupsCount),
     }));
-  if (soloSteps.length === 0) return null;
+  // A half loaded board would look like another step.
+  if (soloSteps.length === 0 || soloSteps.length !== stepRefs.length) return null;
   // Entered teams: ids stand on every Set page, the cards only on the page of the step.
   const refsIn = (v: unknown, out: string[] = []): string[] => {
     if (v && typeof v === "object") {
@@ -134,7 +141,7 @@ export function readSoloBoardFromPage(): SetBoardSnapshot | null {
     }))
     .filter((t, i, all) => t.cards.length > 0 && all.findIndex((x) => x.id === t.id) === i);
   const setEnd = Object.entries(ex)
-    .filter(([k]) => k.startsWith("CardSet:"))
+    .filter(([k]) => /^CardSet:.*:nba"/.test(k))
     .map(([, v]) => Object.entries(v).find(([f, d]) => f.startsWith("endDate") && typeof d === "string")?.[1] as string | undefined)
     .filter((d): d is string => Boolean(d) && Date.parse(d as string) > Date.now())
     .sort()[0];
@@ -145,7 +152,7 @@ export function readSoloBoardFromPage(): SetBoardSnapshot | null {
 function withStep(previous: SetBoardSnapshot | null, read: SetBoardSnapshot): SetBoardSnapshot | null {
   const { onlyStep: _, ...rest } = read;
   const step = read.soloSteps[0];
-  const at = previous?.soloSteps.findIndex((s) => s.target === step.target) ?? -1;
+  const at = previous?.soloSteps.findIndex((s) => Boolean(s.id) && s.id === step.id) ?? -1;
   // Its number is only known from the board, which the Play page has.
   if (!previous || at < 0) return null;
   const soloSteps = previous.soloSteps.map((s, i) =>
@@ -180,21 +187,32 @@ export async function getSavedSetBoard(): Promise<SetBoardSnapshot | null> {
 /** Reads the Solo board and the Squad from open Set pages, else returns what was read last. */
 export async function readSetBoards(tabId?: number): Promise<{ board: SetBoardSnapshot | null; squad: SquadSnapshot | null }> {
   if (chrome.scripting) {
-    const ids = tabId !== undefined ? [tabId] : (await chrome.tabs.query({ url: ["https://sorare.com/nba/series*"] })).map((t) => t.id);
+    // The tab used last has the newest data, so it is read last. Saved once: two tabs that differ must
+    // not look like a change each time.
+    const ids =
+      tabId !== undefined
+        ? [tabId]
+        : (await chrome.tabs.query({ url: ["https://sorare.com/nba/series*"] }))
+            .sort((a, b) => (a.lastAccessed ?? 0) - (b.lastAccessed ?? 0))
+            .map((t) => t.id);
+    const saved = await getSavedSetBoard();
+    let latest = saved;
+    let squadRead: SquadSnapshot | null = null;
     for (const id of ids) {
       if (id === undefined) continue;
       try {
         const [solo] = await chrome.scripting.executeScript({ target: { tabId: id }, world: "MAIN", func: readSoloBoardFromPage });
-        const merged = solo?.result ? mergeSetBoards(await getSavedSetBoard(), solo.result) : null;
-        if (merged) await chrome.storage.local.set({ [SET_BOARD_KEY]: merged });
+        if (solo?.result) latest = mergeSetBoards(latest, solo.result);
         const [squad] = await chrome.scripting.executeScript({ target: { tabId: id }, world: "MAIN", func: readSquadFromPage });
         const data = squad?.result as SquadSnapshot | { error: string } | undefined;
         // Other Set pages only hold a stub of the Squad: keep the last full reading then.
-        if (data && !("error" in data) && data.steps.length > 0) await saveSquadSnapshot(data);
+        if (data && !("error" in data) && data.steps.length > 0) squadRead = data;
       } catch {
         // The tab was closed or is still loading: use the last reading.
       }
     }
+    if (latest && latest !== saved) await chrome.storage.local.set({ [SET_BOARD_KEY]: latest });
+    if (squadRead) await saveSquadSnapshot(squadRead);
   }
   const [board, squad] = await Promise.all([getSavedSetBoard(), getSavedSquadSnapshot()]);
   return { board, squad };

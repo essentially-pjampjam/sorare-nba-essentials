@@ -4,6 +4,7 @@ import {
   sanitizeCardTagsMap,
 } from "../calculators/cardTagsMath";
 import {
+  DEFAULT_CLOUD_SYNC_WORKER_URL,
   SORARE_OAUTH_AUTHORIZE_URL,
   SORARE_OAUTH_CALLBACK_PATH,
   SORARE_OAUTH_CLIENT_ID,
@@ -80,6 +81,9 @@ export async function loginWithSorareOAuth(
     const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw);
     if (!baseUrl) {
       throw new Error("Configure your HTTPS Cloudflare Worker URL first before signing in with Sorare.");
+    }
+    if (!isBuiltInServer(baseUrl)) {
+      throw new Error("Sign in with Sorare only works with the built-in server. Clear the custom address in Settings first.");
     }
     if (!chrome.identity?.launchWebAuthFlow || !chrome.identity?.getRedirectURL) {
       throw new Error("Chrome identity API is unavailable in this browser context.");
@@ -221,6 +225,9 @@ export async function loadSorareOAuthTokens(): Promise<StoredSorareOAuthTokens |
   }
 }
 
+/** Another server must never receive a Sorare login, whoever put its address into the settings. */
+const isBuiltInServer = (url: string) => url.toLowerCase() === DEFAULT_CLOUD_SYNC_WORKER_URL.toLowerCase();
+
 export async function refreshSorareOAuthAccessToken(
   workerUrlRaw: string | undefined,
 ): Promise<OAuthRefreshResult> {
@@ -238,7 +245,7 @@ export async function refreshSorareOAuthAccessToken(
     const baseUrl = normalizeCloudWorkerUrl(workerUrlRaw ?? "");
     const jwt = await loadCloudJwt();
     const existing = await loadSorareOAuthTokens();
-    if (!baseUrl || !jwt || !existing?.refreshToken) return rejected();
+    if (!baseUrl || !isBuiltInServer(baseUrl) || !jwt || !existing?.refreshToken) return rejected();
     try {
       const res = await fetch(`${baseUrl}/api/auth/oauth/refresh`, {
         method: "POST",

@@ -2187,13 +2187,10 @@ export function App() {
               role="tablist"
               aria-label="Workspace views"
               onKeyDown={(e) => {
-                const order: ActiveTab[] = [
-                  "lineups",
-                  "collections",
-                  "craft",
-                  "bargains",
-                  "gallery",
-                ];
+                const order: ActiveTab[] =
+                  playMode === "set"
+                    ? ["lineups", "collections", "gallery"]
+                    : ["lineups", "collections", "craft", "bargains", "gallery"];
                 const idx = order.indexOf(activeTab);
                 if (e.key === "ArrowRight") {
                   e.preventDefault();
@@ -2243,8 +2240,8 @@ export function App() {
                 aria-selected={activeTab === "craft"}
                 tabIndex={activeTab === "craft" ? 0 : -1}
                 onClick={() => navigateTab("craft")}
-                data-pro-only={playMode === "set" ? "true" : undefined}
-                title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
+                disabled={playMode === "set"}
+                title={playMode === "set" ? "Only for Pro cards (Limited and up)" : undefined}
                 className="jam-nav-tab"
               >
                 <Sparkles className="hidden h-3 w-3 min-[480px]:block" />
@@ -2258,8 +2255,8 @@ export function App() {
                 aria-selected={activeTab === "bargains"}
                 tabIndex={activeTab === "bargains" ? 0 : -1}
                 onClick={() => navigateTab("bargains")}
-                data-pro-only={playMode === "set" ? "true" : undefined}
-                title={playMode === "set" ? "Pro only (Limited and up): click to switch to Pro" : undefined}
+                disabled={playMode === "set"}
+                title={playMode === "set" ? "Only for Pro cards (Limited and up)" : undefined}
                 className="jam-nav-tab"
               >
                 <TrendingDown className="hidden h-3 w-3 min-[480px]:block" />

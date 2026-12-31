@@ -341,7 +341,7 @@ try {
     const step = (level, target, state, pendingLineups, remainingLineups) => ({ level, target, state, maxLineups: 4, pendingLineups, lockedLineups: 0, remainingLineups });
     const names = ["test-finished-20000101", "test-running-20000102", "test-coming-20000103", "test-second-20000104", "test-third-20000105"];
     const team = { id: "T1", cards: names.map((playerSlug, i) => ({ cardSlug: playerSlug + "-2026-common-x", playerSlug, gameId: id(Math.min(i, 2)), bonus: 1.1 })) };
-    await chrome.storage.local.set({ set_board_snapshot_v1: { soloSteps: [step(1, 150, "CLAIMED", 0, 0), step(2, 180, "LINEUP_SET", 1, 3)], teamIds: ["T1"], teams: [team], setEndDate: null, scannedAt: now } });
+    await chrome.storage.local.set({ set_board_snapshot_v2: { soloSteps: [step(1, 150, "CLAIMED", 0, 0), step(2, 180, "LINEUP_SET", 1, 3)], teamIds: ["T1"], teams: [team], setEndDate: null, scannedAt: now } });
     const states = [["done", -5, 45, 40], ["live", -1, 20, 40], ["pre", 5, 0, 35]];
     for (const [i, [state, h, score, projected]] of states.entries()) {
       const players = Object.fromEntries(names.filter((_, k) => Math.min(k, 2) === i).map((s) => [s, { score, projected }]));
@@ -518,10 +518,19 @@ try {
   const plainPage = fakePage;
   const squadStep = (target, state, totalScore, totalLineups) => ({ state, target, totalLineups, minimumLineupsToStartStep: 3, totalScore, squadLeaderboardLineups: [] });
   const apollo = {
+    // A manager who also plays Football: that board comes first and must be ignored.
+    "CareerBoard:0": { steps: [{ __ref: "CareerStep:0" }] },
+    "CareerStep:0": { state: "PLAYABLE", target: 260, maxLineupsCount: 4, pendingLineupsCount: 2, remainingLineupsCount: 2 },
+    "CurrentUser:1": {
+      'setBoard({"mode":"CAREER","sport":"FOOTBALL"})': { __ref: "CareerBoard:0" },
+      'setBoard({"mode":"CAREER","sport":"NBA"})': { __ref: "CareerBoard:1" },
+      'setBoard({"mode":"SQUAD","sport":"NBA"})': { __ref: "SquadBoard:1" },
+      'squad({"sport":"NBA"})': { __ref: "Squad:1" },
+    },
     "CareerBoard:1": { steps: [1, 2, 3].map((i) => ({ __ref: `CareerStep:${i}` })) },
     ...Object.fromEntries([150, 180, 210].map((target, i) => [`CareerStep:${i + 1}`, { state: ["CLAIMED", "PLAYABLE", "LOCKED"][i], target, maxLineupsCount: 4, pendingLineupsCount: 0, lockedLineupsCount: 0, remainingLineupsCount: 4 }])),
     "Squad:1": { name: "Test Squad", membersCount: 10, playsCurrentMatchday: true },
-    "SquadBoard:1": { nextMatchdayAt: reset.toISOString() },
+    "SquadBoard:1": { steps: [1, 2, 3].map((i) => ({ __ref: `SquadStep:${i}` })), nextMatchdayAt: reset.toISOString() },
     "SquadStep:1": squadStep(450, "CLAIMED", 620, 8),
     "SquadStep:2": squadStep(580, "PLAYABLE", 0, 4),
   };

@@ -270,6 +270,7 @@ async function upsertOAuthUser(
   if (previous && previous.username !== username) {
     statements.push(
       db.prepare("DELETE FROM card_tags WHERE username = ?").bind(username),
+      db.prepare("DELETE FROM user_state WHERE user_key = ? OR username = ?").bind(username, username),
       db.prepare("UPDATE card_tags SET username = ? WHERE username = ?").bind(username, previous.username),
       db.prepare("UPDATE user_state SET username = ? WHERE username = ?").bind(username, previous.username),
       db.prepare("DELETE FROM users WHERE username = ?").bind(previous.username),
@@ -333,26 +334,26 @@ async function checkRateLimit(
   windowMs: number,
 ): Promise<boolean> {
   const now = Date.now();
+  // One statement, so parallel requests cannot slip past the limit.
   const row = await db
-    .prepare("SELECT count, reset_at FROM rate_limits WHERE bucket_key = ?")
-    .bind(bucketKey)
-    .first<{ count: number; reset_at: number }>();
+    .prepare(
+      "INSERT INTO rate_limits (bucket_key, count, reset_at) VALUES (?1, 1, ?2) ON CONFLICT(bucket_key) DO UPDATE SET count = CASE WHEN rate_limits.reset_at <= ?3 THEN 1 ELSE rate_limits.count + 1 END, reset_at = CASE WHEN rate_limits.reset_at <= ?3 THEN excluded.reset_at ELSE rate_limits.reset_at END RETURNING count",
+    )
+    .bind(bucketKey, now + windowMs, now)
+    .first<{ count: number }>();
+  const count = row?.count ?? 1;
+  // Counters hold IP addresses: old ones are deleted, not kept.
+  if (count === 1) await db.prepare("DELETE FROM rate_limits WHERE reset_at <= ?").bind(now).run();
+  return count <= limit;
+}
 
-  if (!row || row.reset_at <= now) {
-    await db
-      .prepare(
-        "INSERT OR REPLACE INTO rate_limits (bucket_key, count, reset_at) VALUES (?, 1, ?)",
-      )
-      .bind(bucketKey, now + windowMs)
-      .run();
-    return true;
-  }
-  if (row.count >= limit) return false;
-  await db
-    .prepare("UPDATE rate_limits SET count = count + 1 WHERE bucket_key = ?")
-    .bind(bucketKey)
-    .run();
-  return true;
+const MAX_BODY_BYTES = 1_000_000;
+
+/** The JSON object of a request; anything else (null, a list, too large, broken) counts as empty. */
+async function readBody(request: Request): Promise<Record<string, unknown>> {
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY_BYTES) return {};
+  const body = (await request.json().catch(() => null)) as unknown;
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
 
 function generateChallengeCode(): string {
@@ -430,7 +431,7 @@ export default {
       const allowed = await checkRateLimit(env.DB, `challenge:${ip}`, 10, 10 * 60_000);
       if (!allowed) return json({ error: "Too many challenge requests. Try again later." }, 429);
 
-      const body = (await request.json().catch(() => ({}))) as { username?: string };
+      const body = (await readBody(request)) as { username?: string };
       const username = (body.username ?? "").trim().toLowerCase().replace(/^@/, "");
       if (!USERNAME_RE.test(username)) {
         return json({ error: "Invalid Sorare username slug." }, 400);
@@ -463,7 +464,7 @@ export default {
       const allowed = await checkRateLimit(env.DB, `verify:${ip}`, 12, 10 * 60_000);
       if (!allowed) return json({ error: "Too many verification attempts." }, 429);
 
-      const body = (await request.json().catch(() => ({}))) as {
+      const body = (await readBody(request)) as {
         username?: string;
         challengeCode?: string;
       };
@@ -523,7 +524,7 @@ export default {
       const allowed = await checkRateLimit(env.DB, `oauth:${ip}`, 15, 10 * 60_000);
       if (!allowed) return json({ error: "Too many OAuth sign-in attempts." }, 429);
 
-      const body = (await request.json().catch(() => ({}))) as {
+      const body = (await readBody(request)) as {
         code?: string;
         redirectUri?: string;
       };
@@ -674,7 +675,7 @@ export default {
       const allowed = await checkRateLimit(env.DB, `oauth_refresh:${claims.sub}`, 12, 10 * 60_000);
       if (!allowed) return json({ error: "Too many OAuth refresh requests." }, 429);
 
-      const body = (await request.json().catch(() => ({}))) as { refreshToken?: string };
+      const body = (await readBody(request)) as { refreshToken?: string };
       const refreshTokenIn = typeof body.refreshToken === "string" ? body.refreshToken.trim() : "";
       if (!refreshTokenIn) {
         return json({ error: "Missing refreshToken." }, 400);
@@ -757,7 +758,7 @@ export default {
       const allowed = await checkRateLimit(env.DB, `put:${claims.sub}`, 20, 10 * 60_000);
       if (!allowed) return json({ error: "Rate limit exceeded for tag updates." }, 429);
 
-      const body = (await request.json().catch(() => ({}))) as {
+      const body = (await readBody(request)) as {
         tags?: Record<string, unknown>;
       };
       if (!body.tags || typeof body.tags !== "object" || Array.isArray(body.tags)) {

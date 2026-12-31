@@ -2135,7 +2135,6 @@ export const CARD_OVERLAY_STYLES_CSS = `
         text-overflow: ellipsis;
         border-radius: 10px;
         max-width: var(--jam-safe-w, calc(100% - 62px));
-        will-change: max-height, padding;
       }
       .jamassist-card-overlay-host:hover > .jamassist-card-overlay-pill,
       .jamassist-card-overlay-pill:hover {
@@ -2155,8 +2154,6 @@ export const CARD_OVERLAY_STYLES_CSS = `
         align-items: center;
         gap: 4px;
         white-space: nowrap;
-        backdrop-filter: blur(10px) saturate(140%);
-        -webkit-backdrop-filter: blur(10px) saturate(140%);
       }
       .jamassist-card-tag-btn:hover {
         filter: brightness(1.14);

@@ -2,7 +2,7 @@ import { Activity } from "lucide-react";
 import { useEffect, useState } from "react";
 import { soloAdviceText, trackSoloTeam, trackedPlayers, type SoloAdvice } from "../../calculators/soloTrackMath";
 import type { GalleryCard, SoloLive } from "../../shared/types";
-import { getSoloLive } from "../api";
+import { getSoloLive, onSetPagesChanged } from "../api";
 
 const ADVICE_COLOR: Record<SoloAdvice, string> = {
   reached: "text-emerald-300",
@@ -44,8 +44,10 @@ export function SoloTracker({
     };
     const timer = setInterval(loadIfSeen, running ? 60_000 : 5 * 60_000);
     document.addEventListener("visibilitychange", loadIfSeen);
+    const stop = onSetPagesChanged(load);
     return () => {
       alive = false;
+      stop();
       clearInterval(timer);
       document.removeEventListener("visibilitychange", loadIfSeen);
     };

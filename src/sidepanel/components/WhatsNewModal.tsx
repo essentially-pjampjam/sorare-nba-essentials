@@ -20,9 +20,13 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp8",
-    title: "v3.1.5-exp8: Better picks for Pro and Daily",
+    version: "3.1.5-exp9",
+    title: "v3.1.5-exp9: Better picks for Pro and Daily",
     items: [
+      "Solo advice is right again if you also play Football on Sorare, and it updates as soon as you open a Set page.",
+      "No more flickering lights on Sorare's pages caused by our boxes.",
+      "Set Gallery opens at once, also with 1,000 cards. The scrap helper is on top and folds by player.",
+      "Craft and Deals are switched off while you are in Set, instead of jumping to Pro.",
       "In the last week of a Set, one line tells you when it ends. Alerts no longer ask you to swap a player who is only out tonight.",
       "Pro: players who only miss tonight stay in your suggestions for the next Game Week.",
       "Daily Picker uses Sorare's projection for tonight's exact game.",

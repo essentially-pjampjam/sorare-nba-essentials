@@ -1,3 +1,4 @@
+import { escapeCsvCell } from "../../shared/csv";
 import {
   ArrowLeftRight,
   Banknote,
@@ -110,17 +111,10 @@ interface GalleryTabProps {
   starDisplayMode?: StarDisplayMode;
 }
 
-function escapeCsvCell(val: string | number | null | undefined): string {
-  const s = val === null || val === undefined ? "" : String(val);
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 /** Sorts that need a market price: Set cards cannot be sold, so they are hidden there. */
 const PRICE_SORTS: ReadonlySet<GallerySortBy> = new Set(["ask_desc", "ask_asc", "sell_priority"]);
 const SEASON_SHORT = activeSeasonLabel().slice(2);
+const CARDS_PER_STEP = 60;
 const FILTER_CHIP = "inline-flex min-h-6 items-center gap-0.5 rounded-lg border px-2 py-0.5 font-medium transition";
 const chipClass = (on: boolean) =>
   `${FILTER_CHIP} ${on ? "border-sky-400/50 bg-sky-500/20 text-sky-100" : "border-white/8 bg-inset text-slate-300"}`;
@@ -413,6 +407,11 @@ export function GalleryTab({
     setFirstOwnerOnly(false);
     setUnlockedOnly(false);
   };
+  // Building 1,000 cards at once froze the panel for a moment on every visit.
+  const listKey = [poolMode, rarity, sortBy, searchQuery, formFilter, tagFilter, inSeasonOnly, firstOwnerOnly, unlockedOnly, hideSealed].join("|");
+  const [more, setMore] = useState({ key: "", steps: 1 });
+  const steps = more.key === listKey ? more.steps : 1;
+  const shown = steps * CARDS_PER_STEP;
   const poolLabel = poolMode === "common" ? "Set" : rarityMeta.label;
 
   const handleExportCsv = () => {
@@ -500,13 +499,20 @@ export function GalleryTab({
     );
   }
 
+  const duplicates = (
+    <div id="sec-g-duplicates">
+      <DuplicateAdvisorSection gallery={gallery} currency={currency} pool={pool} />
+    </div>
+  );
+
   return (
     <div className="space-y-3">
       <JumpBar
         items={[
           ...(poolMode === "pro" ? [{ id: "sec-g-portfolio", label: "Portfolio" }] : []),
+          ...(poolMode === "common" ? [{ id: "sec-g-duplicates", label: "Duplicates" }] : []),
           { id: "sec-g-cards", label: "Cards" },
-          { id: "sec-g-duplicates", label: "Duplicates" },
+          ...(poolMode === "pro" ? [{ id: "sec-g-duplicates", label: "Duplicates" }] : []),
           ...(poolMode === "pro" ? [{ id: "sec-g-vault", label: "Vault" }] : []),
         ]}
       />
@@ -526,6 +532,9 @@ export function GalleryTab({
           />
         </div>
       )}
+
+      {/* Set: scrapping extra copies is the main job here, so it comes first. */}
+      {poolMode === "common" && duplicates}
 
       <div id="sec-g-cards" className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -773,7 +782,7 @@ export function GalleryTab({
         </div>
       )}
       <div className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
-        {filteredAndSorted.map((c) => {
+        {filteredAndSorted.slice(0, shown).map((c) => {
           const posLabel =
             c.positions.map((p) => NBA_POSITION_LABELS[p]).join("/") || "--";
           const isLocked = (c.openedLineupIds?.length ?? 0) > 0 || vaultContext(c).locked === true;
@@ -1091,9 +1100,17 @@ export function GalleryTab({
         })}
       </div>
 
-      <div id="sec-g-duplicates">
-        <DuplicateAdvisorSection gallery={gallery} currency={currency} pool={pool} />
-      </div>
+      {filteredAndSorted.length > shown && (
+        <button
+          type="button"
+          onClick={() => setMore({ key: listKey, steps: steps + 1 })}
+          className="jam-btn-secondary w-full rounded-xl px-3 py-2 text-xs font-semibold"
+        >
+          Show {Math.min(CARDS_PER_STEP, filteredAndSorted.length - shown)} more ({shown} of {filteredAndSorted.length})
+        </button>
+      )}
+
+      {poolMode === "pro" && duplicates}
 
       {/* Sorare has no Common Vault: the sealing guide is for Pro cards only. */}
       {gallery && poolMode === "pro" && (

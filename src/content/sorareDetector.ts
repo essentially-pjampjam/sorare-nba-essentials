@@ -1150,6 +1150,8 @@ import type {
   let callPopoverEl: HTMLDivElement | null = null;
   let callPanelOpen = false;
   let setPlayCalls: SetPlayCalls | null = null;
+  /** A page was just opened and is being read: the last advice may be old. */
+  let playCallsLoading = false;
   let lastPlayCallAt = 0;
   let lastPlayCallPage: string | null = null;
 
@@ -1484,10 +1486,10 @@ import type {
       callPopoverEl.classList.add("hidden");
       return;
     }
-    const sig = JSON.stringify([page, callPanelOpen, setPlayCalls]);
+    const sig = JSON.stringify([page, callPanelOpen, setPlayCalls, playCallsLoading]);
     if (sig === callRenderSig) return;
     callRenderSig = sig;
-    const pill = playCallPill(call, page);
+    const pill = playCallsLoading ? { text: `${page === "squad" ? "Squad" : "Solo"}: checking`, tone: "" } : playCallPill(call, page);
     callPillEl.textContent = pill.text;
     callPillEl.title = call.title;
     callPillEl.className = `daily-pill call-pill ${pill.tone}`.trim();
@@ -1501,15 +1503,27 @@ import type {
   function requestPlayCalls(): void {
     const page = playCallPage(window.location.pathname);
     // Sorare changes pages without a reload: each Set page brings its own data.
-    if (page !== lastPlayCallPage) lastPlayCallAt = 0;
-    lastPlayCallPage = page;
+    const path = page && window.location.pathname;
+    if (path !== lastPlayCallPage) lastPlayCallAt = 0;
+    lastPlayCallPage = path;
     if (!page || !isContextValid() || Date.now() - lastPlayCallAt < 60_000) return;
+    playCallsLoading = lastPlayCallAt === 0;
+    if (playCallsLoading) renderPlayCallOverlay();
     lastPlayCallAt = Date.now();
+    const stopWaiting = () => {
+      if (!playCallsLoading) return;
+      playCallsLoading = false;
+      renderPlayCallOverlay();
+    };
+    window.setTimeout(stopWaiting, 15_000);
     window.setTimeout(() => {
       try {
         chrome.runtime.sendMessage({ type: "GET_SET_PLAY_CALLS" }, (resp: { ok?: boolean; data?: SetPlayCalls | null } | undefined) => {
-          if (chrome.runtime.lastError || !resp?.ok || !resp.data) return;
-          setPlayCalls = resp.data;
+          const failed = Boolean(chrome.runtime.lastError);
+          // Another page was opened meanwhile: its own answer is on the way.
+          if (path !== window.location.pathname) return;
+          if (!failed && resp?.ok && resp.data) setPlayCalls = resp.data;
+          playCallsLoading = false;
           renderPlayCallOverlay();
         });
       } catch {

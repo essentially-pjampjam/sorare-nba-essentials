@@ -48,3 +48,9 @@ logo-concepts/
 # Local keys for tests. Never commit.
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+*.pem
+*.p12
+*.key

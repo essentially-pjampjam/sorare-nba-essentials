@@ -11,6 +11,7 @@ export const OVERLAY_BASE_CSS = `
     outline: 2px solid #38bdf8;
     outline-offset: 2px;
   }
+  /* No backdrop-filter: above Sorare's blended lights it makes Chrome redraw them, which can flicker. */
   .surface {
     border-radius: 16px;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -18,8 +19,6 @@ export const OVERLAY_BASE_CSS = `
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.14),
       0 20px 44px -10px rgba(0, 0, 0, 0.8);
-    backdrop-filter: blur(16px) saturate(150%);
-    -webkit-backdrop-filter: blur(16px) saturate(150%);
     color: #f1f5f9;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   }
@@ -60,7 +59,7 @@ export const OVERLAY_BASE_CSS = `
   .act.stop { background: #e11d48; border-color: #fb7185; color: #ffffff; }
   .act.stop:hover:not(:disabled) { background: #be123c; color: #ffffff; }
   @media (prefers-reduced-transparency: reduce) {
-    .surface { background: #14161a; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .surface { background: #14161a; }
   }
 `;
 

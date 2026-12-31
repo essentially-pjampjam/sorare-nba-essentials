@@ -1,3 +1,4 @@
+import { escapeCsvCell } from "../shared/csv";
 import type {
   AccountDealRecord,
   CardOwnershipRecord,
@@ -817,14 +818,6 @@ export function computePortfolioPnl(
       .reverse(),
     allHighlights,
   };
-}
-
-function escapeCsvCell(val: string | number | null | undefined): string {
-  const s = val === null || val === undefined ? "" : String(val);
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
 }
 
 export interface ChartPointSegment<T extends { timestampMs: number }> {

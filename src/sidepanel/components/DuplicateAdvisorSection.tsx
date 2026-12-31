@@ -1,5 +1,5 @@
 import { ChevronRight, Copy, ShieldCheck, Sparkles, Wand2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   buildDuplicateAdvice,
   buildScrapHelperPlan,
@@ -17,6 +17,29 @@ import { PartialCardsNote } from "./PartialCardsNote";
 
 const projection = (c: { sorareClassicProjected: number | null; l10: number | null }) =>
   c.sorareClassicProjected ?? c.l10 ?? 0;
+
+const PLAYERS_PER_STEP = 20;
+
+/** A folded list of players; its rows are only built while it is open, 20 at a time. */
+function Fold({ title, count, startOpen, children }: { title: string; count: number; startOpen: boolean; children: (limit: number) => ReactNode }) {
+  const [open, setOpen] = useState(startOpen);
+  const [limit, setLimit] = useState(PLAYERS_PER_STEP);
+  return (
+    <div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex min-h-6 w-full items-center gap-1 text-left text-slate-200">
+        <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-amber-300 transition ${open ? "rotate-90" : ""}`} />
+        <span className="font-medium">{title}</span>
+        <span className="text-slate-400">{count} player{count === 1 ? "" : "s"}</span>
+      </button>
+      {open && children(limit)}
+      {open && count > limit && (
+        <button type="button" onClick={() => setLimit((n) => n + PLAYERS_PER_STEP)} className="jam-btn-secondary mt-1 w-full rounded-lg px-2 py-1 text-[11px] font-semibold">
+          Show {Math.min(PLAYERS_PER_STEP, count - limit)} more
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** Duplicate Sell & Set Scrap Advisor: flags extra copies to sell (Pro) or scrap (Set) with safe semi-auto selection. */
 export function DuplicateAdvisorSection({
@@ -154,6 +177,13 @@ export function DuplicateAdvisorSection({
     }
   }
 
+  const action = pool === "pro" ? "sell" : "scrap";
+  const sections = [
+    { title: `To ${action}`, list: groups.filter((g) => g.extras > 0), open: true },
+    { title: "On hold", list: groups.filter((g) => g.extras === 0 && g.held > 0), open: false },
+    { title: "Keep all", list: groups.filter((g) => g.extras === 0 && g.held === 0), open: false },
+  ].filter((x) => x.list.length > 0);
+
   const copies = `${keepN[pool]} cop${keepN[pool] === 1 ? "y" : "ies"}`;
   const keepRule =
     pool === "common" && keepStrategy === "keep_one_best"
@@ -189,9 +219,9 @@ export function DuplicateAdvisorSection({
       </summary>
       <div className="space-y-2 border-t border-white/8 bg-inset p-3 text-[11px]">
         {gallery && <PartialCardsNote gallery={gallery} pool={pool} />}
+        {forcedPool === undefined && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {forcedPool === undefined &&
-            (["pro", "common"] as const).map((p) => (
+            {(["pro", "common"] as const).map((p) => (
               <button
                 key={p}
                 type="button"
@@ -206,6 +236,61 @@ export function DuplicateAdvisorSection({
                 {p === "pro" ? "Pro cards (sell)" : "Set cards (scrap)"}
               </button>
             ))}
+        </div>
+        )}
+
+        {pool === "common" && (
+          <div className="space-y-2 rounded-xl border border-set-400/20 bg-set-500/5 p-2.5">
+            {scrapPlan && scrapPlan.totalCards > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <Sparkles className="h-3.5 w-3.5 text-set-300" />
+                  <span className="font-semibold text-set-200">
+                    {scrapHasEstimates ? "~" : ""}
+                    {scrapEssenceTotal.toLocaleString()} Essence
+                  </span>
+                  <span className="text-slate-400">
+                    from {scrapPlan.totalCards} card{scrapPlan.totalCards === 1 ? "" : "s"}
+                    {scrapHasEstimates ? " (estimate)" : ""}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={helperBusy}
+                  onClick={() => void handleLaunchScrapHelper()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg jam-btn-primary px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
+                >
+                  <Wand2 className="h-3 w-3" />
+                  Auto-Select to scrap ({scrapPlan.totalCards})
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1 text-[11px] text-slate-400">
+              <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-400" />
+              <span>
+                Never selects Holo, Legendary, sealed or lineup cards. You press Sorare&apos;s final Scrap
+                button yourself.{severalSets ? " It does one Set at a time." : ""}
+              </span>
+            </div>
+
+            {helperStatus && (
+              <div className="rounded-lg border border-set-400/30 bg-card px-2 py-1 text-[11px] text-set-200">
+                {helperStatus}
+              </div>
+            )}
+          </div>
+        )}
+
+        <details className="cascade-section">
+          <summary className="flex min-h-6 items-center gap-1 text-slate-300">
+            <ChevronRight className="cascade-chevron h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span>
+              <span className="font-medium">What to keep:</span> <span className="text-slate-400">{keepRule}</span>
+            </span>
+          </summary>
+          <div className="space-y-2 pt-1.5 pl-4">
+            <div className="flex flex-wrap items-center gap-1.5">
           {(pool === "pro" || keepStrategy === "smart_default") && (
             <>
               <span className="text-[11px] text-slate-400">Keep per player:</span>
@@ -226,10 +311,9 @@ export function DuplicateAdvisorSection({
               ))}
             </>
           )}
-        </div>
-
-        {pool === "common" && (
-          <div className="space-y-2 rounded-xl border border-set-400/20 bg-set-500/5 p-2.5">
+            </div>
+            {pool === "common" && (
+              <>
             <div className="flex flex-wrap items-center gap-1 text-[11px]">
               <span className="text-slate-400">Keep:</span>
               {(
@@ -313,69 +397,39 @@ export function DuplicateAdvisorSection({
               </div>
             )}
 
-            {scrapPlan && scrapPlan.totalCards > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  <Sparkles className="h-3.5 w-3.5 text-set-300" />
-                  <span className="font-semibold text-set-200">
-                    {scrapHasEstimates ? "~" : ""}
-                    {scrapEssenceTotal.toLocaleString()} Essence
-                  </span>
-                  <span className="text-slate-400">
-                    from {scrapPlan.totalCards} card{scrapPlan.totalCards === 1 ? "" : "s"}
-                    {scrapHasEstimates ? " (estimate)" : ""}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled={helperBusy}
-                  onClick={() => void handleLaunchScrapHelper()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg jam-btn-primary px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
-                >
-                  <Wand2 className="h-3 w-3" />
-                  Auto-Select to scrap ({scrapPlan.totalCards})
-                </button>
-              </div>
+              </>
             )}
-
-            <div className="flex items-center gap-1 text-[11px] text-slate-400">
-              <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-400" />
-              <span>
-                Never selects Holo, Legendary, sealed or lineup cards. You press Sorare&apos;s final Scrap
-                button yourself.{severalSets ? " It does one Set at a time." : ""}
-              </span>
-            </div>
-
-            {helperStatus && (
-              <div className="rounded-lg border border-set-400/30 bg-card px-2 py-1 text-[11px] text-set-200">
-                {helperStatus}
-              </div>
-            )}
-          </div>
-        )}
-
         <div className="text-[11px] text-slate-400">
-          {keepRule} Sealed, lineup, Holo and Legendary cards are always kept
+          Sealed, lineup, Holo and Legendary cards are always kept
           {keepsAllShiny ? ", Shiny too" : ""}. Extra copies of injured or very young
           players are on <span className="font-semibold text-slate-200">Hold</span>.
           {pool === "pro" ? " Prices are the lowest Instant Buy listing." : ""}
         </div>
+
+          </div>
+        </details>
 
         {!gallery ? (
           <div className="text-slate-400">Load your gallery first.</div>
         ) : groups.length === 0 ? (
           <div className="text-slate-400">You have no extra copies here.</div>
         ) : (
-          <ul className="space-y-1.5">
-            {groups.map((g) => (
+          <div className="space-y-1.5">
+            {sections.map(({ title, list, open }) => (
+              <Fold key={title} title={title} count={list.length} startOpen={open}>
+                {(limit) => (
+          <ul className="space-y-1">
+            {list.slice(0, limit).map((g) => (
               <li
                 key={`${g.rarity}:${g.setSlug ?? ""}:${g.playerSlug}`}
                 className={`rounded-lg border border-white/6 bg-card px-2 py-1.5 ${
                   g.rarity === "common" ? "jam-attn-set" : "jam-attn-info"
                 }`}
               >
-                <div className="flex items-center justify-between font-semibold text-slate-100">
-                  <span>
+                <details className="cascade-section">
+                <summary className="flex min-h-6 items-center justify-between gap-2 font-semibold text-slate-100">
+                  <span className="inline-flex items-center gap-1">
+                    <ChevronRight className="cascade-chevron h-3 w-3 shrink-0 text-slate-400" />
                     {g.playerName}{" "}
                     <span className="font-normal text-slate-400">
                       x{g.cards.length}
@@ -403,7 +457,7 @@ export function DuplicateAdvisorSection({
                   ) : (
                     <span className="text-emerald-300">keep all</span>
                   )}
-                </div>
+                </summary>
                 {g.depressedTier && (
                   <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-[1px] text-[11px] font-semibold text-amber-200">
                     <span>
@@ -460,9 +514,14 @@ export function DuplicateAdvisorSection({
                     );
                   })}
                 </div>
+                </details>
               </li>
             ))}
           </ul>
+                )}
+              </Fold>
+            ))}
+          </div>
         )}
       </div>
     </details>

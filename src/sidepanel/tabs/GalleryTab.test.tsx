@@ -85,4 +85,12 @@ describe("GalleryTab", () => {
     expect(html).not.toMatch(/free to sell|Best to sell first|Highest price|Load prices/);
     expect(html).toContain("Player s");
   });
+
+  it("puts the scrap helper first in Set and builds a long list in steps", () => {
+    const common = Array.from({ length: 200 }, (_, i) => card(`s${i}`, { rarity: "common" }));
+    const html = render([], { pool: "common", common });
+    expect(html.indexOf('id="sec-g-duplicates"')).toBeLessThan(html.indexOf('id="sec-g-cards"'));
+    expect(html.match(/title="Open this card on sorare.com"/g)).toHaveLength(60);
+    expect(html).toContain("Show 60 more (60 of 200)");
+  });
 });

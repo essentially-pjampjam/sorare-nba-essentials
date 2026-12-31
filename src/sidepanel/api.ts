@@ -1,3 +1,4 @@
+import { setPagesChanged } from "../shared/setBoard";
 import type { SetShopData } from "../calculators/packChoiceMath";
 import type { SetCollectionsData } from "../calculators/setCollectionsMath";
 import type { NbaFinalsRecord } from "../calculators/wrappedMath";
@@ -557,6 +558,17 @@ export function getSetPlayCalls(timing: string): Promise<SetPlayCalls | null> {
 
 export function getGameProjections(): Promise<GameProjections> {
   return sendBackground<GameProjections>({ type: "GET_GAME_PROJECTIONS" });
+}
+
+/** Calls back when a Sorare Set page showed something new (step, lives, teams, squad). Returns the stop function. */
+export function onSetPagesChanged(callback: () => void): () => void {
+  const events = typeof chrome !== "undefined" ? chrome.storage?.onChanged : undefined;
+  if (!events) return () => {};
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area === "local" && setPagesChanged(changes)) callback();
+  };
+  events.addListener(listener);
+  return () => events.removeListener(listener);
 }
 
 export function getSoloLive(): Promise<SoloLive | null> {

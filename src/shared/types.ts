@@ -1074,6 +1074,8 @@ export interface SquadSnapshot {
 
 /** One step of the Set Solo board (`CareerStep`). */
 export interface SetBoardStep {
+  /** Sorare's id of the step; two sports can have the same target. */
+  id?: string;
   level: number;
   target: number;
   state: string;
