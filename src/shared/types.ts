@@ -1081,9 +1081,9 @@ export interface SetBoardStep {
   state: string;
   /** Lives of a step (one life = one team). */
   maxLineups: number;
-  /** Teams set that can still be edited. */
+  /** Teams that are not settled yet, the started ones included. */
   pendingLineups: number;
-  /** Teams with a started game. */
+  /** Those of them with a started game. */
   lockedLineups: number;
   /** Lives without a team. */
   remainingLineups: number;

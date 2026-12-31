@@ -67,11 +67,15 @@ export const MODEL = {
   },
   /** Live tracker of entered Solo teams (estimates). */
   soloTracker: {
-    /** Usual length of an NBA game on the wall clock. */
-    gameMinutes: 140,
+    /** Minutes from the listed time to the real tip-off (two live games against ESPN's clock, 2026-12-31). */
+    tipDelayMinutes: 10,
+    /** Usual length of an NBA game on the wall clock, from the real tip-off. */
+    gameMinutes: 130,
     minShareLeft: 0.04,
     /** Below this chance (%) the cards are worth more in another team. */
     cancelBelowPct: 1,
+    /** And it must have fallen below this share of its chance at the start: a 2% team is not worse at 1.5%. */
+    cancelBelowStartShare: 1 / 3,
     longShotBelowPct: 5,
   },
   /** Reward odds (%) from which a suggested lineup is called strong / solid. */

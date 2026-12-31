@@ -267,7 +267,7 @@ export function evaluateSoloPlay(args: {
       enterToday: 0,
       title: `${isIn}, keep ${lives(livesLeft)}`,
       reasons: [nextLine, args.mixedDays
-          ? "Your best cards are in it. Wait until they are free again, that is worth more than a weaker team now."
+          ? `Your best cards are in ${entered === 1 ? "it" : "them"}. Wait until they are free again, that is worth more than a weaker team now.`
           : `Another team today adds too little. Use the ${livesLeft === 1 ? "life" : "lives"} on ${nextLabel}.`],
     };
   }

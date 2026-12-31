@@ -24,7 +24,7 @@ import {
   type SoloTeam,
 } from "../calculators/playOrSkipMath";
 import { usGameDay } from "../calculators/vegasMath";
-import type { GalleryCard, GameProjections, SetBoardSnapshot, SoloLive, InjuryReportEntry, ProjectionSource, SetPlayCalls, TeamSlateSchedule } from "../shared/types";
+import type { GalleryCard, GameProjections, SetBoardSnapshot, SetBoardStep, SoloLive, InjuryReportEntry, ProjectionSource, SetPlayCalls, TeamSlateSchedule } from "../shared/types";
 import { fetchDailySlateGames, fetchExternalNbaContext, fetchPlayerSeasonStats } from "./externalDataClient";
 import { getCached, setCached } from "./cache";
 import { getGameScores, type GameScoreClient } from "./gameScores";
@@ -43,12 +43,15 @@ async function soloTiming(picked: string | undefined): Promise<SetSoloTiming> {
   return normalizeSetSoloTiming(saved ?? "all_days");
 }
 
+/** Sorare counts a started team in both numbers (live 2026-12-31: 2 teams, 1 started = pending 2, locked 1). */
+const enteredTeams = (step: SetBoardStep): number => Math.max(step.pendingLineups, step.lockedLineups);
+
 /** Entered teams of the step being played with the scores of their games. Null without any. */
 export async function getSoloLive(client: GameScoreClient): Promise<SoloLive | null> {
   const { board } = await readSetBoards();
   const step = currentSoloStep(board);
   // An old reading belongs to a step that is long settled.
-  if (!board || !step || step.pendingLineups + step.lockedLineups === 0 || Date.now() - board.scannedAt > 5 * 86_400_000) return null;
+  if (!board || !step || enteredTeams(step) === 0 || Date.now() - board.scannedAt > 5 * 86_400_000) return null;
   const teams = board.teams ?? [];
   const ids = [...new Set(teams.flatMap((t) => t.cards.map((c) => c.gameId)))].filter((id): id is string => id !== null);
   const games = await Promise.all(ids.map((id) => getGameScores(client, id, Date.now()).catch(() => null)));
@@ -257,7 +260,7 @@ export async function getSetPlayCalls(
           target: step.target,
           level: step.level,
           livesLeft: step.remainingLineups,
-          entered: step.pendingLineups + step.lockedLineups,
+          entered: enteredTeams(step),
           mixedDays: mixed,
           ...soloArgs(),
           nextLabel,

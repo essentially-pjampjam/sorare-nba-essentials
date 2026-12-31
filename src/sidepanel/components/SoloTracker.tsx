@@ -8,8 +8,10 @@ const ADVICE_COLOR: Record<SoloAdvice, string> = {
   reached: "text-emerald-300",
   keep: "text-emerald-300",
   not_started: "text-slate-300",
-  long_shot: "text-amber-300",
-  cancel: "text-rose-300",
+  too_early: "text-slate-300",
+  long_shot: "text-slate-300",
+  unlikely: "text-amber-300",
+  cancel: "text-amber-300",
   missed: "text-slate-400",
 };
 
@@ -74,7 +76,7 @@ export function SoloTracker({
               <span className="font-semibold text-slate-200">
                 Team {i + 1}: {Math.round(track.score)} / {live.target}
               </span>
-              <span className={`text-sm font-bold ${ADVICE_COLOR[track.advice]}`} title="Chance to reach the target">
+              <span className={`text-sm font-bold ${ADVICE_COLOR[track.advice]}`} title={`Chance to reach the target (${track.startPct < 1 ? "<1" : Math.round(track.startPct)}% before the first game)`}>
                 {track.chancePct > 0 && track.chancePct < 1 ? "<1" : Math.round(track.chancePct)}%
               </span>
             </div>

@@ -18,11 +18,27 @@ describe("entered Solo teams", () => {
     expect(t.chancePct).toBeLessThan(50);
   });
 
-  it("suggests to cancel once there is almost no chance, but warns on the last life", () => {
+  it("offers to cancel once there is almost no chance, but never on the last life", () => {
     const t = trackSoloTeam([done(12), player({}), player({}), player({}), player({})], 260, NOW);
     expect(t.advice).toBe("cancel");
-    expect(soloAdviceText(t, 3)).toContain("use the cards again now");
-    expect(soloAdviceText(t, 0)).toContain("last life");
+    expect(soloAdviceText(t, 3)).toContain("cancel it on Sorare if you want");
+    expect(soloAdviceText(t, 0)).toContain("last life: let it run");
+    // No game to come: cancelling frees nothing earlier.
+    const last = trackSoloTeam([done(12), done(20), player({ state: "live", tipOffMs: NOW - 3_600_000 })], 260, NOW);
+    expect(last.advice).toBe("unlikely");
+  });
+
+  it("does not judge a team by the first minutes of one game", () => {
+    // The owner's team of 2026-12-31: 2% before the first game, one player on 0 after half an hour.
+    const team = (score: number) =>
+      trackSoloTeam([player({ expected: 26, state: "live", score, tipOffMs: NOW - 32 * 60_000 }), ...[55, 46, 39, 36].map((expected) => player({ expected }))], 260, NOW);
+    expect(team(0).startPct).toBeLessThan(5);
+    for (const score of [0, 3, 8]) expect(soloAdviceText(team(score), 2)).toBe("Too early to say. Let it run.");
+  });
+
+  it("knows that a long shot stays one while it does what was expected", () => {
+    const t = trackSoloTeam([done(26), ...[55, 46, 39, 36].map((expected) => player({ expected }))], 260, NOW);
+    expect(t.advice).toBe("long_shot");
   });
 
   it("never suggests to cancel before the first game", () => {
@@ -36,7 +52,8 @@ describe("entered Solo teams", () => {
 
   it("counts nothing from a player who is out, and less from a running game", () => {
     expect(trackSoloTeam([done(100), player({ out: true })], 260, NOW)).toMatchObject({ chancePct: 0, playersLeft: 0 });
-    expect(shareLeft(NOW - 70 * 60_000, NOW)).toBeCloseTo(0.5, 2);
+    expect(shareLeft(NOW - 75 * 60_000, NOW)).toBeCloseTo(0.5, 2);
+    expect(shareLeft(NOW - 5 * 60_000, NOW)).toBe(1);
     expect(shareLeft(NOW - 5 * 3_600_000, NOW)).toBeGreaterThan(0);
   });
 

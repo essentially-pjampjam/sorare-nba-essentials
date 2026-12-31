@@ -2,11 +2,11 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.5-exp9
+## 3.1.5-exp10
 
 Added:
 - **End of a Set:** in its last week one line in Set > Lineups says when the last games are. The date and the name come from Sorare, so it works for every Set.
-- **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. Below 1% it suggests to cancel: on Sorare the cards are free again at once and the life is lost either way.
+- **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. It says "too early to say" until a whole game is over. Only when the chance has really fallen it offers to cancel, which frees the cards for another team.
 
 Changed:
 - **Set Gallery:** the scrap helper is on top. Players to scrap, on hold and to keep are separate folds, each player opens with a click, and the settings are folded away.
@@ -21,6 +21,7 @@ Changed:
 - Prepared for packs with a start date: they would not count as buyable and would show when they open. Sorare has not used such a date in the NBA shop yet.
 
 Fixed:
+- A started Solo team was counted twice ("3 teams are in" with 2).
 - **Wrong Solo step for managers who also play Football:** after switching from Football to NBA in the same tab, the advice could use the Football board ("Step 1, add 2 teams" on NBA step 5). Solo, Squad and the end of the Set now only use what Sorare marks as NBA.
 - The panel updates as soon as a Sorare Set page shows something new, and the button on Sorare says "checking" while a page is being read.
 - **Flickering lights on Sorare's pages:** our boxes no longer blur what is behind them, which made Chrome redraw Sorare's light effects.

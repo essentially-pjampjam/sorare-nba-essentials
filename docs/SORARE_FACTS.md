@@ -269,7 +269,7 @@ Numbers live in `src/calculators/modelTuning.ts`.
 ## Set board, Squad call and crafting rules (live, 2026-12-23)
 - `Squad.playsCurrentMatchday` = the captain's call to play the running game day (schema text: "Only visible to the squad members"). `SquadBoard.nextMatchdayAt` tells which game day it belongs to. A game day runs 07:00 to 07:00 UTC.
 - `SquadLeaderboardEntry.points` are ranking points (1st 10, 2nd 9, ... per game day), not lineup scores. They do not affect the squad's streak.
-- `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` editable teams, `lockedLineupsCount` started teams, `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
+- `CareerStep`: `maxLineupsCount` 4 lives, `pendingLineupsCount` teams not settled yet, `lockedLineupsCount` those of them that started (live 2026-12-31: 2 teams, 1 started = pending 2, locked 1, remaining 2; do not add them up), `remainingLineupsCount` lives without a team. Sorare calls one team "one life".
 - Lives belong to the level, not to a day (Sorare's Set post, 2026-01-20: "In Set, Game Weeks are gone", 4 attempts per level, lineups "all at once, or one after the other"; lives refill on completing a level, all lost = back to level 1). So unused lives stay for a later game day. Not seen across a real night yet.
 - The captain's call is a request: Sorare's texts are "Your captain (name) requests you to Play / Skip today" (read in the page code 2026-12-24). UNCONFIRMED: whether a stage with fewer than 3 teams (`minimumLineupsToStartStep`) simply waits.
 - The Collection Bonus is removed for the Divination Set (Sorare blog, 2026-10-30). Edition bonuses stay.

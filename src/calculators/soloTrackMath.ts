@@ -16,7 +16,7 @@ export interface TrackedPlayer {
   out?: boolean;
 }
 
-export type SoloAdvice = "reached" | "missed" | "cancel" | "long_shot" | "keep" | "not_started";
+export type SoloAdvice = "reached" | "missed" | "too_early" | "cancel" | "unlikely" | "long_shot" | "keep" | "not_started";
 
 export interface SoloTeamTrack {
   score: number;
@@ -26,6 +26,8 @@ export interface SoloTeamTrack {
   needed: number;
   /** Chance to reach the target, percent. */
   chancePct: number;
+  /** The same before the first game, percent. */
+  startPct: number;
   /** Players whose game is not over. */
   playersLeft: number;
   advice: SoloAdvice;
@@ -35,16 +37,17 @@ export interface SoloTeamTrack {
 /** Share of a running game that is still to come, from the clock on the wall (estimate). */
 export function shareLeft(tipOffMs: number | null, nowMs: number): number {
   if (tipOffMs === null) return 0.5;
-  const played = (nowMs - tipOffMs) / (MODEL.soloTracker.gameMinutes * 60_000);
+  const { tipDelayMinutes, gameMinutes } = MODEL.soloTracker;
+  const played = ((nowMs - tipOffMs) / 60_000 - tipDelayMinutes) / gameMinutes;
   return Math.max(MODEL.soloTracker.minShareLeft, Math.min(1, 1 - played));
 }
 
 /** Where an entered Solo team stands and whether its cards are better used elsewhere. */
 export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: number): SoloTeamTrack {
+  const sdOf = (p: TrackedPlayer) => p.expected * singleGameCv(p.expected);
   const rows = players.map((p) => {
     const share = p.state === "done" || (p.out && p.state === "pre") ? 0 : p.state === "live" ? shareLeft(p.tipOffMs, nowMs) : 1;
-    const fullSd = p.expected * singleGameCv(p.expected);
-    return { p, toCome: p.expected * share, variance: fullSd * fullSd * share };
+    return { p, toCome: p.expected * share, variance: sdOf(p) ** 2 * share };
   });
   const score = players.reduce((t, p) => t + p.score, 0);
   const toCome = rows.reduce((t, r) => t + r.toCome, 0);
@@ -52,7 +55,15 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
   const needed = Math.max(0, target - score);
   const over = players.every((p) => p.state === "done");
   const chancePct = needed <= 0 ? 100 : toCome <= 0 ? 0 : probabilityAtLeast(score + toCome, sd, target);
+  const startPct = probabilityAtLeast(
+    players.reduce((t, p) => t + p.expected, 0),
+    Math.sqrt(players.reduce((t, p) => t + sdOf(p) ** 2, 0)),
+    target,
+  );
   const started = players.some((p) => p.state !== "pre");
+  // A few quiet minutes say little: judge a team only after a whole game, or when somebody is ruled out.
+  const known = players.some((p) => p.state === "done" || p.out);
+  const { cancelBelowPct, cancelBelowStartShare, longShotBelowPct } = MODEL.soloTracker;
   const advice: SoloAdvice =
     needed <= 0
       ? "reached"
@@ -60,16 +71,22 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
         ? "missed"
         : !started
           ? "not_started"
-          : chancePct < MODEL.soloTracker.cancelBelowPct
-            ? "cancel"
-            : chancePct < MODEL.soloTracker.longShotBelowPct
-              ? "long_shot"
-              : "keep";
+          : chancePct >= longShotBelowPct
+            ? "keep"
+            : !known
+              ? "too_early"
+              : chancePct >= cancelBelowPct || chancePct >= startPct * cancelBelowStartShare
+                ? "long_shot"
+                : // Cancelling only helps cards whose game is still to come.
+                  players.some((p) => p.state === "pre")
+                  ? "cancel"
+                  : "unlikely";
   return {
     score: Math.round(score * 10) / 10,
     expectedTotal: Math.round((score + toCome) * 10) / 10,
     needed: Math.round(needed * 10) / 10,
     chancePct: Math.round(chancePct * 10) / 10,
+    startPct: Math.round(startPct * 10) / 10,
     playersLeft: rows.filter((r) => r.toCome > 0).length,
     advice,
     players: rows.map(({ p, toCome: t }) => ({
@@ -88,10 +105,14 @@ export function soloAdviceText(track: SoloTeamTrack, livesFree: number): string 
       return `Missed by ${track.needed}. Sorare can still correct scores.`;
     case "cancel":
       return livesFree > 0
-        ? "Almost no chance left. Cancel it on Sorare to use the cards again now. The life is lost either way."
-        : "Almost no chance left, but this is your last life. Cancelling sends you back to step 1 now.";
+        ? "Very unlikely now. Let it run, or cancel it on Sorare if you want these cards in another team."
+        : "Very unlikely now, but it is your last life: let it run.";
+    case "unlikely":
+      return "Very unlikely now. Let it run: the cards are free again after the last game.";
+    case "too_early":
+      return "Too early to say. Let it run.";
     case "long_shot":
-      return "Long shot. Cancel only if you need these cards now: it costs the life for sure.";
+      return "A long shot. Let it run.";
     case "keep":
       return "Keep it.";
     case "not_started":
