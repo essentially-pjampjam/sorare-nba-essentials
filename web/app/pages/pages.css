@@ -33,3 +33,27 @@ li {
   font-size: 0.875rem;
   color: #94a3b8;
 }
+
+.gone {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.5rem;
+  min-height: 90vh;
+  padding-block: 0;
+  text-align: center;
+}
+
+.gone > * {
+  margin: 0;
+}
+
+.open {
+  margin-top: 0.75rem;
+  padding: 0.625rem 1.25rem;
+  border-radius: 0.75rem;
+  background: #38bdf8;
+  color: #0b0c0e;
+  font-weight: 600;
+  text-decoration: none;
+}

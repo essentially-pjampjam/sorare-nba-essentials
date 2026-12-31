@@ -2,29 +2,16 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.5-exp14
-
-- Solo tracker: the card bonus was missing as soon as a game had started, because Sorare then sends it as points instead of a percentage. The score, the chance and the points to hope for are right now.
-- Solo tracker: shows the cards with their bonus instead of names only.
-
-## 3.1.5-exp13
-
-- Solo tracker: "you can still change it" now goes away at the exact minute the first game is due. Before, it could stay up to 5 minutes.
-- The time shown is the first game of any of the five players, also one who is ruled out, because Sorare locks the team then.
-- A delayed game no longer lowers a player's chance before he has played.
-
-## 3.1.5-exp12
-
-- A Solo team counts as started from the scheduled game time. Sorare locks it then, but its game data says "scheduled" for about 10 more minutes, so the panel wrongly said you could still change it.
-- A team that has not started now shows until when you can change it.
-
-## 3.1.5-exp11
+## 3.1.5 (2026-12-31)
 
 Added:
+- **Website:** the tool also runs in the browser, without a download, at essentials.pjampjam.com/nba. It has lineups, daily picks, collections, craft, deals and gallery. Sign in with Sorare to load all your cards. What needs an open Sorare page (buttons on Sorare, gem and Essence balances, your running Solo and Squad teams, alerts) is only in the extension.
 - **End of a Set:** in its last week one line in Set > Lineups says when the last games are. The date and the name come from Sorare, so it works for every Set.
 - **Your Solo teams, live** (Set > Lineups): score, chance to reach the target, points to hope for from each player and one line of advice. While a team runs it compares it with the best new team its cards could make now, and tells you to swap only when that is worth more than saving the life for a later day, with the time of the next game.
 
 Changed:
+- Pro lineup suggestions leave out Arena until you switch on "Use Arena". Your choice is kept.
+- Settings: tidier layout.
 - Daily Picker explains its picks in plain words.
 - **Set Gallery:** the scrap helper is on top. Players to scrap, on hold and to keep are separate folds, each player opens with a click, and the settings are folded away.
 - **Craft and Deals** are clearly switched off in Set. They no longer jump to Pro.
@@ -57,6 +44,7 @@ Fixed:
 - "2 entered lineups could be better" could name lineups and players you never had. Boxes on a page without a known competition are no longer read as lineups, and saved ones are removed.
 - The packs under "Playing Today" had no advice button.
 - **Daily missions for one game** (for example "Christmas Game Picker: Nuggets @ Warriors") suggested players of all games. They now only show players of the two teams, and say so when that game has started.
+- Solo tracker: the card bonus counts during and after a game, and a team counts as started at the exact minute Sorare locks it. Before that it shows until when you can change it.
 
 ## 3.1.4 (2026-12-24)
 
