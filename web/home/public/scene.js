@@ -14,12 +14,12 @@ const scene = (() => {
   const hex = (c) => (c.length < 6 ? [...c.slice(1)].map((d) => d + d) : c.slice(1).match(/../g)).map((d) => parseInt(d, 16));
 
   // ---- State ----
-  let W = 0, H = 0, still = () => false, event = null, show = null, asked = 'auto', known = '', drop = () => {}, changed = () => {};
+  let W = 0, H = 0, still = () => false, event = null, show = null, asked = 'auto', known = '', changed = () => {};
   let weather = { kind: 'clear', force: 0, wind: 0 }, sun = null, south = false;
   let land = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Riga' ? 'LV' : null;
   let keep = [], balls = []; // the sun and the moon
   let started = null, before = null, tone = null, hats = [];
-  let flakes = [], stars = [], flash = 0, bolt = null, nextBolt = 5, wet = 0;
+  let flakes = [], stars = [], flash = 0, bolt = null, nextBolt = 5;
 
   /** What the server said, or what the test page asks for. */
   function setWeather(w) {
@@ -331,8 +331,6 @@ const scene = (() => {
         ctx.moveTo(x, y); ctx.lineTo(x - long * lean, y - long);
       }
       ctx.stroke();
-      wet -= dt * force;
-      if (wet < 0) { wet = 0.9; drop(Math.random() * W, Math.random() * H, 0.5); }
     }
     if (kind === 'snow') {
       const n = Math.round(Math.min(170, (W * H) / 8500) * force);
@@ -409,6 +407,6 @@ const scene = (() => {
   })();
   return {
     dots, special, morph, layout, place, tint, hourOf, setWeather, setDay, tap, behind, shade, light: fireworks.light, drawDots, drawWeather, drawFire, word, clock, moonAngle, showTime, finale, middle,
-    listen: (onDrop, onChange) => { drop = onDrop; changed = onChange; fireworks.listen(onDrop); }, get event() { return event; }, get hats() { return hats; },
+    listen: (onDrop, onChange) => { changed = onChange; fireworks.listen(onDrop); }, get event() { return event; }, get hats() { return hats; },
   };
 })();

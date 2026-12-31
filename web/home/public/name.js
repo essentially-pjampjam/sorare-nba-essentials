@@ -519,9 +519,10 @@
 
   /*
    * Water under the letters: a grid of heights that follows the wave equation. Waves add up, pass through each
-   * other, and come back from the things and from the edges of the window.
+   * other, and come back from the things and from the edges of the window. Left alone it stays still: only a
+   * pointer, a click and an effect make rings.
    */
-  const water = { cell: 14, w: 0, h: 0, high: null, speed: null, open: null, gx: null, gy: null, drops: [], next: 0.6, left: 0, most: 0 };
+  const water = { cell: 14, w: 0, h: 0, high: null, speed: null, open: null, gx: null, gy: null, drops: [], left: 0, most: 0 };
   function fillWater() {
     const c = water.cell = Math.max(9, u * 0.85), w = water.w = Math.ceil(W / c) + 3, h = water.h = Math.ceil(H / c) + 3;
     for (const k of ['high', 'speed', 'open', 'gx', 'gy']) water[k] = new Float32Array(w * h);
@@ -538,15 +539,6 @@
 
   function flow(dt) {
     const { cell, w, h, high, speed, open, gx, gy, drops } = water;
-    if (!push.here) {
-      // Nobody is touching it: rain, now and then two drops close together so that their rings meet.
-      water.next -= dt;
-      if (water.next <= 0) {
-        const x = W * (0.08 + 0.84 * Math.random()), y = H * (0.12 + 0.76 * Math.random());
-        drop(x, y, 0.6 + 0.4 * Math.random());
-        water.next = Math.random() < 0.25 ? 0.35 : 2.4 + 2.6 * Math.random();
-      }
-    }
     const tick = 1 / 120, pace = (21 * u * tick) / cell, pull = pace * pace, beat = 1.65;
     for (water.left = Math.min(0.05, water.left + dt); water.left >= tick; water.left -= tick) {
       for (const d of drops) {
@@ -895,7 +887,6 @@
     if (!push.here) return;
     push.here = false;
     drop(Math.max(0, Math.min(W, now.x * W)), Math.max(0, Math.min(H, now.y * H)), push.side);
-    water.next = 0.9;
   };
   addEventListener('pointermove', follow, { passive: true });
   addEventListener('pointerdown', follow, { passive: true });
