@@ -121,7 +121,7 @@ export function isInGameWeekRange(
 
 /** Standard normal PDF. */
 function stdNormalPdf(z: number): number {
-  return 0.3989422804014327 * Math.exp(-0.5 * z * z);
+  return 0.3989_4228_0401_4327 * Math.exp(-0.5 * z * z);
 }
 
 /** Standard normal CDF (Abramowitz & Stegun 7.1.26). */

@@ -5,8 +5,8 @@ import { editableLineups } from "./editableLineups";
 const GW19 = "nba-21-24-dec-2026";
 const GW20 = "nba-25-27-dec-2026";
 const NOW = Date.parse("2026-12-23T12:00:00Z");
-const UUID_A = "11111111-1111-4111-8111-111111111111";
-const UUID_B = "22222222-2222-4222-8222-222222222222";
+const UUID_A = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const UUID_B = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const KIND = "nba_limited_in_season_contender";
 
 const FIXTURES: So5FixtureSummary[] = [

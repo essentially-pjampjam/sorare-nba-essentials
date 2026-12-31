@@ -52,7 +52,7 @@ describe("WrappedModal", () => {
         totalEntries: 2000,
         paidPlaces: 600,
         cashPlaces: 200,
-        updatedAt: 1795400000000,
+        updatedAt: 1_795_400_000_000,
       },
     ];
     const html = renderToStaticMarkup(
