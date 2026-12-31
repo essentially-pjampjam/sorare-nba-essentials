@@ -172,7 +172,7 @@ import {
 
 const SETTINGS_KEY = "jamassist_settings_v2";
 const LEGACY_SETTINGS_KEY = "jamassist_settings_v1";
-const API_KEY_STORAGE = "jamassist_api_key_v1";
+const API_ACCESS_SLOT = "jamassist_api_key_v1";
 const CONTENT_FLAGS_KEY = "jamassist_content_flags_v1";
 const DETECTED_USER_KEY = "jamassist_detected_username_v2";
 /** Up to 3.1.4-exp2 this could hold a badge name ("star") or another manager. Never shown again. */
@@ -887,7 +887,7 @@ async function loadSettings(): Promise<UserSettings> {
   const raw = await chrome.storage.local.get([
     SETTINGS_KEY,
     LEGACY_SETTINGS_KEY,
-    API_KEY_STORAGE,
+    API_ACCESS_SLOT,
     COOLDOWN_KEY,
   ]);
 
@@ -912,19 +912,19 @@ async function loadSettings(): Promise<UserSettings> {
 
   // API key: its own storage key, encrypted at rest (secretStore.ts). Older builds stored it as
   // plain text: it is encrypted on the first load.
-  const storedKey = raw[API_KEY_STORAGE];
+  const storedKey = raw[API_ACCESS_SLOT];
   let isolatedApiKey = isEncryptedSecret(storedKey)
     ? await decryptSecret(storedKey)
     : typeof storedKey === "string"
       ? storedKey
       : "";
   if (typeof storedKey === "string" && storedKey) {
-    await chrome.storage.local.set({ [API_KEY_STORAGE]: await sealForStorage(storedKey) });
+    await chrome.storage.local.set({ [API_ACCESS_SLOT]: await sealForStorage(storedKey) });
   }
   if (stored?.sorareApiKey && typeof stored.sorareApiKey === "string") {
     if (!isolatedApiKey) {
       isolatedApiKey = stored.sorareApiKey;
-      await chrome.storage.local.set({ [API_KEY_STORAGE]: await sealForStorage(isolatedApiKey) });
+      await chrome.storage.local.set({ [API_ACCESS_SLOT]: await sealForStorage(isolatedApiKey) });
     }
     const { sorareApiKey: _stripped, ...rest } = stored;
     stored = rest;
@@ -1181,7 +1181,7 @@ async function saveSettingsNow(
   const { sorareApiKey: _omitSecret, ...publicSettings } = next;
   await chrome.storage.local.set({
     [SETTINGS_KEY]: publicSettings,
-    ...(newApiKey !== null ? { [API_KEY_STORAGE]: await sealForStorage(newApiKey) } : {}),
+    ...(newApiKey !== null ? { [API_ACCESS_SLOT]: await sealForStorage(newApiKey) } : {}),
     [CONTENT_FLAGS_KEY]: {
       autoOpenOnCraft: next.autoOpenOnCraft,
       autoOpenOnSorare: next.autoOpenOnSorare,

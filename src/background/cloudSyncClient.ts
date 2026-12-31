@@ -7,7 +7,7 @@ import {
   DEFAULT_CLOUD_SYNC_WORKER_URL,
   SORARE_OAUTH_AUTHORIZE_URL,
   SORARE_OAUTH_CALLBACK_PATH,
-  SORARE_OAUTH_CLIENT_ID,
+  SORARE_PUBLIC_APP_ID,
 } from "../shared/constants";
 import { MAX_CLOUD_HISTORY } from "./cloudSyncMerge";
 import type {
@@ -21,7 +21,7 @@ import type {
 import { decryptSecret, isEncryptedSecret, sealForStorage } from "./secretStore";
 
 const CLOUD_JWT_STORAGE_KEY = "jamassist_cloud_jwt_v1";
-const SORARE_OAUTH_TOKENS_STORAGE_KEY = "jamassist_sorare_oauth_v1";
+const SORARE_LOGIN_SLOT = "jamassist_sorare_oauth_v1";
 
 export interface StoredSorareOAuthTokens {
   accessToken: string;
@@ -92,7 +92,7 @@ export async function loginWithSorareOAuth(
     const state = randomOAuthStateHex();
     const redirectUri = chrome.identity.getRedirectURL(SORARE_OAUTH_CALLBACK_PATH);
     const authUrl = new URL(SORARE_OAUTH_AUTHORIZE_URL);
-    authUrl.searchParams.set("client_id", SORARE_OAUTH_CLIENT_ID);
+    authUrl.searchParams.set("client_id", SORARE_PUBLIC_APP_ID);
     authUrl.searchParams.set("redirect_uri", redirectUri);
     authUrl.searchParams.set("response_type", "code");
     authUrl.searchParams.set("scope", "");
@@ -190,17 +190,17 @@ export async function saveSorareOAuthTokens(
 ): Promise<void> {
   refreshPausedUntil = 0;
   if (!tokens || !tokens.accessToken) {
-    await chrome.storage.local.remove(SORARE_OAUTH_TOKENS_STORAGE_KEY);
+    await chrome.storage.local.remove(SORARE_LOGIN_SLOT);
     return;
   }
   const sealed = await sealForStorage(JSON.stringify(tokens));
-  await chrome.storage.local.set({ [SORARE_OAUTH_TOKENS_STORAGE_KEY]: sealed });
+  await chrome.storage.local.set({ [SORARE_LOGIN_SLOT]: sealed });
 }
 
 export async function loadSorareOAuthTokens(): Promise<StoredSorareOAuthTokens | null> {
   try {
-    const res = await chrome.storage.local.get(SORARE_OAUTH_TOKENS_STORAGE_KEY);
-    const raw = res[SORARE_OAUTH_TOKENS_STORAGE_KEY];
+    const res = await chrome.storage.local.get(SORARE_LOGIN_SLOT);
+    const raw = res[SORARE_LOGIN_SLOT];
     if (!raw) return null;
     let jsonStr: string | null = null;
     if (isEncryptedSecret(raw)) {

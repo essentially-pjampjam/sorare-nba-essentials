@@ -65,8 +65,9 @@ const USERNAME_RE = /^[a-z0-9_-]{2,40}$/;
 const CARD_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,139}$/i;
 const SORARE_GRAPHQL_URL = "https://api.sorare.com/graphql";
 const SORARE_OAUTH_TOKEN_URL = "https://api.sorare.com/oauth/token";
-const SORARE_OAUTH_USER_AGENT = "sorare-nba-essentials-oauth/3.0";
-const DEFAULT_OAUTH_CLIENT_ID = "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8";
+const SORARE_LOGIN_USER_AGENT = "sorare-nba-essentials-oauth/3.0";
+/** Public: it stands in the address of every sign-in. The secret is only in the Worker's settings. */
+const SORARE_PUBLIC_APP_ID = "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8";
 const DEFAULT_OAUTH_REDIRECT_URI =
   "https://kpgngipecnhalbfnjaeikloekcmnnlle.chromiumapp.org/sorare-callback";
 
@@ -90,7 +91,7 @@ async function fetchSorareWith429Retry(
 ): Promise<Response> {
   const headers = new Headers(init.headers ?? {});
   if (!headers.has("User-Agent")) {
-    headers.set("User-Agent", SORARE_OAUTH_USER_AGENT);
+    headers.set("User-Agent", SORARE_LOGIN_USER_AGENT);
   }
   const first = await fetch(url, {
     ...init,
@@ -535,7 +536,7 @@ export default {
         return json({ error: "Invalid authorization code or redirect URI mismatch." }, 400);
       }
 
-      const clientId = env.SORARE_OAUTH_CLIENT_ID ?? DEFAULT_OAUTH_CLIENT_ID;
+      const clientId = env.SORARE_OAUTH_CLIENT_ID ?? SORARE_PUBLIC_APP_ID;
       const formBody = new URLSearchParams({
         client_id: clientId,
         client_secret: env.SORARE_CLIENT_SECRET,
@@ -681,7 +682,7 @@ export default {
         return json({ error: "Missing refreshToken." }, 400);
       }
 
-      const clientId = env.SORARE_OAUTH_CLIENT_ID ?? DEFAULT_OAUTH_CLIENT_ID;
+      const clientId = env.SORARE_OAUTH_CLIENT_ID ?? SORARE_PUBLIC_APP_ID;
       const formBody = new URLSearchParams({
         client_id: clientId,
         client_secret: env.SORARE_CLIENT_SECRET,

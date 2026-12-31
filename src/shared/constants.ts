@@ -459,7 +459,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   milestoneRulesByRarity: DEFAULT_MILESTONE_RULES,
 };
 
-export const SORARE_OAUTH_CLIENT_ID =
+export const SORARE_PUBLIC_APP_ID =
   "Qn1aUypGLLagS1id6iIgPGqXbUdc1SXgLpGMpzp6Xl8";
 export const SORARE_OAUTH_AUTHORIZE_URL = "https://sorare.com/oauth/authorize";
 export const SORARE_OAUTH_CALLBACK_PATH = "sorare-callback";
