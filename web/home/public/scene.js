@@ -17,8 +17,8 @@ const scene = (() => {
   let W = 0, H = 0, still = () => false, event = null, show = null, asked = 'auto', known = '', drop = () => {}, changed = () => {};
   let weather = { kind: 'clear', force: 0, wind: 0 }, sun = null, south = false;
   let land = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Riga' ? 'LV' : null;
-  let keep = [], ball = { x: 0, y: 0, r: 0, night: false, home: { x: 0, y: 0 } };
-  let started = null, before = null, tone = null;
+  let keep = [], balls = []; // the sun and the moon
+  let started = null, before = null, tone = null, hats = [];
   let flakes = [], stars = [], flash = 0, bolt = null, nextBolt = 5, wet = 0;
 
   /** What the server said, or what the test page asks for. */
@@ -43,6 +43,7 @@ const scene = (() => {
     known = today;
     event = show?.event ?? (asked !== 'auto' ? own[0] : LIST.length ? days.eventOn(LIST, now, land) : null) ?? null;
     tone = event?.tint ? hex(event.tint) : null;
+    hats = asked === 'auto' ? (LIST.length ? days.hatsOn(LIST, now, land) : []) : own.filter((e) => e.hat);
     fireworks.colours = event?.fire?.map(hex) ?? null;
     changed(true);
   }
@@ -78,9 +79,9 @@ const scene = (() => {
   function hourOf(date) {
     const h = date.getHours() + date.getMinutes() / 60;
     if (!sun) return h;
-    // Where the sun does not set (or rise) it goes round once a day all the same.
-    if (sun.always === 'day') return 6.5 + (h / 24) * 12.2;
-    if (sun.always === 'night') return (18.7 + (((h + 12) % 24) / 24) * 11.8) % 24;
+    // Where the sun does not set (or rise) it swings from one side to the other and back.
+    if (sun.always === 'day') return 12.6 - 4 * Math.cos((h / 24) * TAU);
+    if (sun.always === 'night') return (24.6 - 4 * Math.cos((((h + 12) % 24) / 24) * TAU)) % 24;
     const since = (h - sun.up + 24) % 24;
     return since < sun.len ? 6.5 + (since / sun.len) * 12.2 : (18.7 + ((since - sun.len) / (24 - sun.len)) * 11.8) % 24;
   }
@@ -107,24 +108,26 @@ const scene = (() => {
   }
 
   // ---- Sun and moon ----
+  const soft = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
   /**
-   * As big as the room between the links allows. It comes in from the left edge, stands in the middle at midday
-   * and at midnight, and leaves on the right.
+   * The sun and the moon, as big as the room between the links allows. Each comes in from the left edge, stands in
+   * the middle at midday or midnight, and leaves on the right. While one goes the other already comes, and for four
+   * hours both give light: `light` says how much of it is theirs, together always 1.
    */
   function place(hour) {
-    const night = hour < 6.5 || hour >= 18.7, way = night ? ((hour - 18.7 + 24) % 24) / 11.8 : (hour - 6.5) / 12.2;
     const high = keep.length > 1 ? keep[0].y + keep[0].R * 1.35 : H * 0.2, low = keep.length > 1 ? keep[keep.length - 1].y - keep[keep.length - 1].R * 1.9 : H * 0.85;
-    const r = Math.max(60, Math.min((low - high) / 2, W * 0.43));
-    ball = { night, r, low: Math.abs(2 * way - 1) ** 2.2, x: -r * 0.72 + (W + r * 1.44) * way, y: (high + low) / 2 + (1 - Math.sin(way * Math.PI)) * r * 0.22 };
-    ball.home = { x: ball.x, y: ball.y };
+    const r = Math.max(60, Math.min((low - high) / 2, W * 0.43)), day = soft((hour - 4.5) / 4) * (1 - soft((hour - 16.7) / 4));
+    balls = [[false, 12.6, 12.2, day], [true, 0.6, 11.8, 1 - day]].map(([night, noon, long, light]) => {
+      const way = 0.5 + (((hour - noon + 36) % 24) - 12) / long, x = -r * 0.72 + (W + r * 1.44) * way, y = (high + low) / 2 + (1 - Math.sin(way * Math.PI)) * r * 0.22;
+      return { night, light, r, x, y, home: { x, y }, low: Math.min(1, Math.abs(2 * way - 1)) ** 2.2 };
+    });
     aim();
-    return ball;
+    return balls;
   }
   /** For the last ten minutes before a show the ball comes to the middle of the page, behind the countdown. */
   function aim() {
-    const t = sinceShow(), ease = (k) => { const v = Math.max(0, Math.min(1, k)); return v * v * (3 - 2 * v); };
-    const k = t === null ? 0 : t < 0 ? ease((t + 600) / 590) : 1 - ease((t - 600) / 600);
-    ball.x = ball.home.x + (W / 2 - ball.home.x) * k; ball.y = ball.home.y + (middle() - ball.home.y) * k;
+    const t = sinceShow(), k = t === null ? 0 : t < 0 ? soft((t + 600) / 590) : 1 - soft((t - 600) / 600);
+    for (const b of balls) { const m = k * soft(b.light * 2 - 0.5); b.x = b.home.x + (W / 2 - b.home.x) * m; b.y = b.home.y + (middle() - b.home.y) * m; }
   }
   const middle = () => (keep.length > 1 ? (keep[0].y + keep[keep.length - 1].y) / 2 : H / 2);
   /** Tonight's moon: how far it is from the sun (0 new, half a turn full). Meeus' short series, good to about 1 %. */
@@ -135,7 +138,8 @@ const scene = (() => {
     return ((e % TAU) + TAU) % TAU;
   }
   /** The lit part, with the centre at 0,0. */
-  function litPath(r) {
+  function litPath(ball) {
+    const { r } = ball;
     const p = new Path2D();
     if (!ball.night) { p.arc(0, 0, r, 0, TAU); return p; }
     const angle = moonAngle(), k = Math.cos(angle);
@@ -144,49 +148,55 @@ const scene = (() => {
     const turned = new Path2D(); turned.addPath(p, new DOMMatrix([-1, 0, 0, 1, 0, 0]));
     return turned;
   }
-  function drawBall(ctx, r, paint) {
-    const { night } = ball, lit = night ? (1 - Math.cos(moonAngle())) / 2 : 1;
+  function drawBall(ctx, ball, paint) {
+    const { night, r } = ball, lit = night ? (1 - Math.cos(moonAngle())) / 2 : 1;
     const halo = ctx.createRadialGradient(0, 0, r * 0.9, 0, 0, r * GLOWS);
     halo.addColorStop(0, paint.sun(0.3 * lit)); halo.addColorStop(0.4, paint.sun(0.09 * lit)); halo.addColorStop(1, paint.sun(0));
     ctx.fillStyle = halo;
     ctx.beginPath(); ctx.arc(0, 0, r * GLOWS, 0, TAU); ctx.arc(0, 0, r, 0, TAU, true); ctx.fill();
     // One even light with one clean edge: the phase of tonight.
     if (night) { ctx.fillStyle = paint.sun(0.12); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); }
-    ctx.fillStyle = paint.pale(0.6); ctx.fill(litPath(r));
+    ctx.fillStyle = paint.pale(0.6); ctx.fill(litPath(ball));
   }
 
-  const GLOWS = 1.75, disc = document.createElement('canvas'), dtx = disc.getContext('2d');
-  let painted = '';
+  const GLOWS = 1.75, discs = [0, 1].map(() => { const disc = document.createElement('canvas'); return { disc, dtx: disc.getContext('2d'), painted: '' }; });
   const seen = () => ({ clear: 1, cloud: 0.8, snow: 0.5, fog: 0.4 })[weather.kind] ?? 0.3;
   const FAINT = 0.17; // the ball is only just there
   /** Letters in front of the ball catch a little of its light. Called while only the letters can be coloured. */
   function shade(ctx, paint) {
     aim();
-    ctx.save(); ctx.translate(ball.x, ball.y); ctx.fillStyle = paint.sun(1); ctx.globalAlpha = 0.3 * seen();
-    ctx.fill(litPath(ball.r)); ctx.restore();
+    for (const b of balls) {
+      if (b.light < 0.01) continue;
+      ctx.save(); ctx.translate(b.x, b.y); ctx.fillStyle = paint.sun(1); ctx.globalAlpha = 0.3 * seen() * b.light;
+      ctx.fill(litPath(b)); ctx.restore();
+    }
   }
   /** Behind the letters, before the page colour goes under everything. */
   function behind(ctx, paint, time) {
     ctx.globalCompositeOperation = 'destination-over';
-    ctx.globalAlpha = seen() * FAINT;
     // Painted once and kept: under the letters everything has to go down in one piece.
-    const size = Math.ceil(ball.r * 2 * GLOWS), scale = Math.min(devicePixelRatio || 1, 1.5), key = `${size} ${scale} ${ball.night} ${south} ${ball.night ? moonAngle().toFixed(2) : ''} ${paint.sun(1)} ${paint.pale(0.5)}`;
-    if (key !== painted) {
-      painted = key;
-      const px = Math.round(size * scale);
-      if (disc.width !== px || disc.height !== px) disc.width = disc.height = px; else { dtx.setTransform(1, 0, 0, 1, 0, 0); dtx.clearRect(0, 0, px, px); }
-      dtx.setTransform(scale, 0, 0, scale, (size / 2) * scale, (size / 2) * scale);
-      drawBall(dtx, ball.r, paint);
-    }
-    ctx.drawImage(disc, ball.x - size / 2, ball.y - size / 2, size, size);
-    if (ball.night) {
+    balls.forEach((ball, i) => {
+      if (ball.light < 0.01) return;
+      const kept = discs[i], { disc, dtx } = kept, size = Math.ceil(ball.r * 2 * GLOWS), scale = Math.min(devicePixelRatio || 1, 1.5), key = `${size} ${scale} ${south} ${ball.night ? moonAngle().toFixed(2) : ''} ${paint.sun(1)} ${paint.pale(0.5)}`;
+      if (key !== kept.painted) {
+        kept.painted = key;
+        const px = Math.round(size * scale);
+        if (disc.width !== px || disc.height !== px) disc.width = disc.height = px; else { dtx.setTransform(1, 0, 0, 1, 0, 0); dtx.clearRect(0, 0, px, px); }
+        dtx.setTransform(scale, 0, 0, scale, (size / 2) * scale, (size / 2) * scale);
+        drawBall(dtx, ball, paint);
+      }
+      ctx.globalAlpha = seen() * FAINT * ball.light;
+      ctx.drawImage(disc, ball.x - size / 2, ball.y - size / 2, size, size);
+    });
+    const moon = balls.find((b) => b.night);
+    if (moon?.light > 0.01) {
       ctx.fillStyle = '#fff';
       for (const { x: sx, y: sy, ...s } of stars) {
         s.x = sx * W; s.y = sy * H;
-        if ((s.x - ball.x) ** 2 + (s.y - ball.y) ** 2 < (ball.r * 1.04) ** 2) continue; // no stars in front of the moon
-        // Mostly quiet; now and then one of them lights up.
+        if ((s.x - moon.x) ** 2 + (s.y - moon.y) ** 2 < (moon.r * 1.04) ** 2) continue; // no stars in front of the moon
+        // Mostly quiet; now and then one of them lights up. They go out with the coming day.
         const wink = still() ? 0 : Math.max(0, Math.sin(time * s.s + s.t)) ** 24;
-        ctx.globalAlpha = Math.min(1, seen()) * (0.22 + 0.7 * wink);
+        ctx.globalAlpha = Math.min(1, seen()) * moon.light * (0.22 + 0.7 * wink);
         ctx.beginPath(); ctx.arc(s.x, s.y, s.r * (1 + 0.9 * wink), 0, TAU); ctx.fill();
       }
     }
@@ -399,6 +409,6 @@ const scene = (() => {
   })();
   return {
     dots, special, morph, layout, place, tint, hourOf, setWeather, setDay, tap, behind, shade, light: fireworks.light, drawDots, drawWeather, drawFire, word, clock, moonAngle, showTime, finale, middle,
-    listen: (onDrop, onChange) => { drop = onDrop; changed = onChange; fireworks.listen(onDrop); }, get event() { return event; },
+    listen: (onDrop, onChange) => { drop = onDrop; changed = onChange; fireworks.listen(onDrop); }, get event() { return event; }, get hats() { return hats; },
   };
 })();

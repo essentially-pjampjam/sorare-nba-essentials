@@ -120,6 +120,9 @@ const days = (() => {
   /** The event of a day: the first one in the list that fits. */
   const eventOn = (events, date, land) => { const n = ofDate(date); return events.find((e) => here(e, land) && matches(e.when, n, land)) ?? null; };
 
+  /** The projects that wear a party hat on a day. */
+  const hatsOn = (events, date, land) => { const n = ofDate(date); return events.filter((e) => e.hat && here(e, land) && matches(e.when, n, land)); };
+
   /** Every start of the shows of an event from `from` to `to`, in milliseconds. */
   function starts(event, from, to, land) {
     const hit = /^(\d\d):(\d\d)( UTC)?$/.exec(event.show?.at ?? '00:00'), found = [];
@@ -132,13 +135,13 @@ const days = (() => {
     }
     return found;
   }
-  /** The show of this moment: from a day before it until its text goes away. The nearest one wins. */
+  /** The show of this moment: from up to a day before it until its text goes away. The nearest one wins. */
   function showAt(events, now, land) {
     let best = null;
     for (const event of events) {
-      for (const at of starts(event, now - (event.show?.stay ?? 24) * 36e5 + 1, now + DAY, land)) if (!best || Math.abs(at - now) < Math.abs(best.at - now)) best = { event, at };
+      for (const at of starts(event, now - (event.show?.stay ?? 24) * 36e5 + 1, now + (event.show?.before ?? 24) * 36e5, land)) if (!best || Math.abs(at - now) < Math.abs(best.at - now)) best = { event, at };
     }
     return best;
   }
-  return { read, eventOn, starts, showAt, named: NAMED, parts, ofDate };
+  return { read, eventOn, hatsOn, starts, showAt, named: NAMED, parts, ofDate };
 })();

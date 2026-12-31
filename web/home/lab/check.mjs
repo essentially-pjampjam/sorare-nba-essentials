@@ -4,9 +4,10 @@ import { join } from 'node:path';
 
 const site = join(import.meta.dirname, '..', 'public'), text = async (f) => readFile(join(site, f), 'utf8');
 const { days, EVENTS, FIGURES } = new Function(`${await text('days.js')}\n${await text('events.js')}\n${await text('figures.js')}\nreturn { days, EVENTS, FIGURES };`)();
+const page = await text('index.html');
 const shapes = [...(await text('scene.js')).matchAll(/event\.dot === '(\w+)'/g)].map((m) => m[1]);
 const land = process.argv[2]?.toUpperCase() ?? 'LV', wrong = [], soon = [], today = days.ofDate(new Date()), year = new Date().getFullYear();
-const KEYS = ['id', 'when', 'only', 'not', 'dot', 'figure', 'pen', 'colours', 'tint', 'fire', 'evening', 'up', 'show'], SHOW = ['on', 'at', 'text', 'rockets', 'stay'];
+const KEYS = ['id', 'when', 'only', 'not', 'dot', 'figure', 'pen', 'colours', 'tint', 'fire', 'evening', 'up', 'hat', 'show'], SHOW = ['before', 'on', 'at', 'text', 'rockets', 'stay'];
 const colour = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i, time = /^([01]\d|2[0-3]):[0-5]\d$/, seen = new Set();
 
 for (const e of EVENTS) {
@@ -22,14 +23,16 @@ for (const e of EVENTS) {
   for (const o of [e, ...all]) for (const c of [...(o.only ?? []), ...(o.not ?? [])]) if (!/^[A-Z]{2}$/.test(c)) bad(`country "${c}"`);
   if (!e.dot || (/^\w+$/.test(e.dot) && !shapes.includes(e.dot) && !FIGURES[e.dot])) bad(`dot "${e.dot}" does not exist; there are ${[...new Set(shapes)].join(', ')}, or an emoji`);
   if (e.figure && !FIGURES[e.figure]) bad(`figure "${e.figure}" does not exist; there are ${Object.keys(FIGURES).join(', ')}`);
+  if (e.hat && !page.includes(`data-id="${e.hat}"`)) bad(`hat: no project "${e.hat}" in index.html`);
   if (!e.colours?.length) bad('needs colours');
   for (const c of [...(e.colours ?? []), ...(e.fire ?? []), ...(e.pen ?? []), ...(e.tint ? [e.tint] : [])]) if (!colour.test(c)) bad(`colour "${c}"`);
   if (e.evening && !time.test(e.evening)) bad(`evening "${e.evening}"`);
   if (e.show) {
-    const { at = '00:00', text: words, stay = 24, rockets = 12 } = e.show;
+    const { at = '00:00', text: words, stay = 24, rockets = 12, before = 24 } = e.show;
     if (!time.test(at.replace(/ UTC$/, ''))) bad(`at "${at}"`);
     if (words !== undefined && !/^[\d:]{1,8}$/.test(words.replace('{year}', '2027'))) bad(`text "${words}": digits and ':' only, up to 8`);
     if (!(stay > 0 && stay <= 24)) bad('stay is 1 to 24 hours');
+    if (!(before > 0 && before <= 24)) bad('before is 1 to 24 hours');
     if (!(rockets >= 0 && rockets <= stay)) bad('rockets cannot be longer than stay');
   }
   // Days that were looked up run out one day.

@@ -46,6 +46,9 @@ html:not(.live) canvas { display: none; }
 .bubble b { font-size: calc(var(--size) * .27); font-weight: 700; line-height: 1; letter-spacing: -.02em; }
 .bubble span { max-width: 7em; font-size: max(.8125rem, calc(var(--size) * .125)); line-height: 1.25; text-align: center; color: #c9c9cc; }
 
+/* A party hat, put on askew, on the day a project gets a year older. */
+.hat { position: absolute; top: calc(var(--size) * -.115); left: 50%; width: calc(var(--size) * .3); margin-left: calc(var(--size) * .1); rotate: 16deg; }
+
 footer {
   position: absolute;
   bottom: max(8.5vh, 2.5rem);

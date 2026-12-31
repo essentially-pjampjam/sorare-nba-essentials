@@ -131,26 +131,50 @@
     return t;
   });
 
+  /** A party hat for every project that has its day. */
+  function dress() {
+    for (const { el } of things) {
+      const e = scene.hats.find((h) => h.hat === el.dataset.id), worn = el.querySelector('.hat');
+      if (worn && worn.dataset.day !== e?.id) worn.remove();
+      if (!e || worn?.isConnected || typeof FIGURES === 'undefined') continue;
+      const make = (tag, more) => { const x = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(more)) x.setAttribute(k, v); return x; };
+      const hat = make('svg', { class: 'hat', viewBox: '-10 -11.5 20 21.5', 'aria-hidden': 'true', 'data-day': e.id }), tones = e.pen ?? e.colours;
+      FIGURES.hat.forEach((d, i) => hat.append(make('path', { d, fill: i === 0 || i === 3 ? tones[i % tones.length] : 'none', stroke: tones[i % tones.length], 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
+      el.prepend(hat);
+    }
+  }
+
   function choose() {
     const hash = new URLSearchParams(location.hash.slice(1)), get = (k) => hash.get(k) ?? query.get(k) ?? page.dataset[k];
     look = LOOKS[get('look')] ?? LOOKS.tight;
     period = 0;
     look.letters = look.word.map(([l, gap]) => { const o = { ...l, at: period }; period += l.w + gap; return o; });
     light = { sky: get('sky') ?? 'gray', hour: get('hour') };
+    if (still()) shown = null;
     scene.setDay(get('day'));
     if (get('weather')) scene.setWeather({ kind: get('weather') });
   }
 
+  /** The hour that is shown. When it changes at once (the real sunrise is known now) the light glides there. */
+  let shown = null;
+  const hourNow = () => (Number(light.hour ?? scene.hourOf(scene.clock())) || 0) % 24;
+  function glide(dt) {
+    if (light.sky !== 'clock' || shown === null) return;
+    const far = ((hourNow() - shown + 36) % 24) - 12;
+    if (Math.abs(far) < 0.004) return; // about a quarter of a minute
+    shown = (shown + far * (1 - Math.exp(-dt * 2.4)) + 24) % 24;
+    mix();
+  }
   /** The colours of this moment: page top, page bottom, letters near, between and far, pointer. */
   function colours() {
     if (light.sky === 'gray') return { c: [42, 42, 180, 160, 140, 214].map((v) => [v, v, v + 2]), x: 0.5, y: 0.4, dark: 0.92 };
     if (light.sky === 'vapor') return { c: VAPOR, x: 0.86, y: 0.2, dark: 0.58 };
-    const hour = Number(light.hour ?? scene.hourOf(scene.clock())) || 0;
+    const hour = shown ??= hourNow();
     const i = Math.max(1, DAY.findIndex((d) => d.hour >= hour)), a = DAY[i - 1], b = DAY[i], k = (hour - a.hour) / (b.hour - a.hour);
     const c = a.colours.map((from, n) => from.map((v, j) => v + (b.colours[n][j] - v) * k));
-    // The light comes from the ball: the sun by day, the moon by night.
-    const ball = scene.place(hour);
-    return { c, x: ball.x / W, y: ball.y / H, dark: 0.58, low: ball.low };
+    // The light comes from the sun and the moon, each from its own side.
+    const [sun, moon] = scene.place(hour), more = sun.light > moon.light ? sun : moon;
+    return { c, x: sun.x / W, y: sun.y / H, other: moon, dark: 0.58, low: more.low };
   }
 
   let paint;
@@ -158,13 +182,13 @@
     const now = colours(), { x, y, dark } = now, raw = scene.tint(now.c), c = raw.map((v) => rgb(v)), long = Math.hypot(W, H);
     const back = ctx.createLinearGradient(0, 0, 0, H);
     back.addColorStop(0, c[0]); back.addColorStop(1, c[1]);
-    const ink = ctx.createRadialGradient(x * W, y * H, 0, x * W, y * H, long * 0.78);
-    ink.addColorStop(0, c[2]); ink.addColorStop(0.48, c[3]); ink.addColorStop(1, c[4]);
+    const from = (px, py) => { const g = ctx.createRadialGradient(px, py, 0, px, py, long * 0.78); g.addColorStop(0, c[2]); g.addColorStop(0.48, c[3]); g.addColorStop(1, c[4]); return g; };
+    const ink = from(x * W, y * H), night = now.other?.light ? { ink: from(now.other.x, now.other.y), light: now.other.light } : null;
     const vignette = ctx.createRadialGradient(W / 2, H * 0.46, long * 0.12, W / 2, H * 0.46, long * 0.52);
     vignette.addColorStop(0, 'rgb(8 8 12 / 0)');
     vignette.addColorStop(0.6, `rgb(8 8 12 / ${dark * 0.5})`);
     vignette.addColorStop(1, `rgb(8 8 12 / ${dark})`);
-    paint = { back, ink, vignette, hot: c[5], cold: rgb(raw[5], 0), shade: c[0], clear: rgb(raw[0], 0), sun: (a) => rgb(raw[5], a), pale: (k) => rgb(raw[5].map((v, i) => { const base = v + (raw[2][i] * 0.62 + raw[3][i] * 0.42 - v) * Math.min(1, (now.low ?? 0) * 1.3); return base + (250 - base) * k * (1 - 0.9 * (now.low ?? 0)); })), ground: rgb(raw[1].map((v) => v * 0.72)), tone: raw[5], deep: rgb(raw[0].map((v, i) => (v + raw[1][i]) * 0.36)), dark: (a) => rgb(raw[0].map((v) => v * 0.5), a), at: performance.now() };
+    paint = { back, ink, night, vignette, hot: c[5], cold: rgb(raw[5], 0), shade: c[0], clear: rgb(raw[0], 0), sun: (a) => rgb(raw[5], a), pale: (k) => rgb(raw[5].map((v, i) => { const base = v + (raw[2][i] * 0.62 + raw[3][i] * 0.42 - v) * Math.min(1, (now.low ?? 0) * 1.3); return base + (250 - base) * k * (1 - 0.9 * (now.low ?? 0)); })), ground: rgb(raw[1].map((v) => v * 0.72)), tone: raw[5], deep: rgb(raw[0].map((v, i) => (v + raw[1][i]) * 0.36)), dark: (a) => rgb(raw[0].map((v) => v * 0.5), a), at: performance.now() };
     page.style.setProperty('--page', c[0]);
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', c[0]);
   }
@@ -322,7 +346,7 @@
       return { text: String(n), size: size * (still() ? 1 : 1 - 0.12 * Math.max(0, (t + 0.5) / 0.5) ** 2), x: W / 2, y: cy, gap: 0.5 };
     }
     const text = scene.finale();
-    if (!text) return null;
+    if (!text) return t < 1.4 ? { text: '1', size: one * (1 + 0.35 * ease(t / 1.4)), x: W / 2, y: cy, gap: 0.5, fade: 1 - ease(t / 1.2) } : null; // it dissolves into the light
     const full = year * Math.min(1, 9.77 / (2.45 * text.length)), home = seat(text), k = ease((t - 5.6) / 1.9), gap = 0.45 + (home.gap - 0.45) * k;
     const wide = text.length * 2 + (text.length - 1) * home.gap;
     return { text, size: full + (u - full) * k, x: W / 2 + (home.x + (wide * u) / 2 - W / 2) * k, y: cy + (home.y - cy) * k, gap };
@@ -353,7 +377,7 @@
     const p = still() ? 9 : t - number.at, k = p >= number.long * 1.6 ? 1 : 1 - Math.exp((-5.2 * p) / number.long) * Math.cos((3.6 * p) / number.long) * (1 - ease(p / (number.long * 1.6)));
     number.now = k === 1 ? places : number.from.map((f, i) => blend(f, places[Math.floor((i * n) / number.from.length)], k));
     if (k === 1) number.from = places;
-    number.wide = number.was + (g.size * (0.56 - 0.16 * free) - number.was) * Math.min(1, k); number.free = free; number.size = g.size; number.y = g.y;
+    number.wide = number.was + (g.size * (0.56 - 0.16 * free) - number.was) * Math.min(1, k); number.free = free; number.size = g.size; number.y = g.y; number.fade = g.fade ?? 1;
     if (t >= 0 && !burst) {
       // At zero the number bursts into light, and the dots of the j fly up as confetti.
       burst = true;
@@ -383,7 +407,7 @@
     });
   }
   function sketch(t) {
-    const lines = look.exact && (t === null || t > 100) ? figure(scene.event?.figure) : null;
+    const lines = look.exact && (t === null || t > (scene.finale() ? 100 : 12)) ? figure(scene.event?.figure) : null;
     if (!lines) { if (drawing) { drawing = null; relist(); } return; }
     const free = things.length > 1 ? things[things.length - 1].y - things[things.length - 1].R - things[0].y - things[0].R : H * 0.7;
     const size = Math.min(0.36 * W, 0.36 * free), cx = W / 2, cy = scene.middle();
@@ -416,7 +440,7 @@
     const to = [255, 206, 128].map((v, i) => paint.tone[i] + (v - paint.tone[i]) * gold), face = ctx.createLinearGradient(0, y - 1.2 * size, 0, y + 1.2 * size);
     face.addColorStop(0, rgb(to.map((v) => v + (255 - v) * 0.85 * free))); face.addColorStop(1, rgb(to));
     ctx.save();
-    ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = wide; ctx.strokeStyle = face;
+    ctx.globalAlpha = number.fade; ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = wide; ctx.strokeStyle = face;
     ctx.shadowColor = paint.dark(0.6 * free); ctx.shadowBlur = 0.3 * size * scale; ctx.shadowOffsetY = 0.07 * size * scale;
     ctx.stroke(path);
     ctx.restore();
@@ -447,9 +471,9 @@
    */
   const field = { x: null, y: null, tight: null, under: null, on: false };
   function press() {
-    field.on = !!number && number.free > 0.01;
+    field.on = !!number && number.free * (number.fade ?? 1) > 0.01;
     if (!field.on) return;
-    const { w, h, cell } = water, { size, free, wide } = number, R = (wide / 2 + 0.75 * u) * free, eps = ((number.drawn ? 0.09 : 0.16) * size) ** 2, ramp = (0.3 * R) ** 2;
+    const { w, h, cell } = water, { size, wide } = number, free = number.free * (number.fade ?? 1), R = (wide / 2 + 0.75 * u) * free, eps = ((number.drawn ? 0.09 : 0.16) * size) ** 2, ramp = (0.3 * R) ** 2;
     if (field.x?.length !== w * h) for (const k of ['x', 'y', 'tight', 'under']) field[k] = new Float32Array(w * h);
     const px = [], py = [], step = number.now.length > 5 ? 5 : number.now.length > 2 ? 4 : 3;
     for (const g of number.now) for (let i = 0; i < (number.drawn ? POINTS : g.length); i += step) { px.push(g[i][0]); py.push(g[i][1]); }
@@ -692,7 +716,7 @@
     flowText();
     if (!number) sketch(showing);
     press();
-    if (performance.now() - paint.at > 60000) mix();
+    if (performance.now() - paint.at > 60000) { if (still()) shown = null; mix(); }
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, W, H);
     ctx.strokeStyle = '#fff';
@@ -729,7 +753,7 @@
       if (look.rings) { shapes.push({ path, rough, near }); continue; }
       ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.3 * crest);
       // A letter that would lie under the number steps back, so that only whole letters stand around it.
-      const hidden = field.on ? at(field.under, x + (l.w * u) / 2, y) * Math.min(1, number.free * 2) : 0;
+      const hidden = field.on ? at(field.under, x + (l.w * u) / 2, y) * Math.min(1, number.free * 2) * (number.fade ?? 1) : 0;
       if (hidden > 0.98) continue;
       ctx.globalAlpha = (1 - hidden) * (crest < 0 ? 1 + 0.3 * crest : 1) * (born ? ease((time - born) / 1.2) : 1);
       ctx.stroke(path);
@@ -751,6 +775,7 @@
     if (look.melt && push.up > 0.05) melt(shapes);
     // Colour only what is drawn, then lay the page under it and the vignette over it.
     fill('source-atop', paint.ink);
+    if (paint.night) { ctx.globalAlpha = paint.night.light; fill('source-atop', paint.night.ink); ctx.globalAlpha = 1; }
     const x = now.x * W, y = now.y * H, glow = ctx.createRadialGradient(x, y, 0, x, y, reach * 1.7);
     // Up is lit, down lies in the shade.
     if (push.up > 0) { glow.addColorStop(0, paint.hot); glow.addColorStop(1, paint.cold); } else { glow.addColorStop(0, paint.shade); glow.addColorStop(1, paint.clear); }
@@ -797,6 +822,7 @@
     const dt = Math.min(0.033, last ? (t - last) / 1000 : 0.016);
     last = t; time += dt; frame = dt;
     if (!paint) { wake(); return; }
+    glide(dt);
     push.speed += ((push.here ? push.side : 0) - push.up) * 130 * dt - push.speed * 13 * dt;
     push.up += push.speed * dt;
     flow(dt);
@@ -860,9 +886,9 @@
   canvas.addEventListener('contextrestored', () => { layout(); draw(); wake(); });
   calm.addEventListener('change', () => { if (still()) { push.up = push.here = 1; fillWater(); water.most = 0; fireworks.clear(true); } else { push.here = false; last = 0; } count(); draw(); wake(); });
 
-  addEventListener('hashchange', () => { choose(); layout(); draw(); });
+  addEventListener('hashchange', () => { choose(); dress(); layout(); draw(); });
 
-  scene.listen(drop, (all) => { if (!paint) return; count(); if (all) mix(); if (still()) draw(); });
+  scene.listen(drop, (all) => { if (all) dress(); if (!paint) return; count(); if (all) { if (still()) shown = null; mix(); } if (still()) draw(); });
   // The weather where the visitor roughly is; without an answer the sky stays clear.
   let asked = 0;
   function sky() {
@@ -881,6 +907,7 @@
 
   if (still()) push.up = push.here = 1;
   choose();
+  dress();
   layout();
   draw();
   page.classList.add('live'); // only now: if anything above fails, the still pattern of the style sheet stays

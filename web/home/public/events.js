@@ -19,12 +19,14 @@
  * colours  the colours of those dots.
  * tint     a colour that is mixed into the whole page, softly.
  * fire     colours of the fireworks, two or more. Without it they use their own.
+ * hat      a project that wears a party hat that day, whatever else is on: its data-id in index.html, such as 'nba'.
  * evening  '21:00': single rockets from then until midnight.
  * show     the big one, like New Year: the time left stands in the pattern for a day, the last minute fills the page,
  *          then come the fireworks. The event is on the whole time, so `when` is not needed.
  *            on       the day, written like `when`
  *            at       '18:00' on the clock of the visitor, or '18:00 UTC' for the same moment everywhere
  *            text     what is written in light after it: digits and ':', up to 8, or '{year}'. Can be left out.
+ *            before   hours the time left is shown before it (24, not more)
  *            rockets  hours with fireworks after it (12), stay: hours until the text goes away (24, not more)
  *
  * A party for one evening, the same moment for everybody:
@@ -53,6 +55,9 @@ const EVENTS = (() => {
   return [
     { id: 'newyear', when: '12-31 for 2 days', dot: 'spark', colours: ['#ffe9b0', '#ffffff', '#ffd9f2'], show: { on: '01-01', at: '00:00', text: '{year}', rockets: 12 } },
     ...Object.entries(LANDS).map(([land, [when, colours, up]]) => ({ id: `nation-${land}`, when, only: [land], dot: 'flag', figure: up ? 'flagup' : 'flag', pen: ['#c9ccd6', ...cloth(colours, up ? 9 : 6)], colours, up, fire: colours, evening: '21:00' })),
+    { id: 'pjampjam', figure: 'cake', when: '10-02', pen: ['#ff9ac0', '#fff1dc', '#8fd0ff', '#8fd0ff', '#8fd0ff', '#ffd25a', '#ffd25a', '#ffd25a'], dot: 'spark', colours: ['#ffd25a', '#ff9ac0', '#8fd0ff'], show: { on: '10-02', at: '00:00', before: 1, rockets: 3 } },
+    // The first release was on 18 November 2026: from then on it wears a hat once a year.
+    { id: 'nba-birthday', hat: 'nba', figure: 'hat', when: '11-18 from 2027', pen: ['#ff7ab0', '#ffd25a', '#7fe3ff', '#ffd25a'], dot: 'spark', colours: ['#ffd25a', '#ff7ab0', '#7fe3ff'], evening: '20:00' },
     { id: 'christmas', figure: 'tree', pen: TREE, when: '12-24 for 3 days', ...xmas },
     { id: 'lunar', figure: 'lantern', pen: ['#f04a38', '#ffcf5a', '#f04a38', '#ffcf5a'], when: 'lunar for 2 days', dot: 'lantern', colours: ['#e8402f'], tint: '#ff7846' },
     { id: 'valentine', figure: 'heart', when: '02-14', dot: 'heart', colours: ['#ff6f91', '#ff9ab0'], tint: '#ff7896' },
