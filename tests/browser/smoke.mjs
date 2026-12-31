@@ -351,7 +351,7 @@ try {
   await click("[...document.querySelectorAll('main [role=tab]')].filter(e => e.checkVisibility()).find(e => e.textContent.trim() === 'Solo & Squad')");
   await sleep(1500);
   const tracker = await run(panel, "const e = document.querySelector('[aria-label=\"Your Solo teams\"]'); e?.scrollIntoView({ block: 'center' }); return e?.innerText ?? ''");
-  if (!/Team 1: 72 \/ 180/.test(tracker) || !/Keep it/.test(tracker)) note("solo tracker", `not as expected: ${tracker.replace(/\s+/g, " ")}`);
+  if (!/Team 1: 71 \/ 180/.test(tracker) || !/Keep it/.test(tracker)) note("solo tracker", `not as expected: ${tracker.replace(/\s+/g, " ")}`);
   await check("solo tracker");
   await shot(panel, "01e-solo-tracker");
   if (process.argv.includes("--solo")) throw DONE;

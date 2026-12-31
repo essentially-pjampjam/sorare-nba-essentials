@@ -1,8 +1,9 @@
 import { Activity } from "lucide-react";
 import { useEffect, useState } from "react";
-import { soloAdviceText, trackSoloTeam, trackedPlayers, type SoloAdvice } from "../../calculators/soloTrackMath";
+import { soloAdviceText, trackSoloTeam, trackedPlayers, type SoloAdvice, type SoloTeamTrack } from "../../calculators/soloTrackMath";
 import type { GalleryCard, SetPlayCalls, SoloLive } from "../../shared/types";
 import { getSoloLive, onSetPagesChanged } from "../api";
+import { LineupCardStrip, type LineupCardPreviewItem } from "./LineupCardStrip";
 
 const ADVICE_COLOR: Record<SoloAdvice, string> = {
   reached: "text-emerald-300",
@@ -13,6 +14,17 @@ const ADVICE_COLOR: Record<SoloAdvice, string> = {
   swap: "text-sky-300",
   missed: "text-slate-400",
 };
+
+/** Points now, or the points to hope for. Whole numbers are cut, not rounded, like on Sorare. */
+function cardStatus(p: SoloTeamTrack["players"][number]): NonNullable<LineupCardPreviewItem["status"]> {
+  const score = Math.floor(p.score);
+  if (p.out && p.state !== "done" && p.score === 0) return { text: "OUT", tone: "wait", title: `${p.name}: out` };
+  if (p.state === "done" || p.hope === null) return { text: String(score), tone: "score", title: `${p.name}: ${score}, card bonus included` };
+  const usual = `usually ${Math.round(p.expected)}`;
+  return p.state === "live"
+    ? { text: `${score} / ${p.hope}`, tone: "live", title: `${p.name}: ${score} now, hope for ${p.hope}, ${usual}` }
+    : { text: `need ${p.hope}`, tone: "wait", title: `${p.name}: hope for ${p.hope}, ${usual}` };
+}
 
 /** Entered Solo teams: score, chance and whether the cards are better used elsewhere. */
 export function SoloTracker({
@@ -82,7 +94,7 @@ export function SoloTracker({
           <div key={team.id} className="space-y-1.5 rounded-xl border border-white/8 bg-inset p-2.5">
             <div className="flex items-baseline justify-between gap-2 tabular-nums">
               <span className="font-semibold text-slate-200">
-                Team {i + 1}: {Math.round(track.score)} / {live.target}
+                Team {i + 1}: {Math.floor(track.score)} / {live.target}
               </span>
               <span className={`text-sm font-bold ${ADVICE_COLOR[track.advice]}`} title={`Chance to reach the target (${track.startPct < 1 ? "<1" : Math.round(track.startPct)}% before the first game)`}>
                 {track.chancePct > 0 && track.chancePct < 1 ? "<1" : Math.round(track.chancePct)}%
@@ -91,18 +103,20 @@ export function SoloTracker({
             <div className="h-1.5 overflow-hidden rounded bg-white/10" title={`Likely final score: ${Math.round(track.expectedTotal)}`}>
               <div className="h-full bg-sky-400/70" style={{ width: `${Math.min(100, (track.score / live.target) * 100)}%` }} />
             </div>
-            <ul className="grid grid-cols-5 gap-1 text-center">
-              {track.players.map((p) => (
-                <li key={p.playerSlug} className="min-w-0" title={p.hope === null ? p.name : `${p.name}: usually ${Math.round(p.expected)}, hope for ${p.hope}`}>
-                  <div className="truncate text-slate-300">{p.name.split(" ").slice(1).join(" ") || p.name}</div>
-                  <div className={`font-semibold tabular-nums ${p.state === "live" ? "text-sky-200" : p.state === "done" ? "text-slate-100" : "text-slate-400"}`}>
-                    {p.out && p.state !== "done" && p.score === 0 ? "OUT" : p.state === "pre" ? "-" : Math.round(p.score)}
-                    {p.state === "live" && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-rose-400" title="Playing now" />}
-                  </div>
-                  <div className="text-slate-400 tabular-nums">{p.hope === null ? "final" : `need ${p.hope}`}</div>
-                </li>
-              ))}
-            </ul>
+            <LineupCardStrip
+              cards={track.players.map((p) => {
+                const card = cards.find((c) => c.slug === p.cardSlug);
+                return {
+                  key: p.cardSlug,
+                  playerName: p.name,
+                  teamSlug: card?.teamSlug,
+                  rarity: "common" as const,
+                  pictureUrl: card?.pictureUrl,
+                  badge: p.bonus > 1.005 ? `+${Math.round((p.bonus - 1) * 100)}%` : null,
+                  status: cardStatus(p),
+                };
+              })}
+            />
             <p className={ADVICE_COLOR[track.advice]}>{soloAdviceText(track)}</p>
           </div>
         );

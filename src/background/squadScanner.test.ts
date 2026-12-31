@@ -63,6 +63,16 @@ describe("Set page readers", () => {
     expect(full.teams).toEqual([
       { id: "L1", cards: [{ cardSlug: "tyrese-maxey-20001104-2026-common-30bedc95", playerSlug: "tyrese-maxey-20001104", gameId: GAME, bonus: 1.25 }] },
     ]);
+    // Once the game runs, Sorare gives points instead of a percentage (Maxey 56 +25% = 70, 2026-12-31).
+    const bonusWith = (withBonus: object) => {
+      page({ ...entered, "A:1": { ...entered["A:1"], ...withBonus } });
+      return readSoloBoardFromPage()!;
+    };
+    const running = { powerBreakdownOrPowerPointsBreakdown: { __typename: "PowerPointsBreakdown", xpPoints: 0, specialEditionCardsPoints: 14 } };
+    expect(bonusWith({ ...running, 'score({"withBonus":false})': 56 }).teams![0].cards[0].bonus).toBe(1.25);
+    const noScoreYet = bonusWith(running);
+    expect(noScoreYet.teams![0].cards[0].bonus).toBeNull();
+    expect(mergeSetBoards(full, noScoreYet)!.teams![0].cards[0].bonus).toBe(1.25);
     const stub: Record<string, unknown> = { ...entered };
     delete stub[lineup];
     page(stub);
