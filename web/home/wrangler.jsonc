@@ -1,10 +1,11 @@
 {
-  // pjampjam.com: static files only. No address is set until the owner approves going live.
+  // pjampjam.com: static files, and /sky for the weather. No address is set until the owner approves going live.
   "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
   "name": "pjampjam-home",
+  "main": "./worker.js",
   "compatibility_date": "2026-12-30",
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": false },
-  "assets": { "directory": "./public", "not_found_handling": "404-page" }
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/sky"], "not_found_handling": "404-page" }
 }

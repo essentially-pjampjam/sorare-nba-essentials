@@ -14,12 +14,15 @@
   .pick input { position: absolute; opacity: 0; }
   .hour { display: flex; gap: .6rem; align-items: center; }
   .hour:has(:disabled) { opacity: .35; }
+  select { padding: .35rem; border-radius: 7px; background: #222; color: #eee; border: 0; font: inherit; }
   output { min-width: 3em; font-variant-numeric: tabular-nums; }
   iframe { width: 100%; height: 100%; border: 0; }
 </style>
 <form>
   <fieldset id="look" aria-label="Look"></fieldset>
   <fieldset id="sky" aria-label="Colour"></fieldset>
+  <label>Weather <select name="weather"><option>clear<option>cloud<option>fog<option>rain<option>thunder<option>snow</select></label>
+  <label>Day <select name="day"><option>auto<option>newyear<option>christmas<option>valentine<option>easter<option>midsummer<option>halloween<option>latvia<option>none</select></label>
   <label class="hour">Time <input type="range" name="hour" min="0" max="23.75" step=".25"><output></output></label>
 </form>
 <iframe title="Homepage"></iframe>
@@ -35,7 +38,7 @@
     const h = +form.hour.value;
     out.value = `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
     form.hour.disabled = form.sky.value !== 'clock';
-    const hash = `#look=${form.look.value}&sky=${form.sky.value}&hour=${h}`;
+    const hash = `#look=${form.look.value}&sky=${form.sky.value}&hour=${h}&weather=${form.weather.value}&day=${form.day.value}`;
     history.replaceState(null, '', hash);
     if (frame.src) frame.contentWindow.location.hash = hash; else frame.src = `/${hash}`;
   };

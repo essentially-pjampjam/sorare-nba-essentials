@@ -77,7 +77,7 @@
 
   let W = 0, H = 0, u = 16, reach = 200;
   let letters = [];
-  let raf = 0, last = 0, time = 0;
+  let raf = 0, last = 0, time = 0, frame = 0;
   const want = { x: 0.62, y: 0.42 }, now = { x: 0.62, y: 0.42, vx: 0, vy: 0 };
   // The pointer's bulge: here (mouse in the window, finger on the screen), side (1 up, -1 down: a click turns
   // it over), and up, which follows them like a spring.
@@ -97,23 +97,25 @@
     period = 0;
     look.letters = look.word.map(([l, gap]) => { const o = { ...l, at: period }; period += l.w + gap; return o; });
     light = { sky: get('sky') ?? 'gray', hour: get('hour') };
+    scene.setDay(get('day'));
+    if (get('weather')) scene.setWeather({ kind: get('weather') });
   }
 
   /** The colours of this moment: page top, page bottom, letters near, between and far, pointer. */
   function colours() {
     if (light.sky === 'gray') return { c: [42, 42, 180, 160, 140, 214].map((v) => [v, v, v + 2]), x: 0.5, y: 0.4, dark: 0.92 };
     if (light.sky === 'vapor') return { c: VAPOR, x: 0.86, y: 0.2, dark: 0.58 };
-    const now = new Date(), hour = Number(light.hour ?? now.getHours() + now.getMinutes() / 60) || 0;
+    const hour = Number(light.hour ?? scene.hourOf(new Date())) || 0;
     const i = Math.max(1, DAY.findIndex((d) => d.hour >= hour)), a = DAY[i - 1], b = DAY[i], k = (hour - a.hour) / (b.hour - a.hour);
     const c = a.colours.map((from, n) => from.map((v, j) => v + (b.colours[n][j] - v) * k));
-    // The sun goes from left to right by day, the moon by night.
-    const way = hour >= 6 && hour < 20 ? (hour - 6) / 14 : ((hour + 4) % 24) / 10;
-    return { c, x: 0.08 + 0.84 * way, y: 0.62 - 0.6 * Math.sin(way * PI), dark: 0.58 };
+    // The light comes from the ball: the sun by day, the moon by night.
+    const ball = scene.place(hour);
+    return { c, x: ball.x / W, y: ball.y / H, dark: 0.58, hour };
   }
 
   let paint;
   function mix() {
-    const { c: raw, x, y, dark } = colours(), c = raw.map((v) => rgb(v)), long = Math.hypot(W, H);
+    const now = colours(), { x, y, dark } = now, raw = scene.tint(now.c), c = raw.map((v) => rgb(v)), long = Math.hypot(W, H);
     const back = ctx.createLinearGradient(0, 0, 0, H);
     back.addColorStop(0, c[0]); back.addColorStop(1, c[1]);
     const ink = ctx.createRadialGradient(x * W, y * H, 0, x * W, y * H, long * 0.78);
@@ -122,13 +124,14 @@
     vignette.addColorStop(0, 'rgb(8 8 12 / 0)');
     vignette.addColorStop(0.6, `rgb(8 8 12 / ${dark * 0.5})`);
     vignette.addColorStop(1, `rgb(8 8 12 / ${dark})`);
-    paint = { back, ink, vignette, hot: c[5], cold: rgb(raw[5], 0), shade: c[0], clear: rgb(raw[0], 0), at: performance.now() };
+    paint = { back, ink, vignette, hot: c[5], cold: rgb(raw[5], 0), shade: c[0], clear: rgb(raw[0], 0), hour: now.hour ?? 12, sun: (a) => rgb(raw[5], a), dark: (a) => rgb(raw[0].map((v) => v * 0.5), a), at: performance.now() };
     page.style.setProperty('--page', c[0]);
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', c[0]);
   }
 
   function layout() {
     W = innerWidth; H = innerHeight;
+    if (W < 60 || H < 60) { paint = null; return; } // a tab that has no size yet
     const scale = Math.min(devicePixelRatio || 1, 2);
     canvas.width = Math.round(W * scale); canvas.height = Math.round(H * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -182,6 +185,8 @@
       }
     }
     fillWater();
+    scene.layout(W, H, u, still(), things);
+    scene.place(light.sky === 'clock' ? 12 : 20);
     mix();
   }
 
@@ -220,7 +225,7 @@
       for (const d of drops) {
         // A drop bobs up and down twice and sends out a ring each time.
         d.age += tick;
-        const force = d.force * 0.02 * Math.sin(2 * PI * beat * d.age) * Math.max(0, 1 - (d.age * beat) / 2.5);
+        const force = d.force * 0.006 * Math.sin(2 * PI * beat * d.age) * Math.max(0, 1 - (d.age * beat) / 2.5);
         const cx = d.x / cell + 1, cy = d.y / cell + 1, size = (2.4 * u) / cell, far = Math.ceil(size * 2.2);
         for (let y = Math.max(1, Math.floor(cy - far)); y <= Math.min(h - 2, cy + far); y++) {
           for (let x = Math.max(1, Math.floor(cx - far)); x <= Math.min(w - 2, cx + far); x++) {
@@ -386,11 +391,14 @@
   }
 
   function draw() {
+    if (!paint) return;
     if (performance.now() - paint.at > 60000) mix();
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, W, H);
     ctx.strokeStyle = '#fff';
     const edge = 5 * u, shapes = [];
+    let k = 0;
+    scene.dots.length = 0;
     for (const { l, x, y } of letters) {
       warp(x + (l.w * u) / 2, y, y);
       const cx = out[0], cy = out[1], tight = out[2], free = out[3];
@@ -401,6 +409,11 @@
       const crest = water.most > 0.004 ? Math.max(-1, Math.min(1, at(water.high, cx, cy) * 1.9)) * free : 0;
       const path = new Path2D(), rough = look.rings ? new Path2D() : null; // rough: fewer points, for wide lines
       for (const points of l.lines) {
+        if (scene.event && points === J.lines[1]) {
+          warp(x, y - 2.12 * u, y);
+          scene.dots.push({ x: out[0], y: out[1], r: u * 0.3 * (1 + 0.5 * near), k: (k += 1) });
+          continue;
+        }
         for (let i = 0; i < points.length; i++) {
           warp(x + points[i][0] * u, y + points[i][1] * u, y);
           if (i) path.lineTo(out[0], out[1]); else path.moveTo(out[0], out[1]);
@@ -408,8 +421,8 @@
         }
       }
       if (look.rings) { shapes.push({ path, rough, near }); continue; }
-      ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.5 * crest);
-      ctx.globalAlpha = crest < 0 ? 1 + 0.4 * crest : 1;
+      ctx.lineWidth = u * (look.thin + (look.heavy - look.thin) * near) * (1 - 0.35 * tight) * (1 - 0.4 * deep) * (1 + 0.3 * crest);
+      ctx.globalAlpha = crest < 0 ? 1 + 0.3 * crest : 1;
       ctx.stroke(path);
       if (look.melt && d2 < 9) shapes.push({ path, width: ctx.lineWidth });
     }
@@ -424,14 +437,24 @@
     ctx.globalAlpha = Math.min(1, Math.abs(push.up)) * (push.up > 0 ? 0.85 : 0.6);
     fill('source-atop', glow);
     ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    scene.drawDots(ctx, time);
+    if (light.sky !== 'gray') scene.behind(ctx, paint, time);
     fill('destination-over', paint.back);
+    ctx.globalCompositeOperation = 'source-over';
+    if (light.sky !== 'gray') scene.drawHoop(ctx, paint, time);
     fill('source-over', paint.vignette);
+    scene.drawWeather(ctx, frame, time);
+    scene.drawShot(ctx, frame, paint);
+    scene.drawFire(ctx, frame, paint.hour);
+    ctx.lineCap = ctx.lineJoin = 'round';
   }
 
   function step(t) {
     raf = 0;
     const dt = Math.min(0.033, last ? (t - last) / 1000 : 0.016);
-    last = t; time += dt;
+    last = t; time += dt; frame = dt;
+    if (!paint) { wake(); return; }
     push.speed += ((push.here ? push.side : 0) - push.up) * 130 * dt - push.speed * 13 * dt;
     push.up += push.speed * dt;
     flow(dt);
@@ -469,6 +492,8 @@
   // A click next to the links turns the bulge over.
   addEventListener('click', (e) => {
     if (still() || e.target.closest?.('a')) return;
+    scene.tap();
+    if (scene.shoot(e.clientX, e.clientY)) return;
     push.side = -push.side;
     drop(e.clientX, e.clientY, 0.7 * push.side);
   });
@@ -477,6 +502,12 @@
   calm.addEventListener('change', () => { if (still()) { push.up = 1; fillWater(); water.most = 0; } draw(); wake(); });
 
   addEventListener('hashchange', () => { choose(); layout(); draw(); });
+
+  scene.onDrop(drop);
+  // The weather where the visitor roughly is; without an answer the sky stays clear.
+  if (!query.has('weather') && !location.hash.includes('weather')) {
+    fetch('/sky').then((r) => (r.status === 200 ? r.json() : null)).then((sky) => { if (sky) { scene.setWeather(sky); if (paint) mix(); if (still()) draw(); } }).catch(() => {});
+  }
 
   page.classList.add('live');
   if (still()) push.up = push.here = 1;
