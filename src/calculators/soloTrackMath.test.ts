@@ -52,11 +52,24 @@ describe("entered Solo teams", () => {
       trackSoloTeam([player({ tipOffMs: NOW - minutesAgo * 60_000 }), ...[1, 2, 3, 4].map(() => player({}))], 260, NOW);
     expect(team(0).advice).not.toBe("not_started");
     expect(soloAdviceText(team(5))).not.toMatch(/change it/);
-    expect(team(5).players[0]).toMatchObject({ state: "live", score: 0 });
+    expect(team(5).players[0]).toMatchObject({ state: "pre", score: 0 });
     expect(team(-1).advice).toBe("not_started");
     expect(soloAdviceText(team(-1))).toMatch(/change it for free until .*\d/);
     // Due 5 minutes ago and ruled out: still nothing to come from him.
     expect(trackSoloTeam([done(100), player({ out: true, tipOffMs: NOW - 5 * 60_000 })], 260, NOW).chancePct).toBe(0);
+  });
+
+  it("names the first game of the whole team as the deadline, also when that player is out", () => {
+    const t = trackSoloTeam([player({ out: true, tipOffMs: NOW + 30 * 60_000 }), player({}), player({})], 260, NOW);
+    expect(t).toMatchObject({ advice: "not_started", lockMs: NOW + 30 * 60_000, nextTipMs: NOW + 3_600_000 });
+    const time = new Date(NOW + 30 * 60_000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    expect(soloAdviceText(t)).toContain(`until ${time}`);
+  });
+
+  it("does not use up a delayed game before it starts", () => {
+    const at = (tipOffMs: number) => trackSoloTeam([player({ tipOffMs }), player({})], 100, NOW, { belowPct: 5, freshPct: 6 });
+    expect(at(NOW - 70 * 60_000).chancePct).toBe(at(NOW + 60_000).chancePct);
+    expect(at(NOW - 70 * 60_000).lockMs).toBeNull();
   });
 
   it("knows a reached and a missed target", () => {

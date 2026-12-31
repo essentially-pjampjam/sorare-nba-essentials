@@ -2,6 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.5-exp13
+
+- Solo tracker: "you can still change it" now goes away at the exact minute the first game is due. Before, it could stay up to 5 minutes.
+- The time shown is the first game of any of the five players, also one who is ruled out, because Sorare locks the team then.
+- A delayed game no longer lowers a player's chance before he has played.
+
 ## 3.1.5-exp12
 
 - A Solo team counts as started from the scheduled game time. Sorare locks it then, but its game data says "scheduled" for about 10 more minutes, so the panel wrongly said you could still change it.

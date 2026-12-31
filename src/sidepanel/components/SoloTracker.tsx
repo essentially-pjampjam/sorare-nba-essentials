@@ -57,6 +57,12 @@ export function SoloTracker({
     };
   }, [refreshKey, running]);
 
+  // The clock moves between two loads too, so a team never reads "not started" after its first game is due.
+  useEffect(() => {
+    const clock = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(clock);
+  }, []);
+
   if (!live) return null;
   return (
     <section aria-label="Your Solo teams" className="space-y-2 rounded-2xl border border-white/10 bg-card p-3 text-[11px]">

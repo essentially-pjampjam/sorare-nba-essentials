@@ -33,6 +33,8 @@ export interface SoloTeamTrack {
   swap: SoloSwap | null;
   /** The next game of a player who has not started. */
   nextTipMs: number | null;
+  /** When the team locks: the first game of any of its players, also one who is out. Null once it has. */
+  lockMs: number | null;
   /** Players whose game is not over. */
   playersLeft: number;
   advice: SoloAdvice;
@@ -49,14 +51,13 @@ export function shareLeft(tipOffMs: number | null, nowMs: number): number {
 
 /**
  * Sorare locks a team at the scheduled time, but its game data says "scheduled" until the real tip-off
- * about 10 minutes later (seen live 2026-12-31). So the clock decides.
+ * about 10 minutes later (seen live 2026-12-31). So the clock decides whether the team can change. How much
+ * of the game is still to come waits for Sorare's own status: a delayed game has used up nothing.
  */
-const atClock = (p: TrackedPlayer, nowMs: number): TrackedPlayer =>
-  p.state === "pre" && p.tipOffMs !== null && p.tipOffMs <= nowMs ? { ...p, state: "live" } : p;
+const hasLocked = (p: TrackedPlayer, nowMs: number): boolean => p.state !== "pre" || (p.tipOffMs !== null && p.tipOffMs <= nowMs);
 
 /** Where an entered Solo team stands and whether its cards are better used elsewhere. */
-export function trackSoloTeam(entered: TrackedPlayer[], target: number, nowMs: number, swap?: SoloSwap): SoloTeamTrack {
-  const players = entered.map((p) => atClock(p, nowMs));
+export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: number, swap?: SoloSwap): SoloTeamTrack {
   const sdOf = (p: TrackedPlayer) => p.expected * singleGameCv(p.expected);
   const rows = players.map((p) => {
     const share = p.state === "done" || (p.out && p.score === 0) ? 0 : p.state === "live" ? shareLeft(p.tipOffMs, nowMs) : 1;
@@ -73,10 +74,12 @@ export function trackSoloTeam(entered: TrackedPlayer[], target: number, nowMs: n
     Math.sqrt(players.reduce((t, p) => t + sdOf(p) ** 2, 0)),
     target,
   );
-  const started = players.some((p) => p.state !== "pre");
+  const started = players.some((p) => hasLocked(p, nowMs));
   // A swap only helps while some of its players have not started: the others are free after tonight anyway.
-  const nextTips = players.filter((p) => p.state === "pre" && !p.out && p.tipOffMs !== null && p.tipOffMs > nowMs).map((p) => p.tipOffMs!);
-  const better = Boolean(swap) && nextTips.length > 0 && swap!.belowPct - chancePct >= MODEL.soloTracker.swapMarginPct;
+  const waiting = players.filter((p) => p.tipOffMs !== null && !hasLocked(p, nowMs));
+  const firstTip = (of: TrackedPlayer[]) => (of.length > 0 ? Math.min(...of.map((p) => p.tipOffMs!)) : null);
+  const nextTipMs = firstTip(waiting.filter((p) => !p.out));
+  const better = Boolean(swap) && nextTipMs !== null && swap!.belowPct - chancePct >= MODEL.soloTracker.swapMarginPct;
   const advice: SoloAdvice =
     needed <= 0
       ? "reached"
@@ -98,7 +101,8 @@ export function trackSoloTeam(entered: TrackedPlayer[], target: number, nowMs: n
     chancePct: Math.round(chancePct * 10) / 10,
     startPct: Math.round(startPct * 10) / 10,
     swap: swap ?? null,
-    nextTipMs: nextTips.length > 0 ? Math.min(...nextTips) : null,
+    nextTipMs,
+    lockMs: started ? null : firstTip(waiting),
     playersLeft: rows.filter((r) => r.toCome > 0).length,
     advice,
     players: rows.map(({ p, toCome: t }) => ({
@@ -131,7 +135,7 @@ export function soloAdviceText(track: SoloTeamTrack): string {
     case "keep":
       return "Keep it.";
     case "not_started":
-      return `Not started: you can still change it for free${track.nextTipMs === null ? "" : ` until ${clockText(track.nextTipMs)}`}.`;
+      return `Not started: you can still change it for free${track.lockMs === null ? "" : ` until ${clockText(track.lockMs)}`}.`;
   }
 }
 
