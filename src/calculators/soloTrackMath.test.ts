@@ -46,6 +46,19 @@ describe("entered Solo teams", () => {
     expect(trackSoloTeam([1, 2, 3, 4, 5].map(() => player({ expected: 20 })), 260, NOW).advice).toBe("not_started");
   });
 
+  // 2026-12-31: Suns game due at 02:00, Sorare's data still "scheduled" at 02:09, the team locked on Sorare.
+  it("counts a team as started from the scheduled time on", () => {
+    const team = (minutesAgo: number) =>
+      trackSoloTeam([player({ tipOffMs: NOW - minutesAgo * 60_000 }), ...[1, 2, 3, 4].map(() => player({}))], 260, NOW);
+    expect(team(0).advice).not.toBe("not_started");
+    expect(soloAdviceText(team(5))).not.toMatch(/change it/);
+    expect(team(5).players[0]).toMatchObject({ state: "live", score: 0 });
+    expect(team(-1).advice).toBe("not_started");
+    expect(soloAdviceText(team(-1))).toMatch(/change it for free until .*\d/);
+    // Due 5 minutes ago and ruled out: still nothing to come from him.
+    expect(trackSoloTeam([done(100), player({ out: true, tipOffMs: NOW - 5 * 60_000 })], 260, NOW).chancePct).toBe(0);
+  });
+
   it("knows a reached and a missed target", () => {
     expect(trackSoloTeam([done(150), done(120), player({})], 260, NOW)).toMatchObject({ advice: "reached", chancePct: 100, needed: 0 });
     expect(trackSoloTeam([done(150), done(100)], 260, NOW)).toMatchObject({ advice: "missed", chancePct: 0, needed: 10 });

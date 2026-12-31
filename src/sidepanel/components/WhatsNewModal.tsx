@@ -20,9 +20,10 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp11",
-    title: "v3.1.5-exp11: Better picks for Pro and Daily",
+    version: "3.1.5-exp12",
+    title: "v3.1.5-exp12: Better picks for Pro and Daily",
     items: [
+      "Fixed: a Solo team counts as started as soon as Sorare locks it, not a few minutes later. Before that you see until when you can change it.",
       "Solo advice is right again if you also play Football on Sorare, and it updates as soon as you open a Set page.",
       "No more flickering lights on Sorare's pages caused by our boxes.",
       "Set Gallery opens at once, also with 1,000 cards. The scrap helper is on top and folds by player.",

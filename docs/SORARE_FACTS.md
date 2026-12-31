@@ -189,6 +189,9 @@ can sit in two lineups in the same GW (editor's "Used in another lineup" filter 
 - Cancelling a running lineup: "Your life will still be consumed", "Your cards will become instantly available again" (Sorare NBA blog, Court Report 05/02/26). The schema has `deleteTaskLineup(cancelIfLocked)` and `freeCancel` for interrupted games. Not seen done live.
 - Only the page of a step (`/nba/series/<step id>/lineups`) holds a team's cards (`ThresholdPickerTaskLineup.taskAppearances`: `anyCard`, `upcomingGame`, `powerBreakdownOrPowerPointsBreakdown.specialEditionCardsBasisPoints`). `aasmState` READY = not settled. Opened directly, that page has no `CareerBoard`, only its own `CareerStep`. The Play page holds `SquadStep` with only a `state` (`LINEUP_SET` seen), no target.
 
+## Lock time and game status (LIVE-VERIFIED 2026-12-31)
+- Set teams lock at the scheduled game time. `statusTyped` stays `scheduled` until the real tip-off: Suns v 76ers was due 02:00Z and still `scheduled` at 02:09:54Z while the team was "In progress" with 0 points. Always compare `date` with the clock.
+
 ## ESPN scoreboard and no-key limits (checked 2026-11-20)
 - `site.api.espn.com/.../scoreboard?dates=YYYYMMDD-YYYYMMDD` now returns 0 events; single `dates=YYYYMMDD` still works (US calendar day). The extension fetches each day and merges.
 - Live Daily Picker at 00:14 UTC Nov 20 offered GS@MEM, POR@MIL, NY@MIN, LAC@SA (01:00 UTC), matching ESPN's Nov 19 US-date games before the 07:00 UTC reset.

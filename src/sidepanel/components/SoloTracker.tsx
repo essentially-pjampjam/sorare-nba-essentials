@@ -90,7 +90,7 @@ export function SoloTracker({
                 <li key={p.playerSlug} className="min-w-0" title={p.hope === null ? p.name : `${p.name}: usually ${Math.round(p.expected)}, hope for ${p.hope}`}>
                   <div className="truncate text-slate-300">{p.name.split(" ").slice(1).join(" ") || p.name}</div>
                   <div className={`font-semibold tabular-nums ${p.state === "live" ? "text-sky-200" : p.state === "done" ? "text-slate-100" : "text-slate-400"}`}>
-                    {p.out && p.state === "pre" ? "OUT" : p.state === "pre" ? "-" : Math.round(p.score)}
+                    {p.out && p.state !== "done" && p.score === 0 ? "OUT" : p.state === "pre" ? "-" : Math.round(p.score)}
                     {p.state === "live" && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-rose-400" title="Playing now" />}
                   </div>
                   <div className="text-slate-400 tabular-nums">{p.hope === null ? "final" : `need ${p.hope}`}</div>
