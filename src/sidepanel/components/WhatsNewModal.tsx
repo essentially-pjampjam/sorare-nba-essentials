@@ -20,9 +20,11 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.5-exp14",
-    title: "v3.1.5-exp14: Better picks for Pro and Daily",
+    version: "3.1.5-exp15",
+    title: "v3.1.5-exp15: Better picks for Pro and Daily",
     items: [
+      "Pro lineup suggestions leave out Arena until you switch on Use Arena. Your choice is kept.",
+      "Settings: tidier layout.",
       "Fixed: your entered Solo teams count the card bonus during and after a game (Maxey 56 +25% = 70), and show the cards.",
       "Fixed: a Solo team counts as started as soon as Sorare locks it, not a few minutes later. Before that you see until when you can change it.",
       "Solo advice is right again if you also play Football on Sorare, and it updates as soon as you open a Set page.",

@@ -1,5 +1,5 @@
 import { IS_WEB } from "../shared/platform";
-import { forgetWebUser, webUser } from "../shared/webSession";
+import { forgetWebUser, webIsFast, webUser } from "../shared/webSession";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { doesListingMatchWatchRule } from "../calculators/alertTrackerMath";
 import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
@@ -649,7 +649,10 @@ watchAccountStatePages(async () => {
 
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
-  if (tier === "api_key") {
+  if (IS_WEB && webIsFast()) {
+    // The website server has an API key and shares it out: it says when to wait.
+    queue.setLimits(110, 60, 4);
+  } else if (tier === "api_key") {
     // Pipeline up to 3 in-flight queries in Fast Mode while strictly enforcing 60/min & 150ms spacing.
     queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 3);
   } else if (tier === "oauth") {
@@ -657,7 +660,7 @@ function applyQueueLimitsFromClient(): void {
     queue.setLimits(OAUTH_MODE_REQUESTS_PER_MINUTE, OAUTH_MODE_SPACING_MS, 2);
   } else {
     // The website server keeps the shared limit and says when to wait, so a visitor may use all of it.
-    if (IS_WEB) queue.setLimits(18, 200, 2);
+    if (IS_WEB) queue.setLimits(16, 200, 2);
     else queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
   }
 }

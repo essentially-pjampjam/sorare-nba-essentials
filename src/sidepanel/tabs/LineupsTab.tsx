@@ -307,6 +307,23 @@ function usDayLabel(day: string | undefined): string {
   return day ? new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }).toUpperCase() : "LATER";
 }
 
+/** Arena costs Energy, so it is off until the manager switches it on. The choice is kept. */
+const ARENA_KEY = "jamassist_plan_use_arena";
+const readUsesArena = (): boolean => {
+  try {
+    return localStorage.getItem(ARENA_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const saveUsesArena = (on: boolean): void => {
+  try {
+    localStorage.setItem(ARENA_KEY, on ? "1" : "0");
+  } catch {
+    // Storage is blocked: the choice lasts until the panel closes.
+  }
+};
+
 export function LineupsTab({
   gameData = null,
   onRefreshRules,
@@ -461,7 +478,7 @@ export function LineupsTab({
   const setTeamsResultRef = useRef<HTMLDivElement>(null);
   const [budgetCents, setBudgetCents] = useState<number>(1000);
   const [includeOwnedInBudget, setIncludeOwnedInBudget] = useState<boolean>(true);
-  const [includeArenaInPlan, setIncludeArenaInPlan] = useState<boolean>(true);
+  const [includeArenaInPlan, setIncludeArenaInPlan] = useState<boolean>(readUsesArena);
   const [selectedPlanIdx, setSelectedPlanIdx] = useState<number>(0);
 
   const strictInSeasonOnly = seasonRule === "5_in_season";
@@ -2559,7 +2576,10 @@ export function LineupsTab({
                 if (nextIdx >= 0) setSelectedPlanIdx(nextIdx);
               }}
               includeArenaInPlan={includeArenaInPlan}
-              onToggleIncludeArena={() => setIncludeArenaInPlan((v) => !v)}
+              onToggleIncludeArena={() => {
+                saveUsesArena(!includeArenaInPlan);
+                setIncludeArenaInPlan(!includeArenaInPlan);
+              }}
               excludeOut={excludeOut}
               onToggleExcludeOut={() => setExcludeOut((v) => !v)}
               excludeQuestionable={excludeQuestionable}

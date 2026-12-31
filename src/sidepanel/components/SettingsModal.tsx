@@ -48,6 +48,7 @@ import {
   verifyCloudAuth,
 } from "../api";
 import { IS_WEB } from "../../shared/platform";
+import { webSignOut, webUser } from "../../shared/webSession";
 import { AlertSettingsSection, ToggleRow } from "./AlertSettingsSection";
 import { StarRatingBadge } from "./StarRatingBadge";
 
@@ -58,7 +59,7 @@ const SETTINGS_TABS = [
   { id: "lineups", label: "Lineups", Icon: Trophy },
   { id: "alerts", label: "Alerts", Icon: Bell },
   { id: "sorare", label: "On Sorare", Icon: Globe },
-  { id: "account", label: IS_WEB ? "Data" : "Account", Icon: KeyRound },
+  { id: "account", label: "Account", Icon: KeyRound },
 ] as const;
 
 /** Alerts need the background of the extension, and the website changes nothing on sorare.com. */
@@ -344,10 +345,11 @@ export function SettingsModal({
       ref={dialogRef}
       aria-labelledby="settings-dialog-title"
       {...({ closedby: "any" } as Record<string, string>)}
-      className="glass-chrome w-[calc(100%-24px)] max-w-md overflow-hidden rounded-2xl p-0"
+      className={`glass-chrome w-[calc(100%-24px)] overflow-hidden rounded-2xl p-0 ${IS_WEB ? "max-w-xl" : "max-w-md"}`}
+      style={IS_WEB ? { marginTop: "7vh", marginBottom: "auto" } : undefined}
     >
-      {/* Fixed height: the window and its tabs stay in place when you switch tab. */}
-      <div className="flex h-[88vh] max-h-[660px] flex-col">
+      {/* The window and its tabs stay in place when you switch tab: fixed height, or on the website a fixed top. */}
+      <div className={`flex flex-col ${IS_WEB ? "max-h-[86vh]" : "h-[88vh] max-h-[660px]"}`}>
         <div className="flex items-center justify-between gap-2 px-4 pt-3">
           <div className="flex min-w-0 items-baseline gap-2">
             <h2
@@ -395,7 +397,8 @@ export function SettingsModal({
           <div
             role="tablist"
             aria-label="Settings sections"
-            className="grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-inset p-1 text-[11px]"
+            style={{ gridTemplateColumns: `repeat(${VISIBLE_TABS.length}, minmax(0, 1fr))` }}
+            className="grid gap-1 rounded-xl border border-white/10 bg-inset p-1 text-[11px]"
           >
             {VISIBLE_TABS.map(({ id, label, Icon }) => {
               const isActive = activeTab === id;
@@ -424,7 +427,7 @@ export function SettingsModal({
 
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [scrollbar-gutter:stable]"
+          className={`min-h-0 flex-1 overflow-y-auto px-4 py-3 ${IS_WEB ? "[scrollbar-width:thin]" : "[scrollbar-gutter:stable]"}`}
         >
           <div
             role="tabpanel"
@@ -444,7 +447,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => onUpdateSettings({ theme: t.id })}
                       aria-pressed={active}
-                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] transition ${
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] transition sm:first:col-span-2 ${
                         active
                           ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                           : "border-white/8 bg-raised text-slate-300 hover:border-white/25"
@@ -519,7 +522,7 @@ export function SettingsModal({
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              <div className="flex flex-wrap gap-1.5">
                 {STAR_MODE_OPTIONS.map((opt) => {
                   const isSelected = (settings.starDisplayMode ?? "vertical") === opt.id;
                   return (
@@ -528,7 +531,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => onUpdateSettings({ starDisplayMode: opt.id })}
                       aria-pressed={isSelected}
-                      className={`cursor-pointer rounded-lg border min-h-6 px-2 py-1.5 text-left transition ${
+                      className={`flex-1 basis-[30%] cursor-pointer whitespace-nowrap rounded-lg border min-h-6 px-2 py-1.5 text-center transition ${
                         isSelected
                           ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
                           : "border-white/8 bg-raised text-slate-300 hover:border-white/25"
@@ -698,6 +701,26 @@ export function SettingsModal({
             hidden={activeTab !== "account"}
             className="space-y-3"
           >
+            {IS_WEB && (
+              <div className={`${BOX} flex flex-wrap items-center justify-between gap-2`}>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-100">Sorare sign-in</div>
+                  <div className="text-slate-400">
+                    {webUser() ? `Signed in as ${webUser()?.nickname}.` : "Loads all your cards, and faster."}
+                  </div>
+                </div>
+                {webUser() ? (
+                  <button type="button" onClick={() => void webSignOut()} className={GREY_BUTTON}>
+                    <LogOut className="h-3 w-3" />
+                    Sign out
+                  </button>
+                ) : (
+                  <a href="/auth/login" className={GREY_BUTTON}>
+                    Sign in with Sorare
+                  </a>
+                )}
+              </div>
+            )}
             {!IS_WEB && (
               <>
             <div className={BOX}>
@@ -1022,8 +1045,7 @@ export function SettingsModal({
             <div className={BOX}>
               <div className="text-xs font-semibold text-slate-100">Backup file</div>
               <p className="mt-0.5 text-slate-400">
-                Your settings, card tags, saved lineups and watchlist in one file. Value history and your API key are
-                not in it.
+                Your settings, card tags, saved lineups and watchlist in one file. Value history{IS_WEB ? " is" : " and your API key are"} not in it.
               </p>
               <input
                 ref={backupInputRef}

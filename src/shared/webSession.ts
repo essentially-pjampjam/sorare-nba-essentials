@@ -6,11 +6,16 @@ export interface WebUser {
 
 let user: WebUser | null = null;
 
+let fast = false;
+/** The server has an API key, so it may be asked many more questions a minute. */
+export const webIsFast = (): boolean => fast;
+
 let signOut: () => Promise<void> = async () => {};
 
 /** Called once by the website's start file, before the tool starts. Signing in or out loads the page again. */
-export function startWebSession(found: WebUser | null, onSignOut: () => Promise<void>): void {
+export function startWebSession(found: WebUser | null, onSignOut: () => Promise<void>, serverIsFast = false): void {
   user = found;
+  fast = serverIsFast;
   signOut = onSignOut;
 }
 

@@ -1,5 +1,7 @@
-/** Sorare allows 20 requests a minute without a login. The website stays below that for all visitors together. */
-export const SHARED_REQUESTS_PER_MINUTE = 18;
+/** Sorare allows 20 requests a minute without a login, for all visitors together. The rest is room for sign-ins. */
+export const SHARED_REQUESTS_PER_MINUTE = 16;
+/** With the owner's API key on the server. Sorare allows 150 a minute for NBA questions. */
+export const KEY_REQUESTS_PER_MINUTE = 110;
 const WINDOW_MS = 60_000;
 /** However many people wait, one visitor may always send this many a minute. */
 const MIN_SHARE = 3;
