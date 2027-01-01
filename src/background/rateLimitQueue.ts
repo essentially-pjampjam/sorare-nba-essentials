@@ -37,7 +37,7 @@ export class ScanCancelledError extends Error {
 }
 
 /** Places in a minute that background requests leave free, so what the player opens next can load at once. */
-const RESERVED_PER_MINUTE = 20;
+const RESERVED_PER_MINUTE = 25;
 
 interface QueueItem<T> {
   key?: string;
@@ -217,7 +217,7 @@ export class RateLimitQueue {
 
     this.pruneWindow();
     // A small allowance (no login) has nothing to reserve: there the order alone has to do.
-    const limit = background && this.maxPerMinute > 2 * RESERVED_PER_MINUTE ? this.maxPerMinute - RESERVED_PER_MINUTE : this.maxPerMinute;
+    const limit = background && this.maxPerMinute > 40 ? this.maxPerMinute - RESERVED_PER_MINUTE : this.maxPerMinute;
     if (this.timestamps.length >= limit) {
       const oldest = this.timestamps[this.timestamps.length - limit];
       const windowWait = oldest + 60_000 - now + 25;
@@ -254,7 +254,8 @@ export class RateLimitQueue {
           if (reason && waitMs >= 1000 && !next.background) {
             this.onWait?.(waitMs, reason);
           }
-          await this.sleep(Math.min(waitMs, 1000));
+          // Something the player opens can arrive at any moment while an extra waits.
+          await this.sleep(Math.min(waitMs, next.background ? 50 : 1000));
           continue;
         }
 

@@ -1,7 +1,7 @@
 import { NO_REQUESTS, takeTurn, type PaceState } from "./pace";
 
-/** Sorare allows 60 requests a minute per signed-in manager. The extension may be using the same login. */
-export const SIGNED_IN_REQUESTS_PER_MINUTE = 45;
+/** Sorare allows 60 requests a minute per signed-in manager. Each open page keeps to 45 by itself; a second page or a reload shares the rest. */
+export const SIGNED_IN_REQUESTS_PER_MINUTE = 58;
 export const SESSION_DAYS = 30;
 const SESSION_MS = SESSION_DAYS * 86_400_000;
 const REFRESH_EARLY_MS = 60_000;

@@ -58,7 +58,7 @@ describe("RateLimitQueue", () => {
     const sent: Array<[string, number]> = [];
     const ask = (name: string, background = false) => queue.enqueue(async () => void sent.push([name, now]), undefined, undefined, background);
     const extras = Array.from({ length: 30 }, () => ask("extra", true));
-    await Promise.all(extras.slice(0, 25));
+    await Promise.all(extras.slice(0, 20));
     const cards = Array.from({ length: 18 }, () => ask("card"));
     await Promise.all(cards);
     const cardTimes = sent.filter(([name]) => name === "card").map(([, at]) => at);
@@ -66,8 +66,31 @@ describe("RateLimitQueue", () => {
     expect(onWait).not.toHaveBeenCalled();
     await Promise.all(extras);
     const late = sent.filter(([name, at]) => name === "extra" && at >= 60_000);
-    expect(late).toHaveLength(5);
+    expect(late).toHaveLength(10);
     expect(onWait).not.toHaveBeenCalled();
+  });
+
+  it("does not slow down a page-by-page load while extras wait", async () => {
+    vi.useFakeTimers();
+    try {
+      const queue = new RateLimitQueue({ maxPerMinute: 45, concurrency: 2 });
+      const answer = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+      for (let i = 0; i < 30; i += 1) void queue.enqueue(answer, undefined, undefined, true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const start = Date.now();
+      let doneAt = 0;
+      // Each page is only asked for when the one before has arrived.
+      void (async () => {
+        for (let page = 0; page < 18; page += 1) await queue.enqueue(answer);
+        doneAt = Date.now();
+      })();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(doneAt - start).toBeGreaterThan(0);
+      expect(doneAt - start).toBeLessThan(18 * 250);
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a cancelled request does not sit out its wait", async () => {
