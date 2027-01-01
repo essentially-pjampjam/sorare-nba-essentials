@@ -2,7 +2,7 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.6-exp1 (2027-01-01)
+## 3.1.6 (2027-01-01)
 
 Added:
 - **Before the Set ends** (Set > Collections, only in the last week of a Set): your nearest Collect rewards, which missing players help, the best day for Live Today packs, about how many packs it takes and whether the gems come back. Open Sorare's Collect page once so it can read your missions.

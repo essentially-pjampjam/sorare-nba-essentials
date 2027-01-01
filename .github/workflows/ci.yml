@@ -21,6 +21,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Types of the website Worker: made from its settings, so they are not in the repository.
+      - run: npx --yes wrangler@4.177.0 types worker/worker-configuration.d.ts
+        working-directory: web/app
       - run: npm run verify:all
 
   release-zip:
