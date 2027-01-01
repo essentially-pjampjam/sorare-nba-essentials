@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SetTeam } from "./setCollectionsMath";
-import { giftFor, isSetEnding, packDays, packsToFind, planMissions, type SetCollectTask, type SetEndData, taskTeams, wantedPlayers } from "./setEndMath";
+import { giftFor, isSetEnding, playersToNextGift, packDays, packsToFind, planMissions, type SetCollectTask, type SetEndData, taskTeams, wantedPlayers } from "./setEndMath";
 
 const NOW = Date.parse("2027-01-01T08:00:00Z");
 const END = Date.parse("2027-01-07T03:00:00Z");
@@ -51,7 +51,10 @@ describe("End of a Set", () => {
     expect(isSetEnding(END, NOW)).toBe(true);
     expect(isSetEnding(END, END - 9 * 86_400_000)).toBe(false);
     expect(isSetEnding(END, END + 11 * 3_600_000)).toBe(true);
-    expect(isSetEnding(END, END + 25 * 3_600_000)).toBe(false);
+    expect(isSetEnding(END, END + 12 * 3_600_000)).toBe(false);
+    // The closing time from Sorare's page counts more than the usual 12 hours.
+    expect(isSetEnding(END, END + 13 * 3_600_000, END + 14 * 3_600_000)).toBe(true);
+    expect(isSetEnding(END, END + 11 * 3_600_000, END + 10 * 3_600_000)).toBe(false);
   });
 
   it("finds a mission's teams by their numbers, never by its title", () => {
@@ -114,10 +117,21 @@ describe("End of a Set", () => {
     expect(plan[2].day).toBeNull();
   });
 
-  it("projects the start of the next Set from the last change", () => {
+  it("knows the bonus for the next Set from the share of players", () => {
     expect(giftFor(478, 498)).toEqual({ essence: 9000, gems: 10 });
     expect(giftFor(579, 1588)).toEqual({ essence: 3000, gems: 0 });
     expect(giftFor(7, 10)).toEqual({ essence: 7000, gems: 10 });
+    expect(giftFor(498, 498)).toEqual({ essence: 10000, gems: 10 });
     expect(giftFor(0, 0)).toBeNull();
+  });
+
+  it("counts the players to the next step of that bonus", () => {
+    expect(playersToNextGift(478, 498)).toEqual({ players: 20, essence: 10000, gems: 10 });
+    // 6 of 10 is 60%: one more brings the gems too.
+    expect(playersToNextGift(6, 10)).toEqual({ players: 1, essence: 7000, gems: 10 });
+    // 10% of 498 is 49.8: the 50th player reaches it.
+    expect(playersToNextGift(49, 498)).toEqual({ players: 1, essence: 1000, gems: 0 });
+    expect(playersToNextGift(498, 498)).toBeNull();
+    expect(playersToNextGift(0, 0)).toBeNull();
   });
 });

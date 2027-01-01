@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { priceText, type SetShopData } from "../../calculators/packChoiceMath";
 import type { SetTeam } from "../../calculators/setCollectionsMath";
-import { giftFor, giftText, LAST_SET_GIFT, matchdayOf, type MissionPlan, planMissions, type SetEndData } from "../../calculators/setEndMath";
+import { giftFor, giftText, isSetEnding, matchdayOf, type MissionPlan, NEXT_SET_BONUS, planMissions, playersToNextGift, type SetEndData } from "../../calculators/setEndMath";
 import { IS_WEB } from "../../shared/platform";
 import { getSetEnd } from "../api";
 import { formatTimeLeft } from "../utils/format";
@@ -44,8 +44,12 @@ function Mission({ m, today }: { m: MissionPlan; today: string }) {
 export function SetEndView({ data, teams, shop, nowMs }: { data: SetEndData; teams: SetTeam[]; shop: SetShopData | null; nowMs: number }) {
   const missions = planMissions(data, teams, shop?.packs ?? [], nowMs);
   const sum = (pick: (t: SetTeam) => number) => teams.reduce((s, t) => s + pick(t), 0);
-  const byPlayers = giftFor(sum((t) => t.ownedPlayers), sum((t) => t.totalPlayers));
-  const byVersions = giftFor(sum((t) => t.ownedVersions), sum((t) => t.totalVersions));
+  const players = [sum((t) => t.ownedPlayers), sum((t) => t.totalPlayers)] as const;
+  const gift = giftFor(...players);
+  const next = playersToNextGift(...players);
+  // Sorare can change the rules from Set to Set: these are confirmed for one of them only.
+  const confirmed = data.setSlug === NEXT_SET_BONUS.setSlug;
+  const { boughtGems } = NEXT_SET_BONUS;
   const over = nowMs >= data.lastGameMs;
   return (
     <div className="space-y-2 rounded-2xl border border-white/8 bg-card p-3">
@@ -76,13 +80,15 @@ export function SetEndView({ data, teams, shop, nowMs }: { data: SetEndData; tea
         </p>
       )}
 
-      {byPlayers && byVersions && (
+      {gift && (
         <div className="rounded-xl bg-inset px-2.5 py-2">
-          <div className="text-[11px] text-slate-400">Next Set, if Sorare repeats the last start bonus</div>
-          <div className="text-xs font-semibold text-slate-100">{giftText(byPlayers)}</div>
+          <div className="text-[11px] text-slate-400">
+            {confirmed ? "Next Set bonus" : `Next Set bonus, if Sorare keeps the ${NEXT_SET_BONUS.setName} rules`}
+          </div>
+          <div className="text-xs font-semibold text-slate-100">{giftText(gift)}</div>
           <div className="text-[11px] text-slate-300">
-            {giftText(byVersions) !== giftText(byPlayers) && `Only ${giftText(byVersions)} if every card version counts. `}
-            Keep one card of every player until the change.
+            {next && `${next.players} more player${next.players === 1 ? "" : "s"} for ${giftText(next)}. `}
+            Keep one card of every player until the Set closes.
           </div>
         </div>
       )}
@@ -94,10 +100,13 @@ export function SetEndView({ data, teams, shop, nowMs }: { data: SetEndData; tea
           <li>Set cards and Set Essence cannot be used in the next Set.</li>
           <li>Sorare does not say what happens to unopened packs, so open them.</li>
           <li>
-            The start bonus is not promised. Last time it was {LAST_SET_GIFT.essencePerTenth.toLocaleString("en-US")} Essence per 10% of the
-            collection, {LAST_SET_GIFT.gems} gems from {LAST_SET_GIFT.gemsFromShare * 100}%, and {LAST_SET_GIFT.usedGems[0]} to{" "}
-            {LAST_SET_GIFT.usedGems[1]} gems for 50 or more gems used. The numbers are from fan sites.
+            {!confirmed && `In ${NEXT_SET_BONUS.setName}: `}
+            {`${NEXT_SET_BONUS.essencePerTenth.toLocaleString("en-US")} Essence of the next Set for every 10% of the players, and ${NEXT_SET_BONUS.gems} gems from ${NEXT_SET_BONUS.gemsFromShare * 100}%.`}
           </li>
+          <li>
+            {`${confirmed ? "Extra" : `In ${NEXT_SET_BONUS.setName}: extra`} gems for gems you bought during the Set: from ${boughtGems.least} (${boughtGems.from} bought) to ${boughtGems.most} (${boughtGems.to} bought). Gems you won do not count.`}
+          </li>
+          <li>NBA and Football count separately. Your Set profile on Sorare shows your bonus.</li>
         </ul>
       </details>
     </div>
@@ -122,5 +131,8 @@ export function SetEndCard({ username, teams, shop }: { username: string; teams:
     chrome.storage.onChanged.addListener(onChange);
     return () => chrome.storage.onChanged.removeListener(onChange);
   }, [load]);
-  return data && teams.length > 0 ? <SetEndView data={data} teams={teams} shop={shop} nowMs={Date.now()} /> : null;
+  const nowMs = Date.now();
+  return data && teams.length > 0 && isSetEnding(data.lastGameMs, nowMs, data.closesMs) ? (
+    <SetEndView data={data} teams={teams} shop={shop} nowMs={nowMs} />
+  ) : null;
 }

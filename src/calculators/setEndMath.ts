@@ -4,8 +4,8 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 /** The plan shows in the last week of a Set. */
 const PLAN_FROM_MS = 8 * DAY_MS;
-/** Sorare closes a Set some hours after its last game (Divination: 12 hours). */
-const CLOSING_MS = DAY_MS;
+/** Sorare closes a Set some hours after its last game (Divination: 12 hours). Used until the real time is known. */
+const CLOSING_MS = 12 * HOUR_MS;
 
 export type CollectReward = { kind: "gems" | "essence" | "limited_essence"; amount: number } | { kind: "pack"; amount: number } | { kind: "other"; amount: 0 };
 
@@ -39,7 +39,8 @@ export interface SetEndData {
 }
 
 /** True from the last week until Sorare has closed the Set. */
-export const isSetEnding = (lastGameMs: number, nowMs: number): boolean => lastGameMs - nowMs <= PLAN_FROM_MS && nowMs < lastGameMs + CLOSING_MS;
+export const isSetEnding = (lastGameMs: number, nowMs: number, closesMs: number | null = null): boolean =>
+  lastGameMs - nowMs <= PLAN_FROM_MS && nowMs < (closesMs ?? lastGameMs + CLOSING_MS);
 
 // ---- Collect missions ----
 
@@ -204,11 +205,18 @@ export function planMissions(data: SetEndData, teams: SetTeam[], packs: PlanPack
 // ---- Start of the next Set ----
 
 /**
- * What managers got for their old collection when Hyperglitch ended (October 2026). Sorare's own post only
- * says that collection progress and used gems counted; these numbers come from two fan sites. Sorare has
- * not promised it again. Update this when a Set change brings new numbers.
+ * Sorare's loyalty rewards at the end of Divination (its post of 2026-12-30). Different players count, not
+ * card versions. Check them again when the next Set ends, then change `setSlug` too.
  */
-export const LAST_SET_GIFT = { essencePerTenth: 1000, gems: 10, gemsFromShare: 0.7, usedGems: [5, 60] as const };
+export const NEXT_SET_BONUS = {
+  setSlug: "divination",
+  setName: "Divination",
+  essencePerTenth: 1000,
+  gems: 10,
+  gemsFromShare: 0.7,
+  /** Least and most gems for gems bought during the Set, and how many bought gems they take. */
+  boughtGems: { from: 50, least: 5, to: 750, most: 60 },
+} as const;
 
 export interface NextSetGift {
   essence: number;
@@ -219,9 +227,18 @@ export function giftFor(owned: number, total: number): NextSetGift | null {
   if (total <= 0) return null;
   const share = Math.min(1, owned / total);
   return {
-    essence: Math.floor(share * 10 + 1e-9) * LAST_SET_GIFT.essencePerTenth,
-    gems: share >= LAST_SET_GIFT.gemsFromShare ? LAST_SET_GIFT.gems : 0,
+    essence: Math.floor(share * 10 + 1e-9) * NEXT_SET_BONUS.essencePerTenth,
+    gems: share >= NEXT_SET_BONUS.gemsFromShare ? NEXT_SET_BONUS.gems : 0,
   };
+}
+
+/** How many more players bring the next step of the bonus, and what it is then; null at the top. */
+export function playersToNextGift(owned: number, total: number): (NextSetGift & { players: number }) | null {
+  if (total <= 0 || owned >= total) return null;
+  const tenth = Math.floor((owned / total) * 10 + 1e-9) + 1;
+  const needed = Math.ceil((tenth * total) / 10 - 1e-9);
+  const gift = giftFor(needed, total);
+  return gift && { ...gift, players: needed - owned };
 }
 
 export const giftText = (g: NextSetGift) => `${number(g.essence)} Essence${g.gems > 0 ? ` and ${g.gems} gems` : ""}`;

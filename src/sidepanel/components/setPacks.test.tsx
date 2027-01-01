@@ -139,12 +139,17 @@ describe("Before the Set ends", () => {
       ),
     );
 
-  it("shows the projected start and says that it is not promised", () => {
-    const t = plan();
-    expect(t).toContain("9,000 Essence and 10 gems");
-    expect(t).toContain("if Sorare repeats the last start bonus");
-    expect(t).toContain("The start bonus is not promised");
+  it("shows the next Set bonus by Sorare's rules for this Set", () => {
+    const t = plan({ setSlug: "divination" });
+    expect(t).toContain("Next Set bonus|9,000 Essence and 10 gems|1 more player for 10,000 Essence and 10 gems. Keep one card of every player until the Set closes.");
+    expect(t).toContain("gems you bought");
+    expect(t).not.toMatch(/if Sorare keeps|fan site|every card version/);
     expect(t).toContain("Open |Collect on Sorare| once");
+  });
+
+  it("promises nothing for a later Set", () => {
+    const t = plan();
+    expect(t).toContain("Next Set bonus, if Sorare keeps the Divination rules|9,000 Essence and 10 gems");
   });
 
   it("lists rewards in reach", () => {

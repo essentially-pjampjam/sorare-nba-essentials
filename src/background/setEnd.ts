@@ -120,17 +120,20 @@ export async function loadActiveSet(client: Pick<ShopClient, "postGraphQL">): Pr
 /** What the end-of-Set plan needs; null outside the last week of a Set. */
 export async function loadSetEnd(client: Pick<ShopClient, "postGraphQL">, username: string, packSlugs: string[] = []): Promise<SetEndData | null> {
   const set = await loadActiveSet(client);
-  if (!set || set.endMs === null || !isSetEnding(set.endMs, Date.now())) return null;
+  // The closing time is only known further down, so this first look allows a day after the last game.
+  if (!set || set.endMs === null || !isSetEnding(set.endMs, Date.now(), set.endMs + 24 * 3_600_000)) return null;
   await readOpenTabs();
   const user = username.trim().toLowerCase();
   const collect = await saved();
   const mine = collect && collect.setSlug === set.slug && (collect.user === null || collect.user === user) ? collect : null;
-  const games = (await fetchGamesUntil(set.endMs).catch(() => null)) ?? [];
   const closes = Date.parse(mine?.closesAt ?? "");
+  const closesMs = Number.isFinite(closes) ? closes : null;
+  if (!isSetEnding(set.endMs, Date.now(), closesMs)) return null;
+  const games = (await fetchGamesUntil(set.endMs).catch(() => null)) ?? [];
   return {
     setSlug: set.slug,
     lastGameMs: set.endMs,
-    closesMs: Number.isFinite(closes) ? closes : null,
+    closesMs,
     tasks: mine?.tasks ?? null,
     games: games.map((g) => ({ tipMs: Date.parse(g.tipOffIso), teamSlugs: [g.homeTeamSlug, g.awayTeamSlug] })),
     playerChances: Object.fromEntries(

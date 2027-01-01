@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.7-exp1",
+    title: "v3.1.7: Your bonus for the next Set",
+    items: [
+      "Set > Collections shows your bonus for the next Set by Sorare's official rules, and how many more players bring the next step.",
+      "The end-of-Set card is gone as soon as the Set is closed.",
+    ],
+  },
+  {
     version: "3.1.6",
     title: "v3.1.6: Ready for the end of the Set",
     items: [

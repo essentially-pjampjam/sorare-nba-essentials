@@ -97,6 +97,20 @@ describe("End of the running Set", () => {
     expect(await loadSetEnd(client([]), "tester")).toBeNull();
   });
 
+  it("is gone once Sorare has closed the Set", async () => {
+    const sets = [{ slug: "next-set", lastGameDate: END }];
+    const collect = (closesAt: string | null) => ({ user: "tester", setSlug: "next-set", closesAt, tasks: [], readAt: NOW });
+    const hoursAfter = (h: number) => Date.parse(END) + h * 3_600_000;
+    vi.setSystemTime(hoursAfter(11));
+    store = { [SET_COLLECT_KEY]: collect(null) };
+    expect(await loadSetEnd(client(sets), "tester")).not.toBeNull();
+    store = { [SET_COLLECT_KEY]: collect(new Date(hoursAfter(10)).toISOString()) };
+    expect(await loadSetEnd(client(sets), "tester")).toBeNull();
+    vi.setSystemTime(hoursAfter(13));
+    store = {};
+    expect(await loadSetEnd(client(sets), "tester")).toBeNull();
+  });
+
   it("asks for the running Set again soon after the old one ended", async () => {
     const answers = [
       [{ slug: "old-set", lastGameDate: "2027-01-01T03:00:00Z" }],
