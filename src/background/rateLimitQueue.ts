@@ -36,8 +36,13 @@ export class ScanCancelledError extends Error {
   }
 }
 
+/** Places in a minute that background requests leave free, so what the player opens next can load at once. */
+const RESERVED_PER_MINUTE = 20;
+
 interface QueueItem<T> {
   key?: string;
+  /** Extras that may come later: they go behind everything else and keep `RESERVED_PER_MINUTE` free. */
+  background: boolean;
   signal?: AbortSignal;
   task: () => Promise<T>;
   resolve: (value: T) => void;
@@ -100,6 +105,7 @@ export class RateLimitQueue {
     task: () => Promise<T>,
     dedupeKey?: string,
     signal?: AbortSignal,
+    background = false,
   ): Promise<T> {
     if (signal?.aborted) {
       return Promise.reject(new ScanCancelledError());
@@ -113,13 +119,10 @@ export class RateLimitQueue {
     }
 
     const promise = new Promise<T>((resolve, reject) => {
-      this.queue.push({
-        key: dedupeKey,
-        signal,
-        task,
-        resolve: resolve as (value: unknown) => void,
-        reject,
-      });
+      const item = { key: dedupeKey, background, signal, task, resolve: resolve as (value: unknown) => void, reject };
+      const firstBackground = background ? -1 : this.queue.findIndex((q) => q.background);
+      if (firstBackground < 0) this.queue.push(item);
+      else this.queue.splice(firstBackground, 0, item);
       void this.drain();
     });
 
@@ -196,7 +199,7 @@ export class RateLimitQueue {
     }
   }
 
-  private getWaitInfo(): { waitMs: number; reason: "cooldown" | "window" | null } {
+  private getWaitInfo(background: boolean): { waitMs: number; reason: "cooldown" | "window" | null } {
     const now = this.now();
     if (this.cooldownUntil > now) {
       return { waitMs: this.cooldownUntil - now, reason: "cooldown" };
@@ -213,8 +216,10 @@ export class RateLimitQueue {
     }
 
     this.pruneWindow();
-    if (this.timestamps.length >= this.maxPerMinute) {
-      const oldest = this.timestamps[0];
+    // A small allowance (no login) has nothing to reserve: there the order alone has to do.
+    const limit = background && this.maxPerMinute > 2 * RESERVED_PER_MINUTE ? this.maxPerMinute - RESERVED_PER_MINUTE : this.maxPerMinute;
+    if (this.timestamps.length >= limit) {
+      const oldest = this.timestamps[this.timestamps.length - limit];
       const windowWait = oldest + 60_000 - now + 25;
       if (windowWait > waitMs) {
         waitMs = windowWait;
@@ -243,9 +248,10 @@ export class RateLimitQueue {
           continue;
         }
 
-        const { waitMs, reason } = this.getWaitInfo();
+        const { waitMs, reason } = this.getWaitInfo(next.background);
         if (waitMs > 0) {
-          if (reason && waitMs >= 1000) {
+          // Nobody waits for background work, so it is not announced.
+          if (reason && waitMs >= 1000 && !next.background) {
             this.onWait?.(waitMs, reason);
           }
           await this.sleep(Math.min(waitMs, 1000));

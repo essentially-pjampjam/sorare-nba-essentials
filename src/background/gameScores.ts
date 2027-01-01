@@ -9,7 +9,7 @@ const AHEAD_MS = 5 * 24 * HOUR;
 
 export interface GameScoreClient {
   hasElevatedAuth(): boolean;
-  postGraphQL<T>(query: string, variables: Record<string, unknown>, dedupeKey?: string): Promise<T>;
+  postGraphQL<T>(query: string, variables: Record<string, unknown>, dedupeKey?: string, signal?: AbortSignal, preferBearer?: boolean, background?: boolean): Promise<T>;
 }
 
 interface SorareGame {
@@ -66,6 +66,7 @@ export async function getGameScores(
   gameId: string,
   nowMs: number,
   cachedOnly = false,
+  background = false,
 ): Promise<SetGameScores | null> {
   if (!GAME_ID.test(gameId)) return null;
   const cached = await getCached<SetGameScores & { readAt: number }>(gameKey(gameId), 24 * HOUR);
@@ -85,6 +86,9 @@ export async function getGameScores(
     `query SetGame { anyGame(id: "${gameId}") { date statusTyped playerGameScores { score projectedScore scoreStatus anyPlayer { slug } } } }`,
     {},
     gameKey(gameId),
+    undefined,
+    false,
+    background,
   );
   if (!data.anyGame) return null;
   const { date, statusTyped, playerGameScores } = data.anyGame;
@@ -121,7 +125,7 @@ export async function getGameProjections(client: GameScoreClient, nowMs: number,
     teams.forEach((t) => seen.add(t));
     return isNext;
   });
-  const games = await Promise.all(wanted.map((g) => getGameScores(client, g.id, nowMs, cachedOnly).catch(() => null)));
+  const games = await Promise.all(wanted.map((g) => getGameScores(client, g.id, nowMs, cachedOnly, true).catch(() => null)));
   for (const g of games) {
     // No positive number at all: Sorare has not projected this game yet, so its zeros say nothing.
     if (!g || !Object.values(g.players).some((p) => p.projected > 0)) continue;

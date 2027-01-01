@@ -334,6 +334,8 @@ export class SorareClient {
     dedupeKey?: string,
     signal?: AbortSignal,
     preferBearer = false,
+    /** For extras that may come after everything else (see `RateLimitQueue`). */
+    background = false,
   ): Promise<T> {
     return this.queue.enqueue(
       async () => {
@@ -417,6 +419,7 @@ export class SorareClient {
       },
       dedupeKey,
       signal,
+      background,
     );
   }
 
@@ -2190,6 +2193,8 @@ export class SorareClient {
       {},
       `daily_rosters_v5:${slugs.slice().sort().join(",")}`,
       signal,
+      false,
+      true,
     );
     const round1 = (v: number | null | undefined): number | null =>
       typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10) / 10 : null;

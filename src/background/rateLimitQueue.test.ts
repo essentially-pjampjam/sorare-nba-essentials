@@ -51,6 +51,25 @@ describe("RateLimitQueue", () => {
     expect(sleep).toHaveBeenCalledWith(25);
   });
 
+  it("sends what the player opens before extras, and always leaves room for it", async () => {
+    let now = 0;
+    const onWait = vi.fn();
+    const queue = new RateLimitQueue({ maxPerMinute: 45, now: () => now, onWait, sleep: async (ms) => void (now += ms) });
+    const sent: Array<[string, number]> = [];
+    const ask = (name: string, background = false) => queue.enqueue(async () => void sent.push([name, now]), undefined, undefined, background);
+    const extras = Array.from({ length: 30 }, () => ask("extra", true));
+    await Promise.all(extras.slice(0, 25));
+    const cards = Array.from({ length: 18 }, () => ask("card"));
+    await Promise.all(cards);
+    const cardTimes = sent.filter(([name]) => name === "card").map(([, at]) => at);
+    expect(Math.max(...cardTimes)).toBeLessThan(5_000);
+    expect(onWait).not.toHaveBeenCalled();
+    await Promise.all(extras);
+    const late = sent.filter(([name, at]) => name === "extra" && at >= 60_000);
+    expect(late).toHaveLength(5);
+    expect(onWait).not.toHaveBeenCalled();
+  });
+
   it("a cancelled request does not sit out its wait", async () => {
     const queue = new RateLimitQueue({ maxPerMinute: 18, maxRetries: 10, sleep: () => new Promise(() => {}) });
     const stop = new AbortController();
