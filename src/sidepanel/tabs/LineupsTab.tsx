@@ -607,6 +607,9 @@ export function LineupsTab({
       return "daily";
     }
   });
+  // Pack odds and missing players take many requests: only asked for once Packs is opened.
+  const [packsOpened, setPacksOpened] = useState(setSubTab === "packs");
+  if (setSubTab === "packs" && !packsOpened) setPacksOpened(true);
   const selectSetSubTab = (next: "daily" | "solo_squad" | "packs") => {
     setSetSubTab(next);
     try {
@@ -833,7 +836,7 @@ export function LineupsTab({
         rosterTeamsLoaded: prev?.rosterTeamsLoaded ?? quick.rosterTeamsLoaded,
       }));
     }
-    const full = await getDailyPickerPool(quick ? false : refresh).catch(() => null);
+    const full = await getDailyPickerPool(refresh).catch(() => null);
     if (!isCurrent()) return;
     if (full?.window) setDailyPool((prev) => keepKnownSlate(prev, full));
     else {
@@ -2781,7 +2784,7 @@ export function LineupsTab({
             hidden={setSubTab !== "packs"}
             className={setSubTab === "packs" ? "jam-panel-enter space-y-3" : "hidden"}
           >
-            <div id="sec-set-packs"><PackAdvisorCard commonEssence={commonEssence} /></div>
+            <div id="sec-set-packs">{packsOpened && <PackAdvisorCard commonEssence={commonEssence} />}</div>
             <ExtensionOnlyNote>your gem and Essence balance, your free Daily Pack and Bronze+ progress.</ExtensionOnlyNote>
           </div>
 

@@ -45,6 +45,15 @@ describe("fetchSetPacks", () => {
     expect(queries.join()).not.toContain("gold-pack");
   });
 
+  it("asks for the odds of each pack only when told to", async () => {
+    const queries = mockSorare(shop(["stellar-nba-gold-pack"], ["stellar"]));
+    const odds = () => queries.filter((q) => q.includes("SetShopPackOdds")).length;
+    await client().fetchSetPacks([], undefined, false);
+    expect(odds()).toBe(0);
+    await client().fetchSetPacks([], undefined, true);
+    expect(odds()).toBe(1);
+  });
+
   it("gives up after three unknown names", async () => {
     mockSorare(shop([], ["stellar"]));
     await expect(client().fetchSetPacks([{ slug: "a", firstSeen: 1 }, { slug: "b", firstSeen: 1 }])).rejects.toThrow(/not found/);

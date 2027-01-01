@@ -500,8 +500,8 @@ export function getAlertFeed(): Promise<TrackedAlertEvent[]> {
   return sendBackground<TrackedAlertEvent[]>({ type: "GET_ALERT_FEED" });
 }
 
-export function getSetPackAdvisor(): Promise<SetPackAdvisorData> {
-  return sendBackground<SetPackAdvisorData>({ type: "GET_SET_PACK_ADVISOR" });
+export function getSetPackAdvisor(withOdds = false): Promise<SetPackAdvisorData> {
+  return sendBackground<SetPackAdvisorData>({ type: "GET_SET_PACK_ADVISOR", withOdds });
 }
 
 export function getSetShop(refresh = false): Promise<SetShopData> {

@@ -20,11 +20,11 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.8-exp1",
+    version: "3.1.8-exp2",
     title: "v3.1.8: Website with your own login",
     items: [
       "Website: sign in with Sorare to load your cards. Everyone uses their own Sorare limit, so nobody waits for other visitors.",
-      "The extension works as before.",
+      "Faster first load, also in the extension: pack odds load when you open Packs, and team rosters are not loaded again on every switch.",
     ],
   },
   {

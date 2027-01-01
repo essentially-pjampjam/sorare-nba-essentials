@@ -313,7 +313,7 @@ export function WrappedModal({
       })
       .catch(() => {});
 
-    void getSetPackAdvisor()
+    void getSetPackAdvisor(true)
       .then((adv) => {
         if (!cancelled && adv?.packs?.length) setSetPacks(adv.packs);
       })

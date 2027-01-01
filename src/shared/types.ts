@@ -1538,7 +1538,7 @@ export type BackgroundRequest =
   | { type: "SCAN_PICKER_MISSIONS" }
   | { type: "GET_PRO_PROGRESS_HISTORY" }
   | { type: "GET_NBA_FINALS_RESULT"; seasonEndYear: number }
-  | { type: "GET_SET_PACK_ADVISOR"; refresh?: boolean }
+  | { type: "GET_SET_PACK_ADVISOR"; withOdds?: boolean }
   | { type: "SCAN_SET_SHOP_STATUS" }
   | { type: "GET_SET_SHOP"; full?: boolean; refresh?: boolean }
   | { type: "GET_PAGE_PACKS" }

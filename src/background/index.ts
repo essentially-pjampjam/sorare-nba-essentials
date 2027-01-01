@@ -115,6 +115,7 @@ import { loadSetCollections } from "./setCollections";
 import { loadOwnedPack, readPagePacks } from "./ownedPack";
 import { loadActiveSet, loadSetEnd, watchCollectPage } from "./setEnd";
 import { loadSetShop } from "./setShop";
+import { getTeamRosters, type TeamRosters } from "./teamRosters";
 import { type ExchangeRates, getLiveEurToUsdRate, setExchangeRates, SorareClient } from "./sorareClient";
 import { confirmScrap, createGalleryLive, expectScrap, notScrapped, rememberScrapped, withoutScrapped } from "./galleryLive";
 import { getRecentScores, teamsWithRunningGame } from "./recentScores";
@@ -2299,7 +2300,7 @@ async function fetchGalleryForLineups(
   const snapAgeMs = snapPoolAt ? Date.now() - snapPoolAt[requestedScope === "pro" ? "set" : "pro"] : Infinity;
   let effectiveScope: GalleryFetchScope = requestedScope;
   if (IS_WEB) {
-    // One allowance for all visitors: load only the cards on screen.
+    // A signed-in manager has 45 requests a minute there: load only the cards on screen.
   } else if (
     requestedScope === "pro" &&
     (!snapVal || (snapVal.commonCards ?? []).length === 0 || snapAgeMs > SCOPED_PRESERVE_MAX_AGE_MS)
@@ -3743,7 +3744,13 @@ async function handleMessage(
         let error: string | undefined;
         try {
           await syncPacksFromOpenTabs().catch(() => undefined);
-          packs = await sorareClient.fetchSetPacks(await getDiscoveredPacks());
+          const discovered = await getDiscoveredPacks();
+          // The odds are one request per pack, so most callers only ask for names and prices.
+          const withOdds = msg.withOdds === true;
+          const key = `set_pack_advisor_v1:${withOdds ? "odds" : "prices"}:${discovered.map((d) => d.slug).join(",")}`;
+          const cached = await getCached<SetPackAdvisorData["packs"]>(key);
+          packs = cached?.value ?? (await sorareClient.fetchSetPacks(discovered, undefined, withOdds && sorareClient.hasElevatedAuth()));
+          if (!cached && packs.length > 0) await setCached(key, packs);
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
         }
@@ -3845,9 +3852,9 @@ async function handleMessage(
         const slateGames = slate ?? [];
         const { window, laterTeamSlugs } = selectDailySlate(slateGames, now);
         const rosterPending = msg.withRosters === false;
-        const roster: { cards: GalleryCard[]; teamsLoaded: number; teamsRequested: number; error?: string } = rosterPending
+        const roster: TeamRosters = rosterPending
           ? { cards: [], teamsLoaded: 0, teamsRequested: window.teamSlugs.length }
-          : await sorareClient.fetchTeamRosterCards(window.teamSlugs).catch((err: unknown) => ({
+          : await getTeamRosters(window.teamSlugs, (teams) => sorareClient.fetchTeamRosterCards(teams), Boolean(msg.refresh)).catch((err: unknown) => ({
               cards: [],
               teamsLoaded: 0,
               teamsRequested: window.teamSlugs.length,

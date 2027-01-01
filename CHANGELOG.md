@@ -2,12 +2,12 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.8-exp1
+## 3.1.8-exp2
 
 Changed:
 - **Website: sign in with Sorare to load cards.** Everyone now uses their own Sorare limit, so visitors no longer wait for each other. Before signing in you see a short start page with an example team.
 - Website: when a sign-in has ended, you are back on the start page with the reason.
-- The extension works as before.
+- **Faster first load**, also in the extension: pack odds load when you open Packs, and team rosters are kept for 10 minutes instead of loading again on every switch between Pro and Set.
 
 ## 3.1.7 (2027-01-01)
 

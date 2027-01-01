@@ -1988,6 +1988,7 @@ export class SorareClient {
   async fetchSetPacks(
     discovered: Array<{ slug: string; firstSeen: number }> = [],
     signal?: AbortSignal,
+    withOdds = this.hasElevatedAuth(),
   ): Promise<SetPackInfo[]> {
     interface Sections {
       cardSets?: { nodes?: Array<{ slug: string }> | null } | null;
@@ -2014,7 +2015,6 @@ export class SorareClient {
     const special = discovered.map((d) => d.slug).filter((slug) => /^[a-z0-9-]+$/.test(slug));
     let slugs = Array.from(new Set([...special, ...liveSlugs, ...standard])).slice(0, 10);
     if (slugs.length === 0) return [];
-    const withOdds = this.hasElevatedAuth();
     type Odds = Array<{ gameplayTier: string; probabilityBasisPoint: number }> | null;
     interface RawPack {
       slug: string;
@@ -2103,7 +2103,7 @@ export class SorareClient {
   ): Promise<{ cards: GalleryCard[]; teamsLoaded: number; teamsRequested: number; error?: string }> {
     const slugs = Array.from(new Set(teamSlugs.filter((t) => /^[a-z0-9-]+$/.test(t)))).slice(0, 30);
     // Sorare rejects the same root field twice in one query ("Duplicated root field: team"), even
-    // with aliases, so each team is its own request (cached 10 min, paced by the queue).
+    // with aliases, so each team is its own request (kept by `getTeamRosters`, paced by the queue).
     const perRequest = 1;
     const cards: GalleryCard[] = [];
     let teamsLoaded = 0;
