@@ -20,7 +20,7 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.8-exp3",
+    version: "3.1.8",
     title: "v3.1.8: Website with your own login",
     items: [
       "Website: sign in with Sorare to load your cards. Everyone uses their own Sorare limit, so nobody waits for other visitors.",

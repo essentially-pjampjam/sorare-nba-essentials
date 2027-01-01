@@ -2,7 +2,7 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.8-exp3
+## 3.1.8 (2027-01-01)
 
 Changed:
 - **Website: sign in with Sorare to load cards.** Everyone now uses their own Sorare limit, so visitors no longer wait for each other. Before signing in you see a short start page with an example team.

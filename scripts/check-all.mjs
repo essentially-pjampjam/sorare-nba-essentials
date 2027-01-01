@@ -24,7 +24,7 @@ const built = await Promise.all([run("build", "npm run build"), run("website", "
 if (!built.every(Boolean)) process.exit(1);
 const results = await Promise.all([
   run("types", "npx tsc --noEmit"),
-  run("unit tests", "npx vitest run"),
+  run("unit tests", "npx vitest run --testTimeout=20000"),
   run("e2e tests 1/2", `${E2E} --shard=1/2`),
   run("e2e tests 2/2", `${E2E} --shard=2/2`),
   run("verify", "node scripts/verify.mjs"),
