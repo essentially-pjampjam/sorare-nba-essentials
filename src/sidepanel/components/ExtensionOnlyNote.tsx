@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { GITHUB_REPO_SLUG } from "../../shared/constants";
+import { IS_WEB } from "../../shared/platform";
 
-/** Website only: says once per page what needs the extension, instead of buttons that cannot work. */
+/** Website only: one quiet line at the end of a page that says what else the extension shows there. */
 export function ExtensionOnlyNote({ children }: { children: ReactNode }) {
+  if (!IS_WEB) return null;
   return (
-    <p className="rounded-xl border border-white/8 bg-card px-3 py-2.5 text-[11px] leading-relaxed text-slate-300">
-      {children} Only the{" "}
+    <p className="border-t border-white/8 px-1 pt-2 text-[11px] text-slate-400">
+      Also in the{" "}
       <a
         href={`https://github.com/${GITHUB_REPO_SLUG}/releases/latest`}
         target="_blank"
@@ -13,8 +15,8 @@ export function ExtensionOnlyNote({ children }: { children: ReactNode }) {
         className="font-semibold text-sky-300 underline underline-offset-2 hover:text-sky-200"
       >
         Chrome extension
-      </a>{" "}
-      can show them here.
+      </a>
+      : {children}
     </p>
   );
 }

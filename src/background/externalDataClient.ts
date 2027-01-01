@@ -455,8 +455,27 @@ export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh =
 
   const payload = await fetchScoreboardDays(nowMs - 12 * 3_600_000, nowMs + 72 * 3_600_000);
   if (!payload) return null;
+  const games = toSlateGames(payload.events);
+  if (payload.complete) await setCached(cacheKey, games);
+  return games;
+}
+
+/** All NBA games from now until `endMs` (at most a week), for the last days of a Set. Kept 10 minutes. */
+export async function fetchGamesUntil(endMs: number, nowMs: number = Date.now()): Promise<DailySlateGame[] | null> {
+  if (endMs <= nowMs) return [];
+  const cacheKey = `espn_until_v1:${formatEspnDate(new Date(nowMs))}:${endMs}`;
+  const cached = await getCached<DailySlateGame[]>(cacheKey);
+  if (cached) return cached.value;
+  const payload = await fetchScoreboardDays(nowMs - 12 * 3_600_000, endMs);
+  if (!payload) return null;
+  const games = toSlateGames(payload.events).filter((g) => Date.parse(g.tipOffIso) <= endMs);
+  if (payload.complete) await setCached(cacheKey, games);
+  return games;
+}
+
+function toSlateGames(events: NonNullable<EspnScoreboardPayload["events"]>): DailySlateGame[] {
   const games: DailySlateGame[] = [];
-  for (const ev of payload.events) {
+  for (const ev of events) {
     for (const comp of ev.competitions ?? []) {
       const tip = comp.date ?? ev.date;
       const home = comp.competitors?.find((c) => c.homeAway === "home");
@@ -474,7 +493,6 @@ export async function fetchDailySlateGames(nowMs: number = Date.now(), refresh =
       });
     }
   }
-  if (payload.complete) await setCached(cacheKey, games);
   return games;
 }
 

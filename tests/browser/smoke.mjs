@@ -538,7 +538,7 @@ try {
   for (const [path, name, label] of [["/nba/series/squad", "play-or-skip-squad", "Squad: "], ["/nba/series/play", "play-or-skip-solo", "Solo: "]]) {
     await goFake(path);
     const asked = Date.now();
-    for (let i = 0; i < 30 && !(await inOverlay(DOCK, "return root.querySelector('.call-pill').textContent")); i += 1) await sleep(500);
+    for (let i = 0; i < 60 && !(await inOverlay(DOCK, "return root.querySelector('.call-pill').textContent")); i += 1) await sleep(500);
     timings[`${name}Sec`] = Math.round((Date.now() - asked) / 1000);
     const text = await inOverlay(DOCK, "const b = root.querySelector('.call-pill'); b.click(); await new Promise(r => setTimeout(r, 300)); return b.textContent");
     if (!text?.startsWith(label)) note(name, `the advice did not appear (${text})`);

@@ -1544,6 +1544,8 @@ export type BackgroundRequest =
   | { type: "GET_PAGE_PACKS" }
   | { type: "GET_OWNED_PACK"; slug: string; full?: boolean }
   | { type: "GET_SET_COLLECTIONS"; username: string; refresh?: boolean; missing?: "cached" | "nearest" | "all" }
+  | { type: "GET_SET_END"; username: string; packs?: string[] }
+  | { type: "GET_ACTIVE_SET" }
   | { type: "GET_SQUAD_SNAPSHOT" }
   | { type: "GET_SET_PLAY_CALLS"; /** Game days picked in the panel; the page button uses the last pick. */ timing?: string }
   | { type: "GET_GAME_PROJECTIONS" }

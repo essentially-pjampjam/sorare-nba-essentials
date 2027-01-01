@@ -5,6 +5,7 @@ import { applyStorageChange, type SetShopData } from "../../calculators/packChoi
 import type { SetCollectionsData, SetTeam } from "../../calculators/setCollectionsMath";
 import { PackChoiceCard } from "./PackChoiceCard";
 import { SetCollectionsView } from "./SetCollectionsSection";
+import { SetEndView } from "./SetEndCard";
 
 // The odds in the test data are from that day; later they would count as old.
 beforeAll(() => void vi.useFakeTimers({ now: NOW }));
@@ -122,5 +123,34 @@ describe("Set collections tab", () => {
     expect(view(null, { loading: true })).toContain("Loading your collections...");
     expect(view(null, { error: "Sorare API HTTP 500" })).toContain("Collections not loaded|Update|Sorare API HTTP 500");
     expect(view(data([]))).toContain("No team collections found");
+  });
+});
+
+describe("Before the Set ends", () => {
+  const plan = (over: object = {}) =>
+    text(
+      renderToStaticMarkup(
+        <SetEndView
+          data={{ setSlug: "any-set", lastGameMs: NOW + 3 * 86_400_000, closesMs: null, tasks: null, games: [], playerChances: {}, ...over }}
+          teams={[team("A", 16, []), team("B", 15, ["x"])]}
+          shop={null}
+          nowMs={NOW}
+        />,
+      ),
+    );
+
+  it("shows the projected start and says that it is not promised", () => {
+    const t = plan();
+    expect(t).toContain("9,000 Essence and 10 gems");
+    expect(t).toContain("if Sorare repeats the last start bonus");
+    expect(t).toContain("The start bonus is not promised");
+    expect(t).toContain("Open |Collect on Sorare| once");
+  });
+
+  it("lists rewards in reach", () => {
+    const task = { title: "Collect Holo Cards", counts: "cards", progress: 56, target: 60, reward: { kind: "gems", amount: 100 }, sampleTeams: [] };
+    const t = plan({ tasks: [task] });
+    expect(t).toContain("Collect Holo Cards|100 gems|4 to go, 56 of 60");
+    expect(t).not.toContain("On average");
   });
 });

@@ -370,6 +370,11 @@ export function buildDuplicateAdvice(
     keepStrategy?: SetKeepStrategy;
     /** Protect injured and DNP-tier-dropped stars from being scrapped at 5E-20E across all strategies (default true). */
     protectInjuredAndDepressed?: boolean;
+    /**
+     * Last game of the running Set, given only in its last week: waiting for a better rating makes no sense
+     * then, but every version stays once, because the collection may count for the next Set.
+     */
+    setEndsAtMs?: number | null;
   } = {},
 ): DuplicateGroup[] {
   const inLineup = new Set((options.currentLineups ?? []).flatMap((l) => l.cardSlugs));
@@ -404,12 +409,16 @@ export function buildDuplicateAdvice(
     const injury = options.injuriesByName?.[normalizePlayerName(first.playerName)];
     const injured = injury !== undefined && injury.status !== "ACTIVE";
     const depressed = detectDepressedStarTier(first, injured);
+    const ending = first.rarity === "common" && typeof options.setEndsAtMs === "number";
+    // ESPN's day is the earliest one: back after the last game means no game in this Set.
+    const backTooLate = ending && Date.parse(injury?.returnDate ?? "") > (options.setEndsAtMs ?? 0);
     const protectFromScrap =
-      options.protectInjuredAndDepressed !== false && (injured || depressed !== null);
+      options.protectInjuredAndDepressed !== false && (injured || depressed !== null) && !backTooLate;
     const age = sorted.map((c) => c.playerAge).find((a): a is number => typeof a === "number") ?? null;
     const young =
-      (age !== null && age <= (options.youngMaxAge ?? 22)) ||
-      sorted.some((c) => c.cardEditionName === "rookie");
+      !ending &&
+      ((age !== null && age <= (options.youngMaxAge ?? 22)) ||
+        sorted.some((c) => c.cardEditionName === "rookie"));
     // Older seasons sell for less, so a price only counts for copies of the same season.
     const floorBySeason = new Map<number, number>();
     for (const c of [...sorted].reverse()) {
@@ -426,6 +435,8 @@ export function buildDuplicateAdvice(
     const strategy: SetKeepStrategy = options.keepStrategy ?? "smart_default";
     const totalPlayerCopies = sorted.length;
     let keptTotalCount = 0;
+    const versionOf = (c: GalleryCard) => c.cardEditionName?.toLowerCase() || `rank-${editionRank(c)}`;
+    const keptVersions = new Set<string>();
 
     const advice = sorted.map((card, cardIdx): DuplicateCardAdvice => {
       const remainingLater = totalPlayerCopies - 1 - cardIdx;
@@ -440,7 +451,13 @@ export function buildDuplicateAdvice(
           : null;
       const scrapEssenceEstimated = scrapInfo ? scrapInfo.isEstimated : false;
       const make = (action: DuplicateAction, reason: string): DuplicateCardAdvice => {
-        if (action === "keep" || action === "hold") keptTotalCount += 1;
+        if (ending && action === "scrap" && !keptVersions.has(versionOf(card))) {
+          return make("keep", "Only copy of this version: may count for the next Set");
+        }
+        if (action === "keep" || action === "hold") {
+          keptTotalCount += 1;
+          keptVersions.add(versionOf(card));
+        }
         return {
           card,
           action,
@@ -624,7 +641,9 @@ export function summarizeInjuredHolds(groups: DuplicateGroup[]): { copies: numbe
  * Target plan for the on-page scrap selector. The scrap page opens for one Set, so the
  * plan covers the Set with the most cards to scrap (plus cards whose Set is unknown).
  */
-export function buildScrapHelperPlan(groups: DuplicateGroup[]): ScrapHelperPlan {
+export function buildScrapHelperPlan(allGroups: DuplicateGroup[], activeSetSlug: string | null = null): ScrapHelperPlan {
+  // Essence of an ended Set buys nothing, so its cards never lead the plan.
+  const groups = allGroups.filter((g) => !activeSetSlug || g.setSlug === null || g.setSlug === activeSetSlug);
   const plans: Array<{ setSlug: string | null; target: ScrapTargetPlayer }> = [];
   const setCounts = new Map<string, number>();
 

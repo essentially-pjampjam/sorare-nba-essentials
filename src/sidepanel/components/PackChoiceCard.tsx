@@ -33,7 +33,7 @@ function planReason(plan: PackPlan, goal: PackGoal, currency: PackCurrency): str
 /** Why there is no advice for a balance. */
 function noPlanText(shop: SetShopData, currency: PackCurrency, goal: PackGoal, balance: number | null): string {
   const packs = shop.packs.filter((p) => p.currency === currency && canBuy(p, Date.now()));
-  if (balance === null) return IS_WEB ? "The website cannot read this balance" : "Not read yet. Open Sorare's Set shop once.";
+  if (balance === null) return "Not read yet. Open Sorare's Set shop once.";
   const cheapest = Math.min(...packs.map((p) => p.price));
   if (packs.length > 0 && balance < cheapest) return `${priceText(cheapest - balance, currency)} more for the cheapest pack`;
   if (goal === "collections" && shop.missingCount === 0) return "You already have every player of this Set";
@@ -41,15 +41,20 @@ function noPlanText(shop: SetShopData, currency: PackCurrency, goal: PackGoal, b
   return goal === "collections" ? "Your missing players are not loaded yet" : "Odds not loaded. Try again in a minute";
 }
 
+/** The website cannot read a balance: there the advice is for a usual one. */
+const EXAMPLE: Record<PackCurrency, number> = { COMMON_GEM: 50, COMMON_ESSENCE: 5000 };
+
 function BalanceRow({ shop, currency, goal }: { shop: SetShopData; currency: PackCurrency; goal: PackGoal }) {
-  const balance = currency === "COMMON_GEM" ? shop.gems : shop.essence;
+  const own = currency === "COMMON_GEM" ? shop.gems : shop.essence;
+  const isExample = IS_WEB && own === null;
+  const balance = isExample ? EXAMPLE[currency] : own;
   if (!shop.packs.some((p) => p.currency === currency)) return null;
   const plan = balance === null ? null : bestUse(shop.packs, currency, balance, goal, Date.now());
   const unit = currency === "COMMON_GEM" ? "gems" : "Essence";
-  const saving = currency === "COMMON_GEM" && goal === "lineups" ? savingText(shop, Date.now()) : null;
+  const saving = currency === "COMMON_GEM" && goal === "lineups" && !isExample ? savingText(shop, Date.now()) : null;
   return (
     <div className="rounded-xl bg-inset px-2.5 py-2">
-      <div className="text-[11px] text-slate-400">{balance === null ? `Your ${unit}` : `With your ${priceText(balance, currency)}`}</div>
+      <div className="text-[11px] text-slate-400">{balance === null ? `Your ${unit}` : `With ${isExample ? "" : "your "}${priceText(balance, currency)}${isExample ? ", for example" : ""}`}</div>
       {plan ? (
         <>
           <div className="text-sm font-semibold text-emerald-300">{planText(plan)}</div>
@@ -92,8 +97,14 @@ export function PackChoiceCard({ shop, firstGoal = "lineups" }: { shop: SetShopD
       {shop.shopStatus?.dailyPackClaimed === false && (
         <div className="text-xs font-semibold text-amber-200">First: open your free Daily Pack in Daily Solo.</div>
       )}
-      <BalanceRow shop={shop} currency="COMMON_GEM" goal={goal} />
-      <BalanceRow shop={shop} currency="COMMON_ESSENCE" goal={goal} />
+      {IS_WEB && !shop.signedIn ? (
+        <div className="text-xs text-slate-200">Sign in with Sorare at the top to see which pack is best.</div>
+      ) : (
+        <>
+          <BalanceRow shop={shop} currency="COMMON_GEM" goal={goal} />
+          <BalanceRow shop={shop} currency="COMMON_ESSENCE" goal={goal} />
+        </>
+      )}
       {oldOdds && <div className="text-[11px] text-slate-400">{oldOdds}</div>}
       {bronzePlus && <div className="text-[11px] text-slate-300">{bronzePlus}</div>}
       {specials.map((p) => {

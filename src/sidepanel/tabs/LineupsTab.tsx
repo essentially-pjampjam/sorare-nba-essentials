@@ -905,7 +905,9 @@ export function LineupsTab({
 
   const availableSets = useMemo(() => listAvailableSetSlugs(commonPool), [commonPool]);
   const wantedSetSlug = pickedSetSlug ?? playCalls?.activeSetSlug ?? "all";
-  const effectiveSetSlugFilter = availableSets.some((s) => s.slug === wantedSetSlug) ? wantedSetSlug : "all";
+  /** A new Set has started and no card of it is here yet. */
+  const noCardsOfRunningSet = Boolean(playCalls?.activeSetSlug) && wantedSetSlug === playCalls?.activeSetSlug && !availableSets.some((s) => s.slug === wantedSetSlug);
+  const effectiveSetSlugFilter = noCardsOfRunningSet || availableSets.some((s) => s.slug === wantedSetSlug) ? wantedSetSlug : "all";
 
   const toggleSetLock = (slug: string) => {
     setSetLockedSlugs((prev) =>
@@ -1843,9 +1845,7 @@ export function LineupsTab({
           hidden={proSubTab !== "overview"}
           className={proSubTab === "overview" ? "jam-panel-enter space-y-3" : "hidden"}
         >
-          {IS_WEB ? (
-            <ExtensionOnlyNote>Your entered lineups, XP and Essence are private on Sorare.</ExtensionOnlyNote>
-          ) : (
+          {!IS_WEB && (
             <div id="sec-progress">
               <ProProgressCard gallery={gallery} />
             </div>
@@ -2492,6 +2492,7 @@ export function LineupsTab({
         </details>
       )}
 
+          <ExtensionOnlyNote>your entered lineups, XP and Essence.</ExtensionOnlyNote>
         </div>
 
       {arenaMode === "pro" && gwLocked && (proSubTab === "suggested" || proSubTab === "upgrades") && (
@@ -2779,9 +2780,10 @@ export function LineupsTab({
             role="tabpanel"
             aria-label="Packs"
             hidden={setSubTab !== "packs"}
-            className={setSubTab === "packs" ? "jam-panel-enter" : "hidden"}
+            className={setSubTab === "packs" ? "jam-panel-enter space-y-3" : "hidden"}
           >
             <div id="sec-set-packs">{IS_WEB && !webUser() ? <p className="rounded-xl border border-white/8 bg-card px-3 py-2.5 text-[11px] text-slate-300">Sorare only gives the pack odds to signed-in managers. Sign in at the top to see them.</p> : <PackAdvisorCard commonEssence={commonEssence} />}</div>
+            <ExtensionOnlyNote>your gem and Essence balance, your free Daily Pack and Bronze+ progress.</ExtensionOnlyNote>
           </div>
 
           {/* Set Squad & Solo Team Builder */}
@@ -2791,9 +2793,7 @@ export function LineupsTab({
             hidden={setSubTab !== "solo_squad"}
             className={setSubTab === "solo_squad" ? "jam-panel-enter space-y-3" : "hidden"}
           >
-            {IS_WEB ? (
-              <ExtensionOnlyNote>Your running Squad and Solo teams are private on Sorare.</ExtensionOnlyNote>
-            ) : (
+            {!IS_WEB && (
               <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
             )}
 
@@ -2805,6 +2805,11 @@ export function LineupsTab({
           <div id="sec-set-builder" className="space-y-2.5 rounded-2xl border border-set-400/20 bg-card p-3">
             {setEndNotice(playCalls?.activeSetSlug, setEndMs, clockMs) && (
               <p className="px-1 text-xs text-amber-200">{setEndNotice(playCalls?.activeSetSlug, setEndMs, clockMs)}</p>
+            )}
+            {noCardsOfRunningSet && (
+              <p className="px-1 text-xs text-amber-200">
+                A new Set is running and you have no cards of it here yet. Open your starter pack on Sorare, then press Refresh.
+              </p>
             )}
             <PlayCallNote calls={playCalls} mode={setBuildMode} />
             {/* Mode Switcher + Go */}
@@ -3853,6 +3858,7 @@ export function LineupsTab({
               </div>
             )}
           </div>
+          <ExtensionOnlyNote>your running Squad and Solo teams, and buttons that pick a team on Sorare.</ExtensionOnlyNote>
           </div>
 
           {/* Daily Play: Set Daily Picker (best / safe / risk picks, owned vs not owned) */}

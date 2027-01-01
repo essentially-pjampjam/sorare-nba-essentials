@@ -467,7 +467,7 @@ describe("liveCraftMath", () => {
       scannedAt: Date.now(),
     };
 
-    const res = evaluateLiveCraftBoard(SAMPLE_POOL, snap);
+    const res = evaluateLiveCraftBoard(SAMPLE_POOL, snap, { nowMs: Date.parse("2026-12-30T12:00:00Z") });
     expect(res.mode).toBe("post_pick");
     expect(res.postPick).not.toBeNull();
     expect(res.postPick?.pickedPlayerSlug).toBe("wizards-dnp");

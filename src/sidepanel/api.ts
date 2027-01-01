@@ -1,6 +1,7 @@
 import { setPagesChanged } from "../shared/setBoard";
 import type { SetShopData } from "../calculators/packChoiceMath";
 import type { SetCollectionsData } from "../calculators/setCollectionsMath";
+import type { SetEndData } from "../calculators/setEndMath";
 import type { NbaFinalsRecord } from "../calculators/wrappedMath";
 import type {
   BackgroundRequest,
@@ -512,6 +513,15 @@ export function getSetCollections(
   options: { refresh?: boolean; missing?: "cached" | "nearest" | "all" } = {},
 ): Promise<SetCollectionsData> {
   return sendBackground<SetCollectionsData>({ type: "GET_SET_COLLECTIONS", username, ...options });
+}
+
+/** Null outside the last week of a Set. */
+export function getSetEnd(username: string, packs: string[]): Promise<SetEndData | null> {
+  return sendBackground<SetEndData | null>({ type: "GET_SET_END", username, packs });
+}
+
+export function getActiveSet(): Promise<{ slug: string; endMs: number | null } | null> {
+  return sendBackground<{ slug: string; endMs: number | null } | null>({ type: "GET_ACTIVE_SET" });
 }
 
 export function scanSetShopStatus(): Promise<SetShopStatus> {

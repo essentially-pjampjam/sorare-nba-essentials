@@ -2,6 +2,19 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.6-exp1 (2027-01-01)
+
+Added:
+- **Before the Set ends** (Set > Collections, only in the last week of a Set): your nearest Collect rewards, which missing players help, the best day for Live Today packs, about how many packs it takes and whether the gems come back. Open Sorare's Collect page once so it can read your missions.
+- **Start of the next Set:** what your collection would bring if Sorare repeats its last start bonus, and what carries over. Sorare has not promised it, and the card says so.
+- **Scrap helper in the last week:** extra copies of young players and of injured players who return too late are no longer held. One card of every version always stays.
+
+Changed:
+- Website: what only the extension can show is now one quiet line at the end of a page instead of a box at the top. Pack advice shows an example for 50 gems and 5,000 Essence there.
+
+Fixed:
+- **Change to a new Set, whatever its name:** the tool notices the new Set within about 10 minutes after the old one ends (before: up to 6 hours), builds no teams from cards of the old Set on the first day, and the scrap helper no longer prefers the old Set because it has more cards.
+
 ## 3.1.5 (2026-12-31)
 
 Added:

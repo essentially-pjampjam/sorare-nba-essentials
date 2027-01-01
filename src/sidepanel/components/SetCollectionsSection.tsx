@@ -1,11 +1,13 @@
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { SetShopData } from "../../calculators/packChoiceMath";
 import { type SetCollectionsData, type SetTeam, summarizeSet, teamLeftText } from "../../calculators/setCollectionsMath";
 import { getSetCollections } from "../api";
 import { formatTimeLeft } from "../utils/format";
 import { useSetShop } from "../utils/useSetShop";
+import { ExtensionOnlyNote } from "./ExtensionOnlyNote";
 import { PackChoiceCard } from "./PackChoiceCard";
+import { SetEndCard } from "./SetEndCard";
 
 const TEAMS_SHOWN = 6;
 
@@ -48,6 +50,7 @@ export function SetCollectionsView({
   error,
   onRefresh,
   onLoadAll,
+  ending = null,
 }: {
   data: SetCollectionsData | null;
   shop: SetShopData | null;
@@ -55,6 +58,8 @@ export function SetCollectionsView({
   error: string | null;
   onRefresh: () => void;
   onLoadAll: () => void;
+  /** The plan for the last week of a Set. */
+  ending?: ReactNode;
 }) {
   const sum = data ? summarizeSet(data.teams) : null;
   const unnamed = sum?.open.filter((t) => t.missing === null).length ?? 0;
@@ -97,6 +102,8 @@ export function SetCollectionsView({
           </div>
         )}
       </div>
+
+      {ending}
 
       {shop && shop.packs.length > 0 && sum && (
         <div className="rounded-2xl border border-white/8 bg-card p-3">
@@ -158,6 +165,7 @@ export function SetCollectionsView({
           </details>
         </div>
       )}
+      <ExtensionOnlyNote>your Collect missions with their rewards, and your gem and Essence balance.</ExtensionOnlyNote>
     </div>
   );
 }
@@ -218,6 +226,14 @@ export function SetCollectionsSection({ username, refreshSeq }: { username: stri
     );
   }
   return (
-    <SetCollectionsView data={data} shop={shop} loading={loading} error={error} onRefresh={() => void load(true)} onLoadAll={() => void load(false, true)} />
+    <SetCollectionsView
+      data={data}
+      shop={shop}
+      loading={loading}
+      error={error}
+      onRefresh={() => void load(true)}
+      onLoadAll={() => void load(false, true)}
+      ending={data && <SetEndCard username={username} teams={data.teams} shop={shop} />}
+    />
   );
 }

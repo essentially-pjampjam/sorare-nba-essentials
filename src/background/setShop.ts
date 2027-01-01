@@ -194,6 +194,14 @@ async function readPageState(tabId: number | undefined): Promise<Map<string, Pag
 
 const playersKey = (slug: string) => `set_pack_players_v1:${slug}`;
 
+/** Chance of each player in one pack, from what is already saved. */
+export async function savedPlayerChances(slug: string): Promise<Record<string, number>> {
+  const slots = (await getCached<Array<Record<string, number>>>(playersKey(slug), PLAYER_ODDS_TTL_MS))?.value ?? [];
+  const miss: Record<string, number> = {};
+  for (const slot of slots) for (const [player, p] of Object.entries(slot)) miss[player] = (miss[player] ?? 1) * (1 - Math.min(1, p));
+  return Object.fromEntries(Object.entries(miss).map(([player, m]) => [player, 1 - m]));
+}
+
 /** Player chances per card of one pack. Only for signed-in managers (about 1,000 of Sorare's cost points per card). */
 async function loadPlayerChances(client: ShopClient, pack: Pick<ShopPack, "slug" | "slots">): Promise<Array<Record<string, number>> | null> {
   const key = playersKey(pack.slug);

@@ -344,3 +344,11 @@ Numbers live in `src/calculators/modelTuning.ts`.
 ## A player's team (live without a key, 2026-12-25)
 - `card.anyTeam` is the team printed on the card and stays after a trade. `card.anyPlayer.activeClub` is the team now, `null` without one (Konchar, Green, Tyson, Gibson). Example: Aaron Gordon 2026 Limited: card Nuggets, now `la-clippers`.
 - Cost without a login: `activeClub { slug }` adds 2 per card, leaving out `anyTeam.name` saves 1. 11 Pro cards on the first page still fit under 500.
+
+## End of a Set and Collect missions (checked 2027-01-01)
+- Collect missions are private page data: `CardsCountTargetTask` and `CompleteCollectionsCountTargetTask` with `title`, `progress`, `target`, `aasmState` (READY, CLAIMED), `rewardConfigs`, `cardSet { slug endDate }`. NBA ones have a `taskConfigSlug` that starts with `nba-`. `myRelatedCards(first: 10)` is only loaded for the mission that is open.
+- "Top 4 West Conf" names no teams. Its first 10 cards were Spurs, Thunder, Nuggets and Lakers, and the players owned of these teams (15 + 14 + 14 + 15) equal its progress of 58: it counts different players.
+- Reward packs of Collect are their own 3-card packs (`divination-nba-collection-mission-pack-lvl-N`), not the shop's Gold or Silver.
+- Sorare's Divination post (football blog, 2026-10-30) says Hyperglitch managers got Essence and gems "based on your collection progress and the Gems you used". UNCONFIRMED numbers from fan sites: 1,000 Essence per 10% of the collection, 10 gems from 70%, 5 to 60 gems for 50 to 750 or more gems used. UNKNOWN: if players or card versions counted, if it was the same for NBA, if it comes again, what happens to unopened packs.
+- Gems carried over, Set Essence and cards did not (fan sites; for Divination also Sorare's own text in the app).
+- `cardSets(sport: NBA)` lists divination, stellar, winter and common-base-set: no sign of the next Set.

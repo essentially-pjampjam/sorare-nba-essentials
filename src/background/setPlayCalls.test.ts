@@ -101,4 +101,10 @@ describe("getSetPlayCalls", () => {
     vi.setSystemTime(Date.parse("2027-01-08T17:00:00Z"));
     expect((await run(sets()))?.soloTargets).not.toContain(111);
   });
+
+  it("builds no team from old cards on the first day of a new Set", async () => {
+    const first = await run(sets("brand-new"));
+    expect(first?.activeSetSlug).toBe("brand-new");
+    expect(first?.solo?.todayPct ?? 0).toBe(0);
+  });
 });

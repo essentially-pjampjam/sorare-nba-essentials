@@ -113,6 +113,7 @@ import {
 } from "./rateLimitQueue";
 import { loadSetCollections } from "./setCollections";
 import { loadOwnedPack, readPagePacks } from "./ownedPack";
+import { loadActiveSet, loadSetEnd, watchCollectPage } from "./setEnd";
 import { loadSetShop } from "./setShop";
 import { type ExchangeRates, getLiveEurToUsdRate, setExchangeRates, SorareClient } from "./sorareClient";
 import { confirmScrap, createGalleryLive, expectScrap, notScrapped, rememberScrapped, withoutScrapped } from "./galleryLive";
@@ -341,6 +342,7 @@ const queue = new RateLimitQueue({
 const sorareClient = new SorareClient(queue);
 // Keep the Daily Play pickers in sync with Sorare whenever its missions page is opened.
 watchMissionPages();
+watchCollectPage();
 // Cards sealed on sorare.com drop out of lineup suggestions right away (no refresh needed).
 watchSealedStates();
 watchShopPages();
@@ -3773,6 +3775,14 @@ async function handleMessage(
       case "GET_SET_COLLECTIONS": {
         await loadSettings();
         return { ok: true, data: await loadSetCollections(sorareClient, msg.username, { refresh: msg.refresh, missing: msg.missing }) };
+      }
+      case "GET_SET_END": {
+        await loadSettings();
+        return { ok: true, data: await loadSetEnd(sorareClient, msg.username, msg.packs) };
+      }
+      case "GET_ACTIVE_SET": {
+        await loadSettings();
+        return { ok: true, data: await loadActiveSet(sorareClient) };
       }
       case "SCAN_SET_SHOP_STATUS": {
         return { ok: true, data: await scanShopStatusFromOpenTab() };

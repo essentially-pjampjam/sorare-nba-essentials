@@ -20,6 +20,16 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.6",
+    title: "v3.1.6: Ready for the end of the Set",
+    items: [
+      "New in Set > Collections during the last week of a Set: your nearest Collect rewards, who you still need, the best day for Live Today packs and whether the gems come back.",
+      "See what your collection could bring at the start of the next Set, and what carries over.",
+      "The scrap helper no longer holds players who cannot help before the Set ends, and always keeps one card of every version.",
+      "The change to the next Set works by itself, whatever it is called.",
+    ],
+  },
+  {
     version: "3.1.5",
     title: "v3.1.5: Now also a website, better picks for Pro and Daily",
     items: [

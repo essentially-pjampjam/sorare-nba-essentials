@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Every check at once: build first (the browser test loads dist/), then all others in parallel.
+// Every check at once: both builds first (the browser test loads dist/), then all others in parallel.
 // Usage: npm run check:all            Prints one line per check, and the output of those that fail.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,8 @@ const run = (name, command) =>
     });
   });
 
-if (!(await run("build", "npm run build"))) process.exit(1);
+const built = await Promise.all([run("build", "npm run build"), run("website", "npm run typecheck:web && npm run build:web")]);
+if (!built.every(Boolean)) process.exit(1);
 const results = await Promise.all([
   run("types", "npx tsc --noEmit"),
   run("unit tests", "npx vitest run"),

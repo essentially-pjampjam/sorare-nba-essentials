@@ -568,4 +568,38 @@ describe("M4 duplicateAdvisorMath (edition-aware caps, essence preview & scrap p
     expect(groups.find((g) => g.playerSlug === "star")?.extras).toBe(1);
     expect(groups.find((g) => g.playerSlug === "bench")?.extras).toBe(3);
   });
+
+  it("in the last week of a Set scraps young and too-late players, but keeps one of every version", () => {
+    const setEndsAtMs = Date.parse("2027-01-07T03:00:00Z");
+    const young = [1, 2, 3].map((n) => makeCommonCard(`y-${n}`, { playerAge: 20 }));
+    expect(buildDuplicateAdvice(young)[0].extras).toBe(0);
+    expect(buildDuplicateAdvice(young, { setEndsAtMs })[0].extras).toBe(1);
+
+    const hurt = (returnDate: string) => ({
+      "test player": { playerName: "Test Player", normalizedName: "test player", teamName: "", status: "OUT" as const, rawStatus: "Out", comment: "", returnDate },
+    });
+    const three = [1, 2, 3].map((n) => makeCommonCard(`h-${n}`));
+    expect(buildDuplicateAdvice(three, { setEndsAtMs, injuriesByName: hurt("2027-01-05") })[0].extras).toBe(0);
+    expect(buildDuplicateAdvice(three, { setEndsAtMs, injuriesByName: hurt("2027-01-20") })[0].extras).toBe(1);
+
+    const versions = [
+      makeCommonCard("shiny", { cardEditionName: "divination_shiny_base", powerMultiplier: 1.05 }),
+      makeCommonCard("plain-1"),
+      makeCommonCard("plain-2"),
+    ];
+    const scrapped = (ms: number | null) =>
+      buildDuplicateAdvice(versions, { keepStrategy: "keep_one_best", setEndsAtMs: ms })[0]
+        .cards.filter((c) => c.action === "scrap")
+        .map((c) => c.card.slug);
+    expect(scrapped(null)).toEqual(["plain-1", "plain-2"]);
+    expect(scrapped(setEndsAtMs)).toEqual(["plain-2"]);
+  });
+
+  it("plans the running Set even when the old one has more extra cards", () => {
+    const old = [1, 2, 3, 4].map((n) => makeCommonCard(`old-${n}`, { cardEditionName: "ignition_standard_base" }));
+    const groups = buildDuplicateAdvice([...old, makeCommonCard("new-1"), makeCommonCard("new-2")], { keepPerPlayer: 1 });
+    expect(buildScrapHelperPlan(groups).primarySetSlug).toBe("ignition");
+    expect(buildScrapHelperPlan(groups, "divination")).toMatchObject({ primarySetSlug: "divination", totalCards: 1 });
+    expect(buildScrapHelperPlan(groups, "third-set").totalCards).toBe(0);
+  });
 });

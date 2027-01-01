@@ -90,13 +90,14 @@ export interface ActiveSetsResponse {
 
 const ACTIVE_SETS_KEY = "active_sets_v1";
 const ACTIVE_SETS_TTL_MS = 6 * 3_600_000;
+const ENDED_SETS_TTL_MS = 10 * 60_000;
 
 const timeOrNull = (iso: string | null | undefined): number | null => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isFinite(t) ? t : null;
 };
 
-/** Running Sets from Sorare's public list (kept 6 hours). Empty when Sorare does not answer. */
+/** Running Sets from Sorare's public list (kept 6 hours, near a Set's end only 10 minutes). Empty when Sorare does not answer. */
 export async function fetchActiveSets(ask: (query: string, key: string) => Promise<ActiveSetsResponse>): Promise<ActiveSet[]> {
   const cached = await getCached<ActiveSet[]>(ACTIVE_SETS_KEY, ACTIVE_SETS_TTL_MS);
   if (cached) return cached.value;
@@ -109,7 +110,9 @@ export async function fetchActiveSets(ask: (query: string, key: string) => Promi
       slug: s.slug.toLowerCase(),
       endMs: timeOrNull(s.lastGameDate),
     }));
-    if (sets.length > 0) await setCached(ACTIVE_SETS_KEY, sets, ACTIVE_SETS_TTL_MS);
+    // Around its end a Set is replaced at a time nobody knows: a long-kept answer would name the old one.
+    const untilEnd = Math.min(...sets.map((s) => (s.endMs === null ? ACTIVE_SETS_TTL_MS : s.endMs - Date.now())));
+    if (sets.length > 0) await setCached(ACTIVE_SETS_KEY, sets, Math.min(ACTIVE_SETS_TTL_MS, Math.max(ENDED_SETS_TTL_MS, untilEnd)));
     return sets;
   } catch {
     return [];
@@ -169,8 +172,11 @@ export async function getSetPlayCalls(
 
   // With two running Sets (or none) at a change it is not clear which cards count: use them all then.
   const activeSet = activeSets.length === 1 ? activeSets[0] : null;
+  // No card of the running Set is fine on its first day: cards of the old one cannot play. Only when Sorare
+  // does not say which Set the cards are from, they all count.
+  const cardSets = pool.commonCards.map(extractSetSlugFromCard);
   const activeSetSlug =
-    activeSet && pool.commonCards.some((c) => extractSetSlugFromCard(c) === activeSet.slug) ? activeSet.slug : null;
+    activeSet && (cardSets.includes(activeSet.slug) || cardSets.every((s) => s !== null)) ? activeSet.slug : null;
   const boardEndMs = timeOrNull(boards.board?.setEndDate);
   const setEndMs = activeSet?.endMs ?? boardEndMs;
   const days = selectPlayDays(games, nowMs);

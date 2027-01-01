@@ -11,7 +11,8 @@ import {
 import { convertCardPriceCents, DEFAULT_EUR_TO_USD } from "../../calculators/portfolioMath";
 import { buildSetScrapUrl } from "../../shared/routes";
 import type { Currency, GalleryResult } from "../../shared/types";
-import { getScrapEssenceCache, startSetScrapHelper } from "../api";
+import { isSetEnding } from "../../calculators/setEndMath";
+import { getActiveSet, getScrapEssenceCache, startSetScrapHelper } from "../api";
 import { formatMoney } from "../utils/format";
 import { PartialCardsNote } from "./PartialCardsNote";
 
@@ -63,6 +64,19 @@ export function DuplicateAdvisorSection({
   const [exactScrapBySlug, setExactScrapBySlug] = useState<Record<string, number>>({});
   const [helperStatus, setHelperStatus] = useState<string | null>(null);
   const [helperBusy, setHelperBusy] = useState(false);
+  const [activeSet, setActiveSet] = useState<{ slug: string; endMs: number | null } | null>(null);
+  const setEndsAtMs = activeSet?.endMs && isSetEnding(activeSet.endMs, Date.now()) ? activeSet.endMs : null;
+
+  useEffect(() => {
+    if (pool !== "common") return;
+    let alive = true;
+    getActiveSet()
+      .then((s) => alive && setActiveSet(s))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [pool, gallery?.fetchedAt]);
 
   useEffect(() => {
     if (pool !== "common") return;
@@ -126,6 +140,7 @@ export function DuplicateAdvisorSection({
       scrapExcessShinyCap: pool === "common" && scrapExcessShiny ? 2 : null,
       keepStrategy: pool === "common" ? keepStrategy : "smart_default",
       protectInjuredAndDepressed: pool === "common" ? protectInjuredAndDepressed : true,
+      setEndsAtMs: pool === "common" ? setEndsAtMs : null,
     });
   }, [
     gallery,
@@ -138,11 +153,12 @@ export function DuplicateAdvisorSection({
     keepStrategy,
     protectInjuredAndDepressed,
     scrapExcessShiny,
+    setEndsAtMs,
   ]);
 
   const scrapPlan = useMemo(
-    () => (pool === "common" ? buildScrapHelperPlan(groups) : null),
-    [groups, pool],
+    () => (pool === "common" ? buildScrapHelperPlan(groups, activeSet?.slug ?? null) : null),
+    [groups, pool, activeSet?.slug],
   );
 
   const flagged = groups.reduce((s, g) => s + g.extras, 0);
@@ -273,6 +289,15 @@ export function DuplicateAdvisorSection({
                 button yourself.{severalSets ? " It does one Set at a time." : ""}
               </span>
             </div>
+
+            {setEndsAtMs !== null && (
+              <p className="text-[11px] text-amber-200">
+                {Date.now() < setEndsAtMs
+                  ? "The Set ends soon. Scrap these now and open packs. Once your last teams are in, switch to Best copy only for the good players too."
+                  : "The last game is over. Scrap your extra copies and open packs before Sorare closes the Set."}{" "}
+                One card of every version stays: last time Sorare paid a start bonus for the collection.
+              </p>
+            )}
 
             {helperStatus && (
               <div className="rounded-lg border border-set-400/30 bg-card px-2 py-1 text-[11px] text-set-200">
