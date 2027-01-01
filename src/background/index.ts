@@ -1,5 +1,5 @@
 import { IS_WEB } from "../shared/platform";
-import { forgetWebUser, webIsFast, webUser } from "../shared/webSession";
+import { webLoginEnded, webUser } from "../shared/webSession";
 import { buildMarketPriceKey } from "../calculators/collectionEssenceMath";
 import { doesListingMatchWatchRule } from "../calculators/alertTrackerMath";
 import { enrichBargainListingsWithHealth } from "../calculators/bargainHunterMath";
@@ -320,7 +320,7 @@ const queue = new RateLimitQueue({
   maxPerMinute: MAX_REQUESTS_PER_MINUTE,
   concurrency: 1,
   minSpacingMs: MIN_REQUEST_SPACING_MS,
-  // The website shares one allowance between visitors, so waiting for a turn is normal there.
+  // The website's server says when the minute of this manager is full, so waiting is normal there.
   maxRetries: IS_WEB ? 10 : 0,
   onWait: (waitMs, reason) => {
     const sec = Math.max(1, Math.ceil(waitMs / 1000));
@@ -651,19 +651,14 @@ watchAccountStatePages(async () => {
 
 function applyQueueLimitsFromClient(): void {
   const tier = sorareClient.getAuthTier();
-  if (IS_WEB && webIsFast()) {
-    // The website server has an API key and shares it out: it says when to wait.
-    queue.setLimits(110, 60, 4);
-  } else if (tier === "api_key") {
+  if (tier === "api_key") {
     // Pipeline up to 3 in-flight queries in Fast Mode while strictly enforcing 60/min & 150ms spacing.
     queue.setLimits(FAST_MODE_REQUESTS_PER_MINUTE, FAST_MODE_SPACING_MS, 3);
   } else if (tier === "oauth") {
     // Authenticated OAuth Bearer tier: Sorare allows 60/min & 5,000 complexity; cap safely at 45/min.
     queue.setLimits(OAUTH_MODE_REQUESTS_PER_MINUTE, OAUTH_MODE_SPACING_MS, 2);
   } else {
-    // The website server keeps the shared limit and says when to wait, so a visitor may use all of it.
-    if (IS_WEB) queue.setLimits(16, 200, 2);
-    else queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
+    queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
   }
 }
 
@@ -674,11 +669,7 @@ async function syncOAuthBearerToClient(settings: UserSettings): Promise<void> {
   if (IS_WEB) {
     // Only a mark that there is a login: the server holds the real one and renews it.
     sorareClient.setOAuthToken(webUser() ? "session" : null, {
-      onInvalidated: () => {
-        forgetWebUser();
-        applyQueueLimitsFromClient();
-        broadcastMessage({ type: "OAUTH_SESSION_EXPIRED" });
-      },
+      onInvalidated: webLoginEnded,
     });
     applyQueueLimitsFromClient();
     return;
@@ -716,7 +707,7 @@ function applyNetworkMode(settings: UserSettings): void {
 }
 
 function ensureWatchlistAlarm(): void {
-  // On the website a check runs when you ask for it: all visitors share one allowance.
+  // On the website a check runs when you ask for it.
   if (IS_WEB) return;
   void ensureAlarm(WATCHLIST_ALARM_NAME, 10);
 }

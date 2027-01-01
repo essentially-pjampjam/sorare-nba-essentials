@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.8-exp1",
+    title: "v3.1.8: Website with your own login",
+    items: [
+      "Website: sign in with Sorare to load your cards. Everyone uses their own Sorare limit, so nobody waits for other visitors.",
+      "The extension works as before.",
+    ],
+  },
+  {
     version: "3.1.7",
     title: "v3.1.7: Your bonus for the next Set",
     items: [

@@ -126,7 +126,6 @@ import {
 } from "../../shared/constants";
 import { buildArenaLineupsUrl, buildProPlayUrl, buildSetPlayUrl } from "../../shared/routes";
 import { IS_WEB } from "../../shared/platform";
-import { webUser } from "../../shared/webSession";
 import { ExtensionOnlyNote } from "../components/ExtensionOnlyNote";
 import type {
   AdventCalendarStatus,
@@ -2782,7 +2781,7 @@ export function LineupsTab({
             hidden={setSubTab !== "packs"}
             className={setSubTab === "packs" ? "jam-panel-enter space-y-3" : "hidden"}
           >
-            <div id="sec-set-packs">{IS_WEB && !webUser() ? <p className="rounded-xl border border-white/8 bg-card px-3 py-2.5 text-[11px] text-slate-300">Sorare only gives the pack odds to signed-in managers. Sign in at the top to see them.</p> : <PackAdvisorCard commonEssence={commonEssence} />}</div>
+            <div id="sec-set-packs"><PackAdvisorCard commonEssence={commonEssence} /></div>
             <ExtensionOnlyNote>your gem and Essence balance, your free Daily Pack and Bronze+ progress.</ExtensionOnlyNote>
           </div>
 

@@ -97,14 +97,8 @@ export function PackChoiceCard({ shop, firstGoal = "lineups" }: { shop: SetShopD
       {shop.shopStatus?.dailyPackClaimed === false && (
         <div className="text-xs font-semibold text-amber-200">First: open your free Daily Pack in Daily Solo.</div>
       )}
-      {IS_WEB && !shop.signedIn ? (
-        <div className="text-xs text-slate-200">Sign in with Sorare at the top to see which pack is best.</div>
-      ) : (
-        <>
-          <BalanceRow shop={shop} currency="COMMON_GEM" goal={goal} />
-          <BalanceRow shop={shop} currency="COMMON_ESSENCE" goal={goal} />
-        </>
-      )}
+      <BalanceRow shop={shop} currency="COMMON_GEM" goal={goal} />
+      <BalanceRow shop={shop} currency="COMMON_ESSENCE" goal={goal} />
       {oldOdds && <div className="text-[11px] text-slate-400">{oldOdds}</div>}
       {bronzePlus && <div className="text-[11px] text-slate-300">{bronzePlus}</div>}
       {specials.map((p) => {

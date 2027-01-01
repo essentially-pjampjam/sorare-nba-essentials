@@ -9,7 +9,7 @@ export function PartialCardsNote({ gallery, pool }: { gallery: GalleryResult; po
   return (
     <p className="text-[11px] text-amber-200">
       Only {loaded.toLocaleString("en-US")} of your {total.toLocaleString("en-US")} {pool === "pro" ? "Pro" : "Set"} cards
-      are loaded. {IS_WEB ? "Sign in at the top to load all." : "Sign in and press Refresh to load all."}
+      are loaded. {IS_WEB ? "Press Refresh to try again." : "Sign in and press Refresh to load all."}
     </p>
   );
 }

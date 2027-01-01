@@ -1,4 +1,5 @@
 import { IS_WEB } from "../shared/platform";
+import { webUser } from "../shared/webSession";
 import {
   BUILTIN_GAME_RULES,
   boardKindFromSlug,
@@ -299,11 +300,12 @@ export class SorareClient {
       Accept: "application/json",
     };
     if (IS_WEB) {
+      if (!webUser()) throw new Error("Sign in with Sorare to load cards.");
       // The website's server adds the login from the visitor's session, so the page never holds it.
       return fetch(SORARE_GRAPHQL_URL, {
         method: "POST",
         headers,
-        credentials: useBearer ? "same-origin" : "omit",
+        credentials: "same-origin",
         signal: combineWithTimeout(signal, 30_000),
         body: JSON.stringify({ query, variables }),
       });

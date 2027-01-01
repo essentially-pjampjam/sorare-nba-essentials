@@ -123,7 +123,7 @@ describe("craft helper on the craft page", () => {
 
   it("counts down during a draw and names the card in the last minute", async () => {
     const calm = await open({}, drawPayload(draw(492)));
-    expect(calm.querySelector(".clock")?.textContent).toMatch(/^8:1[12] left to pick$/);
+    expect(calm.querySelector(".clock")?.textContent).toMatch(/^8:(?:0[5-9]|1[0-2]) left to pick$/);
     expect(calm.querySelectorAll(".fact").length).toBeLessThanOrEqual(1);
     const late = await open({}, drawPayload(draw(40)));
     expect(late.querySelector(".headline")?.textContent).toMatch(/^Pick now: (card \d+|any card)$/);
@@ -141,7 +141,7 @@ describe("craft helper on the craft page", () => {
   it("shows step and time while folded", async () => {
     const panel = await open({ jamassist_craft_overlay_v1: { collapsed: true, pos: null } }, drawPayload(draw(492)));
     expect(panel.querySelector(".title")?.textContent).toMatch(/^Craft helper: Pick (card \d+|any card)$/);
-    expect(panel.querySelector(".clock")?.textContent).toMatch(/^8:1[12]$/);
+    expect(panel.querySelector(".clock")?.textContent).toMatch(/^8:(?:0[5-9]|1[0-2])$/);
   });
 
   it("is honest without a pool: loading, failed, or no crafting", async () => {

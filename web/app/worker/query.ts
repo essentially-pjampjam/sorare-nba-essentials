@@ -1,70 +1,61 @@
 /**
- * Which Sorare questions the website may ask: one read under a name from the list, nothing about a signed-in
- * account, no writes. Only the name is compared, not the fields, so this keeps to public data and leaves
- * fair use to pace.ts. A test compares the list with the tool's own queries.
+ * Which Sorare questions the website may ask for a signed-in manager: one read under a name from the list,
+ * nothing about the account itself, no writes. Only the name is compared, not the fields. A test compares
+ * the list with the tool's own queries.
  */
 
-/** Seconds an answer may be reused, by what it is about. */
-const MANAGER = 60;
-const MARKET = 120;
-const GAME = 300;
-const RULES = 900;
-
-export const ALLOWED_QUERIES: Readonly<Record<string, number>> = {
-  ExchangeRates: RULES,
-  UserNbaCollections: MANAGER,
-  CollectionMissingSlots: MANAGER,
-  GroupedTeamFloor: MARKET,
-  BatchCardPrices: MARKET,
-  CraftPoolTier: GAME,
-  CraftRules: RULES,
-  CraftPlayerFloor: MARKET,
-  HydrateNewGalleryCards: MANAGER,
-  GalleryAndFixtures: MANAGER,
-  RecentFixtures: GAME,
-  FixtureGames: GAME,
-  LiveGameRules: RULES,
-  SetShopSections: GAME,
-  SetShopPacks: GAME,
-  SetShopPackOdds: RULES,
-  TeamRecentGames: GAME,
-  DailyPickerRosters: GAME,
-  ClosedFixtureBoards: RULES,
-  ClosedCutoffs: RULES,
-  UserQuestCards: MANAGER,
-  GroupedBargainIds: MARKET,
-  HydrateBargainCards: MARKET,
-  DiscoverAuctionIds: MANAGER,
-  HydrateAuctionCards: MANAGER,
-  UserCreatedAt: RULES,
-  CardOwnershipPnl: MANAGER,
-  UserNbaTradeHistory: MANAGER,
-  PlayerTokenPriceHistory: GAME,
-  NbaGameWeeks: GAME,
-  NbaGames: MANAGER,
-  SetGame: MANAGER,
-  OwnedPack: GAME,
-  OwnedPackOdds: RULES,
-  ActiveSet: RULES,
-  ActiveSets: RULES,
-  SetCollections: MANAGER,
-  SetMissingPlayers: MANAGER,
-  SetSpecialOffers: GAME,
-  SetPackDetails: GAME,
-  SetPackPlayers: GAME,
-};
+export const ALLOWED_QUERIES: ReadonlySet<string> = new Set([
+  "ExchangeRates",
+  "UserNbaCollections",
+  "CollectionMissingSlots",
+  "GroupedTeamFloor",
+  "BatchCardPrices",
+  "CraftPoolTier",
+  "CraftRules",
+  "CraftPlayerFloor",
+  "HydrateNewGalleryCards",
+  "GalleryAndFixtures",
+  "RecentFixtures",
+  "FixtureGames",
+  "LiveGameRules",
+  "SetShopSections",
+  "SetShopPacks",
+  "SetShopPackOdds",
+  "TeamRecentGames",
+  "DailyPickerRosters",
+  "ClosedFixtureBoards",
+  "ClosedCutoffs",
+  "UserQuestCards",
+  "GroupedBargainIds",
+  "HydrateBargainCards",
+  "DiscoverAuctionIds",
+  "HydrateAuctionCards",
+  "UserCreatedAt",
+  "CardOwnershipPnl",
+  "UserNbaTradeHistory",
+  "PlayerTokenPriceHistory",
+  "NbaGameWeeks",
+  "NbaGames",
+  "SetGame",
+  "OwnedPack",
+  "OwnedPackOdds",
+  "ActiveSet",
+  "ActiveSets",
+  "SetCollections",
+  "SetMissingPlayers",
+  "SetSpecialOffers",
+  "SetPackDetails",
+  "SetPackPlayers",
+]);
 
 /** The wallet stays between the manager and Sorare: the website never asks for it, signed in or not. */
 export const SIGNED_IN_ONLY = ["CurrentUserAccountCashFlow"];
 
-export const MAX_BODY_BYTES = 24_000;
-/** Signed in, the tool asks for more cards at once. */
-export const MAX_SIGNED_IN_BODY_BYTES = 60_000;
+export const MAX_BODY_BYTES = 60_000;
 
 export interface SorareRequest {
   query: string;
   variables: Record<string, unknown>;
-  cacheSeconds: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -108,7 +99,7 @@ export function checkSorareRequest(body: string): SorareRequest | null {
 
   const bare = withoutText(raw.query);
   const name = bare?.match(/^\s*query\s+(\w+)\s*[({]/)?.[1];
-  if (!bare || !name || !Object.hasOwn(ALLOWED_QUERIES, name)) return null;
+  if (!bare || !name || !ALLOWED_QUERIES.has(name)) return null;
   if (/\b(mutation|subscription|currentUser|__schema|__type)\b/.test(bare)) return null;
 
   // Exactly one operation: after its closing bracket only fragments may follow.
@@ -123,5 +114,5 @@ export function checkSorareRequest(body: string): SorareRequest | null {
   if (depth !== 0) return null;
   if (!/^\s*query\s+\w+\s*(\([^)]*\))?\s*\{\}\s*(fragment\s+\w+\s+on\s+\w+\s*\{\}\s*)*$/.test(topLevel)) return null;
 
-  return { query: raw.query, variables, cacheSeconds: ALLOWED_QUERIES[name] };
+  return { query: raw.query, variables };
 }

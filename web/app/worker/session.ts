@@ -89,7 +89,7 @@ export class SessionStore {
     const saved = await this.storage.get<Saved>("session");
     const tokens = saved ? await open(id, saved.box) : null;
     if (!tokens) return null;
-    const turn = takeTurn(this.pace, "", Date.now(), SIGNED_IN_REQUESTS_PER_MINUTE);
+    const turn = takeTurn(this.pace, Date.now(), SIGNED_IN_REQUESTS_PER_MINUTE);
     this.pace = turn.state;
     if (turn.waitMs > 0) return { waitMs: turn.waitMs };
     if (tokens.expiresAt === null || tokens.expiresAt - REFRESH_EARLY_MS > Date.now()) return { token: tokens.access };

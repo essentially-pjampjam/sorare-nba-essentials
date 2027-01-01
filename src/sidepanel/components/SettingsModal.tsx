@@ -706,19 +706,13 @@ export function SettingsModal({
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-slate-100">Sorare sign-in</div>
                   <div className="text-slate-400">
-                    {webUser() ? `Signed in as ${webUser()?.nickname}.` : "Loads all your cards, and faster."}
+                    Signed in as {webUser()?.nickname}.
                   </div>
                 </div>
-                {webUser() ? (
-                  <button type="button" onClick={() => void webSignOut()} className={GREY_BUTTON}>
-                    <LogOut className="h-3 w-3" />
-                    Sign out
-                  </button>
-                ) : (
-                  <a href="/auth/login" className={GREY_BUTTON}>
-                    Sign in with Sorare
-                  </a>
-                )}
+                <button type="button" onClick={() => void webSignOut()} className={GREY_BUTTON}>
+                  <LogOut className="h-3 w-3" />
+                  Sign out
+                </button>
               </div>
             )}
             {!IS_WEB && (

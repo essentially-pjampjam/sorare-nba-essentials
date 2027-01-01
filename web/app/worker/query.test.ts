@@ -14,12 +14,12 @@ describe("questions the website may send to Sorare", () => {
         .flatMap((f) => [...readFileSync(join(dir, f), "utf8").matchAll(/\bquery ([A-Z]\w+)\s*[({]/g)].map((m) => m[1])),
     );
     expect(names.size).toBeGreaterThan(35);
-    expect([...names].filter((n) => !(n in ALLOWED_QUERIES) && !SIGNED_IN_ONLY.includes(n))).toEqual([]);
-    expect(Object.keys(ALLOWED_QUERIES).filter((n) => !names.has(n))).toEqual([]);
+    expect([...names].filter((n) => !ALLOWED_QUERIES.has(n) && !SIGNED_IN_ONLY.includes(n))).toEqual([]);
+    expect([...ALLOWED_QUERIES].filter((n) => !names.has(n))).toEqual([]);
   });
 
   it("passes the tool's own forms on", () => {
-    expect(ask("query ExchangeRates { config { exchangeRate { rates } } }")).toMatchObject({ variables: {}, cacheSeconds: 900 });
+    expect(ask("query ExchangeRates { config { exchangeRate { rates } } }")).toMatchObject({ variables: {} });
     expect(ask("\n  query UserCreatedAt($slug: String!) { user(slug: $slug) { createdAt } }", { slug: "a" })?.variables).toEqual({ slug: "a" });
     expect(ask(`query SetGame { anyGame(id: "Game:1 } mutation") { date } }`)).not.toBeNull();
     expect(ask("query RecentFixtures($first: Int!) { so5 { ...F } } fragment F on So5Root { id }")).not.toBeNull();

@@ -6,24 +6,20 @@ export interface WebUser {
 
 let user: WebUser | null = null;
 
-let fast = false;
-/** The server has an API key, so it may be asked many more questions a minute. */
-export const webIsFast = (): boolean => fast;
-
 let signOut: () => Promise<void> = async () => {};
 
 /** Called once by the website's start file, before the tool starts. Signing in or out loads the page again. */
-export function startWebSession(found: WebUser | null, onSignOut: () => Promise<void>, serverIsFast = false): void {
+export function startWebSession(found: WebUser | null, onSignOut: () => Promise<void>): void {
   user = found;
-  fast = serverIsFast;
   signOut = onSignOut;
 }
 
 export const webUser = (): WebUser | null => user;
 
-/** The server said the login is over. */
-export function forgetWebUser(): void {
+/** The server said the login is over: back to the sign-in page. */
+export function webLoginEnded(): void {
   user = null;
+  window.location.assign("/nba/?signin=ended");
 }
 
 export const webSignOut = (): Promise<void> => signOut();
@@ -31,6 +27,7 @@ export const webSignOut = (): Promise<void> => signOut();
 const SIGN_IN_ERRORS: Record<string, string> = {
   cancelled: "Sign-in was cancelled.",
   failed: "Sorare did not accept the sign-in. Try again in a minute.",
+  ended: "Your sign-in has ended. Sign in again.",
   busy: "Too many sign-in tries. Wait a minute.",
 };
 
