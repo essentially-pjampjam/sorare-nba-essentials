@@ -2,7 +2,7 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.7-exp1
+## 3.1.7 (2027-01-01)
 
 Changed:
 - **Next Set bonus** now uses Sorare's official rules from its post of December 30: 1,000 Essence for every 10% of the players, 10 gems from 70%, and extra gems for gems you bought (not used). It also says how many more players bring the next step.
