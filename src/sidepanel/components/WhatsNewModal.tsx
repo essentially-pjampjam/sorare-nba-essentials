@@ -20,12 +20,11 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
-    version: "3.1.9-exp1",
-    title: "v3.1.9-exp1: Who beat the expectation",
+    version: "3.1.9",
+    title: "v3.1.9: Who beat the expectation",
     items: [
-      "Your Solo teams: every finished player shows how far he is above or below the expectation. Point at a card or tap it for the details.",
-      "Signed in with Sorare, your step and teams load by themselves, without opening Sorare's page first. Now on the website too.",
-      "Test build: pick design A, B or C in the Solo box and say which one you like.",
+      "Your Solo teams: a bar under each card shows the points, with a mark at the expected score, and how far a finished player is above or below it.",
+      "Point at a card or tap it: his points with and without the card bonus, and what they did to the team's chance.",
     ],
   },
   {

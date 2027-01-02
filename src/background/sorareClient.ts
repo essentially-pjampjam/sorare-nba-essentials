@@ -427,12 +427,21 @@ export class SorareClient {
 
   /**
    * The manager's own Set Solo board. Null without a Sorare login: an API key has no account.
-   * A refusal here never renews or ends the login, unlike in `postGraphQL`: the board is an extra.
+   * A refusal here never ends the login, unlike in `postGraphQL`: the board is an extra.
    */
   async fetchSoloBoard(): Promise<SoloBoardResponse | null> {
     if (!this.hasOAuthToken()) return null;
     return this.queue.enqueue(async () => {
-      const response = await this.executeGraphQLFetch(SOLO_BOARD_QUERY, {}, true, undefined, true);
+      const ask = () => this.executeGraphQLFetch(SOLO_BOARD_QUERY, {}, true, undefined, true);
+      let response = await ask();
+      if (response.status === 401 && !IS_WEB) {
+        // With an API key no other question uses the login, so its end shows here first.
+        const renewed = await this.onRefreshOAuth?.().catch(() => null);
+        if (!renewed) throw new Error("The Sorare login has to be renewed.");
+        this.oauthToken = renewed;
+        response = await ask();
+        if (response.status === 401) return { currentUser: null };
+      }
       if (response.status === 429) throw new RateLimitedError("Sorare rate limit (429)", 429, 65_000);
       if (response.status === 403) return { currentUser: null };
       if (!response.ok) throw new Error(`Sorare API HTTP ${response.status}`);

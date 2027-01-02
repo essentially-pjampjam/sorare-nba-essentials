@@ -19,13 +19,11 @@ export interface LineupCardPreviewItem {
   badge?: string | null;
   isCaptain?: boolean;
   /** Shown instead of the projection, for a team that is already entered. */
-  status?: { text: string; tone: "score" | "live" | "wait"; title: string; /** Small coloured number after it. */ delta?: number | null };
+  status?: { text: string; tone: "score" | "live" | "wait"; title: string; };
   /** Under the picture. */
   below?: ReactNode;
 }
 
-export const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `\u2212${-n}` : "0");
-export const deltaColor = (n: number): string => (n > 0 ? "text-emerald-300" : n < 0 ? "text-rose-300" : "text-slate-300");
 
 const STATUS_COLOR = { score: "text-white", live: "text-sky-200", wait: "text-slate-300" } as const;
 
@@ -202,7 +200,6 @@ export function LineupCardStrip({
                   <div className={`truncate text-[11px] font-bold tabular-nums ${STATUS_COLOR[card.status.tone]}`}>
                     {card.status.tone === "live" && <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-rose-400 align-middle" />}
                     {card.status.text}
-                    {typeof card.status.delta === "number" && <span className={`ml-1 font-semibold ${deltaColor(card.status.delta)}`}>{signed(card.status.delta)}</span>}
                   </div>
                 )}
                 {!card.status && typeof card.projectedPts === "number" && (

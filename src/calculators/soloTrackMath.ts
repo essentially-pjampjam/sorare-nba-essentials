@@ -20,6 +20,8 @@ export interface TrackedPlayer {
   out?: boolean;
   /** Points without the card bonus, as Sorare shows them. */
   plain?: number;
+  /** Of the card in the team, also when it is not among the loaded ones. */
+  pictureUrl?: string;
   /** His game is over and he was not in it. */
   didNotPlay?: boolean;
 }
@@ -208,6 +210,7 @@ export function trackedPlayers(
       score: state === "pre" ? 0 : Math.round((line?.score ?? 0) * bonus * 10) / 10,
       state,
       tipOffMs: game ? Date.parse(game.tipOffIso) : null,
+      ...((card?.pictureUrl ?? entry.pictureUrl) ? { pictureUrl: card?.pictureUrl ?? entry.pictureUrl } : {}),
       ...(state !== "pre" && line ? { plain: line.score } : {}),
       ...(state === "done" && line?.didNotPlay ? { didNotPlay: true } : {}),
       ...(rated.out && state !== "done" ? { out: true } : {}),

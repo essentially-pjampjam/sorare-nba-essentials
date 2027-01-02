@@ -5,7 +5,7 @@ const NOW = Date.parse("2027-01-02T12:00:00Z");
 const GAME = "8ae005c4-b19d-4222-b193-3ed1d56ae25a";
 const NEXT = "9ae005c4-b19d-4222-b193-3ed1d56ae25a";
 const appearance = (name: string, over: object = {}) => ({
-  anyCard: { slug: `${name}-2026-common-1` }, anyPlayer: { slug: name }, playerGameScore: null, game: null, upcomingGame: { id: `GameOfBasketball:${GAME}` },
+  anyCard: { slug: `${name}-2026-common-1`, pictureUrl: `https://pics.test/${name}.png` }, anyPlayer: { slug: name }, playerGameScore: null, game: null, upcomingGame: { id: `GameOfBasketball:${GAME}` },
   score: 0, plain: 0, powerBreakdownOrPowerPointsBreakdown: { xpBasisPoints: 0, collectionBasisPoints: 500, specialEditionCardsBasisPoints: 1000 }, ...over,
 });
 const step = (n: number, target: number, over: object = {}) => ({
@@ -42,8 +42,8 @@ describe("Solo board by login", () => {
     expect(board?.soloSteps[1]).toMatchObject({ id: "14b009d9-be8e-4a00-a860-ddc00c404252", level: 2, target: 260, state: "LINEUP_SET", lockedLineups: 1, remainingLineups: 1 });
     expect(board?.teamIds).toEqual(["open"]);
     expect(board?.teams?.[0].cards).toEqual([
-      { cardSlug: "maxey-2026-common-1", playerSlug: "maxey", gameId: `Game:${GAME}`, bonus: 1.25 },
-      { cardSlug: "mobley-2026-common-1", playerSlug: "mobley", gameId: `Game:${GAME}`, bonus: 1.15 },
+      { cardSlug: "maxey-2026-common-1", playerSlug: "maxey", gameId: `Game:${GAME}`, bonus: 1.25, pictureUrl: "https://pics.test/maxey.png" },
+      { cardSlug: "mobley-2026-common-1", playerSlug: "mobley", gameId: `Game:${GAME}`, bonus: 1.15, pictureUrl: "https://pics.test/mobley.png" },
     ]);
   });
 

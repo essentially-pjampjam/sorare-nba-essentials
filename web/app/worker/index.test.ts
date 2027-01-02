@@ -15,12 +15,12 @@ beforeEach(() => {
 });
 
 /** `access` is what the session of this browser says; the owner's key is always set. */
-function ask(access: unknown, { cookie = `__Host-essentials=${ID}`, body = QUESTION, origin = ORIGIN } = {}) {
+function ask(access: unknown, { cookie = `__Host-essentials=${ID}`, body = QUESTION, origin = ORIGIN, renewed = null as unknown } = {}) {
   const env = {
     SORARE_API: "https://api.sorare.test",
     SORARE_API_KEY: "owner-key",
     VISITOR_LIMIT: { limit: async () => ({ success: true }) },
-    SESSION: { idFromName: (n: string) => n, get: () => ({ access: async () => access, renew: async () => null, pause: async () => {} }) },
+    SESSION: { idFromName: (n: string) => n, get: () => ({ access: async () => access, renew: async () => renewed, pause: async () => {} }) },
   };
   const request = new Request(`${ORIGIN}/api/sorare`, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie }, body });
   const fetchHandler = worker.fetch as unknown as (r: Request, e: unknown, c: unknown) => Promise<Response>;
@@ -56,9 +56,11 @@ describe("questions to Sorare", () => {
 
   it("keeps the login when Sorare refuses only the own teams", async () => {
     sorare.mockImplementation(async () => Response.json({ errors: [{ message: "Unauthorized" }] }));
-    const answer = await ask({ token: "visitor" }, { body: JSON.stringify({ query: SOLO_BOARD_QUERY }) });
+    const renewed = { token: "renewed" };
+    const answer = await ask({ token: "visitor" }, { body: JSON.stringify({ query: SOLO_BOARD_QUERY }), renewed });
     expect([answer.status, answer.headers.get("Set-Cookie")]).toEqual([403, null]);
-    expect((await ask({ token: "visitor" })).status).toBe(401);
+    expect(sorare).toHaveBeenCalledTimes(2);
+    expect((await ask({ token: "visitor" }, { renewed })).status).toBe(401);
   });
 
   it("refuses other websites and unknown questions", async () => {

@@ -668,8 +668,12 @@ function applyQueueLimitsFromClient(): void {
 const soloBoardByLogin = (settings: UserSettings) => async (onSetPage: boolean) => {
   const me = (IS_WEB ? webUser()?.slug : settings.cloudSyncUsername)?.trim().toLowerCase();
   if (!me || me !== settings.username.trim().toLowerCase()) return null;
+  await loginReady;
   return readSoloBoard(me, () => sorareClient.fetchSoloBoard(), onSetPage);
 };
+
+/** The saved login is decrypted after the settings are there. Whoever needs the login itself waits for it. */
+let loginReady: Promise<void> = Promise.resolve();
 
 // Not inside the function: settings can be loaded again (new hooks) while a refresh is running.
 let lastOAuthRefresh: OAuthRefreshResult["status"] = "ok";
@@ -712,7 +716,7 @@ function applyNetworkMode(settings: UserSettings): void {
   const key = settings.sorareApiKey?.trim() ?? "";
   sorareClient.setApiKey(key);
   applyQueueLimitsFromClient();
-  void syncOAuthBearerToClient(settings);
+  loginReady = syncOAuthBearerToClient(settings).catch(() => {});
 }
 
 function ensureWatchlistAlarm(): void {

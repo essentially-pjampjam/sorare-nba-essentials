@@ -4,7 +4,7 @@ import { soloAdviceText, soloPlayerText, trackSoloTeam, trackedPlayers, type Sol
 import { IS_WEB } from "../../shared/platform";
 import type { GalleryCard, SetPlayCalls, SoloLive } from "../../shared/types";
 import { getSoloLive, onSetPagesChanged } from "../api";
-import { deltaColor, LineupCardStrip, signed, type LineupCardPreviewItem } from "./LineupCardStrip";
+import { LineupCardStrip, type LineupCardPreviewItem } from "./LineupCardStrip";
 
 const ADVICE_COLOR: Record<SoloAdvice, string> = {
   reached: "text-emerald-300",
@@ -16,22 +16,22 @@ const ADVICE_COLOR: Record<SoloAdvice, string> = {
   missed: "text-slate-400",
 };
 
-/** Test build only: three looks to choose from. The two not chosen are deleted before the release. */
-export type SoloDesign = "A" | "B" | "C";
+const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `\u2212${-n}` : "0");
+const deltaColor = (n: number): string => (n > 0 ? "text-emerald-300" : n < 0 ? "text-rose-300" : "text-slate-300");
 
 const hasDelta = (p: SoloPlayerTrack): p is SoloPlayerTrack & { against: number } => p.against !== null && p.expected > 0;
 
 /** Points now, or the points to hope for. Whole numbers are cut, not rounded, like on Sorare. */
-function cardStatus(p: SoloPlayerTrack, track: SoloTeamTrack, design: SoloDesign): NonNullable<LineupCardPreviewItem["status"]> {
+function cardStatus(p: SoloPlayerTrack, track: SoloTeamTrack): NonNullable<LineupCardPreviewItem["status"]> {
   const score = Math.floor(p.score);
   const title = soloPlayerText(p, track);
   if (p.out && p.score === 0) return { text: "OUT", tone: "wait", title };
-  if (p.state === "done") return { text: p.didNotPlay ? "DNP" : String(score), tone: "score", title, delta: design === "A" && hasDelta(p) ? p.against : null };
+  if (p.state === "done") return { text: p.didNotPlay ? "DNP" : String(score), tone: "score", title };
   if (p.hope === null) return { text: String(score), tone: "score", title };
   return p.state === "live" ? { text: `${score} / ${p.hope}`, tone: "live", title } : { text: `need ${p.hope}`, tone: "wait", title };
 }
 
-/** Design B: points as a bar, with a mark where the expectation is. */
+/** Points as a bar, with a mark where the expectation is. */
 function ExpectedBar({ p }: { p: SoloPlayerTrack }) {
   const end = Math.max(p.score, p.expected, p.hope ?? 0, 1) * 1.05;
   const at = (points: number) => `${Math.min(100, (points / end) * 100)}%`;
@@ -49,29 +49,10 @@ function ExpectedBar({ p }: { p: SoloPlayerTrack }) {
   );
 }
 
-const lastName = (name: string): string => name.split(" ").slice(1).join(" ") || name;
-
-/** Design C: who is over, in one line. */
-function AgainstLine({ players }: { players: SoloPlayerTrack[] }) {
-  const over = players.filter(hasDelta);
-  if (over.length === 0) return null;
-  return (
-    <p className="text-slate-400">
-      Against expected:{" "}
-      {over.map((p, i) => (
-        <span key={p.cardSlug} className="whitespace-nowrap">
-          {i > 0 && ", "}
-          <span className="text-slate-200">{lastName(p.name)}</span> <span className={`font-semibold tabular-nums ${deltaColor(p.against)}`}>{signed(p.against)}</span>
-        </span>
-      ))}
-    </p>
-  );
-}
-
 const pct = (n: number): string => `${n > 0 && n < 1 ? "<1" : Math.round(n)}%`;
 
 /** One entered team. The line under the cards gives the advice, or the details of the card pointed at. */
-export function SoloTeamView({ track, target, label, cards, design }: { track: SoloTeamTrack; target: number; label: string; cards: GalleryCard[]; design: SoloDesign }) {
+export function SoloTeamView({ track, target, label, cards }: { track: SoloTeamTrack; target: number; label: string; cards: GalleryCard[] }) {
   const [pointed, setPointed] = useState<string | null>(null);
   const shown = track.players.find((p) => p.cardSlug === pointed);
   const begun = track.advice !== "not_started" && Math.round(track.startPct) !== Math.round(track.chancePct);
@@ -98,21 +79,28 @@ export function SoloTeamView({ track, target, label, cards, design }: { track: S
             playerName: p.name,
             teamSlug: card?.teamSlug,
             rarity: "common" as const,
-            pictureUrl: card?.pictureUrl,
+            pictureUrl: p.pictureUrl,
             badge: p.bonus > 1.005 ? `+${Math.round((p.bonus - 1) * 100)}%` : null,
-            status: cardStatus(p, track, design),
-            below: design !== "B" ? undefined : p.out ? <div aria-hidden className="py-1.5 text-center text-[11px] text-slate-400">&ndash;</div> : <ExpectedBar p={p} />,
+            status: cardStatus(p, track),
+            below: p.out ? <div aria-hidden className="py-1.5 text-center text-[11px] text-slate-400">&ndash;</div> : <ExpectedBar p={p} />,
           };
         })}
       />
-      {design === "C" && <AgainstLine players={track.players} />}
-      {/* Room for two lines, so nothing below moves when a card is pointed at. */}
-      <p className={`min-h-8 leading-4 ${shown ? "text-slate-200" : ADVICE_COLOR[track.advice]}`}>{shown ? soloPlayerText(shown, track) : soloAdviceText(track)}</p>
+      {/* All texts lie on one place, so it is as high as the longest one needs and nothing moves when a card is pointed at. */}
+      <div className="grid items-center pt-1 leading-4">
+        {[null, ...track.players].map((p) => (
+          <p
+            key={p?.cardSlug ?? "advice"}
+            aria-hidden={p !== (shown ?? null)}
+            className={`col-start-1 row-start-1 ${p ? "text-slate-200" : ADVICE_COLOR[track.advice]} ${p === (shown ?? null) ? "" : "invisible"}`}
+          >
+            {p ? soloPlayerText(p, track) : soloAdviceText(track)}
+          </p>
+        ))}
+      </div>
     </div>
   );
 }
-
-const DESIGN_KEY = "solo_design_test";
 
 /** Entered Solo teams: score, chance and whether the cards are better used elsewhere. */
 export function SoloTracker({
@@ -128,7 +116,6 @@ export function SoloTracker({
   swaps?: SetPlayCalls["soloSwaps"];
 }) {
   const [live, setLive] = useState<SoloLive | null>(null);
-  const [design, setDesign] = useState<SoloDesign>(() => (localStorage.getItem(DESIGN_KEY) as SoloDesign | null) ?? "A");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const running = Object.values(live?.games ?? {}).some((g) => g.state === "live" || (g.state === "pre" && Date.parse(g.tipOffIso) <= nowMs));
   useEffect(() => {
@@ -170,36 +157,19 @@ export function SoloTracker({
       <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
         <Activity className="h-3.5 w-3.5 text-sky-300" />
         Your Solo teams
-        <span className="ml-auto font-normal text-slate-400 tabular-nums">
+        <span
+          className="ml-auto font-normal text-slate-400 tabular-nums"
+          title={`${live.byLogin ? "Read with your login" : "Read from the Sorare page"} at ${new Date(live.readAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+        >
           Step {live.level} · {live.target} points
         </span>
       </h3>
-      <div role="group" aria-label="Design" className="flex items-center gap-1 text-slate-400">
-        <span className="mr-1">Test: design</span>
-        {(["A", "B", "C"] as const).map((d) => (
-          <button
-            key={d}
-            type="button"
-            aria-pressed={design === d}
-            onClick={() => {
-              setDesign(d);
-              localStorage.setItem(DESIGN_KEY, d);
-            }}
-            className={`min-h-6 min-w-7 cursor-pointer rounded-md border px-2 font-semibold transition ${design === d ? "border-sky-400/50 bg-sky-500/20 text-sky-100" : "border-white/10 bg-inset hover:text-slate-200"}`}
-          >
-            {d}
-          </button>
-        ))}
-        <span className="ml-auto">
-          {live.byLogin ? "Read with your login" : "Read from the Sorare page"}, {new Date(live.readAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-        </span>
-      </div>
       {live.teams.length === 0 && !IS_WEB && (
         <p className="text-slate-400">Open your team&apos;s page on Sorare once (tap the step), so its players can be read.</p>
       )}
       {live.teams.map((team, i) => {
         const track = trackSoloTeam(trackedPlayers(team, live.games, cards, rate), live.target, nowMs, swaps?.[team.id]);
-        return <SoloTeamView key={team.id} track={track} target={live.target} label={`Team ${i + 1}`} cards={cards} design={design} />;
+        return <SoloTeamView key={team.id} track={track} target={live.target} label={`Team ${i + 1}`} cards={cards} />;
       })}
     </section>
   );

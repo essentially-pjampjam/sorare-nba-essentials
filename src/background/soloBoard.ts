@@ -2,7 +2,7 @@ import type { SetBoardSnapshot } from "../shared/types";
 import { getCached, setCached } from "./cache";
 
 interface RawAppearance {
-  anyCard: { slug: string } | null;
+  anyCard: { slug: string; pictureUrl?: string | null } | null;
   anyPlayer: { slug: string } | null;
   playerGameScore: { anyGame: { id: string } | null } | null;
   game: { id: string } | null;
@@ -66,7 +66,7 @@ export function parseSoloBoard(data: SoloBoardResponse, nowMs: number): SetBoard
         // The game he is scored in comes first: the next one can already be another game.
         const game = a.playerGameScore?.anyGame?.id ?? a.game?.id ?? a.upcomingGame?.id ?? "";
         const uuid = UUID.exec(game)?.[0];
-        return [{ cardSlug: a.anyCard.slug, playerSlug: a.anyPlayer.slug, gameId: uuid ? `Game:${uuid}` : null, bonus: bonusOf(a) }];
+        return [{ cardSlug: a.anyCard.slug, playerSlug: a.anyPlayer.slug, gameId: uuid ? `Game:${uuid}` : null, bonus: bonusOf(a), ...(a.anyCard.pictureUrl ? { pictureUrl: a.anyCard.pictureUrl } : {}) }];
       }),
     })),
     setEndDate: null,

@@ -22,6 +22,23 @@ const API_KEY =
   process.env.SORARE_API_KEY?.trim() ||
   (existsSync(ENV_FILE) ? /^SORARE_API_KEY=[ "']*([^\s"']+)/m.exec(readFileSync(ENV_FILE, "utf8"))?.[1] : undefined) ||
   "";
+/** --solo-board only asks Sorare for the key owner's Set Solo board and prints its form. No browser. */
+if (process.argv.includes("--solo-board")) {
+  const source = readFileSync(join(ROOT, "src/shared/soloBoardQuery.ts"), "utf8");
+  const query = [...source.matchAll(/^  "(.*)"/gm)].map((m) => m[1]).join("");
+  const answer = await fetch("https://api.sorare.com/graphql", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", APIKEY: API_KEY },
+    body: JSON.stringify({ query }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const { data, errors } = await answer.json();
+  const steps = data?.currentUser?.setBoard?.steps;
+  console.log(answer.status, "key:", API_KEY !== "", "errors:", errors?.map((e) => e.message), "account:", Boolean(data?.currentUser), "steps:", steps?.length);
+  for (const s of steps ?? []) console.log(s.level, s.target, s.state, s.pendingLineupsCount, s.lockedLineupsCount, s.remainingLineupsCount, s.myLineups?.map((l) => l.aasmState));
+  for (const a of (steps ?? []).flatMap((s) => s.myLineups ?? []).filter((l) => l.aasmState === "READY").flatMap((l) => l.taskAppearances ?? [])) console.log(JSON.stringify(a));
+  process.exit(0);
+}
 const WIDTH = Number(arg("width", "420"));
 const OUT = join(ROOT, WIDTH === 420 ? ".browser-test" : `.browser-test/width-${WIDTH}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { trackSoloTeam, type TrackedPlayer } from "../../calculators/soloTrackMath";
-import { SoloTeamView, type SoloDesign } from "./SoloTracker";
+import { SoloTeamView } from "./SoloTracker";
 
 const NOW = Date.parse("2027-01-02T12:00:00Z");
 const p = (name: string, over: Partial<TrackedPlayer>): TrackedPlayer => ({ playerSlug: name, cardSlug: name, bonus: 1, name, expected: 45, score: 0, state: "pre", tipOffMs: NOW + 3_600_000, ...over });
@@ -10,14 +10,16 @@ const track = trackSoloTeam(
   260,
   NOW,
 );
-const html = (design: SoloDesign) => renderToStaticMarkup(<SoloTeamView track={track} target={260} label="Team 1" cards={[]} design={design} />);
+const html = renderToStaticMarkup(<SoloTeamView track={track} target={260} label="Team 1" cards={[]} />);
 
-describe("Solo team designs", () => {
-  it.each(["A", "B", "C"] as const)("design %s shows who is above and below the expectation", (design) => {
-    expect(html(design)).toContain("+16");
-    expect(html(design)).toContain("\u22122");
+describe("Solo team", () => {
+  it("shows who is above and below the expectation", () => {
+    expect(html).toContain("+16");
+    expect(html).toContain("\u22122");
     // The same details for a screen reader and the keyboard as with the mouse.
-    expect(html(design)).toContain('aria-label="Tyrese Maxey: 65 (52 +25% card bonus), expected 49.');
-    expect(html(design)).toContain("Team 1: 106 / 260");
+    expect(html).toContain('aria-label="Tyrese Maxey: 65 (52 +25% card bonus), expected 49.');
+    // Not played yet: the expectation itself.
+    expect(html).toContain("exp. 45");
+    expect(html).toContain("Team 1: 106 / 260");
   });
 });

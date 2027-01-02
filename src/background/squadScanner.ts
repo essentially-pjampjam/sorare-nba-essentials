@@ -131,7 +131,9 @@ export function readSoloBoardFromPage(): SetBoardSnapshot | null {
       id: idOf(l),
       cards: refsIn(l.taskAppearances).flatMap((ref) => {
         const a = ex[ref];
-        const cardSlug = /"slug":"([^"]+)"/.exec(refsIn(a?.anyCard)[0] ?? "")?.[1];
+        const cardRef = refsIn(a?.anyCard)[0] ?? "";
+        const cardSlug = /"slug":"([^"]+)"/.exec(cardRef)?.[1];
+        const picture = Object.entries(ex[cardRef] ?? {}).find(([f, v]) => f.startsWith("pictureUrl") && typeof v === "string" && v.startsWith("https://"))?.[1] as string | undefined;
         const playerSlug = /^(.+)-\d{4}-common-/.exec(cardSlug ?? "")?.[1];
         if (!cardSlug || !playerSlug) return [];
         const game = refsIn(a).find((r) => /^GameOf/.test(r));
@@ -145,7 +147,7 @@ export function readSoloBoardFromPage(): SetBoardSnapshot | null {
               ? Math.round((1 + total("Points") / plain) * 100) / 100
               : null
             : 1 + total("BasisPoints") / 10_000;
-        return [{ cardSlug, playerSlug, gameId: /Game:[0-9a-f-]{36}/.exec(game ?? "")?.[0] ?? null, bonus }];
+        return [{ cardSlug, playerSlug, gameId: /Game:[0-9a-f-]{36}/.exec(game ?? "")?.[0] ?? null, bonus, ...(picture ? { pictureUrl: picture } : {}) }];
       }),
     }))
     .filter((t, i, all) => t.cards.length > 0 && all.findIndex((x) => x.id === t.id) === i);
@@ -184,7 +186,7 @@ export function mergeSetBoards(previous: SetBoardSnapshot | null, read: SetBoard
     // The first game read stays: after it Sorare may name the player's following game.
     const cards = now.cards.map((c) => {
       const known = before?.cards.find((b) => b.cardSlug === c.cardSlug);
-      return { ...c, gameId: known?.gameId ?? c.gameId, bonus: c.bonus ?? known?.bonus ?? null };
+      return { ...c, gameId: known?.gameId ?? c.gameId, bonus: c.bonus ?? known?.bonus ?? null, ...(c.pictureUrl ?? known?.pictureUrl ? { pictureUrl: c.pictureUrl ?? known?.pictureUrl } : {}) };
     });
     return [{ ...now, cards }];
   });
