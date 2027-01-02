@@ -9,6 +9,7 @@ Added:
 
 Fixed:
 - The play-or-wait advice shows within seconds on a first visit with many cards. Before, it waited up to a minute for Sorare's projections; now they refine it when they arrive.
+- Something you open no longer waits for extras that were already in line for the same answer.
 
 ## 3.1.9 (2027-01-02)
 

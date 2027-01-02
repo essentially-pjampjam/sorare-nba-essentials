@@ -114,15 +114,13 @@ export class RateLimitQueue {
     if (dedupeKey) {
       const existing = this.inFlightByKey.get(dedupeKey);
       if (existing) {
+        if (!background) this.promote(dedupeKey);
         return existing as Promise<T>;
       }
     }
 
     const promise = new Promise<T>((resolve, reject) => {
-      const item = { key: dedupeKey, background, signal, task, resolve: resolve as (value: unknown) => void, reject };
-      const firstBackground = background ? -1 : this.queue.findIndex((q) => q.background);
-      if (firstBackground < 0) this.queue.push(item);
-      else this.queue.splice(firstBackground, 0, item);
+      this.insert({ key: dedupeKey, background, signal, task, resolve: resolve as (value: unknown) => void, reject });
       void this.drain();
     });
 
@@ -138,6 +136,20 @@ export class RateLimitQueue {
     }
 
     return promise;
+  }
+
+  private insert(item: QueueItem<unknown>): void {
+    const firstBackground = item.background ? -1 : this.queue.findIndex((q) => q.background);
+    if (firstBackground < 0) this.queue.push(item);
+    else this.queue.splice(firstBackground, 0, item);
+  }
+
+  /** Somebody now waits for a request that was queued as an extra: it no longer comes last. */
+  private promote(key: string): void {
+    const at = this.queue.findIndex((q) => q.key === key && q.background);
+    if (at < 0) return;
+    const [item] = this.queue.splice(at, 1);
+    this.insert({ ...item, background: false });
   }
 
   clearPending(reason = "Scan cancelled"): void {

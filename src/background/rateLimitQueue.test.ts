@@ -251,6 +251,20 @@ describe("RateLimitQueue", () => {
     }
   });
 
+  it("moves an extra to the front when somebody waits for the same answer", async () => {
+    let now = 100_000;
+    const sent: string[] = [];
+    const queue = new RateLimitQueue({ maxPerMinute: 45, concurrency: 1, now: () => now, sleep: async (ms) => void (now += ms) });
+    const ask = (name: string, background: boolean) => queue.enqueue(async () => void sent.push(`${name}@${now - 100_000 < 30_000 ? "now" : "later"}`), name, undefined, background);
+    // 20 requests use up what extras may take of this minute.
+    const first = Array.from({ length: 20 }, (_, i) => ask(`card${i}`, false));
+    const extras = ["a", "b", "score"].map((n) => ask(n, true));
+    await Promise.all([...first, ask("score", false)]);
+    expect(sent.at(-1)).toBe("score@now");
+    await Promise.all(extras);
+    expect(sent.slice(20)).toEqual(["score@now", "a@later", "b@later"]);
+  });
+
   it("lets background work in only between scans and while budget is left", async () => {
     let now = 100_000;
     const queue = new RateLimitQueue({ maxPerMinute: 4, concurrency: 1, minSpacingMs: 0, now: () => now });
