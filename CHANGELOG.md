@@ -2,7 +2,7 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
-## 3.1.10-exp1
+## 3.1.10 (2027-01-02)
 
 Added:
 - **Website: your running Solo teams and the play-or-wait advice**, with your own login, for your own cards only.
