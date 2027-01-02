@@ -18,6 +18,19 @@ export interface TrackedPlayer {
   tipOffMs: number | null;
   /** Ruled out before the game: he will not score. */
   out?: boolean;
+  /** Points without the card bonus, as Sorare shows them. */
+  plain?: number;
+  /** His game is over and he was not in it. */
+  didNotPlay?: boolean;
+}
+
+export interface SoloPlayerTrack extends TrackedPlayer {
+  /** Total to hope for from this player; null when his game is over. */
+  hope: number | null;
+  /** Points above (+) or below (-) the expectation; null until his game is over. */
+  against: number | null;
+  /** The team's chance now if he had scored just as expected, percent; null until his game is over. */
+  usualChancePct: number | null;
 }
 
 export type SoloAdvice = "reached" | "missed" | "swap" | "unlikely" | "long_shot" | "keep" | "not_started";
@@ -41,7 +54,7 @@ export interface SoloTeamTrack {
   /** Players whose game is not over. */
   playersLeft: number;
   advice: SoloAdvice;
-  players: Array<TrackedPlayer & { /** Total to hope for from this player; null when his game is over. */ hope: number | null }>;
+  players: SoloPlayerTrack[];
 }
 
 /** Share of a running game that is still to come, from the clock on the wall (estimate). */
@@ -71,7 +84,8 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
   const sd = Math.sqrt(rows.reduce((t, r) => t + r.variance, 0));
   const needed = Math.max(0, target - score);
   const over = players.every((p) => p.state === "done");
-  const chancePct = needed <= 0 ? 100 : toCome <= 0 ? 0 : probabilityAtLeast(score + toCome, sd, target);
+  const chanceWith = (points: number) => (points >= target ? 100 : toCome <= 0 ? 0 : probabilityAtLeast(points + toCome, sd, target));
+  const chancePct = chanceWith(score);
   const startPct = probabilityAtLeast(
     players.reduce((t, p) => t + p.expected, 0),
     Math.sqrt(players.reduce((t, p) => t + sdOf(p) ** 2, 0)),
@@ -111,6 +125,9 @@ export function trackSoloTeam(players: TrackedPlayer[], target: number, nowMs: n
     players: rows.map(({ p, toCome: t }) => ({
       ...p,
       hope: t > 0 ? Math.round(p.score + (toCome > 0 ? (needed * t) / toCome : 0)) : null,
+      // Both as they are shown, so the sum on the screen is right.
+      against: p.state === "done" ? Math.floor(p.score) - Math.round(p.expected) : null,
+      usualChancePct: p.state === "done" ? chanceWith(score - p.score + p.expected) : null,
     })),
   };
 }
@@ -142,6 +159,23 @@ export function soloAdviceText(track: SoloTeamTrack): string {
   }
 }
 
+/** One player in words: what he scored with and without the bonus, what was expected, and what that did to the chance. */
+export function soloPlayerText(p: SoloPlayerTrack, track: Pick<SoloTeamTrack, "chancePct">): string {
+  const usual = Math.round(p.expected);
+  if (p.state !== "done") {
+    if (p.out && p.score === 0) return `${p.name}: out.`;
+    if (p.hope === null) return `${p.name}: ${Math.floor(p.score)} points.`;
+    const now = p.state === "live" ? `${Math.floor(p.score)} now, needs` : "needs";
+    return `${p.name} ${now} ${p.hope} in total. Expected: ${usual}.`;
+  }
+  const score = Math.floor(p.score);
+  const pct = Math.round((p.bonus - 1) * 100);
+  const sum = pct > 0 && score > 0 ? `${score} (${Math.floor(p.plain ?? p.score / p.bonus)} +${pct}% card bonus)` : String(score);
+  const first = p.didNotPlay ? `${p.name} did not play. Expected: ${usual}.` : `${p.name}: ${sum}, expected ${usual}.`;
+  const moved = p.usualChancePct === null ? 0 : Math.round(track.chancePct) - Math.round(p.usualChancePct);
+  return moved === 0 ? first : `${first} With ${usual} the team's chance would be ${pctText(p.usualChancePct ?? 0)}, not ${pctText(track.chancePct)}.`;
+}
+
 /** "tyrese-maxey-20001104" -> "Tyrese Maxey", for a card that is not in the loaded gallery. */
 const nameFromSlug = (slug: string): string =>
   slug.replace(/-\d{6,8}(?:-\d+)?$/, "").replace(/(^|-)([a-z])/g, (_, dash: string, ch: string) => (dash ? " " : "") + ch.toUpperCase());
@@ -169,11 +203,14 @@ export function trackedPlayers(
       cardSlug: entry.cardSlug,
       bonus,
       name: card?.playerName ?? nameFromSlug(entry.playerSlug),
-      expected: rated.points,
+      // After the game the tool's own number is about the next one. Sorare keeps what it expected from this game.
+      expected: state === "done" && line && line.projected > 0 ? line.projected * bonus : rated.points,
       score: state === "pre" ? 0 : Math.round((line?.score ?? 0) * bonus * 10) / 10,
       state,
       tipOffMs: game ? Date.parse(game.tipOffIso) : null,
-      ...(rated.out ? { out: true } : {}),
+      ...(state !== "pre" && line ? { plain: line.score } : {}),
+      ...(state === "done" && line?.didNotPlay ? { didNotPlay: true } : {}),
+      ...(rated.out && state !== "done" ? { out: true } : {}),
     };
   });
 }

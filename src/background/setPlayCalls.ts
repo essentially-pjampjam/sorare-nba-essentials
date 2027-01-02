@@ -49,8 +49,8 @@ async function soloTiming(picked: string | undefined): Promise<SetSoloTiming> {
 const enteredTeams = (step: SetBoardStep): number => Math.max(step.pendingLineups, step.lockedLineups);
 
 /** Entered teams of the step being played with the scores of their games. Null without any. */
-export async function getSoloLive(client: GameScoreClient): Promise<SoloLive | null> {
-  const { board } = await readSetBoards();
+export async function getSoloLive(client: GameScoreClient, byLogin?: (onSetPage: boolean) => Promise<SetBoardSnapshot | null>): Promise<SoloLive | null> {
+  const { board } = await readSetBoards(undefined, byLogin);
   const step = currentSoloStep(board);
   // An old reading belongs to a step that is long settled.
   if (!board || !step || enteredTeams(step) === 0 || Date.now() - board.scannedAt > 5 * 86_400_000) return null;
@@ -64,6 +64,7 @@ export async function getSoloLive(client: GameScoreClient): Promise<SoloLive | n
     teams,
     games: Object.fromEntries(games.flatMap((g) => (g ? [[g.gameId, g] as const] : []))),
     readAt: board.scannedAt,
+    byLogin: board.byLogin === true,
   };
 }
 
@@ -150,6 +151,7 @@ export async function getSetPlayCalls(
   tabId?: number,
   pickedTiming?: string,
   readProjections: () => Promise<GameProjections> = async () => ({}),
+  byLogin?: (onSetPage: boolean) => Promise<SetBoardSnapshot | null>,
 ): Promise<SetPlayCalls | null> {
   const nowMs = Date.now();
   const raw = await chrome.storage.local.get(SET_POOL_KEY);
@@ -157,7 +159,7 @@ export async function getSetPlayCalls(
   if (!pool || pool.commonCards.length === 0 || pool.username !== username.trim().toLowerCase()) return null;
 
   const [boards, games, stats, context, activeSets, projections, timing] = await Promise.all([
-    readSetBoards(tabId),
+    readSetBoards(tabId, byLogin),
     fetchDailySlateGames(nowMs),
     fetchPlayerSeasonStats().catch(() => ({}) as Awaited<ReturnType<typeof fetchPlayerSeasonStats>>),
     fetchExternalNbaContext().catch(() => null),

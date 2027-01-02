@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SOLO_BOARD_QUERY } from "../../../src/shared/soloBoardQuery";
 import { ALLOWED_QUERIES, checkSorareRequest, SIGNED_IN_ONLY } from "./query";
 
 const ask = (query: string, variables?: unknown) => checkSorareRequest(JSON.stringify({ query, variables }));
@@ -42,6 +43,13 @@ describe("questions the website may send to Sorare", () => {
     ["block text", 'query ExchangeRates { a(b: """ " """) { d } }'],
   ])("refuses %s", (_, query) => {
     expect(ask(query)).toBeNull();
+  });
+
+  it("lets the own Solo teams through, and only in exactly that text", () => {
+    expect(ask(SOLO_BOARD_QUERY, { extra: 1 })).toEqual({ query: SOLO_BOARD_QUERY, variables: {}, own: true });
+    expect(ask(`${SOLO_BOARD_QUERY} `)).toBeNull();
+    expect(ask(SOLO_BOARD_QUERY.replace("steps {", "steps { rewardConfigs { __typename }"))).toBeNull();
+    expect(ask("query SetSoloBoard { currentUser { accountEntries { nodes { id } } } }")).toBeNull();
   });
 
   it("refuses broken requests", () => {

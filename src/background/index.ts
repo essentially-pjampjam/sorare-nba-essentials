@@ -120,6 +120,7 @@ import { type ExchangeRates, getLiveEurToUsdRate, setExchangeRates, SorareClient
 import { confirmScrap, createGalleryLive, expectScrap, notScrapped, rememberScrapped, withoutScrapped } from "./galleryLive";
 import { getRecentScores, teamsWithRunningGame } from "./recentScores";
 import { getGameProjections } from "./gameScores";
+import { readSoloBoard } from "./soloBoard";
 import { getSetPlayCalls, getSoloLive, saveSetCardPool, type ActiveSetsResponse } from "./setPlayCalls";
 import { getSavedSquadSnapshot, scanSquadFromOpenTab } from "./squadScanner";
 import {
@@ -662,6 +663,13 @@ function applyQueueLimitsFromClient(): void {
     queue.setLimits(MAX_REQUESTS_PER_MINUTE, MIN_REQUEST_SPACING_MS, 1);
   }
 }
+
+/** The signed-in manager's own Solo teams, but only while his own cards are shown: other people's cards do not fit them. */
+const soloBoardByLogin = (settings: UserSettings) => async (onSetPage: boolean) => {
+  const me = (IS_WEB ? webUser()?.slug : settings.cloudSyncUsername)?.trim().toLowerCase();
+  if (!me || me !== settings.username.trim().toLowerCase()) return null;
+  return readSoloBoard(me, () => sorareClient.fetchSoloBoard(), onSetPage);
+};
 
 // Not inside the function: settings can be loaded again (new hooks) while a refresh is running.
 let lastOAuthRefresh: OAuthRefreshResult["status"] = "ok";
@@ -3820,6 +3828,7 @@ async function handleMessage(
             fromSetPage ? sender?.tab?.id : undefined,
             fromSetPage ? undefined : msg.timing,
             () => getGameProjections(sorareClient, Date.now(), !sorareClient.hasElevatedAuth()),
+            soloBoardByLogin(settings),
           ),
         };
       }
@@ -3828,8 +3837,8 @@ async function handleMessage(
         return { ok: true, data: await getGameProjections(sorareClient, Date.now()) };
       }
       case "GET_SOLO_LIVE": {
-        await loadSettings();
-        return { ok: true, data: await getSoloLive(sorareClient) };
+        const settings = await loadSettings();
+        return { ok: true, data: await getSoloLive(sorareClient, soloBoardByLogin(settings)) };
       }
       case "GET_RECENT_SCORES": {
         await loadSettings();

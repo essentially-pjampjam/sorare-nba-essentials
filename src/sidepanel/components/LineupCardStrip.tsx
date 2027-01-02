@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { NBA_TEAM_META } from "../../shared/constants";
 import type { CardRarity, StarDisplayMode } from "../../shared/types";
 import { StarRatingBadge } from "./StarRatingBadge";
@@ -18,8 +19,13 @@ export interface LineupCardPreviewItem {
   badge?: string | null;
   isCaptain?: boolean;
   /** Shown instead of the projection, for a team that is already entered. */
-  status?: { text: string; tone: "score" | "live" | "wait"; title: string };
+  status?: { text: string; tone: "score" | "live" | "wait"; title: string; /** Small coloured number after it. */ delta?: number | null };
+  /** Under the picture. */
+  below?: ReactNode;
 }
+
+export const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `\u2212${-n}` : "0");
+export const deltaColor = (n: number): string => (n > 0 ? "text-emerald-300" : n < 0 ? "text-rose-300" : "text-slate-300");
 
 const STATUS_COLOR = { score: "text-white", live: "text-sky-200", wait: "text-slate-300" } as const;
 
@@ -43,6 +49,8 @@ interface LineupCardStripProps {
   cards: LineupCardPreviewItem[];
   compact?: boolean;
   starDisplayMode?: StarDisplayMode;
+  /** The card pointed at, tabbed to or tapped; null when it is left. The caller shows the details. */
+  onPoint?: (key: string | null) => void;
 }
 
 function rarityFrameClass(rarity: CardRarity): string {
@@ -116,6 +124,7 @@ export function LineupCardStrip({
   cards,
   compact = false,
   starDisplayMode = "vertical",
+  onPoint,
 }: LineupCardStripProps) {
   if (cards.length === 0) return null;
 
@@ -131,7 +140,7 @@ export function LineupCardStrip({
           <div
             key={card.key}
             role="listitem"
-            title={card.status?.title ?? buildCardTooltip(card)}
+            title={onPoint ? undefined : (card.status?.title ?? buildCardTooltip(card))}
             className={`jam-card-preview relative overflow-hidden rounded-lg border ${rarityFrameClass(card.rarity)} shadow-sm`}
           >
             {/* Card artwork container with fixed 5:7 aspect ratio to prevent CLS */}
@@ -193,6 +202,7 @@ export function LineupCardStrip({
                   <div className={`truncate text-[11px] font-bold tabular-nums ${STATUS_COLOR[card.status.tone]}`}>
                     {card.status.tone === "live" && <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-rose-400 align-middle" />}
                     {card.status.text}
+                    {typeof card.status.delta === "number" && <span className={`ml-1 font-semibold ${deltaColor(card.status.delta)}`}>{signed(card.status.delta)}</span>}
                   </div>
                 )}
                 {!card.status && typeof card.projectedPts === "number" && (
@@ -218,6 +228,19 @@ export function LineupCardStrip({
                 )}
               </div>
             </div>
+            {card.below}
+            {onPoint && (
+              <button
+                type="button"
+                aria-label={card.status?.title ?? buildCardTooltip(card)}
+                className="absolute inset-0 cursor-pointer rounded-lg hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-300"
+                onMouseEnter={() => onPoint(card.key)}
+                onMouseLeave={() => onPoint(null)}
+                onFocus={() => onPoint(card.key)}
+                onBlur={() => onPoint(null)}
+                onClick={() => onPoint(card.key)}
+              />
+            )}
           </div>
         );
       })}

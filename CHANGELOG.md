@@ -2,6 +2,18 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.9-exp1
+
+Added:
+- **Your Solo teams: expected against real points.** A finished player shows how far he is above or below the expectation before his game. Point at a card, tab to it or tap it for the details: points with and without the card bonus, and what the team's chance would be had he scored as expected.
+- The chance before the first game stands next to the chance now.
+- **Solo teams without opening Sorare's page:** signed in with Sorare, the panel reads your step, lives and running teams by itself. Without a login, or if Sorare refuses, it reads the open page as before.
+- Website: your running Solo teams and the play-or-wait advice, with your own login. Only while your own cards are shown.
+- Test build: three designs (A, B, C) to choose from.
+
+Changed:
+- The expectation of a finished player is Sorare's own number for that game. Before, it moved on to his next game.
+
 ## 3.1.8 (2027-01-01)
 
 Changed:

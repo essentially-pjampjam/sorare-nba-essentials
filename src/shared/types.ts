@@ -1114,10 +1114,13 @@ export interface SoloLive {
   teams: EnteredSoloTeam[];
   games: Record<string, SetGameScores>;
   readAt: number;
+  byLogin: boolean;
 }
 
 /** Set Solo board read from an open sorare.com Set page. */
 export interface SetBoardSnapshot {
+  /** From Sorare with the manager's login, not from an open page. */
+  byLogin?: true;
   /** Read on a step's own page, which knows only that step. */
   onlyStep?: true;
   soloSteps: SetBoardStep[];

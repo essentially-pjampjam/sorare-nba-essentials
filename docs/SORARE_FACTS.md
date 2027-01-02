@@ -353,3 +353,6 @@ Numbers live in `src/calculators/modelTuning.ts`.
 - Divination closes 2027-01-07 15:00 UTC (last NBA game 03:00 UTC). The next Set starts 2027-01-08 on NBA and Football; name and rules not announced. To check on that day: star cap (Set teams use the Pro Champion cap, `champion_16`), step targets, teams per step (`SET_SOLO_MAX_TEAMS`), Collection Bonus.
 - Gems carried over, Set Essence and cards did not (Sorare's post of 2026-12-30).
 - `cardSets(sport: NBA)` lists divination, stellar, winter and common-base-set: no sign of the next Set.
+- `currentUser.setBoard(mode: CAREER, sport: NBA)` is in the public schema (https://api.sorare.com/graphql/schema, read 2027-01-02) with steps, `myLineups`, `taskAppearances` and scores. Complexity 1928, so only with a login or a key. Accepted as a valid question; an answer with a login has not been seen yet.
+- `playerGameScores.projectedScore` stays after the game (Maxey 39.47 for the game of 2026-12-31, scored 56).
+- Never send a request with cookies to `api.sorare.com` from a Sorare page: on 2027-01-02 the browser was signed out of Sorare right after one.

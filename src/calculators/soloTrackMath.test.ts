@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GalleryCard } from "../shared/types";
 import { teamsWithUnknownAbsence, withGameProjections } from "./commonSetMath";
-import { shareLeft, soloAdviceText, trackedPlayers, trackSoloTeam, type TrackedPlayer } from "./soloTrackMath";
+import { shareLeft, soloAdviceText, soloPlayerText, trackedPlayers, trackSoloTeam, type TrackedPlayer } from "./soloTrackMath";
 
 const NOW = Date.parse("2026-12-31T20:00:00Z");
 const player = (over: Partial<TrackedPlayer>): TrackedPlayer => ({
@@ -95,6 +95,36 @@ describe("entered Solo teams", () => {
       const unknown = { id: "t", cards: [{ ...team.cards[0], bonus }] };
       expect(trackedPlayers(unknown, { g: live }, [card], () => ({ points: 44, out: false }))[0]).toMatchObject({ score: 70, bonus: 1.25 });
     }
+  });
+});
+
+describe("expected against real points", () => {
+  const maxey = player({ name: "Tyrese Maxey", bonus: 1.25, expected: 49.3, score: 65.3, plain: 52.2, state: "done" });
+  const team = (over: Partial<TrackedPlayer> = {}) => trackSoloTeam([{ ...maxey, ...over }, ...[50, 45, 42].map((expected) => player({ expected }))], 210, NOW);
+
+  it("says how far he is from the expectation and what that did to the chance", () => {
+    const t = team();
+    expect(t.players.map((p) => p.against)).toEqual([16, null, null, null]);
+    expect(t.players[0].usualChancePct).toBeLessThan(t.chancePct - 10);
+    expect(soloPlayerText(t.players[0], t)).toMatch(/^Tyrese Maxey: 65 \(52 \+25% card bonus\), expected 49\. With 49 the team's chance would be \d+%, not \d+%\.$/);
+    expect(soloPlayerText(t.players[1], t)).toMatch(/^Some Player needs \d+ in total\. Expected: 50\.$/);
+  });
+
+  it("does not claim a change where there is none, and names a player who did not play", () => {
+    const same = team({ score: 49.3, plain: 39.4 });
+    expect(soloPlayerText(same.players[0], same)).not.toContain("chance");
+    const absent = team({ score: 0, plain: 0, didNotPlay: true });
+    expect(soloPlayerText(absent.players[0], absent)).toMatch(/^Tyrese Maxey did not play\. Expected: 49\. With 49/);
+  });
+
+  it("keeps Sorare's number for the finished game, also when he is out for the next one", () => {
+    const game = { gameId: "g", tipOffIso: "2026-12-31T02:00:00Z", state: "done" as const, players: { m: { score: 56, projected: 39.47 } } };
+    const entered = { id: "t", cards: [{ cardSlug: "c", playerSlug: "m", gameId: "g", bonus: 1.25 }] };
+    const card = { slug: "c", playerName: "M", powerMultiplier: 1.25 } as unknown as GalleryCard;
+    const [p] = trackedPlayers(entered, { g: game }, [card], () => ({ points: 0, out: true }));
+    expect(p).toMatchObject({ score: 70, plain: 56 });
+    expect(p.expected).toBeCloseTo(49.3, 1);
+    expect(p.out).toBeUndefined();
   });
 });
 

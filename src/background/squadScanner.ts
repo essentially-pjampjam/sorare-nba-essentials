@@ -1,3 +1,4 @@
+import { IS_WEB } from "../shared/platform";
 import { SET_BOARD_KEY, SQUAD_SNAPSHOT_KEY } from "../shared/setBoard";
 import type { SetBoardSnapshot, SquadSnapshot } from "../shared/types";
 
@@ -195,8 +196,23 @@ export async function getSavedSetBoard(): Promise<SetBoardSnapshot | null> {
   return (stored[SET_BOARD_KEY] as SetBoardSnapshot | undefined) ?? null;
 }
 
-/** Reads the Solo board and the Squad from open Set pages, else returns what was read last. */
-export async function readSetBoards(tabId?: number): Promise<{ board: SetBoardSnapshot | null; squad: SquadSnapshot | null }> {
+/**
+ * Reads the Solo board and the Squad from open Set pages, else returns what was read last.
+ * `byLogin` = the Solo board from Sorare itself. It is used instead of the pages when it answers: an old tab
+ * that says something else would look like a change each time.
+ */
+export async function readSetBoards(
+  tabId?: number,
+  byLogin?: (onSetPage: boolean) => Promise<SetBoardSnapshot | null>,
+): Promise<{ board: SetBoardSnapshot | null; squad: SquadSnapshot | null }> {
+  const own = (await byLogin?.(tabId !== undefined).catch(() => null)) ?? null;
+  if (own) {
+    const before = await getSavedSetBoard();
+    const merged = mergeSetBoards(before, { ...own, setEndDate: own.setEndDate ?? before?.setEndDate ?? null });
+    if (merged) await chrome.storage.local.set({ [SET_BOARD_KEY]: merged });
+  }
+  // The website has no Sorare pages: without an answer a saved board could be another manager's.
+  if (IS_WEB) return { board: own && (await getSavedSetBoard()), squad: null };
   if (chrome.scripting) {
     // The tab used last has the newest data, so it is read last. Saved once: two tabs that differ must
     // not look like a change each time.
@@ -212,8 +228,10 @@ export async function readSetBoards(tabId?: number): Promise<{ board: SetBoardSn
     for (const id of ids) {
       if (id === undefined) continue;
       try {
-        const [solo] = await chrome.scripting.executeScript({ target: { tabId: id }, world: "MAIN", func: readSoloBoardFromPage });
-        if (solo?.result) latest = mergeSetBoards(latest, solo.result);
+        if (!own) {
+          const [solo] = await chrome.scripting.executeScript({ target: { tabId: id }, world: "MAIN", func: readSoloBoardFromPage });
+          if (solo?.result) latest = mergeSetBoards(latest, solo.result);
+        }
         const [squad] = await chrome.scripting.executeScript({ target: { tabId: id }, world: "MAIN", func: readSquadFromPage });
         const data = squad?.result as SquadSnapshot | { error: string } | undefined;
         // Other Set pages only hold a stub of the Squad: keep the last full reading then.

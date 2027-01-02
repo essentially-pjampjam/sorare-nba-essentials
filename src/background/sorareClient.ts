@@ -1,4 +1,6 @@
 import { IS_WEB } from "../shared/platform";
+import { SOLO_BOARD_QUERY } from "../shared/soloBoardQuery";
+import type { SoloBoardResponse } from "./soloBoard";
 import { webUser } from "../shared/webSession";
 import {
   BUILTIN_GAME_RULES,
@@ -421,6 +423,22 @@ export class SorareClient {
       signal,
       background,
     );
+  }
+
+  /**
+   * The manager's own Set Solo board. Null without a Sorare login: an API key has no account.
+   * A refusal here never renews or ends the login, unlike in `postGraphQL`: the board is an extra.
+   */
+  async fetchSoloBoard(): Promise<SoloBoardResponse | null> {
+    if (!this.hasOAuthToken()) return null;
+    return this.queue.enqueue(async () => {
+      const response = await this.executeGraphQLFetch(SOLO_BOARD_QUERY, {}, true, undefined, true);
+      if (response.status === 429) throw new RateLimitedError("Sorare rate limit (429)", 429, 65_000);
+      if (response.status === 403) return { currentUser: null };
+      if (!response.ok) throw new Error(`Sorare API HTTP ${response.status}`);
+      const json = (await response.json()) as GraphQLResponse<SoloBoardResponse>;
+      return json.data ?? { currentUser: null };
+    }, "set_solo_board");
   }
 
   /** Sorare's own exchange rates (public). Null when the answer makes no sense. */

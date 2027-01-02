@@ -2799,7 +2799,7 @@ export function LineupsTab({
               <div id="sec-set-squad"><SquadActivityCard mySlug={gallery?.username ?? null} /></div>
             )}
 
-          {!IS_WEB && setBuildMode === "solo" && gallery && (
+          {setBuildMode === "solo" && gallery && (
             <SoloTracker cards={gallery.commonCards ?? []} rate={rateEnteredCard} refreshKey={gallery.fetchedAt} swaps={playCalls?.soloSwaps} />
           )}
 
@@ -3860,7 +3860,7 @@ export function LineupsTab({
               </div>
             )}
           </div>
-          <ExtensionOnlyNote>your running Squad and Solo teams, and buttons that pick a team on Sorare.</ExtensionOnlyNote>
+          <ExtensionOnlyNote>your running Squad, and buttons that pick a team on Sorare.</ExtensionOnlyNote>
           </div>
 
           {/* Daily Play: Set Daily Picker (best / safe / risk picks, owned vs not owned) */}

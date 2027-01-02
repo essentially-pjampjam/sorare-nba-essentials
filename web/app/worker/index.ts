@@ -94,6 +94,8 @@ async function askSignedIn(env: Env, id: string, asked: SorareRequest): Promise<
       if (!answer.ok) return problem(502, `Sorare answered with ${answer.status}.`);
       return new Response(text, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
+    // Not allowed to see the own teams is no ended login: the next ordinary question finds that out.
+    if (asked.own) return problem(403, "Sorare does not show this to the website.");
     turn = await session.renew(id, turn.token);
   }
   return signedOut();

@@ -1,6 +1,8 @@
+import { SOLO_BOARD_QUERY } from "../../../src/shared/soloBoardQuery";
+
 /**
  * Which Sorare questions the website may ask for a signed-in manager: one read under a name from the list,
- * nothing about the account itself, no writes. Only the name is compared, not the fields. A test compares
+ * nothing about the account itself except the running Solo teams, no writes. Only the name is compared, not the fields. A test compares
  * the list with the tool's own queries.
  */
 
@@ -56,6 +58,8 @@ export const MAX_BODY_BYTES = 60_000;
 export interface SorareRequest {
   query: string;
   variables: Record<string, unknown>;
+  /** About the manager's own account. A refusal by Sorare then says nothing about the login. */
+  own?: true;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -96,6 +100,9 @@ export function checkSorareRequest(body: string): SorareRequest | null {
   if (!isRecord(raw) || typeof raw.query !== "string") return null;
   const variables = raw.variables ?? {};
   if (!isRecord(variables)) return null;
+
+  // The one question about an account. Its whole text must match, so nothing can be added to it.
+  if (raw.query === SOLO_BOARD_QUERY) return { query: SOLO_BOARD_QUERY, variables: {}, own: true };
 
   const bare = withoutText(raw.query);
   const name = bare?.match(/^\s*query\s+(\w+)\s*[({]/)?.[1];

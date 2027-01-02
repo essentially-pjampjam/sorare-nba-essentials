@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 const { default: worker } = await import("./index");
+const { SOLO_BOARD_QUERY } = await import("../../../src/shared/soloBoardQuery");
 
 const ORIGIN = "https://site.test";
 const ID = "a".repeat(64);
@@ -51,6 +52,13 @@ describe("questions to Sorare", () => {
     const answer = await ask({ token: "visitor" });
     expect([answer.status, answer.headers.get("Retry-After")]).toEqual([429, "30"]);
     expect(sorare).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the login when Sorare refuses only the own teams", async () => {
+    sorare.mockImplementation(async () => Response.json({ errors: [{ message: "Unauthorized" }] }));
+    const answer = await ask({ token: "visitor" }, { body: JSON.stringify({ query: SOLO_BOARD_QUERY }) });
+    expect([answer.status, answer.headers.get("Set-Cookie")]).toEqual([403, null]);
+    expect((await ask({ token: "visitor" })).status).toBe(401);
   });
 
   it("refuses other websites and unknown questions", async () => {
