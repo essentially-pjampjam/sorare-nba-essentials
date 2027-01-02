@@ -10,6 +10,7 @@ Added:
 Fixed:
 - The play-or-wait advice shows within seconds on a first visit with many cards. Before, it waited up to a minute for Sorare's projections; now they refine it when they arrive.
 - Something you open no longer waits for extras that were already in line for the same answer.
+- **Building teams is many times faster with a large collection**, with the same teams as before. It could block the website for many seconds.
 
 ## 3.1.9 (2027-01-02)
 

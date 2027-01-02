@@ -1513,6 +1513,36 @@ export function generateTopLineups(
       true,
     );
 
+    // Upper bounds that know the star cap: for every price per star p >= 0, a lineup under the cap scores at most
+    // sum(value - p * stars) + p * cap. The bounds above ignore the cap and leave far too many lineups to try.
+    const linearVals =
+      strategy === "floor"
+        ? floorContribVals
+        : strategy === "ceiling"
+          ? effVals.map((eff, i) => eff + ceilVarWeight * sigmaSqVals[i])
+          : effVals;
+    const starBounds: Array<{ price: number; topSum: Float64Array }> = [];
+    if (starCap !== null) {
+      const boundAt = (price: number) => ({
+        price,
+        topSum: buildSuffixExtremesSum(linearVals.map((v, i) => v - price * searchPool[i].card.starCost), true),
+      });
+      const need = 5 - lockedThisPass.length;
+      const starsLeft = starCap - initStarSum;
+      // The bound is convex in the price: thirds find the price where it is tightest.
+      let low = 0;
+      let high = Math.max(0, ...linearVals);
+      for (let k = 0; k < 14; k += 1) {
+        const a = low + (high - low) / 3;
+        const b = high - (high - low) / 3;
+        if (boundAt(a).topSum[need] + a * starsLeft <= boundAt(b).topSum[need] + b * starsLeft) high = b;
+        else low = a;
+      }
+      const best = (low + high) / 2;
+      // Deeper in the search more or fewer stars are left per card, so other prices are tighter there.
+      for (const factor of [1, 0.5, 1.6]) starBounds.push(boundAt(best * factor));
+    }
+
     const dfs = (
       startIdx: number,
       starSum: number,
@@ -1597,6 +1627,8 @@ export function generateTopLineups(
       const maxTotalScore =
         currentScoreSum + topEffSum[suffixBase + remainingNeed] + capBonusUpper + 0.2;
 
+      // 0.15 tie margin and rounding, so no lineup that could win a tie is left out.
+      let starBoundExtra = capBonusUpper + 0.25;
       if (strategy === "proj") {
         if (maxTotalScore <= bestObjective) return;
       } else if (strategy === "floor") {
@@ -1633,6 +1665,13 @@ export function generateTopLineups(
               0.2
             : optimisticCeil;
         if (Math.min(optimisticCeil, linearCeil) <= bestObjective) return;
+        starBoundExtra += ceilVarWeight * (currentSigmaSqSum + capSigmaSqExtra) + (Z90 * ceilRefSd) / 2;
+      }
+      if (starCap !== null && (strategy !== "ceiling" || ceilRefSd > 0)) {
+        const sum = (strategy === "floor" ? currentFloorContribSum : currentScoreSum) + starBoundExtra;
+        for (const { price, topSum } of starBounds) {
+          if (sum + topSum[suffixBase + remainingNeed] + price * (starCap - starSum) <= bestObjective) return;
+        }
       }
 
       for (let i = startIdx; i <= n - remainingNeed; i += 1) {
