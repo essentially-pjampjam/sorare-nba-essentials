@@ -20,6 +20,14 @@ const RELEASE_HIGHLIGHTS: Array<{
   items: string[];
 }> = [
   {
+    version: "3.1.10-exp1",
+    title: "v3.1.10-exp1: Your Solo teams on the website",
+    items: [
+      "The website now shows your running Solo teams and the play-or-wait advice, with your own Sorare login.",
+      "The play-or-wait advice shows within seconds, also with many cards.",
+    ],
+  },
+  {
     version: "3.1.9",
     title: "v3.1.9: Who beat the expectation",
     items: [

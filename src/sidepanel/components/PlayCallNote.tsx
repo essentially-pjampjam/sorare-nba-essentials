@@ -5,6 +5,8 @@ import type { SetPlayCalls } from "../../shared/types";
 import { getSetPlayCalls, onSetPagesChanged } from "../api";
 
 const REFRESH_MS = 5 * 60_000;
+/** The first advice came without Sorare's projections: ask again soon. */
+const PENDING_MS = 15_000;
 
 /** Play-or-skip advice, refreshed while the Set builder is open. `refreshKey` reloads it at once. */
 export function useSetPlayCalls(active: boolean, refreshKey: unknown, timing: string): SetPlayCalls | null {
@@ -12,9 +14,15 @@ export function useSetPlayCalls(active: boolean, refreshKey: unknown, timing: st
   useEffect(() => {
     if (!active) return;
     let alive = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
       getSetPlayCalls(timing)
-        .then((c) => alive && setCalls(c))
+        .then((c) => {
+          if (!alive) return;
+          setCalls(c);
+          clearTimeout(again);
+          if (c?.projectionsPending) again = setTimeout(load, PENDING_MS);
+        })
         .catch(() => {});
     };
     load();
@@ -23,6 +31,7 @@ export function useSetPlayCalls(active: boolean, refreshKey: unknown, timing: st
     return () => {
       alive = false;
       clearInterval(timer);
+      clearTimeout(again);
       stop();
     };
   }, [active, refreshKey, timing]);

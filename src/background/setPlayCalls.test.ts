@@ -72,6 +72,13 @@ describe("getSetPlayCalls", () => {
   });
   const run = (ask: () => Promise<ActiveSetsResponse>) => getSetPlayCalls("me", "blended_smart", ask);
 
+  it("does not wait for projections that come late, and says so", async () => {
+    const late = await getSetPlayCalls("me", "blended_smart", sets("divination"), undefined, undefined, () => new Promise(() => {}));
+    expect(late?.solo).not.toBeNull();
+    expect(late?.projectionsPending).toBe(true);
+    expect((await run(sets("divination")))?.projectionsPending).toBeUndefined();
+  });
+
   it("counts a started team once", async () => {
     // Live 2026-12-31: two teams, one of them started.
     Object.assign(feed.board!.soloSteps[1], { pendingLineups: 2, lockedLineups: 1, remainingLineups: 2 });

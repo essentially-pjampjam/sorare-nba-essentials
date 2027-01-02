@@ -143,6 +143,9 @@ export async function saveSetCardPool(pool: SetCardPool): Promise<void> {
 /** Game days start at 07:00 UTC, so the UTC date is the US game date for everyone. */
 const weekday = (ms: number): string => new Date(ms).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
 
+/** Projections come after the cards, which can take a minute with many cards. The advice does not wait that long. */
+const PROJECTIONS_WAIT_MS = 2_500;
+
 /** Play-or-skip advice for Set Solo and Squad. Null when no card pool is known for this user yet. */
 export async function getSetPlayCalls(
   username: string,
@@ -158,15 +161,20 @@ export async function getSetPlayCalls(
   const pool = raw[SET_POOL_KEY] as SetCardPool | undefined;
   if (!pool || pool.commonCards.length === 0 || pool.username !== username.trim().toLowerCase()) return null;
 
-  const [boards, games, stats, context, activeSets, projections, timing] = await Promise.all([
+  const inTime = Promise.race([
+    readProjections().catch((): GameProjections => ({})),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), PROJECTIONS_WAIT_MS)),
+  ]);
+  const [boards, games, stats, context, activeSets, projected, timing] = await Promise.all([
     readSetBoards(tabId, byLogin),
     fetchDailySlateGames(nowMs),
     fetchPlayerSeasonStats().catch(() => ({}) as Awaited<ReturnType<typeof fetchPlayerSeasonStats>>),
     fetchExternalNbaContext().catch(() => null),
     fetchActiveSets(askSorare),
-    readProjections().catch(() => ({})),
+    inTime,
     soloTiming(pickedTiming),
   ]);
+  const projections = projected ?? {};
   if (!games) return null;
   // Yesterday's step, lives or stage say nothing about today.
   const board = boards.board && readToday(boards.board.scannedAt, nowMs) ? boards.board : null;
@@ -312,5 +320,6 @@ export async function getSetPlayCalls(
     soloSwaps: soloSwaps(),
     setEndMs,
     computedAt: nowMs,
+    ...(projected === null ? { projectionsPending: true as const } : {}),
   };
 }

@@ -1150,6 +1150,8 @@ export interface SetPlayCalls {
   /** When the older of the two boards was read from Sorare. */
   readAt: number;
   computedAt: number;
+  /** Made before Sorare's projections were there; they refine it. */
+  projectionsPending?: true;
 }
 
 /** When ESPN's injury report and schedule were read; null = not available, so do not show zeros. */

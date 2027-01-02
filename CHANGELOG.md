@@ -2,6 +2,14 @@
 
 All notable changes to pjampjam's Sorare NBA Essentials. Newest first.
 
+## 3.1.10-exp1
+
+Added:
+- **Website: your running Solo teams and the play-or-wait advice**, with your own login, for your own cards only.
+
+Fixed:
+- The play-or-wait advice shows within seconds on a first visit with many cards. Before, it waited up to a minute for Sorare's projections; now they refine it when they arrive.
+
 ## 3.1.9 (2027-01-02)
 
 Added:
